@@ -739,6 +739,25 @@ function initThemeSelects() {
         if (changed) select.dispatchEvent(new Event('change', { bubbles: true }));
         closeMenu();
       });
+      if (select.id === 'themePresetSelect' && option.dataset.savedTheme === '1' && !option.disabled) {
+        const row = document.createElement('div');
+        row.className = 'theme-select-row';
+        row.appendChild(item);
+        const del = document.createElement('button');
+        del.type = 'button';
+        del.className = 'theme-select-delete';
+        del.textContent = '🗑';
+        del.title = `حذف النمط «${option.textContent.trim()}»`;
+        del.setAttribute('aria-label', del.title);
+        del.addEventListener('click', (event) => {
+          event.stopPropagation();
+          closeMenu();
+          if (typeof deleteSavedVisualTheme === 'function') deleteSavedVisualTheme(option.value);
+        });
+        row.appendChild(del);
+        menu.appendChild(row);
+        return;
+      }
       menu.appendChild(item);
     };
     [...select.children].forEach((node) => {
@@ -3287,6 +3306,92 @@ async function saveVisualThemeAs() {
   showToast(`حُفظ القالب «${trimmed}» وأُدرج في القائمة`);
 }
 window.saveVisualThemeAs = saveVisualThemeAs;
+
+async function deleteSavedVisualTheme(id) {
+  const theme = findSavedVisualTheme(id);
+  if (!theme) return;
+  const confirmed = typeof showConfirmDialog === 'function'
+    ? await showConfirmDialog({
+        title: 'حذف النمط',
+        message: `سيُحذف النمط «${theme.name}» نهائيًا من قائمة الأنماط. متابعة؟`,
+        confirmText: 'حذف',
+        cancelText: 'إلغاء',
+        danger: true,
+        icon: 'trash-2',
+      })
+    : window.confirm(`حذف النمط «${theme.name}» نهائيًا؟`);
+  if (!confirmed) return;
+  const wasActive = currentSettings.activeThemeId === id;
+  currentSettings.savedVisualThemes = listSavedVisualThemes()
+    .filter((item) => item && item.id !== id);
+  if (wasActive) {
+    applyVisualThemePreset('sand', { silent: true });
+  } else {
+    fillSavedThemeOptions();
+    persistFontSettings();
+  }
+  if (typeof showToast === 'function') showToast(`حُذف النمط «${theme.name}»`);
+}
+window.deleteSavedVisualTheme = deleteSavedVisualTheme;
+
+function showThemeSaveChoice(currentName) {
+  return new Promise((resolve) => {
+    activeDialogResolver = resolve;
+    const overlay = getOrCreateDialogOverlay();
+    document.getElementById('appDialogTitle').textContent = 'حفظ التغييرات';
+    document.getElementById('appDialogMessage').textContent = 'كيف تريد حفظ تعديلات الواجهة البصرية؟';
+    document.getElementById('appDialogInputWrapper').style.display = 'none';
+    const badge = document.getElementById('appDialogIconBadge');
+    badge.className = 'app-dialog-icon-badge primary';
+    document.getElementById('appDialogIconContent').innerHTML = '<i data-lucide="save" class="icon"></i>';
+    const actions = document.getElementById('appDialogActions');
+    actions.innerHTML = `
+      <button type="button" class="app-dialog-btn cancel" id="appDialogCancelBtn">
+        <span>إلغاء</span>
+      </button>
+      <button type="button" class="app-dialog-btn cancel" id="appDialogSaveAsBtn">
+        <span>حفظ باسم آخر</span>
+      </button>
+      <button type="button" class="app-dialog-btn confirm-primary" id="appDialogSaveSameBtn">
+        <span>${escapeHtml(`حفظ بنفس اسم النمط الحالي (${currentName})`)}</span>
+      </button>
+    `;
+    document.getElementById('appDialogCancelBtn').onclick = () => closeSystemDialog(null);
+    document.getElementById('appDialogSaveAsBtn').onclick = () => closeSystemDialog('other');
+    document.getElementById('appDialogSaveSameBtn').onclick = () => closeSystemDialog('same');
+    overlay.onclick = (e) => {
+      if (e.target === overlay) closeSystemDialog(null);
+    };
+    overlay.classList.add('active');
+    if (typeof refreshLucideIcons === 'function') refreshLucideIcons();
+  });
+}
+
+async function saveVisualChanges() {
+  const currentName = currentVisualTemplateName();
+  const choice = await showThemeSaveChoice(currentName);
+  if (choice === 'other') {
+    await saveVisualThemeAs();
+    return;
+  }
+  if (choice !== 'same') return;
+  const snapshot = currentVisualThemeSnapshot();
+  const list = listSavedVisualThemes();
+  let rec = findSavedVisualTheme(currentSettings.activeThemeId)
+    || list.find((item) => item && item.name === currentName);
+  if (!rec) {
+    rec = { id: `saved:${Date.now().toString(36)}`, name: currentName };
+    currentSettings.savedVisualThemes = list.concat([rec]);
+  }
+  rec.themePreset = snapshot.themePreset;
+  rec.visualLab = snapshot.visualLab;
+  rec.fonts = snapshot.fonts;
+  rec.textSize = snapshot.textSize;
+  fillSavedThemeOptions();
+  applyVisualThemePreset(rec.id, { silent: true });
+  showToast(`حُفظت التغييرات في النمط «${rec.name}»`);
+}
+window.saveVisualChanges = saveVisualChanges;
 
 // عرض رسالة سريعة Toast
 function showToast(msg, duration = 3500) {

@@ -7440,7 +7440,11 @@ def _td_palette(dominant, secondary, accent, tone, overrides=None):
     if _td_hex(overrides.get("textMain"), ""):
         text_muted = _td_mix(text_main, background, 0.34)
         text_faint = _td_mix(text_main, background, 0.56)
-    red, green, blue = _td_rgb(dominant)
+    buttons_color = _td_hex(overrides.get("buttons"), dominant)
+    if _td_hex(overrides.get("borders"), ""):
+        border = _td_hex(overrides.get("borders"), border)
+        border_hover = _td_mix(border, "#ffffff", 0.25 if dark else 0.18)
+    red, green, blue = _td_rgb(buttons_color)
     luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
     return {
         "dominant": dominant,
@@ -7451,6 +7455,8 @@ def _td_palette(dominant, secondary, accent, tone, overrides=None):
         "mid": mid,
         "border": border,
         "borderHover": border_hover,
+        "borders": border,
+        "buttons": buttons_color,
         "textMain": text_main,
         "textMuted": text_muted,
         "textFaint": text_faint,
@@ -7469,10 +7475,21 @@ def _td_parse_palette(text, picked, tone):
                 data = parsed
         except Exception:
             data = {}
-    dominant = _td_hex(data.get("dominant"), picked[0] if picked else "#b56a4c")
-    secondary = _td_hex(data.get("secondary"), picked[1] if len(picked) > 1 else _td_mix(dominant, "#ffffff", 0.35))
-    accent = _td_hex(data.get("accent"), picked[2] if len(picked) > 2 else secondary)
-    return _td_palette(dominant, secondary, accent, tone, data)
+    picked = [part for part in (picked or []) if _td_hex(part, "")]
+    dominant = picked[0] if picked else "#b56a4c"
+    secondary = picked[1] if len(picked) > 1 else _td_mix(dominant, "#ffffff", 0.35)
+    accent = picked[2] if len(picked) > 2 else secondary
+    overrides = {}
+    for key in ("background", "surface"):
+        if _td_hex(data.get(key), ""):
+            overrides[key] = data[key]
+    if len(picked) > 3:
+        overrides["textMain"] = picked[3]
+    if len(picked) > 4:
+        overrides["buttons"] = picked[4]
+    if len(picked) > 5:
+        overrides["borders"] = picked[5]
+    return _td_palette(dominant, secondary, accent, tone, overrides)
 
 
 def _td_image_bytes(key, prompt, input_data_uri=None, aspect_ratio="auto"):
@@ -7541,12 +7558,9 @@ def _td_recolor_logo_png(raw, dominant):
 async def theme_design(
     request: Request,
     name: str = Form(...),
-    colors_text: str = Form(""),
     colors_hex: str = Form(""),
-    color_source: str = Form("text"),
     tone: str = Form("light"),
     bg_kind: str = Form("islamic"),
-    color_image: Optional[UploadFile] = File(None),
     bg_image: Optional[UploadFile] = File(None),
 ):
     """تصميم ثيم جديد: Gemini 3.5 Flash للألوان وGPT Image 2.6 Sunburst للخلفية والشعار."""
@@ -7555,29 +7569,13 @@ async def theme_design(
         raise HTTPException(status_code=400, detail="اكتب اسم التصميم الذي ترغب إنشاءه")
     tone = "dark" if tone == "dark" else "light"
     bg_kind = bg_kind if bg_kind in ("islamic", "vector", "waves", "custom") else "islamic"
-    color_source = color_source if color_source in ("text", "pickers", "image") else "text"
-    if color_source == "text" and not str(colors_text or "").strip():
-        raise HTTPException(status_code=400, detail="اكتب الألوان التي تريدها")
-    picked = []
-    if color_source == "pickers":
-        picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
-        picked = [part for part in picked if part]
+    picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
+    picked = [part for part in picked if part]
+    if not picked:
+        raise HTTPException(status_code=400, detail="اختر ألوان التصميم من المربعات الستة")
     key = owner_openrouter_key(request, None) or OPENROUTER_DEFAULT_KEY
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
-
-    color_image_bytes = b""
-    color_image_mime = "image/png"
-    if color_source == "image" and (color_image is None or not color_image.filename):
-        raise HTTPException(status_code=400, detail="ارفع صورة محاكاة الألوان")
-    if color_source == "image" and color_image is not None and color_image.filename:
-        ext = Path(color_image.filename).suffix.lower()
-        if ext not in PRINT_BG_EXTENSIONS or ext == ".svg":
-            raise HTTPException(status_code=400, detail="صورة الألوان يجب أن تكون PNG أو JPG أو WEBP أو GIF")
-        color_image_bytes = await color_image.read()
-        if len(color_image_bytes) > MAX_PRINT_BG_BYTES:
-            raise HTTPException(status_code=413, detail="صورة الألوان أكبر من 12 ميغابايت")
-        color_image_mime = color_image.content_type or "image/png"
 
     custom_bg_bytes = b""
     custom_bg_ext = ".png"
@@ -7593,30 +7591,20 @@ async def theme_design(
         if len(custom_bg_bytes) > MAX_PRINT_BG_BYTES:
             raise HTTPException(status_code=413, detail="صورة الخلفية أكبر من 12 ميغابايت")
 
-    picked_text = ", ".join(picked) if picked else "غير محددة"
-    if color_source == "pickers":
-        source_rule = f"COLOR SOURCE IS EXCLUSIVELY the picked hex colors in dominance order: {picked_text}. Ignore any other color description."
-        requested_text = "not described in words"
-    elif color_source == "image":
-        source_rule = "COLOR SOURCE IS EXCLUSIVELY the attached image: extract and imitate its dominant color palette faithfully. Ignore any written or picked colors."
-        requested_text = "not described in words"
-    else:
-        source_rule = "COLOR SOURCE IS EXCLUSIVELY the written color description. Do not use any picked hex colors or image palette."
-        requested_text = str(colors_text or "").strip()
+    role_names = ["dominant/brand", "secondary", "accent", "text/fonts", "button fill", "borders"]
+    picked_desc = ", ".join(
+        f"{role_names[i]} {picked[i]}" for i in range(min(len(picked), 6))
+    )
     gemini_prompt = (
         f"Design a complete UI color theme named '{design_name}' for an Arabic heritage research app. "
-        f"{source_rule} "
-        f"Requested colors: {requested_text}. "
+        f"The user picked exactly these six colors and they MUST be used as-is, do not replace them: {picked_desc}. "
         f"Tone: {tone}. "
-        "Return ONLY valid JSON with hex strings in this exact shape: "
+        "Choose only harmonious background and surface hex colors that suit the picked colors and the tone. "
+        "Return ONLY valid JSON with hex strings in this exact shape, echoing the picked colors and adding your background/surface: "
         '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000"}. '
-        "dominant is the main prevailing brand color, suitable for primary buttons and for recoloring the app logo. "
         "Ensure readable contrast for Arabic text."
     )
     content = [{"type": "text", "text": gemini_prompt}]
-    if color_image_bytes:
-        encoded = base64.b64encode(color_image_bytes).decode("ascii")
-        content.append({"type": "image_url", "image_url": {"url": f"data:{color_image_mime};base64,{encoded}"}})
     palette_text = ""
     try:
         palette_text = await asyncio.to_thread(
@@ -10819,7 +10807,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.895"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.896"},
         },
     })
     if opened.get("error"):

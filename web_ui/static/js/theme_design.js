@@ -1,4 +1,4 @@
-/* نافذة «تصميم» في الترويسة: اسم وألوان ودرجة وخلفية → Gemini 3.5 Flash
+/* نافذة «تصميم» في الترويسة: اسم وستة ألوان ونمط وخلفية → Gemini 3.5 Flash
    يبني لوحة الألوان، وGPT Image 2.6 Sunburst يولّد زخرفة الخلفية ويعيد
    تلوين شعار brand-mark.png باللون السائد، ثم يُعتمد التصميم ثيمًا محفوظًا. */
 let themeDesignBusy = false;
@@ -13,31 +13,7 @@ function openThemeDesignModal() {
   themeDesignSetStatus('');
   overlay.hidden = false;
   themeDesignBgKindChanged();
-  themeDesignColorSourceChanged();
   if (name) name.focus();
-}
-
-function themeDesignColorSource() {
-  return document.querySelector('input[name="tdColorSource"]:checked')?.value || 'text';
-}
-
-function themeDesignColorSourceChanged() {
-  const source = themeDesignColorSource();
-  const textInput = document.getElementById('tdColorsText');
-  if (textInput) textInput.disabled = source !== 'text';
-  ['tdColor1', 'tdColor2', 'tdColor3'].forEach((id) => {
-    const input = document.getElementById(id);
-    if (input) input.disabled = source !== 'pickers';
-  });
-  const imageInput = document.getElementById('tdColorImage');
-  if (imageInput) imageInput.disabled = source !== 'image';
-  const toggle = (id, enabled) => {
-    const row = document.getElementById(id);
-    if (row) row.classList.toggle('theme-design-source-disabled', !enabled);
-  };
-  toggle('tdColorsTextRow', source === 'text');
-  toggle('tdColorPickersRow', source === 'pickers');
-  toggle('tdColorImageRow', source === 'image');
 }
 
 function closeThemeDesignModal() {
@@ -76,8 +52,9 @@ function themeDesignShowResult(data) {
   if (!box || !paletteEl) return;
   const p = data.palette || {};
   const chips = [
-    ['السائد', p.dominant], ['الثاني', p.secondary], ['التمييز', p.accent],
-    ['الخلفية', p.background], ['الحاوية', p.surface], ['النص', p.textMain],
+    ['السائد', p.dominant], ['الثانوي', p.secondary], ['التمييز', p.accent],
+    ['الخلفية', p.background], ['الحاوية', p.surface], ['الخطوط', p.textMain],
+    ['الأزرار', p.buttons], ['الحدود', p.borders],
   ].filter(([, hex]) => hex);
   paletteEl.innerHTML = chips.map(([label, hex]) =>
     `<span class="theme-design-chip"><i style="background:${hex}"></i>${label} ${hex}</span>`).join('');
@@ -110,11 +87,15 @@ function themeDesignBuildLab(palette, data) {
   const darkBox = p.tone === 'dark'
     ? { fill: p.surface, fillAlpha: 100, border: p.borderHover, borderAlpha: 100, width: 1 }
     : { fill: p.textMain, fillAlpha: 92, border: p.textMain, borderAlpha: 100, width: 1 };
+  const msBase = (typeof currentManuscriptsBlock === 'function')
+    ? currentManuscriptsBlock()
+    : (base.manuscripts || null);
+  const manuscripts = msBase ? { ...msBase, titleColor: p.textMain } : undefined;
   const lab = {
     ...base,
     schema: 2,
     buttons: {
-      fill: p.dominant, fillAlpha: 100,
+      fill: p.buttons || p.dominant, fillAlpha: 100,
       text: p.buttonText || '#ffffff', textAlpha: 100,
       secondaryFill: p.surface, secondaryFillAlpha: 100,
       secondaryText: p.textMain, secondaryTextAlpha: 100,
@@ -139,7 +120,9 @@ function themeDesignBuildLab(palette, data) {
       mid,
       dark: darkBox,
       header: { fill: '#ffffff', fillAlpha: 0 },
-      chat: { fill: '#ffffff', fillAlpha: 50 },
+      chat: p.tone === 'dark'
+        ? { fill: p.background, fillAlpha: 50 }
+        : { fill: '#ffffff', fillAlpha: 50 },
     },
     fontColors: {
       tabs: { color: p.textMuted, alpha: 100 },
@@ -166,7 +149,7 @@ function themeDesignBuildLab(palette, data) {
       glass: p.surface, glassAlpha: 92,
     },
     logoUrl: data.logo_url || '',
-    manuscripts: base.manuscripts || (typeof currentManuscriptsBlock === 'function' ? currentManuscriptsBlock() : undefined),
+    manuscripts,
   };
   if (!lab.manuscripts) delete lab.manuscripts;
   return lab;
@@ -207,34 +190,19 @@ async function adoptThemeDesign() {
     if (typeof showToast === 'function') showToast('ارفع صورة الخلفية المحددة أولًا');
     return;
   }
-  const colorSource = themeDesignColorSource();
-  const colorsText = (document.getElementById('tdColorsText')?.value || '').trim();
-  const colorFile = document.getElementById('tdColorImage')?.files?.[0];
-  if (colorSource === 'text' && !colorsText) {
-    if (typeof showToast === 'function') showToast('اكتب الألوان التي تريدها، أو فعّل مربعات الألوان أو رفع صورة');
-    return;
-  }
-  if (colorSource === 'image' && !colorFile) {
-    if (typeof showToast === 'function') showToast('ارفع صورة محاكاة الألوان أولًا');
-    return;
-  }
+  const pickedColors = ['tdColor1', 'tdColor2', 'tdColor3', 'tdColor4', 'tdColor5', 'tdColor6']
+    .map((id) => document.getElementById(id)?.value || '');
   const body = new FormData();
   body.append('name', name);
-  body.append('color_source', colorSource);
-  if (colorSource === 'text') body.append('colors_text', colorsText);
-  if (colorSource === 'pickers') {
-    body.append('colors_hex', ['tdColor1', 'tdColor2', 'tdColor3']
-      .map((id) => document.getElementById(id)?.value || '').filter(Boolean).join(','));
-  }
+  body.append('colors_hex', pickedColors.join(','));
   body.append('tone', document.querySelector('input[name="tdTone"]:checked')?.value || 'light');
   body.append('bg_kind', bgKind);
-  if (colorSource === 'image' && colorFile) body.append('color_image', colorFile);
   if (bgKind === 'custom' && bgFile) body.append('bg_image', bgFile);
 
   const btn = document.getElementById('tdAdoptBtn');
   themeDesignBusy = true;
   if (btn) { btn.disabled = true; btn.textContent = 'فضلا انتظر يتم الآن انشاء التصميم'; }
-  themeDesignSetStatus('فضلا انتظر يتم الآن انشاء التصميم');
+  themeDesignSetStatus('');
   try {
     const response = await fetch('/api/visual/theme-design', { method: 'POST', body });
     const data = await response.json().catch(() => ({}));
@@ -286,6 +254,5 @@ async function adoptThemeDesign() {
 window.openThemeDesignModal = openThemeDesignModal;
 window.closeThemeDesignModal = closeThemeDesignModal;
 window.themeDesignBgKindChanged = themeDesignBgKindChanged;
-window.themeDesignColorSourceChanged = themeDesignColorSourceChanged;
 window.themeDesignFileLabel = themeDesignFileLabel;
 window.adoptThemeDesign = adoptThemeDesign;
