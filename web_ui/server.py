@@ -7475,11 +7475,12 @@ def _td_parse_palette(text, picked, tone):
     return _td_palette(dominant, secondary, accent, tone, data)
 
 
-def _td_image_bytes(key, prompt, input_data_uri=None):
+def _td_image_bytes(key, prompt, input_data_uri=None, aspect_ratio="auto"):
     payload = {
         "model": DESIGN_IMAGE_MODEL,
         "prompt": prompt,
         **THEME_DESIGN_IMAGE_SETTINGS,
+        "aspect_ratio": aspect_ratio,
         "output_format": "png",
         "response_format": "b64_json",
     }
@@ -7505,7 +7506,7 @@ def _td_image_bytes(key, prompt, input_data_uri=None):
     try:
         data = send(payload)
     except urllib.error.HTTPError:
-        minimal = {"model": DESIGN_IMAGE_MODEL, "prompt": prompt, "response_format": "b64_json"}
+        minimal = {"model": DESIGN_IMAGE_MODEL, "prompt": prompt, "aspect_ratio": aspect_ratio, "response_format": "b64_json"}
         if input_data_uri:
             minimal["images"] = [{"image_url": input_data_uri}]
         data = send(minimal)
@@ -7553,7 +7554,7 @@ async def theme_design(
     if not design_name:
         raise HTTPException(status_code=400, detail="اكتب اسم التصميم الذي ترغب إنشاءه")
     tone = "dark" if tone == "dark" else "light"
-    bg_kind = bg_kind if bg_kind in ("islamic", "vector", "custom") else "islamic"
+    bg_kind = bg_kind if bg_kind in ("islamic", "vector", "waves", "custom") else "islamic"
     color_source = color_source if color_source in ("text", "pickers", "image") else "text"
     if color_source == "text" and not str(colors_text or "").strip():
         raise HTTPException(status_code=400, detail="اكتب الألوان التي تريدها")
@@ -7649,6 +7650,13 @@ async def theme_design(
                 f"Use exactly these prevailing colors: dominant {dominant}, secondary {secondary}, accent {accent}. "
                 "Transparent background, PNG."
             )
+        elif bg_kind == "waves":
+            bg_prompt = (
+                f"اريد رسم فيكتور بخطوط متجهات وتموجات كخطوط الحرير بألوان {dominant}, {secondary}, {accent}. "
+                "Draw a wide 16:9 vector background of flowing linear waves, like fine silk threads and elegant vector lines, "
+                "transparent background, flat vector style, no text, no letters, no people, no logos, no watermark. "
+                f"Use exactly these prevailing colors: dominant {dominant}, secondary {secondary}, accent {accent}. Transparent background, PNG."
+            )
         else:
             bg_prompt = (
                 "Create an elegant vector-lines background motif with thin flowing geometric vector lines and subtle Islamic geometric rhythm, "
@@ -7656,7 +7664,7 @@ async def theme_design(
                 f"Use exactly these prevailing colors: dominant {dominant}, secondary {secondary}, accent {accent}. Transparent background, PNG."
             )
         try:
-            bg_bytes = await asyncio.to_thread(_td_image_bytes, key, bg_prompt)
+            bg_bytes = await asyncio.to_thread(_td_image_bytes, key, bg_prompt, None, "16:9")
             ext = ".png" if bg_bytes.startswith(b"\x89PNG") else (".jpg" if bg_bytes.startswith(b"\xff\xd8") else ".png")
             bg_path = _new_visual_asset("bg", ext, bg_bytes)
             background_url = _visual_asset_url(bg_path)
@@ -7703,7 +7711,7 @@ async def theme_design(
         "logo_source": logo_source,
         "text_model": THEME_DESIGN_TEXT_MODEL,
         "image_model": DESIGN_IMAGE_MODEL,
-        "image_settings": THEME_DESIGN_IMAGE_SETTINGS,
+        "image_settings": {**THEME_DESIGN_IMAGE_SETTINGS, "background_aspect_ratio": "16:9"},
     }
 
 
@@ -10811,7 +10819,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.893"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.894"},
         },
     })
     if opened.get("error"):

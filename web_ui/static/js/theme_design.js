@@ -233,8 +233,8 @@ async function adoptThemeDesign() {
 
   const btn = document.getElementById('tdAdoptBtn');
   themeDesignBusy = true;
-  if (btn) { btn.disabled = true; btn.textContent = '⏳ جارٍ إنشاء التصميم...'; }
-  themeDesignSetStatus('يراجع Gemini 3.5 Flash ألوانك ويبني لوحة التصميم، ثم يولّد GPT Image 2.6 Sunburst الخلفية والشعار باللون السائد...');
+  if (btn) { btn.disabled = true; btn.textContent = 'فضلا انتظر يتم الآن انشاء التصميم'; }
+  themeDesignSetStatus('فضلا انتظر يتم الآن انشاء التصميم');
   try {
     const response = await fetch('/api/visual/theme-design', { method: 'POST', body });
     const data = await response.json().catch(() => ({}));
