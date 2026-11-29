@@ -1657,6 +1657,8 @@ MODEL_ALIAS_MAP = {
     "google/gemini-2.5-flash": "google/gemini-2.5-flash",
     "gemini-3.8-flash": "google/gemini-3.8-flash",
     "google/gemini-3.8-flash": "google/gemini-3.8-flash",
+    "gemini-3.5-flash": "google/gemini-3.5-flash",
+    "google/gemini-3.5-flash": "google/gemini-3.5-flash",
     "gemini-2.0-flash": "google/gemini-2.5-flash",
     "google/gemini-2.0-flash": "google/gemini-2.5-flash",
     "google/gemini-2.0-flash-lite": "google/gemini-2.5-flash",
@@ -7381,6 +7383,313 @@ async def design_image(req: DesignImageRequest, request: Request):
     }
 
 
+THEME_DESIGN_TEXT_MODEL = "google/gemini-3.5-flash"
+THEME_DESIGN_IMAGE_SETTINGS = {
+    "aspect_ratio": "auto",
+    "quality": "auto",
+    "background": "transparent",
+    "format": "png",
+}
+
+
+def _td_hex(value, fallback):
+    text = str(value or "").strip()
+    return text.lower() if re.fullmatch(r"#[0-9a-fA-F]{6}", text) else fallback
+
+
+def _td_rgb(hex_color):
+    text = _td_hex(hex_color, "#000000")
+    return tuple(int(text[i:i + 2], 16) for i in (1, 3, 5))
+
+
+def _td_mix(hex_color, toward, amount):
+    ratio = max(0.0, min(1.0, float(amount)))
+    a = _td_rgb(hex_color)
+    b = _td_rgb(toward)
+    mixed = [round(a[i] + (b[i] - a[i]) * ratio) for i in range(3)]
+    return "#" + "".join(f"{value:02x}" for value in mixed)
+
+
+def _td_palette(dominant, secondary, accent, tone, overrides=None):
+    overrides = overrides or {}
+    dominant = _td_hex(dominant, "#b56a4c")
+    secondary = _td_hex(secondary, _td_mix(dominant, "#ffffff", 0.35))
+    accent = _td_hex(accent, secondary)
+    dark = tone == "dark"
+    if dark:
+        background = _td_mix(dominant, "#000000", 0.80)
+        surface = _td_mix(dominant, "#000000", 0.64)
+        mid = _td_mix(secondary, "#000000", 0.48)
+        border = _td_mix(dominant, "#ffffff", 0.22)
+        border_hover = _td_mix(secondary, "#ffffff", 0.28)
+        text_main = _td_mix(dominant, "#ffffff", 0.90)
+        text_muted = _td_mix(text_main, dominant, 0.28)
+        text_faint = _td_mix(text_main, dominant, 0.48)
+    else:
+        background = _td_mix(dominant, "#ffffff", 0.90)
+        surface = _td_mix(dominant, "#ffffff", 0.965)
+        mid = _td_mix(secondary, "#ffffff", 0.78)
+        border = _td_mix(dominant, "#ffffff", 0.66)
+        border_hover = _td_mix(dominant, "#ffffff", 0.42)
+        text_main = _td_mix(dominant, "#000000", 0.74)
+        text_muted = _td_mix(text_main, "#ffffff", 0.34)
+        text_faint = _td_mix(text_main, "#ffffff", 0.56)
+    background = _td_hex(overrides.get("background"), background)
+    surface = _td_hex(overrides.get("surface"), surface)
+    text_main = _td_hex(overrides.get("textMain"), text_main)
+    if _td_hex(overrides.get("textMain"), ""):
+        text_muted = _td_mix(text_main, background, 0.34)
+        text_faint = _td_mix(text_main, background, 0.56)
+    red, green, blue = _td_rgb(dominant)
+    luminance = (0.2126 * red + 0.7152 * green + 0.0722 * blue) / 255
+    return {
+        "dominant": dominant,
+        "secondary": secondary,
+        "accent": accent,
+        "background": background,
+        "surface": surface,
+        "mid": mid,
+        "border": border,
+        "borderHover": border_hover,
+        "textMain": text_main,
+        "textMuted": text_muted,
+        "textFaint": text_faint,
+        "buttonText": "#1c1611" if luminance > 0.62 else "#ffffff",
+        "tone": "dark" if dark else "light",
+    }
+
+
+def _td_parse_palette(text, picked, tone):
+    data = {}
+    match = re.search(r"\{.*\}", str(text or ""), re.S)
+    if match:
+        try:
+            parsed = json.loads(match.group(0))
+            if isinstance(parsed, dict):
+                data = parsed
+        except Exception:
+            data = {}
+    dominant = _td_hex(data.get("dominant"), picked[0] if picked else "#b56a4c")
+    secondary = _td_hex(data.get("secondary"), picked[1] if len(picked) > 1 else _td_mix(dominant, "#ffffff", 0.35))
+    accent = _td_hex(data.get("accent"), picked[2] if len(picked) > 2 else secondary)
+    return _td_palette(dominant, secondary, accent, tone, data)
+
+
+def _td_image_bytes(key, prompt, input_data_uri=None):
+    payload = {
+        "model": DESIGN_IMAGE_MODEL,
+        "prompt": prompt,
+        **THEME_DESIGN_IMAGE_SETTINGS,
+        "output_format": "png",
+        "response_format": "b64_json",
+    }
+    if input_data_uri:
+        payload["images"] = [{"image_url": input_data_uri}]
+        payload["input_image"] = input_data_uri
+        payload["input_references"] = [{"type": "image_url", "image_url": {"url": input_data_uri}}]
+
+    def send(body):
+        http_req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/images",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:8085",
+                "X-Title": "Almoghni Theme Design",
+            },
+            data=json.dumps(body).encode("utf-8"),
+        )
+        with urllib.request.urlopen(http_req, timeout=300) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    try:
+        data = send(payload)
+    except urllib.error.HTTPError:
+        minimal = {"model": DESIGN_IMAGE_MODEL, "prompt": prompt, "response_format": "b64_json"}
+        if input_data_uri:
+            minimal["images"] = [{"image_url": input_data_uri}]
+        data = send(minimal)
+    for item in data.get("data") or []:
+        if not isinstance(item, dict):
+            continue
+        if item.get("b64_json"):
+            return base64.b64decode(item["b64_json"])
+        if item.get("url"):
+            with urllib.request.urlopen(item["url"], timeout=120) as img_resp:
+                return img_resp.read()
+    raise RuntimeError("لم يُعد نموذج الصورة صورة قابلة للحفظ")
+
+
+def _td_recolor_logo_png(raw, dominant):
+    width, height, pixels = _png_decode_rgba(raw)
+    base = _td_rgb(dominant)
+    for index in range(0, len(pixels), 4):
+        if pixels[index + 3] == 0:
+            continue
+        gray = (pixels[index] + pixels[index + 1] + pixels[index + 2]) / (3 * 255)
+        if gray > 0.72:
+            mixed = _td_rgb(_td_mix(dominant, "#ffffff", (gray - 0.72) * 2.2))
+            pixels[index:index + 3] = bytes(mixed)
+        else:
+            factor = 0.38 + 0.62 * gray
+            pixels[index:index + 3] = bytes(max(0, min(255, round(channel * factor))) for channel in base)
+    return _png_encode_rgba(width, height, pixels)
+
+
+@app.post("/api/visual/theme-design")
+async def theme_design(
+    request: Request,
+    name: str = Form(...),
+    colors_text: str = Form(""),
+    colors_hex: str = Form(""),
+    tone: str = Form("light"),
+    bg_kind: str = Form("islamic"),
+    color_image: Optional[UploadFile] = File(None),
+    bg_image: Optional[UploadFile] = File(None),
+):
+    """تصميم ثيم جديد: Gemini 3.5 Flash للألوان وGPT Image 2.6 Sunburst للخلفية والشعار."""
+    design_name = str(name or "").strip()[:80]
+    if not design_name:
+        raise HTTPException(status_code=400, detail="اكتب اسم التصميم الذي ترغب إنشاءه")
+    tone = "dark" if tone == "dark" else "light"
+    bg_kind = bg_kind if bg_kind in ("islamic", "vector", "custom") else "islamic"
+    picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
+    picked = [part for part in picked if part]
+    key = owner_openrouter_key(request, None) or OPENROUTER_DEFAULT_KEY
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+
+    color_image_bytes = b""
+    color_image_mime = "image/png"
+    if color_image is not None and color_image.filename:
+        ext = Path(color_image.filename).suffix.lower()
+        if ext not in PRINT_BG_EXTENSIONS or ext == ".svg":
+            raise HTTPException(status_code=400, detail="صورة الألوان يجب أن تكون PNG أو JPG أو WEBP أو GIF")
+        color_image_bytes = await color_image.read()
+        if len(color_image_bytes) > MAX_PRINT_BG_BYTES:
+            raise HTTPException(status_code=413, detail="صورة الألوان أكبر من 12 ميغابايت")
+        color_image_mime = color_image.content_type or "image/png"
+
+    custom_bg_bytes = b""
+    custom_bg_ext = ".png"
+    if bg_kind == "custom":
+        if bg_image is None or not bg_image.filename:
+            raise HTTPException(status_code=400, detail="اختر صورة الخلفية المحددة لرفعها")
+        custom_bg_ext = Path(bg_image.filename).suffix.lower()
+        if custom_bg_ext not in PRINT_BG_EXTENSIONS or custom_bg_ext == ".svg":
+            raise HTTPException(status_code=400, detail="صورة الخلفية يجب أن تكون PNG أو JPG أو WEBP أو GIF")
+        custom_bg_bytes = await bg_image.read()
+        if len(custom_bg_bytes) < 32:
+            raise HTTPException(status_code=400, detail="ملف صورة الخلفية فارغ أو تالف")
+        if len(custom_bg_bytes) > MAX_PRINT_BG_BYTES:
+            raise HTTPException(status_code=413, detail="صورة الخلفية أكبر من 12 ميغابايت")
+
+    picked_text = ", ".join(picked) if picked else "غير محددة"
+    gemini_prompt = (
+        f"Design a complete UI color theme named '{design_name}' for an Arabic heritage research app. "
+        f"Requested colors: {str(colors_text or '').strip() or 'not described in words'}. "
+        f"Picked hex colors in dominance order: {picked_text}. Tone: {tone}. "
+        "If an image is attached, extract and imitate its dominant color palette faithfully. "
+        "Return ONLY valid JSON with hex strings in this exact shape: "
+        '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000"}. '
+        "dominant is the main prevailing brand color, suitable for primary buttons and for recoloring the app logo. "
+        "Ensure readable contrast for Arabic text."
+    )
+    content = [{"type": "text", "text": gemini_prompt}]
+    if color_image_bytes:
+        encoded = base64.b64encode(color_image_bytes).decode("ascii")
+        content.append({"type": "image_url", "image_url": {"url": f"data:{color_image_mime};base64,{encoded}"}})
+    palette_text = ""
+    try:
+        palette_text = await asyncio.to_thread(
+            call_openrouter_raw,
+            model_id=THEME_DESIGN_TEXT_MODEL,
+            messages=[{"role": "user", "content": content}],
+            api_key=key,
+            temperature=0.25,
+            max_tokens=1200,
+            timeout=180,
+        )
+    except Exception:
+        palette_text = ""
+    palette = _td_parse_palette(palette_text, picked, tone)
+    dominant = palette["dominant"]
+    secondary = palette["secondary"]
+    accent = palette["accent"]
+
+    background_url = ""
+    background_source = ""
+    if bg_kind == "custom":
+        bg_path = _new_visual_asset("bg", custom_bg_ext, custom_bg_bytes)
+        background_url = _visual_asset_url(bg_path)
+        background_source = "uploaded"
+    else:
+        if bg_kind == "islamic":
+            bg_prompt = (
+                f"اريد انشاء ماندالا اسلامية بالالوان {dominant}, {secondary}, {accent}. "
+                "Create a seamless Islamic mandala ornament as a transparent-background decorative background motif, "
+                "intricate geometric Islamic arabesque, elegant flat ornament, no text, no letters, no people, no logos, no watermark. "
+                f"Use exactly these prevailing colors: dominant {dominant}, secondary {secondary}, accent {accent}. "
+                "Transparent background, PNG."
+            )
+        else:
+            bg_prompt = (
+                "Create an elegant vector-lines background motif with thin flowing geometric vector lines and subtle Islamic geometric rhythm, "
+                "transparent background, flat vector style, no text, no letters, no people, no logos, no watermark. "
+                f"Use exactly these prevailing colors: dominant {dominant}, secondary {secondary}, accent {accent}. Transparent background, PNG."
+            )
+        try:
+            bg_bytes = await asyncio.to_thread(_td_image_bytes, key, bg_prompt)
+            ext = ".png" if bg_bytes.startswith(b"\x89PNG") else (".jpg" if bg_bytes.startswith(b"\xff\xd8") else ".png")
+            bg_path = _new_visual_asset("bg", ext, bg_bytes)
+            background_url = _visual_asset_url(bg_path)
+            background_source = "model"
+        except Exception:
+            background_url = ""
+            background_source = "palette-only"
+
+    logo_url = ""
+    logo_source = ""
+    logo_path = STATIC_DIR / "brand-mark.png"
+    try:
+        original_logo = logo_path.read_bytes()
+        logo_uri = "data:image/png;base64," + base64.b64encode(original_logo).decode("ascii")
+        logo_prompt = (
+            "Recolor the attached app logo image (brand-mark.png) so its prevailing primary color becomes "
+            f"{dominant} (secondary {secondary}, accent {accent}). Preserve the exact logo shapes, composition, "
+            "Arabic lettering forms and transparent background. Change colors only — do not redraw, rename, add or remove any element. "
+            "Transparent background, PNG."
+        )
+        logo_bytes = await asyncio.to_thread(_td_image_bytes, key, logo_prompt, logo_uri)
+        if not logo_bytes.startswith(b"\x89PNG"):
+            raise RuntimeError("logo is not png")
+        saved_logo = _new_visual_asset("logo", ".png", logo_bytes)
+        logo_url = _visual_asset_url(saved_logo)
+        logo_source = "model"
+    except Exception:
+        try:
+            recolored = _td_recolor_logo_png(logo_path.read_bytes(), dominant)
+            saved_logo = _new_visual_asset("logo", ".png", recolored)
+            logo_url = _visual_asset_url(saved_logo)
+            logo_source = "local-recolor"
+        except Exception:
+            logo_url = ""
+            logo_source = "unchanged"
+
+    return {
+        "success": True,
+        "name": design_name,
+        "palette": palette,
+        "background_url": background_url,
+        "background_source": background_source,
+        "logo_url": logo_url,
+        "logo_source": logo_source,
+        "text_model": THEME_DESIGN_TEXT_MODEL,
+        "image_model": DESIGN_IMAGE_MODEL,
+        "image_settings": THEME_DESIGN_IMAGE_SETTINGS,
+    }
+
+
 def _openrouter_key_usage(key: str):
     """إجمالي ما استهلكه مفتاح OpenRouter بالدولار — لحساب رصيد وتكلفة كل صورة."""
     try:
@@ -10485,7 +10794,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.891"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.892"},
         },
     })
     if opened.get("error"):

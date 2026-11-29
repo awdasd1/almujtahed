@@ -7,7 +7,7 @@
     <title>المغني</title>
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.891">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.892">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -28,7 +28,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.844" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.891 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.892 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -46,6 +46,9 @@
                 </button>
                 <button class="btn-icon" id="themeToggleBtn" onclick="toggleTheme()" title="تبديل الثيم">
                     <i data-lucide="sun" class="icon" id="themeIconSun" aria-hidden="true"></i>
+                </button>
+                <button class="btn-icon" id="themeDesignBtn" type="button" onclick="openThemeDesignModal()" title="تصميم" aria-label="تصميم">
+                    <i data-lucide="paintbrush" class="icon" aria-hidden="true"></i>
                 </button>
                 <button class="btn-icon" id="settingsOpenBtn" onclick="openSettingsModal()" title="إعدادات المنظومة">
                     <i data-lucide="settings" class="icon" aria-hidden="true"></i>
@@ -111,6 +114,70 @@
 
                     </nav>
     </header>
+
+    <!-- نافذة «تصميم»: ثيم جديد بالذكاء الاصطناعي من اسم وألوان ودرجة وخلفية -->
+    <div class="design-restore-overlay theme-design-overlay" id="themeDesignOverlay" hidden>
+        <div class="design-restore-panel theme-design-panel" role="dialog" aria-modal="true" aria-labelledby="themeDesignTitle">
+            <div class="design-restore-head">
+                <h3 id="themeDesignTitle">🖌️ تصميم</h3>
+                <button type="button" class="design-restore-close" onclick="closeThemeDesignModal()" aria-label="إغلاق">×</button>
+            </div>
+
+            <div class="form-group">
+                <label for="tdName">ما اسم التصميم الذي ترغب إنشاءه؟</label>
+                <input type="text" id="tdName" class="form-input" maxlength="80" placeholder="مثال: أندلسي ليلي">
+            </div>
+
+            <div class="form-group">
+                <label for="tdColorsText">ما هي الألوان التي ترغب أن تكون في التصميم؟</label>
+                <input type="text" id="tdColorsText" class="form-input" placeholder="مثال: فيروزي وذهبي ورملي">
+                <div class="theme-design-swatches">
+                    <label>السائد <input type="color" id="tdColor1" value="#2f6f5e"></label>
+                    <label>الثاني <input type="color" id="tdColor2" value="#c9a86a"></label>
+                    <label>التمييز <input type="color" id="tdColor3" value="#b56a4c"></label>
+                </div>
+                <label for="tdColorImage">أو ارفع صورة فيها ألوان ليحاكيها التصميم</label>
+                <input type="file" id="tdColorImage" class="form-input" accept="image/png,image/jpeg,image/webp,image/gif" onchange="themeDesignFileLabel('tdColorImage','tdColorImageName')">
+                <span class="form-help" id="tdColorImageName">لم تُختر صورة ألوان</span>
+            </div>
+
+            <div class="form-group">
+                <label>الدرجة</label>
+                <div class="theme-design-options">
+                    <label class="design-kind-item"><input type="radio" name="tdTone" value="light" checked><span>☀️ فاتح</span></label>
+                    <label class="design-kind-item"><input type="radio" name="tdTone" value="dark"><span>🌙 غامق</span></label>
+                </div>
+            </div>
+
+            <div class="form-group">
+                <label>صورة الخلفية</label>
+                <div class="theme-design-options">
+                    <label class="design-kind-item"><input type="radio" name="tdBgKind" value="islamic" checked onchange="themeDesignBgKindChanged()"><span>🕌 زخرفة إسلامية</span></label>
+                    <label class="design-kind-item"><input type="radio" name="tdBgKind" value="vector" onchange="themeDesignBgKindChanged()"><span>〰️ خطوط متجهات</span></label>
+                    <label class="design-kind-item"><input type="radio" name="tdBgKind" value="custom" onchange="themeDesignBgKindChanged()"><span>🖼️ صور محددة (رفع)</span></label>
+                </div>
+                <div id="tdBgUploadRow" hidden>
+                    <label for="tdBgImage">ارفع صورة الخلفية المحددة</label>
+                    <input type="file" id="tdBgImage" class="form-input" accept="image/png,image/jpeg,image/webp,image/gif" onchange="themeDesignFileLabel('tdBgImage','tdBgImageName')">
+                    <span class="form-help" id="tdBgImageName">لم تُختر صورة خلفية</span>
+                </div>
+                <span class="form-help">إعدادات نموذج الصورة: نسبة العرض تلقائية، والجودة تلقائية، والخلفية شفافة، والصيغة PNG.</span>
+            </div>
+
+            <div class="theme-design-result" id="tdResult" hidden>
+                <div class="theme-design-palette" id="tdPalette"></div>
+                <div class="theme-design-previews">
+                    <img id="tdBgPreview" alt="معاينة خلفية التصميم" hidden>
+                    <img id="tdLogoPreview" alt="معاينة شعار التصميم" hidden>
+                </div>
+            </div>
+            <div class="theme-design-status" id="tdStatus" hidden></div>
+
+            <div class="design-restore-actions">
+                <button type="button" class="design-send-btn" id="tdAdoptBtn" onclick="adoptThemeDesign()">اعتمد</button>
+            </div>
+        </div>
+    </div>
 
     <!-- =======================================================================
        محتوى المنظومة المركزي (تبويبات التطبيق)
@@ -7613,7 +7680,8 @@
     <script src="/static/js/markmap-lib.min.js"></script>
     <script src="/static/js/g6.min.js"></script>
     <script src="/static/js/g2.min.js"></script>
-    <script src="/static/js/app.js?v=1.10.891"></script>
+    <script src="/static/js/app.js?v=1.10.892"></script>
+    <script src="/static/js/theme_design.js?v=1.10.892"></script>
     <script src="/static/js/search.js?v=1.10.844"></script>
     <script src="/static/js/reader.js?v=1.10.844"></script>
     <script src="/static/js/force3d.js?v=1.10.844"></script>

@@ -11356,6 +11356,21 @@ body::-webkit-scrollbar,
 .design-publish-result { border: 1px solid var(--border-subtle); border-radius: var(--radius-md, 6px); padding: 10px 12px; font-size: 13.5px; line-height: 2; background: var(--accent-subtle); }
 .design-publish-result[hidden] { display: none; }
 .design-publish-result a { color: var(--accent-clay); font-weight: 700; }
+.theme-design-overlay { z-index: 10060; }
+.theme-design-panel { width: min(620px, 100%); }
+.theme-design-swatches { display: flex; flex-wrap: wrap; gap: 12px; margin: 10px 0; }
+.theme-design-swatches label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; }
+.theme-design-swatches input[type="color"] { width: 46px; height: 34px; padding: 2px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
+.theme-design-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.theme-design-result { border: 1px solid var(--border-subtle); border-radius: var(--radius-md, 6px); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
+.theme-design-result[hidden] { display: none; }
+.theme-design-palette { display: flex; flex-wrap: wrap; gap: 8px; }
+.theme-design-chip { display: inline-flex; align-items: center; gap: 7px; border: 1px solid var(--border-subtle); border-radius: 999px; padding: 4px 10px 4px 5px; font-size: 12px; font-weight: 700; }
+.theme-design-chip i { width: 20px; height: 20px; border-radius: 50%; border: 1px solid var(--border-subtle); display: inline-block; }
+.theme-design-previews { display: flex; gap: 12px; align-items: flex-start; flex-wrap: wrap; }
+.theme-design-previews img { max-width: 46%; max-height: 150px; object-fit: contain; border: 1px solid var(--border-subtle); border-radius: var(--radius-md, 6px); background: var(--bg-surface); padding: 6px; }
+.theme-design-status { font-size: 13.5px; line-height: 1.9; border: 1px dashed var(--accent-clay); border-radius: var(--radius-md, 6px); padding: 10px 12px; background: var(--accent-subtle); }
+.theme-design-status[hidden] { display: none; }
 .design-lightbox { position: fixed; inset: 0; background: rgba(12, 10, 6, 0.92); z-index: 10070; display: flex; align-items: center; justify-content: center; padding: 22px; cursor: zoom-out; }
 .design-lightbox[hidden] { display: none; }
 .design-lightbox img { max-width: 96vw; max-height: 94vh; border-radius: var(--radius-lg, 6px); box-shadow: 0 24px 70px rgba(0,0,0,0.5); cursor: default; }
