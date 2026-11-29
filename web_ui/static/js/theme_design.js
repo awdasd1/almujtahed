@@ -6,10 +6,38 @@ let themeDesignBusy = false;
 function openThemeDesignModal() {
   const overlay = document.getElementById('themeDesignOverlay');
   if (!overlay) return;
+  const name = document.getElementById('tdName');
+  if (name) name.value = '';
+  const result = document.getElementById('tdResult');
+  if (result) result.hidden = true;
+  themeDesignSetStatus('');
   overlay.hidden = false;
   themeDesignBgKindChanged();
-  const name = document.getElementById('tdName');
+  themeDesignColorSourceChanged();
   if (name) name.focus();
+}
+
+function themeDesignColorSource() {
+  return document.querySelector('input[name="tdColorSource"]:checked')?.value || 'text';
+}
+
+function themeDesignColorSourceChanged() {
+  const source = themeDesignColorSource();
+  const textInput = document.getElementById('tdColorsText');
+  if (textInput) textInput.disabled = source !== 'text';
+  ['tdColor1', 'tdColor2', 'tdColor3'].forEach((id) => {
+    const input = document.getElementById(id);
+    if (input) input.disabled = source !== 'pickers';
+  });
+  const imageInput = document.getElementById('tdColorImage');
+  if (imageInput) imageInput.disabled = source !== 'image';
+  const toggle = (id, enabled) => {
+    const row = document.getElementById(id);
+    if (row) row.classList.toggle('theme-design-source-disabled', !enabled);
+  };
+  toggle('tdColorsTextRow', source === 'text');
+  toggle('tdColorPickersRow', source === 'pickers');
+  toggle('tdColorImageRow', source === 'image');
 }
 
 function closeThemeDesignModal() {
@@ -101,8 +129,8 @@ function themeDesignBuildLab(palette, data) {
       alphas: [100, 100, 100, 100, 100],
       count: 3,
       imageUrl: data.background_url || '',
-      imageOpacity: data.background_url ? 100 : 0,
-      imageFit: 'cover',
+      imageOpacity: data.background_url ? 10 : 0,
+      imageFit: 'contain',
       imageSize: 100,
       imageBlur: 0,
     },
@@ -110,8 +138,8 @@ function themeDesignBuildLab(palette, data) {
       light,
       mid,
       dark: darkBox,
-      header: { fill: p.surface, fillAlpha: 92 },
-      chat: { fill: p.surface, fillAlpha: 100 },
+      header: { fill: '#ffffff', fillAlpha: 0 },
+      chat: { fill: '#ffffff', fillAlpha: 50 },
     },
     fontColors: {
       tabs: { color: p.textMuted, alpha: 100 },
@@ -179,15 +207,28 @@ async function adoptThemeDesign() {
     if (typeof showToast === 'function') showToast('ارفع صورة الخلفية المحددة أولًا');
     return;
   }
+  const colorSource = themeDesignColorSource();
+  const colorsText = (document.getElementById('tdColorsText')?.value || '').trim();
+  const colorFile = document.getElementById('tdColorImage')?.files?.[0];
+  if (colorSource === 'text' && !colorsText) {
+    if (typeof showToast === 'function') showToast('اكتب الألوان التي تريدها، أو فعّل مربعات الألوان أو رفع صورة');
+    return;
+  }
+  if (colorSource === 'image' && !colorFile) {
+    if (typeof showToast === 'function') showToast('ارفع صورة محاكاة الألوان أولًا');
+    return;
+  }
   const body = new FormData();
   body.append('name', name);
-  body.append('colors_text', document.getElementById('tdColorsText')?.value || '');
-  body.append('colors_hex', ['tdColor1', 'tdColor2', 'tdColor3']
-    .map((id) => document.getElementById(id)?.value || '').filter(Boolean).join(','));
+  body.append('color_source', colorSource);
+  if (colorSource === 'text') body.append('colors_text', colorsText);
+  if (colorSource === 'pickers') {
+    body.append('colors_hex', ['tdColor1', 'tdColor2', 'tdColor3']
+      .map((id) => document.getElementById(id)?.value || '').filter(Boolean).join(','));
+  }
   body.append('tone', document.querySelector('input[name="tdTone"]:checked')?.value || 'light');
   body.append('bg_kind', bgKind);
-  const colorFile = document.getElementById('tdColorImage')?.files?.[0];
-  if (colorFile) body.append('color_image', colorFile);
+  if (colorSource === 'image' && colorFile) body.append('color_image', colorFile);
   if (bgKind === 'custom' && bgFile) body.append('bg_image', bgFile);
 
   const btn = document.getElementById('tdAdoptBtn');
@@ -213,8 +254,14 @@ async function adoptThemeDesign() {
     else if (data.background_url) notes.push('وُلدت زخرفة الخلفية');
     if (data.logo_source === 'model') notes.push('أُعيد تلوين الشعار بالنموذج');
     else if (data.logo_source === 'local-recolor') notes.push('لُوّن الشعار باللون السائد');
-    themeDesignSetStatus(`تم اعتماد تصميم «${data.name || name}» ثيمًا محفوظًا${notes.length ? ' — ' + notes.join('، ') : ''}.`);
-    if (typeof showToast === 'function') showToast(`تم اعتماد تصميم «${data.name || name}»`);
+    if (typeof showToast === 'function') showToast(`تم اعتماد تصميم «${data.name || name}»${notes.length ? ' — ' + notes.join('، ') : ''}`);
+    const nameInput = document.getElementById('tdName');
+    if (nameInput) nameInput.value = '';
+    themeDesignBusy = false;
+    if (btn) { btn.disabled = false; btn.textContent = 'اعتمد'; }
+    const overlay = document.getElementById('themeDesignOverlay');
+    if (overlay) overlay.hidden = true;
+    return;
   } catch (error) {
     themeDesignSetStatus(`تعذر إنشاء التصميم: ${error.message || error}`);
     if (typeof showToast === 'function') showToast(error.message || 'تعذر إنشاء التصميم');
@@ -239,5 +286,6 @@ async function adoptThemeDesign() {
 window.openThemeDesignModal = openThemeDesignModal;
 window.closeThemeDesignModal = closeThemeDesignModal;
 window.themeDesignBgKindChanged = themeDesignBgKindChanged;
+window.themeDesignColorSourceChanged = themeDesignColorSourceChanged;
 window.themeDesignFileLabel = themeDesignFileLabel;
 window.adoptThemeDesign = adoptThemeDesign;

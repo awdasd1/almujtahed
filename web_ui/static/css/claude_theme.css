@@ -11362,6 +11362,8 @@ body::-webkit-scrollbar,
 .theme-design-swatches label { display: inline-flex; align-items: center; gap: 7px; font-size: 13px; font-weight: 700; }
 .theme-design-swatches input[type="color"] { width: 46px; height: 34px; padding: 2px; border: 1px solid var(--border-subtle); border-radius: var(--radius-sm); background: transparent; cursor: pointer; }
 .theme-design-options { display: flex; flex-wrap: wrap; gap: 10px; }
+.theme-design-source-disabled { opacity: .45; }
+.theme-design-source-disabled input { cursor: not-allowed; }
 .theme-design-result { border: 1px solid var(--border-subtle); border-radius: var(--radius-md, 6px); padding: 12px; display: flex; flex-direction: column; gap: 12px; }
 .theme-design-result[hidden] { display: none; }
 .theme-design-palette { display: flex; flex-wrap: wrap; gap: 8px; }

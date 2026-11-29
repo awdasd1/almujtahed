@@ -7542,6 +7542,7 @@ async def theme_design(
     name: str = Form(...),
     colors_text: str = Form(""),
     colors_hex: str = Form(""),
+    color_source: str = Form("text"),
     tone: str = Form("light"),
     bg_kind: str = Form("islamic"),
     color_image: Optional[UploadFile] = File(None),
@@ -7553,15 +7554,22 @@ async def theme_design(
         raise HTTPException(status_code=400, detail="اكتب اسم التصميم الذي ترغب إنشاءه")
     tone = "dark" if tone == "dark" else "light"
     bg_kind = bg_kind if bg_kind in ("islamic", "vector", "custom") else "islamic"
-    picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
-    picked = [part for part in picked if part]
+    color_source = color_source if color_source in ("text", "pickers", "image") else "text"
+    if color_source == "text" and not str(colors_text or "").strip():
+        raise HTTPException(status_code=400, detail="اكتب الألوان التي تريدها")
+    picked = []
+    if color_source == "pickers":
+        picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
+        picked = [part for part in picked if part]
     key = owner_openrouter_key(request, None) or OPENROUTER_DEFAULT_KEY
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
 
     color_image_bytes = b""
     color_image_mime = "image/png"
-    if color_image is not None and color_image.filename:
+    if color_source == "image" and (color_image is None or not color_image.filename):
+        raise HTTPException(status_code=400, detail="ارفع صورة محاكاة الألوان")
+    if color_source == "image" and color_image is not None and color_image.filename:
         ext = Path(color_image.filename).suffix.lower()
         if ext not in PRINT_BG_EXTENSIONS or ext == ".svg":
             raise HTTPException(status_code=400, detail="صورة الألوان يجب أن تكون PNG أو JPG أو WEBP أو GIF")
@@ -7585,11 +7593,20 @@ async def theme_design(
             raise HTTPException(status_code=413, detail="صورة الخلفية أكبر من 12 ميغابايت")
 
     picked_text = ", ".join(picked) if picked else "غير محددة"
+    if color_source == "pickers":
+        source_rule = f"COLOR SOURCE IS EXCLUSIVELY the picked hex colors in dominance order: {picked_text}. Ignore any other color description."
+        requested_text = "not described in words"
+    elif color_source == "image":
+        source_rule = "COLOR SOURCE IS EXCLUSIVELY the attached image: extract and imitate its dominant color palette faithfully. Ignore any written or picked colors."
+        requested_text = "not described in words"
+    else:
+        source_rule = "COLOR SOURCE IS EXCLUSIVELY the written color description. Do not use any picked hex colors or image palette."
+        requested_text = str(colors_text or "").strip()
     gemini_prompt = (
         f"Design a complete UI color theme named '{design_name}' for an Arabic heritage research app. "
-        f"Requested colors: {str(colors_text or '').strip() or 'not described in words'}. "
-        f"Picked hex colors in dominance order: {picked_text}. Tone: {tone}. "
-        "If an image is attached, extract and imitate its dominant color palette faithfully. "
+        f"{source_rule} "
+        f"Requested colors: {requested_text}. "
+        f"Tone: {tone}. "
         "Return ONLY valid JSON with hex strings in this exact shape: "
         '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000"}. '
         "dominant is the main prevailing brand color, suitable for primary buttons and for recoloring the app logo. "
@@ -10794,7 +10811,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.892"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.893"},
         },
     })
     if opened.get("error"):
