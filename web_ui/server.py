@@ -2129,6 +2129,9 @@ class ChatRequest(BaseModel):
     library_query: Optional[str] = None
     mcp_servers: Optional[List[Dict[str, Any]]] = None
     mcp_for_agents: bool = False
+    research_anchors: bool = True  # خيار «مراسي البحث والبحث الدلالي»: معطّلًا يذهب سؤال الباحث كما هو إلى مدير المجموعة بلا إرسال إلى نماذج المراسي الثلاثة
+    print_format: bool = True  # خيار «طباعة منسقة مع الحواشي»: معطّلًا لا يخرج البحث منسقًا طباعيًا
+    plan_indexes: bool = True  # خيار «رسم خطة البحث وفهارسها»: معطّلًا لا يرسم وكيل الخطة خطة ولا فهارس
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
 
 
@@ -2341,6 +2344,12 @@ ACADEMIC_ANSWER_RULE = """
 سادسًا: التزم بالميثاق الأخلاقي في الأبحاث العلمية من أمانة النقل ودقة العزو وعدم التحيز، واعرض قول المخالف بأقوى صوره قبل مناقشته.
 سابعًا: اعتمد في تصنيف المسألة وتفصيلها على المصادر الأصلية المستخرجة، كلٌّ حسب اختصاصه وفنه.
 ثامنًا: لا تتحيز في عرض المسألة إلى مصدر واحد ولا تكرره تكراراً يهمل أمات الكتب وأقدمها وأشهرها، وليكن في البحث تسلسل مذهبي وفني ومنطقي سليم وشمول بتعدد المصادر.
+"""
+
+PLAIN_PROSE_RULE = """
+═══════════════════════════════════════════════════════════
+✍️ إخراج نثري عادي — عطّل الباحث خيار «طباعة منسقة مع الحواشي» لهذا البحث:
+اكتب الجواب نثرًا عربيًا متدفقًا بفقرات عادية، بلا حواشٍ سفلية وبلا أرقام إحالة مرفوعة وبلا وسوم HTML للحواشي ولا هيكل طباعي منسّق؛ واذكر اسم الكتاب وموضع النقل بين قوسين داخل المتن عند الحاجة إلى التوثيق، ولا تختم بقائمة مصادر.
 """
 
 CONCISE_ANSWER_RULE = """
@@ -10814,7 +10823,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.902"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.903"},
         },
     })
     if opened.get("error"):
@@ -17726,6 +17735,7 @@ def expand_query_with_anchor_rounds(
     panel_hint: Optional[str] = None,
     semantic_terms: Optional[List[str]] = None,
     semantic_channel: bool = True,
+    use_panel: bool = True,
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], List[str]]:
     """بحث مغلق الميزانية: لجنة مراس تعتمد 5، خمس جولات متوازية (مرسى لكل جولة)،
     ثم قرار إغلاق من النموذج الأساسي وجولة سادسة اختيارية لسد فجوة. تحفظ الحزمة
@@ -17814,7 +17824,7 @@ def expand_query_with_anchor_rounds(
             if _sf:
                 _merge_passages(buckets[scope["name"]], _sf, 0)
         search_scopes([_matn], False, 0)
-    if not key:
+    if not key or not use_panel:
         search_scopes(anchors, True, 1)
     else:
         panel_res = generate_anchor_panel(query, key, intent_genres=intent_genres, panel_hint=panel_hint)
@@ -23612,20 +23622,27 @@ async def chat_endpoint(req: ChatRequest, request: Request):
             # ⚓ وكيل الألفاظ الدلالية عند المتقدمين يسبق الجولات: مراسيه
             # بصيغ المصنفين تصل ما انقطع بين صياغة الباحث ولسان الكتب.
             _semantic_terms: List[str] = []
-            try:
-                _semantic_terms = _extract_classical_terms(
-                    search_query, owner_openrouter_key(request, req.api_key))
-            except Exception as _sem_err:
-                print(f"⚓ [Semantic Anchors] تعذر وكيل الألفاظ: {_sem_err}", flush=True)
-            # مراسي المجلس إن كان قد فرغ أصلًا (بلا انتظار): تُضم لجولات البحث
-            if _council_future is not None and _council_future.done() and not _advisor_consult:
+            if req.research_anchors:
                 try:
-                    _advisor_consult = _council_future.result() or {}
-                except Exception:
-                    _advisor_consult = {}
-            for _anc in (_advisor_consult.get("anchors") or []):
-                if _anc and _anc not in _semantic_terms:
-                    _semantic_terms.append(_anc)
+                    _semantic_terms = _extract_classical_terms(
+                        search_query, owner_openrouter_key(request, req.api_key))
+                except Exception as _sem_err:
+                    print(f"⚓ [Semantic Anchors] تعذر وكيل الألفاظ: {_sem_err}", flush=True)
+                # مراسي المجلس إن كان قد فرغ أصلًا (بلا انتظار): تُضم لجولات البحث
+                if _council_future is not None and _council_future.done() and not _advisor_consult:
+                    try:
+                        _advisor_consult = _council_future.result() or {}
+                    except Exception:
+                        _advisor_consult = {}
+                for _anc in (_advisor_consult.get("anchors") or []):
+                    if _anc and _anc not in _semantic_terms:
+                        _semantic_terms.append(_anc)
+            else:
+                # ⚓ خيار «مراسي البحث والبحث الدلالي» معطّل بقرار الباحث: لا وكيل
+                # ألفاظ دلالية ولا لجنة مراسٍ (نماذج المراسي الثلاثة والفصل بينها)
+                # ولا جولات توسعة؛ سؤال الباحث كما هو يُبحث حرفيًا في نطاقات
+                # الوكلاء ويصعد بنتيجته إلى مدير المجموعة كما هو.
+                print("⚓ [Research Anchors] معطّلة بقرار الباحث — السؤال كما هو بلا نماذج مراسي", flush=True)
             anchor_prefetch, _used_anchors = expand_query_with_anchor_rounds(
                 query=search_query,
                 scopes=retrieval_scopes,
@@ -23640,6 +23657,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 panel_hint=_rcmd.get("panel_hint"),
                 semantic_terms=_semantic_terms,
                 semantic_channel=_sem_pass,
+                use_panel=req.research_anchors,
             )
 
     _mark("retrieval")
@@ -24206,8 +24224,9 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 subagents_dossiers, search_query, str(req.model or ""), api_key_to_use)
             _mark("ledger")
             # 🗺 وكيل الخطة يضع هيكل البحث من السجل قبل أن يكتب المدير:
-            # مقدمة بعناصرها وصلب مفصّل وخاتمة بنتائج وتوصيات.
-            if _planner_agent:
+            # مقدمة بعناصرها وصلب مفصّل وخاتمة بنتائج وتوصيات. وخيار الباحث
+            # «رسم خطة البحث وفهارسها» إن عطّله سقطت الخطة ومراجعتها وفهرسها.
+            if _planner_agent and req.plan_indexes:
                 _research_plan = _build_research_plan(
                     search_query, _evidence_ledger, subagents_dossiers,
                     normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
@@ -24621,8 +24640,12 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 if _director_output_is_concise(_director_prompt, _rp_out) or (
                         req.system_prompt and "جدول" in req.system_prompt):
                     system_instruction += "\n" + CONCISE_ANSWER_RULE
-                else:
+                elif req.print_format:
                     system_instruction += "\n" + ACADEMIC_ANSWER_RULE
+                else:
+                    # 🖨 «طباعة منسقة مع الحواشي» معطّلة بقرار الباحث: نثر عادي.
+                    system_instruction += "\n" + PLAIN_PROSE_RULE
+                    print("🖨 [Print Format] معطّلة بقرار الباحث — إخراج نثري بلا حواشٍ", flush=True)
                 if _rcmd.get("structure"):
                     system_instruction += "\n[هيكل الأمر البحثي المختار «" + str(_rcmd.get("label") or "") + "» — التزمه في ترتيب هذا الجواب]\n" + str(_rcmd["structure"])
                 if _focus_topic:
@@ -25675,7 +25698,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                     except Exception as _pkg_err:
                         print(f"🧰 [Package Audit] تعذر ربط الحزم بتقرير التوثيق: {_pkg_err}", flush=True)
                     # 🗺 مراجعة المسودة على الخطة وفهرسها في صدر الجواب.
-                    if _planner_agent and _research_plan and reply_text:
+                    if req.plan_indexes and _planner_agent and _research_plan and reply_text:
                         _plan_review = _review_research_output(
                             search_query, _research_plan, reply_text,
                             normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
@@ -32326,7 +32349,7 @@ async def plan_project_architecture(req: PlanRequest, request: Request):
         "}\n\n"
         "اختيار النماذج: الأصل الأسرع بتفكير low، ويُرفع التفكير عند التدقيق، والنموذج الأقوى عند التفريع والمناظرة فقط. ممنوع fable و astro على المهندس؛ الباحث يغيّر إليهما يدويًا بعد الاعتماد إن شاء.\n"
         "ولازم في \"agents\": وكيل واحد «مدير الأدوات — جامع الشواهد الموثقة» بحقل \"role\": \"tools_manager\" و\"kind\": \"tools_manager\"، نموذجه google/gemini-3.8-flash، وتوجيهه: جلب حزم الشواهد الموثقة بأدوات المغني الداخلية المركّبة والتوثيقية وحده (بحث مغلق وقراءة ومطابقة) وإعادتها بعزوها وحالة مطابقتها، بلا تحليل ولا ترجيح ولا نقل إلا MATCH_EXACT أو MATCH_NORMALIZED.\n"
-        "ولازم أيضًا: وكيل واحد «وكيل خطة البحث ومراجعته وفهرسته» بحقل \"role\": \"planner\" و\"kind\": \"planner\"، نموذجه ~anthropic/claude-sonnet-latest، وتوجيهه: وضع خطة البحث الأكاديمية من سجل الأدلة (مقدمة بموضوعها وأهميتها ومشكلتها ومنهجها، وصلب بفصوله ومباحثه، وخاتمة بأهم النتائج والتوصيات) ومراجعة المسودة عليها وفهرستها؛ لا يجمع شواهد ولا يكتب متنًا.\n\n"
+        "وممنوع منعًا باتًا أن يكون في \"agents\" «وكيل خطة البحث ومراجعته وفهرسته\" (planner) أو «وكيل طباعة وإخراج أكاديمي» أو أي وكيل مراسي بحث أو بحث دلالي؛ فرسم خطة البحث وفهارسها والطباعة المنسقة بالحواشي ومراسي البحث خيارات بحثية في نافذة المحادثة بيد الباحث وحده، لا أعضاء في أي فريق مشروع.\n\n"
         "بعد كتلة الـ JSON، اكتب شرحاً تفصيلياً تحليلياً باللغة العربية الفصحى للباحث يبيّن خطة السير خطوة بخطوة، والمسوغات العلمية لاختيار الكتب وتوزيع الوكلاء."
     )
 
@@ -34040,25 +34063,7 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
         "• النافي [ن-02]: ينصر القول المعارض بكل ما أوتي من أدلة ونقول.\n"
         "• الحَكَم المحرِّر [ن-03]: يدير الجولات، يرجح بقواعد الترجيح المعتبرة، ويرسم الخريطة الذهنية للمسألة.\n"
         "── (4) المساعدون الفنيون [ف-xx]: ف-01 للويب الخارجي عند الحاجة، ف-03 للتحقق والمطابقة الحرفية بـ get_page، ف-04 للمقارنة المرجعية، ف-05 للاستيفاء وتقليب الصفحات، ف-06 للتخريج، ف-07 للضبط اللغوي، ف-08 للإخراج والفهرسة، ف-10 مهندس الاسترجاع، ف-11 وكيل الأدوات التحليلية.\n"
-        "── (5) وكيل الطباعة والإخراج الأكاديمي [ف-12]: وكيل متخصص يُعيّنه المهندس لاستخلاص البحث كاملاً وتجهيزه للطباعة الأكاديمية الفاخرة وملف PDF محكم، ويُوجّه لزاماً بتطبيق الوسوم والقواعد التالية بدقة متناهية:\n"
-        "    ## [6] منهجية الحاشية والإحالات ##\n"
-        "    أولًا: خرّج الأحاديث تخريجًا كاملاً وفق قواعد التخريج المذكورة أعلاه، وضعها في الحاشية.\n"
-        "    ثانيًا: اذكر مصدر كل قول في الحاشية بالإخراج القياسي وحده: اسم الكتاب للمؤلف (جزء-صفحة)، ولذي الجزء الواحد: اسم الكتاب للمؤلف ص (صفحة).\n"
-        "    ثالثًا: اجعل كل مرجع أو تخريج في سطر مستقل كاملًا. لا تفرّق المرجع الواحد في أسطر متعددة، ولا تحشو المراجع جميعها في سطر واحد دون تفريق.\n"
-        "    رابعًا: استخدم الإحالة الصحيحة:\n"
-        "    إذا نقلت نصًا حرفيًا: اكتب \"انظر:\" ثم (الكتاب، صاحبه، الجزء، الصفحة). ولا تستعمل انظر مكان ينظر ولا العكس.\n"
-        "    إذا نقلت بالمعنى: اكتب \"ينظر:\" ثم (الكتاب، صاحبه، الجزء، الصفحة).\n"
-        "    خامسًا: لا تستخدم مسافة الإزاحة (Indentation) في الحاشية إطلاقًا.\n"
-        "    ## [7] التنسيق الطباعي (استخدام وسوم HTML) ##\n"
-        "    أخرج البحث بتنسيق جاهز للطباعة كالبحوث العلمية الشرعية المحكمة باستخدام وسوم HTML التالية بدقة:\n"
-        "    الإحالات في المتن: الرقم المرتفع وحده هكذا: <sup><small>(١)</small></sup>. يُمنع ذكر اسم الكتاب أو الجزء أو الصفحة في المتن، والمرجع كامل في الحاشية فقط.\n"
-        "    العناوين والنصوص المقدسة: اجعل العناوين الفرعية مثل (القول الأول: / الدليل الأول:) والآيات والأحاديث بخط عريض باستخدام: <b>النص</b> أو <strong>النص</strong>.\n"
-        "    الأرقام: التعداد الرقمي يكون بالأرقام العربية الهندية (١، ٢، ٣...) ويكون ما بعد الرقم شرطة (-) وليس نقطة.\n"
-        "    التعداد الكتابي: التعداد (أولًا: / ثانيًا:...) تكون كل فقرة منه في سطر مستقل.\n"
-        "    إزاحة الفقرات: استخدم إزاحة بادئة مقدارها 30px من بداية السطر الأول لكل فقرة مستقلة في المتن باستخدام: <p style=\"text-indent:30px\">النص هنا</p>.\n"
-        "    الفقرات: كل فقرة في سطر مستقل، ولا تجعل سطرًا فارغًا بين الفقرات.\n"
-        "    ## [8] سرد المصادر والمراجع ##\n"
-        "    اجعل في نهاية البحث قائمة بالمصادر والمراجع على الطريقة الأكاديمية، مرتبة هجائيًا، بذكر: اسم المصدر، مؤلفه، محققه، رقم الطبعة، الناشر، مدينة النشر، سنة الطبع.\n\n"
+        "── (5) الطباعة والخطة والمراسي ليست أعضاء فريق: لا تُعيّن «وكيل طباعة وإخراج أكاديمي» ولا «وكيل خطة وفهارس» ولا وكيل مراسي بحث أو بحث دلالي؛ فهذه الثلاثة (مراسي البحث والبحث الدلالي، الطباعة المنسقة مع الحواشي، رسم خطة البحث وفهارسها) خيارات بحثية في نافذة المحادثة يفعّلها الباحث أو يعطّلها بنفسه، وممنوع إدراجها في بطاقات أي مشروع بحثي.\n"
         "【سابعاً: بروتوكول المناظرة】\n"
         "• الجولة 0: تحرير محل النزاع ورسم مسودة الخريطة الذهنية (الحَكَم).\n"
         "• الجولة 1: عرض الأدلة مرتبة (الكتاب، السنة مع شجرة أسانيدها، الإجماع، القياس، المعقول) مع بيان الثبوت والدلالة.\n"
@@ -34214,7 +34219,7 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
         architect_system_prompt += _architect_adaptive_profile_section()
         architect_system_prompt += (
             "ولازم في كل مخطط: وكيل واحد «مدير الأدوات — جامع الشواهد الموثقة» بحقل \"role\": \"tools_manager\" كما في مثال المخطط؛ لا مخطط بلا مدير أدوات، وهو وحده الممسك بأدوات المغني الداخلية المركّبة والتوثيقية، ولا وكيل غيره بأي أداة.\n"
-            "ولازم في المتوسط والمطوّل: وكيل واحد «وكيل خطة البحث ومراجعته وفهرسته» بحقل \"role\": \"planner\" و\"kind\": \"planner\"، نموذجه ~anthropic/claude-sonnet-latest. في المختصر جدًا يسقط إن ضاق العدد عن خمسة؛ وإن بقي فمهمته قالب الجدول أو البطاقة لا فصول أطروحة.\n"
+            "وممنوع منعًا باتًا في كل مخطط: «وكيل خطة البحث ومراجعته وفهرسته\" (planner) و«وكيل الطباعة والإخراج الأكاديمي» وأي وكيل مراسي بحث أو بحث دلالي؛ فرسم خطة البحث وفهارسها والطباعة المنسقة بالحواشي ومراسي البحث خيارات بحثية في نافذة المحادثة بيد الباحث وحده، لا أعضاء في أي فريق مشروع.\n"
             f"\nسياق الاستيعاب المعتمد لهذا المشروع: {resolve_context_tokens(req.context_tokens)} رمز. "
             "اجعل context_tokens في بطاقة المدير وكل وكيل بهذه القيمة إلا إذا طلب الباحث تغييرها، ولا تضع هذا الرقم في max_tokens لأن ذلك حد الإخراج لا حد الشواهد.\n"
             "إذا أرسل الباحث رسالة تبدأ بـ «أضف هذه الكتب لدى الوكيل المناسب»، فأضف كل كتاب كما ورد برقمه المعياري وعنوانه إلى حقل books لدى الوكيل الأنسب لفن الكتاب، ولا تستبدل الرقم ولا تُسقط الكتاب.\n"

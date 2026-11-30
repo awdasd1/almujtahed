@@ -4275,6 +4275,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         raw_mcp: !!window.chatRawMcp,
         media_kind: mediaKind === 'image' || mediaKind === 'video' ? mediaKind : null,
         mcp_for_agents: localStorage.getItem('almojtahed_mcp_for_agents') === '1',
+        research_anchors: chatResearchOption('anchors'),
+        print_format: chatResearchOption('print'),
+        plan_indexes: chatResearchOption('plan'),
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel',
         attachments: (attachments || []).map(a => ({
           filename: a.name,
@@ -4419,9 +4422,10 @@ function readSelectedChatGroupIds(groups) {
     try {
       const ids = JSON.parse(raw);
       // اختيار محفوظ فارغ أو باطل = لا اختيار: يسقط للافتراضي القياسي
+      // مجموعة واحدة فقط دائمًا حتى لا يتعارض مدراء المجموعات
       if (Array.isArray(ids)) {
         const kept = ids.filter(id => valid.has(id));
-        if (kept.length) return kept;
+        if (kept.length) return kept.slice(0, 1);
       }
     } catch (e) {}
   }
@@ -5769,7 +5773,9 @@ function updateChatSourceLabels() {
     else label.textContent = `${ids.length} مجموعات`;
   }
   const badge = document.getElementById('chatGroupCountBadge');
-  if (badge) badge.textContent = `تم تحديد ${ids.length} من أصل ${groups.length} مجموعات`;
+  if (badge) badge.textContent = ids.length
+    ? `تم تحديد مجموعة واحدة من أصل ${groups.length} (اختيار واحد فقط)`
+    : 'لم تُحدد أي مجموعة';
 }
 
 function renderChatMcpList() {
@@ -5904,6 +5910,44 @@ function syncMcpForAgentsCheckbox() {
 }
 window.syncMcpForAgentsCheckbox = syncMcpForAgentsCheckbox;
 
+// خيارات البحث الثلاثة في قائمة وكلاء المجموعة: مراسي البحث والبحث الدلالي،
+// وطباعة منسقة مع الحواشي، ورسم خطة البحث وفهارسها. مفعّلة افتراضيًا؛
+// بحث لا تُفعَّل فيه يذهب سؤاله كما هو إلى مدير المجموعة بلا مراسٍ ولا
+// تنسيق طباعي ولا خطة وفهارس.
+const CHAT_RESEARCH_OPTION_KEYS = {
+  anchors: 'almojtahed_chat_research_anchors',
+  print: 'almojtahed_chat_print_format',
+  plan: 'almojtahed_chat_plan_indexes',
+};
+const CHAT_RESEARCH_OPTION_BOXES = {
+  anchors: 'chatAnchorsCheckbox',
+  print: 'chatPrintFormatCheckbox',
+  plan: 'chatPlanIndexesCheckbox',
+};
+
+function chatResearchOption(name) {
+  const key = CHAT_RESEARCH_OPTION_KEYS[name];
+  if (!key) return true;
+  const raw = localStorage.getItem(key);
+  return raw === null ? true : raw === '1';
+}
+
+function setChatResearchOption(name, checked) {
+  const key = CHAT_RESEARCH_OPTION_KEYS[name];
+  if (!key) return;
+  localStorage.setItem(key, checked ? '1' : '0');
+  syncChatResearchOptions();
+}
+window.setChatResearchOption = setChatResearchOption;
+
+function syncChatResearchOptions() {
+  Object.keys(CHAT_RESEARCH_OPTION_BOXES).forEach((name) => {
+    const box = document.getElementById(CHAT_RESEARCH_OPTION_BOXES[name]);
+    if (box) box.checked = chatResearchOption(name);
+  });
+}
+window.syncChatResearchOptions = syncChatResearchOptions;
+
 function toggleChatMcpTool(el) {
   const mcpId = el.getAttribute('data-mcp-id');
   const toolName = el.getAttribute('data-tool-name');
@@ -6005,12 +6049,8 @@ function handleChatMcpCheckItemClick(event, mcpId) {
 
 function toggleSingleChatGroup(groupId, isChecked) {
   const groups = readChatAgentGroups();
-  let ids = readSelectedChatGroupIds(groups);
-  if (isChecked) {
-    if (!ids.includes(groupId)) ids.push(groupId);
-  } else {
-    ids = ids.filter(id => id !== groupId);
-  }
+  // اختيار مجموعة واحدة فقط: تحديد مجموعة يلغي ما عداها حتى لا يتعارض المدراء
+  let ids = isChecked ? [groupId] : readSelectedChatGroupIds(groups).filter(id => id !== groupId);
   ids = writeSelectedChatGroupIds(ids);
   const checkbox = document.getElementById('chatUseAgentGroupCheckbox');
   const container = document.getElementById('chatAgentGroupPicker');
@@ -6024,7 +6064,9 @@ function toggleSingleChatGroup(groupId, isChecked) {
 
 function selectAllChatGroups(selectAll) {
   const groups = readChatAgentGroups();
-  const ids = writeSelectedChatGroupIds(selectAll ? groups.map(g => g.id) : []);
+  // مجموعة واحدة فقط: «تحديد الكل» لم يعد متاحًا، والتحديد يقع على الافتراضية
+  const def = groups.find(g => g && g.is_default) || groups[0];
+  const ids = writeSelectedChatGroupIds(selectAll ? (def ? [def.id] : []) : []);
   const checkbox = document.getElementById('chatUseAgentGroupCheckbox');
   const container = document.getElementById('chatAgentGroupPicker');
   if (checkbox) {
@@ -6042,6 +6084,7 @@ function populateSubAgentsDropdown(groupId) {
   const subSelect = document.getElementById('chatSubAgentSelect');
   if (!subWrap) return;
   syncMcpForAgentsCheckbox();
+  syncChatResearchOptions();
 
   const groups = readChatAgentGroups();
   if (groupId && groups.some(g => g.id === groupId)) {
