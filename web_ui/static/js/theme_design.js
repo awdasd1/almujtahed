@@ -190,7 +190,7 @@ async function adoptThemeDesign() {
     if (typeof showToast === 'function') showToast('ارفع صورة الخلفية المحددة أولًا');
     return;
   }
-  const pickedColors = ['tdColor1', 'tdColor2', 'tdColor3', 'tdColor4', 'tdColor5', 'tdColor6']
+  const pickedColors = ['tdColor1', 'tdColor2', 'tdColor3']
     .map((id) => document.getElementById(id)?.value || '');
   const body = new FormData();
   body.append('name', name);

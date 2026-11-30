@@ -7430,9 +7430,13 @@ def _td_palette(dominant, secondary, accent, tone, overrides=None):
         background = _td_mix(dominant, "#ffffff", 0.93)
         surface = _td_mix(dominant, "#ffffff", 0.80)
         mid = _td_mix(dominant, "#ffffff", 0.86)
-        border = _td_mix(dominant, "#ffffff", 0.66)
-        border_hover = _td_mix(dominant, "#ffffff", 0.42)
-        text_main = _td_mix(dominant, "#000000", 0.74)
+        # حدود الاستاندر درجة أغمق من السائد، والنص الرئيسي درجة أغمق أخفّ منه
+        border = _td_mix(dominant, "#000000", 0.30)
+        border_hover = _td_mix(border, "#ffffff", 0.18)
+        text_main = _td_mix(dominant, "#000000", 0.25)
+        _tr, _tg, _tb = _td_rgb(text_main)
+        if (0.2126 * _tr + 0.7152 * _tg + 0.0722 * _tb) / 255 > 0.42:
+            text_main = _td_mix(text_main, "#000000", 0.35)
         text_muted = _td_mix(text_main, "#ffffff", 0.34)
         text_faint = _td_mix(text_main, "#ffffff", 0.56)
     background = _td_hex(overrides.get("background"), background)
@@ -7441,7 +7445,7 @@ def _td_palette(dominant, secondary, accent, tone, overrides=None):
     if _td_hex(overrides.get("textMain"), ""):
         text_muted = _td_mix(text_main, background, 0.34)
         text_faint = _td_mix(text_main, background, 0.56)
-    buttons_color = _td_hex(overrides.get("buttons"), dominant)
+    buttons_color = _td_hex(overrides.get("buttons"), _td_mix(dominant, accent, 0.08))
     if _td_hex(overrides.get("borders"), ""):
         border = _td_hex(overrides.get("borders"), border)
         border_hover = _td_mix(border, "#ffffff", 0.25 if dark else 0.18)
@@ -7477,19 +7481,13 @@ def _td_parse_palette(text, picked, tone):
         except Exception:
             data = {}
     picked = [part for part in (picked or []) if _td_hex(part, "")]
-    dominant = picked[0] if picked else "#b56a4c"
+    dominant = picked[0] if picked else "#704100"
     secondary = picked[1] if len(picked) > 1 else _td_mix(dominant, "#ffffff", 0.35)
     accent = picked[2] if len(picked) > 2 else secondary
     overrides = {}
-    for key in ("background", "surface"):
+    for key in ("background", "surface", "textMain", "buttons", "borders"):
         if _td_hex(data.get(key), ""):
             overrides[key] = data[key]
-    if len(picked) > 3:
-        overrides["textMain"] = picked[3]
-    if len(picked) > 4:
-        overrides["buttons"] = picked[4]
-    if len(picked) > 5:
-        overrides["borders"] = picked[5]
     return _td_palette(dominant, secondary, accent, tone, overrides)
 
 
@@ -7573,7 +7571,7 @@ async def theme_design(
     picked = [_td_hex(part, "") for part in str(colors_hex or "").split(",")]
     picked = [part for part in picked if part]
     if not picked:
-        raise HTTPException(status_code=400, detail="اختر ألوان التصميم من المربعات الستة")
+        raise HTTPException(status_code=400, detail="اختر ألوان التصميم من المربعات الثلاثة")
     key = owner_openrouter_key(request, None) or OPENROUTER_DEFAULT_KEY
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
@@ -7592,18 +7590,25 @@ async def theme_design(
         if len(custom_bg_bytes) > MAX_PRINT_BG_BYTES:
             raise HTTPException(status_code=413, detail="صورة الخلفية أكبر من 12 ميغابايت")
 
-    role_names = ["dominant/brand", "secondary", "accent", "text/fonts", "button fill", "borders"]
+    role_names = ["dominant/brand", "secondary", "accent"]
     picked_desc = ", ".join(
-        f"{role_names[i]} {picked[i]}" for i in range(min(len(picked), 6))
+        f"{role_names[i]} {picked[i]}" for i in range(min(len(picked), 3))
     )
     gemini_prompt = (
         f"Design a complete UI color theme named '{design_name}' for an Arabic heritage research app. "
-        f"The user picked exactly these six colors and they MUST be used as-is, do not replace them: {picked_desc}. "
-        f"Tone: {tone}. "
-        "Follow the standard distribution of the reference 'الافتراضي' template: page background and container surfaces are light tints of the dominant color itself, and the accent color is the warm bronze used for canvas and secondary buttons. "
-        "Choose only harmonious background and surface hex colors that suit the picked colors and the tone. "
-        "Return ONLY valid JSON with hex strings in this exact shape, echoing the picked colors and adding your background/surface: "
-        '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000"}. '
+        f"The user picked exactly THREE colors and they MUST be used as-is, do not replace them: {picked_desc}. "
+        "Distribute ONLY these three colors — with tints and shades derived from them and no other hues — across the whole design smoothly, ideally and harmoniously. "
+        "Use this benchmark distribution, taken from the reference standard template 'الافتراضي' (الألوان الرئيسية التي يرتكز عليها التصميم), "
+        "whose three colors are dominant #704100, secondary #c55a02, accent #aa7942: "
+        "page background is the dominant tinted about 93% toward white (benchmark gradient family #fff2d5 → #d6c3a6); "
+        "container surface is the dominant tinted about 80% toward white (benchmark #e2d6c2); mid surface about 86% toward white (benchmark #e7dccb); "
+        "main text is the dominant shaded about 21% toward black (benchmark #583400), with muted and faint text as progressively lighter steps of it; "
+        "primary buttons are the dominant warmed slightly toward the accent (benchmark buttons #754a00 from dominant #704100), with white button text; "
+        "borders are the dominant shaded about 30% toward black (benchmark #522100) shown softly at low opacity; "
+        "the secondary color serves small accents and highlights; the accent color tints the page canvas and fills secondary buttons. "
+        f"Tone: {tone} — for a dark tone invert the same relationships (backgrounds shaded from the dominant toward black, text tinted from it toward white). "
+        "Return ONLY valid JSON with hex strings in this exact shape, echoing the three picked colors exactly and deriving every other role from them per the benchmark: "
+        '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000","buttons":"#000000","borders":"#000000"}. '
         "Ensure readable contrast for Arabic text."
     )
     content = [{"type": "text", "text": gemini_prompt}]
@@ -10809,7 +10814,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.899"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.900"},
         },
     })
     if opened.get("error"):
