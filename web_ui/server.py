@@ -10824,7 +10824,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.905"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.906"},
         },
     })
     if opened.get("error"):
@@ -15481,7 +15481,7 @@ def _default_tools_manager_agent() -> Dict[str, Any]:
         "pool_size": 250,
         "top_k": 40,
         "extract_count": 40,
-        "thinking": "high",
+        "thinking": "medium",
         "search_mode": "hybrid",
         "use_hybrid": True,
         "temp": 0.2,
@@ -16170,7 +16170,11 @@ def _synthesis_degenerate(reply: str, dossiers: list) -> bool:
     reports_chars = sum(len(d.get("report") or "") for d in (dossiers or []))
     if reports_chars < 20000:
         return False
-    if len(text) < 10000:
+    # الانهيار الحقيقي قصير مطلقًا ونسبيًا معًا: جواب محرَّر من ستة آلاف
+    # حرف ليس «بطاقات معدودة تزعم الخلوّ» ولو طالت التقارير (تضخّمها من
+    # تكرار مادة الشواهد نفسها بين الوكلاء)، وإلا دفعت المنظومة توليفًا
+    # احتياطيًا كاملًا يُرمى آخرًا لقصره عن شرط قبوله هو.
+    if len(text) < 10000 and len(text) < reports_chars * 0.22:
         return True
     notes = len(re.findall(r"<sup|\[\d+\]", text))
     return len(text) < reports_chars * 0.10 and notes < 10
