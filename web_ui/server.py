@@ -10824,7 +10824,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.906"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.907"},
         },
     })
     if opened.get("error"):
@@ -23626,6 +23626,11 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 ag_top_k = int(ag.get("top_k") or ag.get("topK") or ag.get("scanned_texts") or ag.get("extract_count") or ag.get("extractCount") or 150)
                 if per_agent_share:
                     ag_top_k = max(ag_top_k, per_agent_share)
+                if req.context_only:
+                    # تجهيز سياق المقارنة: مادته سياق نظام يقرؤه نموذجا
+                    # المقارنة لا بحث منشور؛ سقف رشيق يختصر الاسترجاع
+                    # وقراءات الصفحات وتوليد الوكلاء جميعًا.
+                    ag_top_k = min(ag_top_k, 15)
                 retrieval_scopes.append({
                     "name": str(idx),
                     "books": ag_books if ag_books else (target_books or None),
@@ -23641,8 +23646,8 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 "name": "direct",
                 "books": target_books or None,
                 "categories": [str(c).strip() for c in (req.selected_categories or []) if str(c).strip()] or None,
-                "top_k": witness_limit if req.witness_limit else agent_top_k,
-                "pool_size": max(witness_limit * 4, 600) if req.witness_limit else agent_pool_size,
+                "top_k": 15 if req.context_only else (witness_limit if req.witness_limit else agent_top_k),
+                "pool_size": 120 if req.context_only else (max(witness_limit * 4, 600) if req.witness_limit else agent_pool_size),
                 "death_max": _parse_death_year(req.death_max),
             })
             honor_scope = bool(req.agent_group) or (bool(target_books) and not req.library_only)

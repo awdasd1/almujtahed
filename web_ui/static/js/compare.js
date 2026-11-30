@@ -353,6 +353,10 @@ async function submitCompareQuestion(event) {
         use_hybrid: true,
         context_only: true,
         context_tokens: (typeof currentContextTokens === 'function') ? currentContextTokens() : parseInt(document.getElementById('compareContextSelect')?.value || '1048576', 10),
+        research_anchors: (typeof chatResearchOption === 'function') ? chatResearchOption('anchors') : true,
+        print_format: (typeof chatResearchOption === 'function') ? chatResearchOption('print') : true,
+        plan_indexes: (typeof chatResearchOption === 'function') ? chatResearchOption('plan') : true,
+        tools_manager: (typeof chatResearchOption === 'function') ? chatResearchOption('tools') : true,
         agent_group: agentPayload,
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel'
       })
