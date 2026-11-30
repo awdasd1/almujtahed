@@ -4278,6 +4278,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         research_anchors: chatResearchOption('anchors'),
         print_format: chatResearchOption('print'),
         plan_indexes: chatResearchOption('plan'),
+        tools_manager: chatResearchOption('tools'),
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel',
         attachments: (attachments || []).map(a => ({
           filename: a.name,
@@ -5910,19 +5911,21 @@ function syncMcpForAgentsCheckbox() {
 }
 window.syncMcpForAgentsCheckbox = syncMcpForAgentsCheckbox;
 
-// خيارات البحث الثلاثة في قائمة وكلاء المجموعة: مراسي البحث والبحث الدلالي،
-// وطباعة منسقة مع الحواشي، ورسم خطة البحث وفهارسها. مفعّلة افتراضيًا؛
-// بحث لا تُفعَّل فيه يذهب سؤاله كما هو إلى مدير المجموعة بلا مراسٍ ولا
-// تنسيق طباعي ولا خطة وفهارس.
+// خيارات البحث في قائمة وكلاء المجموعة: مراسي البحث والبحث الدلالي،
+// وطباعة منسقة مع الحواشي، ورسم خطة البحث وفهارسها، ومدير الأدوات.
+// مفعّلة افتراضيًا؛ بحث لا تُفعَّل فيه يذهب سؤاله كما هو إلى مدير
+// المجموعة بلا مراسٍ ولا تنسيق طباعي ولا خطة وفهارس ولا مدير أدوات.
 const CHAT_RESEARCH_OPTION_KEYS = {
   anchors: 'almojtahed_chat_research_anchors',
   print: 'almojtahed_chat_print_format',
   plan: 'almojtahed_chat_plan_indexes',
+  tools: 'almojtahed_chat_tools_manager',
 };
 const CHAT_RESEARCH_OPTION_BOXES = {
   anchors: 'chatAnchorsCheckbox',
   print: 'chatPrintFormatCheckbox',
   plan: 'chatPlanIndexesCheckbox',
+  tools: 'chatToolsManagerCheckbox',
 };
 
 function chatResearchOption(name) {

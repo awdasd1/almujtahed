@@ -2132,6 +2132,7 @@ class ChatRequest(BaseModel):
     research_anchors: bool = True  # خيار «مراسي البحث والبحث الدلالي»: معطّلًا يذهب سؤال الباحث كما هو إلى مدير المجموعة بلا إرسال إلى نماذج المراسي الثلاثة
     print_format: bool = True  # خيار «طباعة منسقة مع الحواشي»: معطّلًا لا يخرج البحث منسقًا طباعيًا
     plan_indexes: bool = True  # خيار «رسم خطة البحث وفهارسها»: معطّلًا لا يرسم وكيل الخطة خطة ولا فهارس
+    tools_manager: bool = True  # خيار «مدير الأدوات»: معطّلًا لا يعمل مدير أدوات ولو كان في المجموعة؛ ومفعّلًا بلا مدير في المجموعة يُضاف الافتراضي
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
 
 
@@ -10823,7 +10824,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.904"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.905"},
         },
     })
     if opened.get("error"):
@@ -15447,6 +15448,48 @@ def _is_tools_manager_agent(a: Optional[Dict[str, Any]]) -> bool:
         return False
     kind = str(a.get("kind") or a.get("role") or "").strip().lower()
     return kind in ("tools_manager", "tool_manager", "mcp_manager")
+
+
+_TOOLS_MANAGER_OPTION_PROMPT = (
+    "أنت مدير الأدوات في هذا الفريق، والوكيل الوحيد الممسك بأدوات المغني الداخلية المركّبة "
+    "والتوثيقية (research_evidence وlocate_in_book وقراءة الصفحات والمطابقة). مهمتك جلب حزم "
+    "الشواهد الموثقة للمسألة لا تحليلها: (١) حدّد عبارات التراث للمسألة، (٢) استدعِ "
+    "research_evidence بنطاق كتب مغلق من كتب فريقك، (٣) في الكتب الضخمة استشر locate_in_book "
+    "لتحديد مدى الباب ثم اقرأ داخله، (٤) طابق كل نقل قبل إعادته بـ verify_quote أو verify_batch. "
+    "أعد لمدير المشروع حزمًا مرقمة: الدعوى، الإحالة (اسم الكتاب، الجزء، الصفحة)، النص الحرفي، "
+    "حالة المطابقة. حدودك الصارمة: لا تحليل ولا ترجيح ولا فتوى، ولا تنقل إلا ما حالته "
+    "MATCH_EXACT أو MATCH_NORMALIZED، وما لم تجده صرّح «لم أقف عليه في النطاق» ولا تكمل من "
+    "الذاكرة؛ ومتن الحديث من كتابه الأصلي لا من كتب الفقه والشروح إلا بتصريح تعذر الأصل."
+)
+
+
+def _default_tools_manager_agent() -> Dict[str, Any]:
+    """بطاقة مدير الأدوات الافتراضية حين يفعّل الباحث خيار «مدير الأدوات»
+    ولا مدير أدوات في مجموعته: جامع الشواهد الموثقة بالكتالوج الداخلي وحده."""
+    return {
+        "id": "tools_manager_option",
+        "name": "مدير الأدوات — جامع الشواهد الموثقة",
+        "desc": "يجلب حزم الشواهد الموثقة بأدوات المغني الداخلية المركّبة والتوثيقية ويغذي الفريق بها موسومة المصدر",
+        "model": "google/gemini-3.8-flash",
+        "role": "tools_manager",
+        "kind": "tools_manager",
+        "enabled": True,
+        "active": True,
+        "books": [],
+        "booksScope": [],
+        "scope_summary": "كامل مصادر الشاملة عبر أدوات المغني الداخلية",
+        "pool_size": 250,
+        "top_k": 40,
+        "extract_count": 40,
+        "thinking": "high",
+        "search_mode": "hybrid",
+        "use_hybrid": True,
+        "temp": 0.2,
+        "max_tokens": 65536,
+        "context_tokens": 262144,
+        "system_prompt": _TOOLS_MANAGER_OPTION_PROMPT,
+        "systemPrompt": _TOOLS_MANAGER_OPTION_PROMPT,
+    }
 
 
 def _is_planner_agent(a: Optional[Dict[str, Any]]) -> bool:
@@ -23356,6 +23399,17 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                   f"({normalize_model_id(_planner_agent.get('model') or '')})", flush=True)
         active_agents = [a for a in _all_group_agents if not _is_director_agent(a)
                          and not _is_advisor_agent(a) and not _is_planner_agent(a)]
+        # 🧰 خيار الباحث «مدير الأدوات»: معطّلًا لا يعمل مدير الأدوات ولو
+        # كان عضوًا في المجموعة؛ ومفعّلًا بلا مدير فيها يُضاف الافتراضي
+        # جامع الشواهد الموثقة، فلا تخلو جولة اختاره صاحبها من حزم موثقة.
+        _tm_present = [a for a in active_agents if _is_tools_manager_agent(a)]
+        if not req.tools_manager:
+            if _tm_present:
+                active_agents = [a for a in active_agents if not _is_tools_manager_agent(a)]
+                print("🧰 [Tools Manager] عطّله الباحث: لن يعمل مدير الأدوات في هذه الجولة ولو كان في المجموعة", flush=True)
+        elif not _tm_present:
+            active_agents = list(active_agents) + [_default_tools_manager_agent()]
+            print("🧰 [Tools Manager] فعّله الباحث ولا مدير أدوات في المجموعة: أُضيف المدير الافتراضي جامع الشواهد الموثقة", flush=True)
         if _group_director:
             _director_prompt = str(_group_director.get("system_prompt") or _group_director.get("systemPrompt") or "").strip()
             _dm = normalize_model_id(_group_director.get("model") or "")
