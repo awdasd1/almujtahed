@@ -1,43 +1,9 @@
 // =============================================================================
-// رفع وثيقة كاملة: باكسلاش (\) في حقل المحادثة يُظهر «رفع وثيقة»، فتُرفع
-// الوثيقة (كتاب PDF أو صورة) وتُحوَّل نصًا مع شريط تقدم وتُحفظ، ثم
-// تُربط بالمحادثة فيستحضر النموذج أقرب مقاطعها إلى كل سؤال
+// رفع وثيقة كاملة من زر 📄 بجوار حقل المحادثة: تُرفع الوثيقة (كتاب PDF
+// أو صورة) وتُحوَّل نصًا مع شريط تقدم وتُحفظ، ثم تُربط بالمحادثة
+// فيستحضر النموذج أقرب مقاطعها إلى كل سؤال
 // =============================================================================
 let docUploadTimer = null;
-
-function initDocSlash() {
-  const input = document.getElementById('chatInputText');
-  if (!input || input.dataset.docSlashBound) return;
-  input.dataset.docSlashBound = '1';
-  input.addEventListener('input', () => {
-    const menu = document.getElementById('docSlashMenu');
-    if (!menu) return;
-    menu.style.display = /\\$/.test(input.value) ? 'block' : 'none';
-  });
-  // استجابة لضغطة المفتاح نفسها أيضًا: لوحات مفاتيح لا يصل منها الحرف
-  // إلى حدث الإدخال بصيغته اللاتينية دائمًا
-  input.addEventListener('keydown', (e) => {
-    if (e.code !== 'Backslash') return;
-    setTimeout(() => {
-      const menu = document.getElementById('docSlashMenu');
-      if (menu) menu.style.display = 'block';
-    }, 30);
-  });
-  input.addEventListener('blur', () => {
-    setTimeout(() => {
-      const menu = document.getElementById('docSlashMenu');
-      if (menu) menu.style.display = 'none';
-    }, 250);
-  });
-}
-
-function docSlashPick() {
-  const input = document.getElementById('chatInputText');
-  if (input) input.value = input.value.replace(/\\$/, '');
-  const menu = document.getElementById('docSlashMenu');
-  if (menu) menu.style.display = 'none';
-  openDocUpload();
-}
 
 function openDocUpload() {
   window._docAppendId = null;
@@ -729,8 +695,3 @@ if (typeof renderSessionMessages === 'function') {
   };
 }
 
-if (document.readyState === 'loading') {
-  document.addEventListener('DOMContentLoaded', initDocSlash);
-} else {
-  initDocSlash();
-}
