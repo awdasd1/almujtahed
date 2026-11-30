@@ -10823,7 +10823,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.903"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.904"},
         },
     })
     if opened.get("error"):
@@ -17721,6 +17721,35 @@ def _scope_death_max(scope: Optional[Dict[str, Any]], fallback: Optional[int] = 
     return _parse_death_year(fallback)
 
 
+_QUESTION_FILLER_WORDS = {
+    "اذكر", "اشرح", "حدثني", "أخبرني", "بالتفصيل", "تفصيل", "تفصيلا", "تفصيلاً",
+    "بين", "حكم", "أحكام", "قبل", "بعد", "بعده", "قبلها", "بعدها",
+    "يكون", "تكون", "كان", "كانت", "في", "من", "إلى", "على", "عن", "عند",
+    "لدى", "ذو", "ذات", "أي", "أية", "هل", "لماذا", "متى", "أين", "كيف", "كم",
+    "لي", "لنا", "له", "لها", "به", "بها", "فيه", "فيها", "منه", "منها",
+    "عليه", "عليها", "إليه", "إليها", "أن", "إن", "لا", "لم", "لن", "قد",
+    "لقد", "ثم", "أو", "أم", "بل", "لكن", "غير", "كل", "أيضا", "أيضاً",
+    "ما", "هو", "هي",
+}
+
+
+def _question_content_keywords(query: str, cap: int = 5) -> List[str]:
+    """كلمات السؤال الدالة وحدها (بلا أدوات الاستفهام والأمر): جولة التيسير
+    الأخيرة حين لا تطابق صياغة الباحث المعاصرة لفظَ الكتاب في أي جولة."""
+    toks = re.findall(r"[\u0600-\u06FF]{3,}", str(query or ""))
+    words = [t for t in toks
+             if t not in _QUESTION_FILLER_WORDS
+             and not (len(t) > 3 and t[0] in "وف" and t[1:] in _QUESTION_FILLER_WORDS)]
+    words.sort(key=len, reverse=True)
+    out: List[str] = []
+    for w in words:
+        if w not in out:
+            out.append(w)
+        if len(out) >= cap:
+            break
+    return out
+
+
 def expand_query_with_anchor_rounds(
     query: str,
     scopes: List[Dict[str, Any]],
@@ -18119,6 +18148,15 @@ def expand_query_with_anchor_rounds(
             if round_no > 1 and added == 0:
                 print("⚓ [Anchor Rounds] لم تُضف مقاطع جديدة، فتتوقف الجولات.")
                 break
+
+    if not all_rows():
+        # جولة تيسير أخيرة عند الصفر التام في كل النطاقات: صياغة الباحث
+        # المعاصرة («اذكر بالتفصيل مواضع...») قد لا تطابق لفظ الكتاب حرفيًا
+        # فتموت كل الجولات صفرًا؛ كلمات السؤال الدالة وحدها مراسي أخيرة.
+        _kw_anchors = _question_content_keywords(query)
+        if _kw_anchors:
+            print(f"⚓ [Zero Rescue] لا شواهد في أي جولة — تيسير بكلمات السؤال الدالة: {_kw_anchors}", flush=True)
+            search_scopes(_kw_anchors, False, 1)
 
     for _an, _rn in _alias_of.items():
         buckets[_an] = [dict(r) for r in (buckets.get(_rn) or [])]
