@@ -78,11 +78,11 @@ function themeDesignBuildLab(palette, data) {
   const p = palette || {};
   const light = {
     fill: p.surface, fillAlpha: 100,
-    border: p.border, borderAlpha: 100, width: 1,
+    border: p.border, borderAlpha: 35, width: 1,
   };
   const mid = {
-    fill: p.mid, fillAlpha: 100,
-    border: p.borderHover, borderAlpha: 100, width: 1,
+    fill: p.mid, fillAlpha: 49,
+    border: p.secondary, borderAlpha: 19, width: 1,
   };
   const darkBox = p.tone === 'dark'
     ? { fill: p.surface, fillAlpha: 100, border: p.borderHover, borderAlpha: 100, width: 1 }
@@ -97,9 +97,9 @@ function themeDesignBuildLab(palette, data) {
     buttons: {
       fill: p.buttons || p.dominant, fillAlpha: 100,
       text: p.buttonText || '#ffffff', textAlpha: 100,
-      secondaryFill: p.surface, secondaryFillAlpha: 100,
-      secondaryText: p.textMain, secondaryTextAlpha: 100,
-      secondaryBorder: p.border, secondaryBorderAlpha: 100,
+      secondaryFill: p.accent, secondaryFillAlpha: 100,
+      secondaryText: '#ffffff', secondaryTextAlpha: 100,
+      secondaryBorder: '#ffffff', secondaryBorderAlpha: 100,
       secondaryWidth: 1,
     },
     background: {
@@ -132,21 +132,21 @@ function themeDesignBuildLab(palette, data) {
     },
     emerald: {
       accent: p.secondary, accentAlpha: 100,
-      hover: p.secondary, hoverAlpha: 100,
-      light: p.mid, lightAlpha: 100,
-      subtle: p.secondary, subtleAlpha: 12,
+      hover: '#ffffff', hoverAlpha: 100,
+      light: '#ffffff', lightAlpha: 38,
+      subtle: p.mid, subtleAlpha: 100,
     },
     palette: {
       clay: p.dominant, clayAlpha: 100,
-      hover: p.dominant, hoverAlpha: 100,
+      hover: (typeof mixHex === 'function' ? mixHex(p.dominant, '#000000', 0.2) : p.dominant), hoverAlpha: 100,
       light: p.mid, lightAlpha: 100,
-      subtle: p.dominant, subtleAlpha: 14,
+      subtle: p.dominant, subtleAlpha: 13,
       main: p.textMain, mainAlpha: 100,
       muted: p.textMuted, mutedAlpha: 100,
       faint: p.textFaint, faintAlpha: 100,
       deep: p.textMain, deepAlpha: 100,
-      canvas: p.background, canvasAlpha: 100,
-      glass: p.surface, glassAlpha: 92,
+      canvas: p.accent, canvasAlpha: 5,
+      glass: p.surface, glassAlpha: 64,
     },
     logoUrl: data.logo_url || '',
     manuscripts,

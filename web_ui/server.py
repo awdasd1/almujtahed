@@ -7426,9 +7426,10 @@ def _td_palette(dominant, secondary, accent, tone, overrides=None):
         text_muted = _td_mix(text_main, dominant, 0.28)
         text_faint = _td_mix(text_main, dominant, 0.48)
     else:
-        background = _td_mix(dominant, "#ffffff", 0.90)
-        surface = _td_mix(dominant, "#ffffff", 0.965)
-        mid = _td_mix(secondary, "#ffffff", 0.78)
+        # توزيع الاستاندر «الافتراضي»: الأسطح والأرضيات درجات مفتّحة من اللون السائد نفسه
+        background = _td_mix(dominant, "#ffffff", 0.93)
+        surface = _td_mix(dominant, "#ffffff", 0.80)
+        mid = _td_mix(dominant, "#ffffff", 0.86)
         border = _td_mix(dominant, "#ffffff", 0.66)
         border_hover = _td_mix(dominant, "#ffffff", 0.42)
         text_main = _td_mix(dominant, "#000000", 0.74)
@@ -7599,6 +7600,7 @@ async def theme_design(
         f"Design a complete UI color theme named '{design_name}' for an Arabic heritage research app. "
         f"The user picked exactly these six colors and they MUST be used as-is, do not replace them: {picked_desc}. "
         f"Tone: {tone}. "
+        "Follow the standard distribution of the reference 'الافتراضي' template: page background and container surfaces are light tints of the dominant color itself, and the accent color is the warm bronze used for canvas and secondary buttons. "
         "Choose only harmonious background and surface hex colors that suit the picked colors and the tone. "
         "Return ONLY valid JSON with hex strings in this exact shape, echoing the picked colors and adding your background/surface: "
         '{"dominant":"#000000","secondary":"#000000","accent":"#000000","background":"#000000","surface":"#000000","textMain":"#000000"}. '
@@ -10807,7 +10809,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.898"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.899"},
         },
     })
     if opened.get("error"):
