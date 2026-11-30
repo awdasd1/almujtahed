@@ -6081,7 +6081,10 @@ input:checked+.slider-toggle:before {
   max-height: min(420px, calc(100vh - 16px));
   overflow: auto;
   padding: 14px 14px 12px;
+  /* بطاقة النموذج معتمة تمامًا: لون خلفية الثيم نفسه دون أي شفافية */
   background: var(--bg-canvas);
+  background: rgb(from var(--bg-canvas) r g b / 1);
+  opacity: 1;
   border: 1px solid var(--border-subtle);
   border-radius: var(--radius-md);
   box-shadow: 0 12px 32px rgba(28, 22, 16, 0.16);

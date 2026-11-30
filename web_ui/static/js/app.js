@@ -3253,7 +3253,7 @@ function currentVisualThemeSnapshot() {
 }
 
 async function saveVisualThemeAs() {
-  if (typeof showPromptDialog !== 'function') return;
+  if (typeof showPromptDialog !== 'function') return false;
   const name = await showPromptDialog({
     title: 'حفظ التعديلات باسم',
     message: 'اكتب اسم القالب',
@@ -3262,11 +3262,11 @@ async function saveVisualThemeAs() {
     cancelText: 'إلغاء',
     icon: 'save',
   });
-  if (name == null) return;
+  if (name == null) return false;
   const trimmed = String(name).trim();
   if (!trimmed) {
     showToast('يرجى كتابة اسم القالب');
-    return;
+    return false;
   }
   const snapshot = currentVisualThemeSnapshot();
   const list = listSavedVisualThemes();
@@ -3282,7 +3282,7 @@ async function saveVisualThemeAs() {
           icon: 'save',
         })
       : true;
-    if (!replace) return;
+    if (!replace) return false;
     existing.themePreset = snapshot.themePreset;
     existing.visualLab = snapshot.visualLab;
     existing.fonts = snapshot.fonts;
@@ -3290,7 +3290,7 @@ async function saveVisualThemeAs() {
     fillSavedThemeOptions();
     applyVisualThemePreset(existing.id, { silent: true });
     showToast(`استُبدل القالب «${trimmed}»`);
-    return;
+    return true;
   }
   const rec = {
     id: `saved:${Date.now().toString(36)}`,
@@ -3304,6 +3304,7 @@ async function saveVisualThemeAs() {
   fillSavedThemeOptions();
   applyVisualThemePreset(rec.id, { silent: true });
   showToast(`حُفظ القالب «${trimmed}» وأُدرج في القائمة`);
+  return true;
 }
 window.saveVisualThemeAs = saveVisualThemeAs;
 
@@ -3371,7 +3372,8 @@ async function saveVisualChanges() {
   const currentName = currentVisualTemplateName();
   const choice = await showThemeSaveChoice(currentName);
   if (choice === 'other') {
-    await saveVisualThemeAs();
+    const saved = await saveVisualThemeAs();
+    if (saved && typeof saveAllSettings === 'function') saveAllSettings();
     return;
   }
   if (choice !== 'same') return;
@@ -3389,7 +3391,7 @@ async function saveVisualChanges() {
   rec.textSize = snapshot.textSize;
   fillSavedThemeOptions();
   applyVisualThemePreset(rec.id, { silent: true });
-  showToast(`حُفظت التغييرات في النمط «${rec.name}»`);
+  if (typeof saveAllSettings === 'function') saveAllSettings();
 }
 window.saveVisualChanges = saveVisualChanges;
 
@@ -3407,7 +3409,7 @@ function showToast(msg, duration = 3500) {
     left: 50%;
     transform: translateX(-50%);
     background: var(--text-main);
-    color: var(--bg-canvas);
+    color: var(--btn-text, #FFFFFF);
     padding: 12px 26px;
     border-radius: var(--radius-pill);
     font-family: var(--font-amiri);
