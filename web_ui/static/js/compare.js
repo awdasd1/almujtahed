@@ -582,16 +582,64 @@ function renderCompareAgents() {
   compareAgentsRendering = false;
 }
 
+// قوائم المقارنة تُفتح منقولة إلى body بوضع ثابت فوق الزر — كما في المحادثة —
+// لأن بقاءها داخل .chat-input-left (overflow-x:auto) يقصّها إلى شريط الإدخال
+// فلا تظهر المجموعات والوكلاء وإن امتلأت القائمة بعناصرها.
+function placeCompareMenu(menu, btn) {
+  if (!menu || !btn || menu.style.display === 'none') return;
+  const rect = btn.getBoundingClientRect();
+  const width = Math.min(420, window.innerWidth - 16);
+  let left = rect.right - width;
+  if (left < 8) left = 8;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+  const spaceAbove = Math.max(160, rect.top - 12);
+  menu.style.position = 'fixed';
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.right = 'auto';
+  menu.style.top = 'auto';
+  menu.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
+  menu.style.width = `${Math.round(width)}px`;
+  menu.style.maxHeight = `${Math.round(spaceAbove)}px`;
+  menu.style.zIndex = '100050';
+}
+
+function placeCompareGroupsMenu() {
+  placeCompareMenu(document.getElementById('compareGroupChecklistMenu'), document.getElementById('compareGroupDropdownBtn'));
+}
+
+function placeCompareSubAgentsMenu() {
+  placeCompareMenu(document.getElementById('compareSubAgentChecklistMenu'), document.getElementById('compareSubAgentDropdownBtn'));
+}
+
+if (!window._compareMenusBound) {
+  window._compareMenusBound = true;
+  window.addEventListener('resize', placeCompareGroupsMenu);
+  window.addEventListener('resize', placeCompareSubAgentsMenu);
+  document.addEventListener('scroll', placeCompareGroupsMenu, true);
+  document.addEventListener('scroll', placeCompareSubAgentsMenu, true);
+}
+
 function toggleCompareGroupsDropdown(event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
   const menu = document.getElementById('compareGroupChecklistMenu');
+  const btn = document.getElementById('compareGroupDropdownBtn');
   if (!menu) return;
-  menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+  if (menu.style.display !== 'none') { closeCompareGroupsDropdown(); return; }
+  closeCompareSubAgentsDropdown();
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  menu.style.display = 'flex';
+  menu.classList.add('is-portaled');
+  placeCompareGroupsMenu();
 }
 
 function closeCompareGroupsDropdown() {
   const menu = document.getElementById('compareGroupChecklistMenu');
-  if (menu) menu.style.display = 'none';
+  const wrap = document.getElementById('compareGroupSelectWrap');
+  if (menu) {
+    menu.style.display = 'none';
+    menu.classList.remove('is-portaled');
+    if (wrap && menu.parentElement !== wrap) wrap.appendChild(menu);
+  }
 }
 
 function toggleCompareGroup(groupId, isChecked) {
@@ -685,13 +733,24 @@ function toggleCompareSubAgentsDropdown(event) {
   event.preventDefault();
   event.stopPropagation();
   const menu = document.getElementById('compareSubAgentChecklistMenu');
+  const btn = document.getElementById('compareSubAgentDropdownBtn');
   if (!menu) return;
-  menu.style.display = menu.style.display === 'none' ? 'block' : 'none';
+  if (menu.style.display !== 'none') { closeCompareSubAgentsDropdown(); return; }
+  closeCompareGroupsDropdown();
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  menu.style.display = 'flex';
+  menu.classList.add('is-portaled');
+  placeCompareSubAgentsMenu();
 }
 
 function closeCompareSubAgentsDropdown() {
   const menu = document.getElementById('compareSubAgentChecklistMenu');
-  if (menu) menu.style.display = 'none';
+  const wrap = document.getElementById('compareSubAgentSelectWrap');
+  if (menu) {
+    menu.style.display = 'none';
+    menu.classList.remove('is-portaled');
+    if (wrap && menu.parentElement !== wrap) wrap.appendChild(menu);
+  }
 }
 
 function toggleCompareDispatchMode() {
@@ -816,8 +875,8 @@ document.addEventListener('click', (event) => {
     chooseCompareModel(Number(slot.dataset.slot), item.dataset.id);
     return;
   }
-  if (!event.target.closest('#compareSubAgentSelectWrap')) closeCompareSubAgentsDropdown();
-  if (!event.target.closest('#compareGroupSelectWrap')) closeCompareGroupsDropdown();
+  if (!event.target.closest('#compareSubAgentSelectWrap, #compareSubAgentChecklistMenu')) closeCompareSubAgentsDropdown();
+  if (!event.target.closest('#compareGroupSelectWrap, #compareGroupChecklistMenu')) closeCompareGroupsDropdown();
   if (!event.target.closest('.compare-slot')) {
     if (compareSlots.some(slot => slot.open)) {
       compareSlots.forEach(slot => { slot.slotOpen = false; slot.open = false; });
