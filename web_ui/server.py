@@ -22943,38 +22943,74 @@ def _mcp_tools_brief(*, key: str, model: str, question: str,
     return (raw or "").strip()
 
 
-def _mcp_print_render(*, key: str, model: str, text: str) -> str:
-    """الطباعة المنسقة (أداة المغني) بمرور أخير على إخراج الحلقة:
-    قالب طباعي أكاديمي بلا إضافة وقائع ولا حذف نقول؛ وعند أي شك
-    (إخراج أقصر من حد السلامة) يبقى الأصل كما هو."""
-    src = (text or "").strip()
-    if len(src) < 200 or len(src) > 60000:
-        return src
-    raw = call_openrouter_raw(
-        model_id=model,
-        messages=[
-            {"role": "system", "content": (
-                "أنت محرر الطباعة والإخراج الأكاديمي في تطبيق المغني "
-                "(طباعة منسقة مع الحواشي). أعد إخراج الجواب المرفق "
-                "بحثًا مطبوعًا: عنوان رئيس، ومحاور بعناوين مرقمة، "
-                "والنقول في فقرات مميزة بنصها الحرفي كما هي بلا تغيير "
-                "حرف واحد، ولكل نقل رقم حاشية بين معقوفين [١] [٢]… "
-                "بالتسلسل، ثم قسم ختامي بعنوان «ثبت الحواشي» يورد لكل "
-                "رقم إحالته الكاملة كما وردت في الأصل (الكتاب، الجزء، "
-                "الصفحة)، وجداول مقارنة عند الاقتضاء، وخلاصة إن وجدت "
-                "مادتها. ممنوع إضافة واقعة أو نقل أو إحالة ليست في "
-                "الأصل، وممنوع حذف نقل أو اختصاره.")},
-            {"role": "user", "content": src}],
-        api_key=key, temperature=0.1, max_tokens=8000, timeout=180,
-        thinking_level="low")
-    out = (raw or "").strip()
-    if len(out) < max(200, int(len(src) * 0.4)):
-        print("🖨 [MCP Guided] أُبقي الأصل: إخراج الطباعة أقصر من حد "
-              "السلامة", flush=True)
-        return src
-    print(f"🖨 [MCP Guided] أُخرجت الطباعة: من {len(src)} إلى "
-          f"{len(out)} حرف", flush=True)
-    return out
+_MCP_PRINT_RULE = (
+    "══ ضبط الطباعة المنسقة مع الحواشي (ملزم في جوابك النهائي) ══\n"
+    "اكتب الجواب بحثًا أكاديميًا شرعيًا: عنوان ومحاور مرقمة، وفي "
+    "المتن أرقام حواشٍ مرتفعة (١)(٢)… بعد كل نقل أو تقرير منقول، "
+    "وفي ذيل الجواب تعريفات الحواشي أسطرًا مرقمة بصيغة: (١) انظر: "
+    "اسم الكتاب للمؤلف (جزء-صفحة) للنقل الحرفي بلفظه، و(١) ينظر: "
+    "للنقل بالمعنى، والموضع بأرقام لاتينية بين قوسين إنجليزيين، "
+    "ولكتاب الجزء الواحد: اسم الكتاب للمؤلف ص (صفحة). اسم الكتاب "
+    "وجزؤه وصفحته كما أعادتها أدوات MCP حرفيًا — لا تخترع موضعًا "
+    "ولا كتابًا. لا تذكر اسم كتاب ولا موضعًا في المتن نفسه، ولا "
+    "قائمة مصادر منفصلة عن الحواشي."
+)
+
+
+def _mcp_print_leads_adjust(text: str, key: str) -> Tuple[str, int]:
+    """ضبط وكيل الطباعة الأكاديمي (نموذجه الخاص MS_PRINT_AGENT_MODEL)
+    لصدر حواشي جواب MCP: انظر للنقل الحرفي وينظر للمعنى، كما يضبطها
+    قبل تصدير المخطوطات. يعيد (النص، عدد الصدور المعدّلة)."""
+    defs = _footnote_defs(text)
+    if not defs or not key:
+        return text, 0
+    items = []
+    for d in defs:
+        plain = re.sub(r"<[^>]+>", " ", d["body"] or "")
+        items.append(re.sub(r"\s+", " ", plain).strip()[:420])
+    try:
+        judged = _ms_citation_leads_sync(items, key).get("judgments") or []
+    except Exception:
+        return text, 0
+    by_i = {j["i"]: j["h"] for j in judged
+            if isinstance(j, dict) and j.get("h") in ("انظر", "ينظر")}
+    if not by_i:
+        return text, 0
+    edits = []
+    changed = 0
+    for idx, d in enumerate(defs, start=1):
+        want = by_i.get(idx)
+        if not want:
+            continue
+        body = d["body"] or ""
+        m = re.match(r"(\s*(?:\(\s*[٠-٩0-9]+\s*\)\s*)?)(انظر|ينظر)(\s*:)",
+                     body)
+        if m and m.group(2) != want:
+            new_body = body[:m.start(2)] + want + body[m.end(2):]
+            seg = text[d["start"]:d["end"]]
+            if body in seg:
+                edits.append((d["start"], d["end"],
+                              seg.replace(body, new_body, 1)))
+                changed += 1
+    for s, e, new in sorted(edits, key=lambda x: x[0], reverse=True):
+        text = text[:s] + new + text[e:]
+    return text, changed
+
+
+def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
+    """ختم طباعة المغني الحتمي لجواب MCP كما في بحوث الفريق تمامًا:
+    ضبط الصدور بوكيل الطباعة، توحيد الإحالات، ختمها من قاعدة
+    الشاملة أختام cit-src (تُعرض حواشٍ مرتبطة بالمتن ونوافذ
+    إحالات في الواجهة) أو وسم ⚠ لما لم يُحلّ، كنسة الحواشي،
+    والتحقق الأخير من سلامة الأختام."""
+    adjusted, leads = _mcp_print_leads_adjust(text, key)
+    stamped, unresolved = enrich_unstamped_citations(
+        enforce_standard_citations(adjusted))
+    swept, stats = _footnote_icon_sweep(stamped)
+    out = _validate_citation_stamps(swept)
+    stats = dict(stats or {})
+    stats["leads_adjusted"] = leads
+    return out, unresolved, stats
 
 
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
@@ -23085,6 +23121,10 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                     loop_guidance = (guidance
                                      + "\n\n══ مواد التوجيه التنفيذية ══\n"
                                      + "\n\n".join(sections))
+            if getattr(req, "print_format", False):
+                # صيغة الإحالة القياسية يجب أن يكتبها النموذج نفسه في
+                # جوابه حتى يقرأها ختم الطباعة الحتمي بعد الحلقة.
+                loop_guidance = (loop_guidance or "") + "\n\n" + _MCP_PRINT_RULE
             print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
                   f"({('موجّه: ' + '، '.join(stage_names)) if stage_names else 'مجرد'})",
                   flush=True)
@@ -23097,10 +23137,14 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             reply_text = out["text"]
             if getattr(req, "print_format", False) and reply_text:
                 try:
-                    reply_text = _mcp_print_render(
-                        key=key, model=model, text=reply_text)
-                    print(f"🖨 [MCP Guided] {name}: الطباعة المنسقة "
-                          f"بنموذج {model}", flush=True)
+                    reply_text, _unres, _pstats = _mcp_print_finalize(
+                        reply_text, key)
+                    print(f"🖨 [MCP Guided] {name}: طباعة المغني — "
+                          f"{_pstats.get('defs', 0)} حاشية، "
+                          f"{_pstats.get('with_icon', 0)} مختومة بزر "
+                          f"تصفح، {_unres} بعلامة ⚠، وضُبط "
+                          f"{_pstats.get('leads_adjusted', 0)} صدر "
+                          f"بنموذج الطباعة", flush=True)
                 except Exception as exc:
                     print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
                           f"({exc}) — أُبقي الأصل", flush=True)

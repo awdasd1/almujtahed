@@ -1695,7 +1695,7 @@ class McpModesContractTests(unittest.TestCase):
         saved = {name: getattr(server, name, None) for name in (
             "owner_openrouter_key", "mcp_openai_tools", "_mcp_model_loop",
             "generate_anchor_panel", "_mcp_plan_brief", "_mcp_tools_brief",
-            "_mcp_print_render")}
+            "_mcp_print_finalize")}
         seen = {}
         try:
             server.owner_openrouter_key = lambda *a, **k: "k"
@@ -1713,7 +1713,8 @@ class McpModesContractTests(unittest.TestCase):
                 return {"text": "جواب خام", "rounds": 2, "trace": []}
 
             server._mcp_model_loop = fake_loop
-            server._mcp_print_render = lambda **kw: "إخراج مطبوع"
+            server._mcp_print_finalize = lambda text, key: (
+                "إخراج مطبوع", 0, {})
             out = server._mcp_direct_chat_sync(req, None)
         finally:
             for name, val in saved.items():
@@ -1739,6 +1740,34 @@ class McpModesContractTests(unittest.TestCase):
         self.assertLess(out["reply"].index("خطة مرسومة"),
                         out["reply"].index("إخراج مطبوع"),
                         "الخطة لا تتصدر الجواب قبل متن البحث")
+
+    def test_print_finalize_stamps_or_marks(self):
+        # طباعة النمط الموجّه هي منظومة المغني نفسها (حادثة 2026-12-01
+        # 18:03: مرور إعادة صياغة عام أعطى [١] بلا أختام، فلا حواشي
+        # مرتبطة ولا نوافذ إحالات): ضبط الصدور بوكيل الطباعة ثم ختم
+        # حتمي من الكتالوج — cit-src مختومة أو cit-unresolved/⚠ ظاهرة.
+        text = ("نص الجواب وفيه نقل منقول (١) وتقرير بالمعنى (٢).\n\n"
+                "(١) انظر: مجموع الفتاوى لابن تيمية (2-368)\n"
+                "(٢) ينظر: الموافقات للشاطبي (2-413)")
+        out, unresolved, stats = server._mcp_print_finalize(text, "")
+        self.assertTrue("cit-" in out or "⚠" in out,
+                        "جواب MCP المطبوع بلا أختام cit ولا وسم ⚠")
+        self.assertIn("defs", stats)
+
+    def test_print_leads_adjusted_by_print_agent(self):
+        # وكيل الطباعة الأكاديمي بنموذجه الخاص يحكم انظر/ينظر قبل
+        # الختم، كما قبل تصدير المخطوطات.
+        text = ("نص (١).\n\n(١) ينظر: مجموع الفتاوى لابن تيمية (2-368)")
+        saved = server._ms_citation_leads_sync
+        try:
+            server._ms_citation_leads_sync = lambda items, key: {
+                "judgments": [{"i": 1, "h": "انظر"}],
+                "model": "print-agent"}
+            out, changed = server._mcp_print_leads_adjust(text, "k")
+        finally:
+            server._ms_citation_leads_sync = saved
+        self.assertEqual(changed, 1)
+        self.assertIn("انظر: مجموع الفتاوى", out)
 
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
