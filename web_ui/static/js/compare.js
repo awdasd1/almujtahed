@@ -756,6 +756,7 @@ window.refreshComparePaths = refreshComparePaths;
 window.renderCompareAgents = refreshComparePaths;
 
 function placeCmpMenu(slot, kind) {
+  kind = String(kind || 'G').toUpperCase();
   const menu = document.getElementById(`cmpMenu${slot}${kind}`);
   const btn = document.getElementById(kind === 'G' ? `cmpGrpBtn${slot}` : `cmpAgtBtn${slot}`);
   if (!menu || !btn || menu.style.display === 'none') return;
@@ -770,7 +771,7 @@ function placeCmpMenu(slot, kind) {
   menu.style.left = `${Math.round(left)}px`;
   menu.style.right = 'auto';
   menu.style.width = `${Math.round(width)}px`;
-  menu.style.zIndex = '100050';
+  menu.style.zIndex = '500300';
   if (spaceBelow >= 240 || spaceBelow >= spaceAbove) {
     menu.style.top = `${Math.round(rect.bottom + 8)}px`;
     menu.style.bottom = 'auto';
@@ -784,7 +785,11 @@ function placeCmpMenu(slot, kind) {
 
 function toggleCmpMenu(slot, kind, event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
+  // الأزرار تنادي بحرف صغير ('g'/'a') والقوائم معرفاتها كبيرة ('G'/'A'):
+  // التوحيد هنا حتى لا يبحث الفتح عن معرف غير موجود فيصمت النقر كليًا.
+  kind = String(kind || 'G').toUpperCase();
   ensureCmpMenus(slot);
+  renderCmpPath(slot);
   const menu = document.getElementById(`cmpMenu${slot}${kind}`);
   if (!menu) return;
   const isOpen = menu.style.display !== 'none';
