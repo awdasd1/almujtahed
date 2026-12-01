@@ -4151,7 +4151,10 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   const mcpPayload = buildChatMcpPayload();
   const freeMode = isFreeChatScenario();
   const customMode = chatScenario === 'custom';
-  const soloShamelaRaw = !freeMode && !customMode
+  const mcpDirectInfo = (freeMode || customMode)
+    ? { entries: [], hasOthers: true } : buildMcpDirectEntries();
+  const useMcpDirect = mcpDirectInfo.entries.length > 0 && !mcpDirectInfo.hasOthers;
+  const soloShamelaRaw = !freeMode && !customMode && !useMcpDirect
     && isSoloShamelaMcpRawRequest(assignedGroupPayload, mcpPayload);
   const useRawMcp = !!window.chatRawMcp || soloShamelaRaw;
   let sendWitnessLimit = (typeof currentWitnessCount === 'function') ? currentWitnessCount() : 50;
@@ -4201,7 +4204,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     ? describeThinking(executionModel, executionThinking)
     : (executionThinking === 'high' ? 'عالي · أعمق · أعلى تكلفة' : 'متوسط · متزن · متوسط التكلفة');
   let typingMessage = `جارٍ الاستدلال واستدعاء نصوص الشاملة عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» (${escapeHtml(thinkingPhrase)} · ${hybridModeName})...`;
-  if (soloShamelaRaw) {
+  if (useMcpDirect) {
+    typingMessage = `🔌 MCP مباشر: كل خادم يقوده نموذجه المحدد — «<strong>${escapeHtml(mcpDirectInfo.entries.map(e => e.name).join('، '))}</strong>»...`;
+  } else if (soloShamelaRaw) {
     typingMessage = `🔌 MCP خام مباشر: «<strong>${escapeHtml(modelDisplayName)}</strong>» يقود أدوات الشاملة بنفسه — بلا وكلاء ولا استرجاع مسبق...`;
   } else if (assignedGroupPayload && activeAgent) {
     typingMessage = `جارٍ تشغيل وكيل «<strong>${escapeHtml(activeAgent.name)}</strong>» عبر نموذج «<strong>${escapeHtml(cleanModelDisplayName(executionModel))}</strong>» والبحث في نطاق كتبه المحدد (${hybridModeName})...`;
@@ -4275,9 +4280,10 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         risk_control: (options && options.riskControl && options.riskControl.length) ? { items: options.riskControl } : null,
         semantic_enhanced: isSemanticEnhancedEnabled,
         providers: readProviderKeys(),
-        agent_group: (freeMode || customMode) ? null : (useRawMcp ? null : assignedGroupPayload),
-        mcp_servers: (freeMode || customMode) ? [] : (useRawMcp ? [] : mcpPayload),
+        agent_group: (freeMode || customMode) ? null : ((useRawMcp || useMcpDirect) ? null : assignedGroupPayload),
+        mcp_servers: (freeMode || customMode) ? [] : ((useRawMcp || useMcpDirect) ? [] : mcpPayload),
         raw_mcp: useRawMcp,
+        mcp_direct: useMcpDirect ? mcpDirectInfo.entries : null,
         media_kind: mediaKind === 'image' || mediaKind === 'video' ? mediaKind : null,
         mcp_for_agents: localStorage.getItem('almojtahed_mcp_for_agents') === '1',
         research_anchors: chatResearchOption('anchors'),
@@ -4308,7 +4314,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       content: data.reply || 'عذراً، لم أتلقَّ استجابة واضحة من الخادم.',
       model: data.model || selectedModel,
       provider: data.provider || activeProvider,
-      agent_group: data.free_mode ? '💬 بحث حر' : (customMode ? '🔎 بحث مخصص' : (data.raw_mcp ? 'MCP خام مباشر' : (data.agent_group || [assignedGroupPayload ? assignedGroupPayload.name : '', mcpPayload.map(item => item.name).join(' + ')].filter(Boolean).join(' + ') || null))),
+      agent_group: data.free_mode ? '💬 بحث حر' : (customMode ? '🔎 بحث مخصص' : (data.mcp_direct ? '🔌 MCP مباشر' : (data.raw_mcp ? 'MCP خام مباشر' : (data.agent_group || [assignedGroupPayload ? assignedGroupPayload.name : '', mcpPayload.map(item => item.name).join(' + ')].filter(Boolean).join(' + ') || null)))),
       free_mode: !!data.free_mode,
       custom_mode: customMode,
       duration_ms: durationMs,
@@ -5710,6 +5716,8 @@ function buildChatAgentGroupPayload() {
           is_director: !!(agent.is_director || agent.role === 'director' || agent.kind === 'director'),
           role: agent.role || '',
           kind: agent.kind || '',
+          url: agent.url || '',
+          tools: (agent.tools || []).map(t => (t && typeof t === 'object') ? t.name : t).filter(Boolean),
           search_mode: agent.search_mode || ((agent.use_hybrid === false) ? 'semantic' : 'hybrid'),
           use_hybrid: agent.use_hybrid !== false,
           context_tokens: agent.context_tokens || agent.contextTokens || 1048576,
@@ -5996,6 +6004,44 @@ function toggleChatMcpTool(el) {
   localStorage.setItem('almojtahed_chat_selected_mcp_tools_' + mcpId, JSON.stringify(names));
   el.closest('.chat-checklist-item')?.classList.toggle('is-selected', el.checked);
   updateCombinedSubAgentsUI();
+}
+
+function isInternalMcpUrl(url) {
+  try {
+    const u = new URL(url);
+    return ['127.0.0.1', 'localhost', '::1'].includes(u.hostname)
+      && u.pathname.replace(/\/$/, '') === '/mcp';
+  } catch (e) { return false; }
+}
+
+// أنماط MCP في المحادثات: حين تكون كل الوكلاء المختارين خوادم MCP،
+// يقود كل خادمٍ نموذجُه المحدد عند إضافته (تفكيره وسياقه) بأدواته
+// المختارة — لا خط فريق. مجردًا بلا توجيه ما لم تُفعّل الأدوات الأربعة.
+function buildMcpDirectEntries() {
+  const useSources = document.getElementById('chatUseAgentGroupCheckbox')?.checked;
+  if (!useSources) return { entries: [], hasOthers: false };
+  const groups = readChatAgentGroups();
+  const selected = new Set(readSelectedChatGroupIds(groups));
+  const entries = [];
+  let hasOthers = false;
+  groups.filter(g => selected.has(g.id)).forEach(grp => {
+    agentsChosenInGroup(grp).forEach(agent => {
+      if (String(agent.kind || '').toLowerCase() === 'mcp' && agent.url) {
+        entries.push({
+          name: agent.name,
+          url: agent.url,
+          internal: isInternalMcpUrl(agent.url),
+          model: agent.model || '',
+          thinking: agent.thinking || 'medium',
+          context: agent.context_tokens || agent.contextTokens || 1048576,
+          tools: toolsChosenInMcp(agent).map(t => t.name).filter(Boolean)
+        });
+      } else if (agent.enabled !== false && agent.active !== false) {
+        hasOthers = true;
+      }
+    });
+  });
+  return { entries, hasOthers };
 }
 
 function buildChatMcpPayload() {

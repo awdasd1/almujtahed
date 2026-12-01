@@ -1022,6 +1022,12 @@ document.addEventListener('click', function(e) {
       closeAgentModelDropdown();
     }
   }
+  const mcpWrapper = document.getElementById('mcpCustomModelWrapper');
+  if (mcpWrapper && mcpWrapper.classList.contains('open')) {
+    if (!mcpWrapper.contains(e.target)) {
+      closeMcpModelDropdown();
+    }
+  }
 });
 
 // =============================================================================
@@ -1185,6 +1191,17 @@ function openAddMcpModal(agentId) {
   if (urlInput) urlInput.value = existing ? (existing.url || '') : '';
   if (nameInput) nameInput.value = existing ? (existing.name || '') : '';
   document.getElementById('mcpModalTitle').textContent = existing ? `تعديل ${existing.name}` : 'إضافة MCP جديد';
+  const thinkSel = document.getElementById('mcpThinkingSelect');
+  if (thinkSel) thinkSel.value = (existing && existing.thinking) || 'medium';
+  const ctxSel = document.getElementById('mcpContextSelect');
+  if (ctxSel) {
+    let v = String((existing && (existing.context_tokens || existing.contextTokens)) || 1048576);
+    if (![...ctxSel.options].some(o => o.value === v)) v = '1048576';
+    ctxSel.value = v;
+  }
+  const hiddenModel = document.getElementById('mcpSelectedModelId');
+  if (hiddenModel) hiddenModel.value = (existing && existing.model) || '';
+  populateMcpModelDropdown((existing && existing.model) || '');
   document.getElementById('mcpModalOverlay').classList.add('open');
   if (existing && Array.isArray(existing.tools) && existing.tools.length) {
     window._mcpInspectTools = existing.tools.slice();
@@ -1194,6 +1211,112 @@ function openAddMcpModal(agentId) {
 
 function closeMcpModal() {
   document.getElementById('mcpModalOverlay')?.classList.remove('open');
+}
+
+// نموذج خادم MCP: القائمة القياسية نفسها بفلترتها كما في منتقي نموذج الوكيل؛
+// النموذج المختار هنا هو ما يقود أدوات هذا الخادم ويجيب عنه في المحادثات.
+function populateMcpModelDropdown(targetModelId = null) {
+  const listEl = document.getElementById('mcpCustomModelList');
+  const hidden = document.getElementById('mcpSelectedModelId');
+  const triggerText = document.getElementById('mcpCustomModelTriggerText');
+  if (!listEl) return;
+  const selectedModelId = targetModelId || (hidden ? hidden.value : '') || '';
+  const build = () => {
+    const modelsList = (window.openrouterModelsList && window.openrouterModelsList.length)
+      ? window.openrouterModelsList : [];
+    const suggested = window.SUGGESTED_MODELS || [];
+    let html = '';
+    let selectedName = '';
+    const renderGroup = (title, models) => {
+      if (!models || !models.length) return;
+      html += `<div class="model-group-title">${title}</div>`;
+      models.forEach(m => {
+        const name = m.name || m.id;
+        if (m.id === selectedModelId) selectedName = name;
+        const tag = typeof getModelTag === 'function' ? getModelTag(m.id) : '';
+        html += `<div class="custom-model-item ${m.id === selectedModelId ? 'active' : ''}" data-model-id="${m.id}" data-model-name="${String(name).replace(/"/g, '&quot;')}" data-model-tag="${tag}" onclick="selectMcpAgentModel('${m.id}', '${String(name).replace(/'/g, "\\'")}')"><span class="custom-model-item-name" title="${m.id}">${escapeHtml(name)}</span>${tag ? `<span class="custom-model-item-tag">${tag}</span>` : ''}</div>`;
+      });
+    };
+    if (modelsList.length) {
+      const parts = typeof partitionMediaModels === 'function'
+        ? partitionMediaModels(modelsList) : { text: modelsList, image: [], video: [] };
+      const ordered = typeof modelsWithSuggestedFirst === 'function'
+        ? modelsWithSuggestedFirst(parts.text, true) : parts.text;
+      renderGroup('⭐ النماذج المقترحة', ordered.slice(0, Math.max(suggested.length, 8)));
+      renderGroup(`📋 كافة نماذج OpenRouter المتاحة (${ordered.length} نموذج)`, ordered);
+    } else {
+      renderGroup('⭐ النماذج المقترحة', suggested);
+    }
+    listEl.innerHTML = html || '<div class="custom-model-item"><span class="custom-model-item-name">لا نماذج متاحة</span></div>';
+    if (hidden && selectedModelId) hidden.value = selectedModelId;
+    if (triggerText) {
+      triggerText.textContent = selectedName || selectedModelId || 'اختر نموذجاً...';
+      triggerText.title = selectedModelId || '';
+    }
+  };
+  if (modelsListReady()) { build(); return; }
+  fetch('/api/openrouter/models')
+    .then(r => r.json())
+    .then(d => { if (d && d.models && d.models.length) window.openrouterModelsList = d.models; build(); })
+    .catch(() => build());
+}
+
+function modelsListReady() {
+  return !!(window.openrouterModelsList && window.openrouterModelsList.length);
+}
+
+function toggleMcpModelDropdown(event) {
+  if (event) event.stopPropagation();
+  const wrapper = document.getElementById('mcpCustomModelWrapper');
+  if (!wrapper) return;
+  const isOpen = wrapper.classList.toggle('open');
+  if (isOpen) {
+    const input = document.getElementById('mcpModelSearchInput');
+    if (input) setTimeout(() => { input.focus(); input.select(); }, 50);
+  }
+}
+
+function closeMcpModelDropdown() {
+  const wrapper = document.getElementById('mcpCustomModelWrapper');
+  if (wrapper) wrapper.classList.remove('open');
+}
+
+function filterMcpModelDropdown(query) {
+  const container = document.getElementById('mcpCustomModelList');
+  if (!container) return;
+  const q = (query || '').trim().toLowerCase();
+  container.querySelectorAll('.custom-model-item').forEach(item => {
+    const id = (item.getAttribute('data-model-id') || '').toLowerCase();
+    const name = (item.getAttribute('data-model-name') || '').toLowerCase();
+    const tag = (item.getAttribute('data-model-tag') || '').toLowerCase();
+    item.style.display = (!q || id.includes(q) || name.includes(q) || tag.includes(q)) ? 'flex' : 'none';
+  });
+  container.querySelectorAll('.model-group-title').forEach(group => {
+    let nextEl = group.nextElementSibling;
+    let hasVisible = false;
+    while (nextEl && !nextEl.classList.contains('model-group-title')) {
+      if (nextEl.classList.contains('custom-model-item') && nextEl.style.display !== 'none') { hasVisible = true; break; }
+      nextEl = nextEl.nextElementSibling;
+    }
+    group.style.display = (!q || hasVisible) ? 'block' : 'none';
+  });
+}
+
+function selectMcpAgentModel(modelId, modelName) {
+  const hidden = document.getElementById('mcpSelectedModelId');
+  if (hidden) hidden.value = modelId;
+  const triggerText = document.getElementById('mcpCustomModelTriggerText');
+  if (triggerText) {
+    triggerText.textContent = modelName;
+    triggerText.title = modelId;
+  }
+  const container = document.getElementById('mcpCustomModelList');
+  if (container) {
+    container.querySelectorAll('.custom-model-item').forEach(el => {
+      el.classList.toggle('active', el.getAttribute('data-model-id') === modelId);
+    });
+  }
+  closeMcpModelDropdown();
 }
 
 function renderMcpToolChoices(tools, selected) {
@@ -1281,6 +1404,9 @@ function adoptMcpBranches() {
     name,
     url,
     tools: chosen,
+    model: document.getElementById('mcpSelectedModelId')?.value || '',
+    thinking: document.getElementById('mcpThinkingSelect')?.value || 'medium',
+    context_tokens: parseInt(document.getElementById('mcpContextSelect')?.value || '1048576', 10) || 1048576,
     desc: `فروع MCP: ${chosen.map(tool => tool.name).join('، ')}`,
     enabled: true,
     active: true,
@@ -1449,6 +1575,10 @@ window.deleteAgent = deleteAgent;
 window.openAddAgentModal = openAddAgentModal;
 window.useInternalMcp = useInternalMcp;
 window.openAddMcpModal = openAddMcpModal;
+window.toggleMcpModelDropdown = toggleMcpModelDropdown;
+window.filterMcpModelDropdown = filterMcpModelDropdown;
+window.selectMcpAgentModel = selectMcpAgentModel;
+window.populateMcpModelDropdown = populateMcpModelDropdown;
 window.closeMcpModal = closeMcpModal;
 window.verifyMcpUrl = verifyMcpUrl;
 window.adoptMcpBranches = adoptMcpBranches;

@@ -1516,6 +1516,102 @@ class DirectStoreReadTests(unittest.TestCase):
              mcp.resolve_book) = saved
 
 
+class McpModesContractTests(unittest.TestCase):
+    """أنماط البحث الثلاثة في المحادثات (قرار الباحث 2026-12-01):
+    (١) مجرد: سؤال المستخدم حرفيًا إلى نموذج الخادم مع أدوات MCP وحدها
+    بلا أي توجيه من المغني — لا قاعدة ولا تدقيق لاحق ولا إعادة كتابة؛
+    (٢) موجّه: نفسه + توجيه الأدوات الأربعة داخل الحلقة؛
+    (٣) وكلاء مهندس المشروع يجمعون عبر MCP بدل فهارس الشاملة المحلية.
+    ولكل خادم MCP نموذجه وتفكيره (متوسط) وسياقه (مليون) من إضافته."""
+
+    def _read(self, rel):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_direct_mode_routing_and_fields(self):
+        srv = self._read("web_ui/server.py")
+        self.assertIn("mcp_direct", srv[srv.index("class ChatRequest"):srv.index("class ChatRequest") + 4000],
+                      "ChatRequest بلا حقل mcp_direct")
+        self.assertIn("def _mcp_direct_chat_sync", srv)
+        seg = srv[srv.index("def _chat_endpoint_sync"):]
+        self.assertLess(seg.index("req.mcp_direct"),
+                        seg.index("_is_solo_shamela_mcp_raw_request"),
+                        "توجيه MCP المباشر لا يسبق مسارات الفريق")
+
+    def test_raw_loop_pure_no_guidance_no_audit(self):
+        srv = self._read("web_ui/server.py")
+        self.assertIn("def _mcp_model_loop", srv)
+        seg = srv[srv.index("def _raw_mcp_chat_sync"):]
+        seg = seg[:seg.index("def _record_research_metrics")]
+        self.assertNotIn("_audit_raw_quotes", seg,
+                         "المسار الخام ما زال يدقق ويعيد الكتابة")
+        self.assertNotIn("RAW_MCP_CITATION_RULE", seg,
+                         "المسار الخام ما زال يوجّه النموذج بقاعدة")
+
+    def test_guidance_built_from_four_flags(self):
+        import types
+        base = dict(research_anchors=False, print_format=False,
+                    plan_indexes=False, tools_manager=False)
+        self.assertEqual(server._mcp_guidance_system(types.SimpleNamespace(**base)), "")
+        g = server._mcp_guidance_system(types.SimpleNamespace(
+            **{**base, "plan_indexes": True}))
+        self.assertIn("خطة", g)
+        g2 = server._mcp_guidance_system(types.SimpleNamespace(
+            **{**base, "research_anchors": True, "print_format": True,
+               "tools_manager": True}))
+        self.assertTrue(g2 and g2 != g)
+
+    def test_model_loop_pure_behavior(self):
+        calls = {"n": 0, "payloads": []}
+
+        def fake_read(payload):
+            calls["n"] += 1
+            calls["payloads"].append(payload)
+            if calls["n"] == 1:
+                return {"choices": [{"message": {"content": "", "tool_calls": [
+                    {"id": "c1", "function": {"name": "m0_search",
+                                              "arguments": "{}"}}]}}]}
+            return {"choices": [{"message": {"content": "الجواب النهائي"}}]}
+
+        saved = server._mcp_dispatch
+        try:
+            server._mcp_dispatch = lambda name, args, request: {"hits": 3}
+            out = server._mcp_model_loop(
+                key="k", model="m/x", request=None,
+                messages=[{"role": "user", "content": "سؤال حرفي"}],
+                tools=[{"type": "function", "function": {"name": "m0_search"}}],
+                mapping={"m0_search": {"name": "search", "url": ""}},
+                thinking_level=None, guidance=None, read_fn=fake_read)
+        finally:
+            server._mcp_dispatch = saved
+        self.assertEqual(out["text"], "الجواب النهائي")
+        first = calls["payloads"][0]
+        self.assertTrue(all(m.get("role") != "system" for m in first["messages"]),
+                        "النمط المجرد أضاف توجيه نظام خفيًا")
+
+    def test_collector_agents_use_mcp(self):
+        srv = self._read("web_ui/server.py")
+        self.assertIn("def _mcp_collector_report", srv)
+        seg = srv[srv.index("def _worker_subagent"):]
+        seg = seg[:seg.index("def _worker_subagent") + 6000]
+        self.assertIn("_mcp_collector_report", seg,
+                      "وكيل الجامع من نوع MCP لا يستعلم عبر خادمه")
+
+    def test_ui_server_model_contract(self):
+        js = self._read("web_ui/static/js/chat.js")
+        self.assertIn("mcp_direct", js)
+        self.assertIn("buildMcpDirectEntries", js)
+        agents = self._read("web_ui/static/js/agents.js")
+        self.assertIn("toggleMcpModelDropdown", agents)
+        self.assertIn("mcpSelectedModelId", agents)
+        html = self._read("web_ui/templates/index.html")
+        for el in ("mcpCustomModelWrapper", "mcpThinkingSelect",
+                   "mcpContextSelect", "mcpSelectedModelId"):
+            self.assertIn(el, html, f"حقل نموذج الخادم مفقود: {el}")
+        self.assertIn('value="medium" selected', html)
+        self.assertIn('value="1048576" selected', html)
+
+
 class MethodologyContractTests(unittest.TestCase):
     """حراس نصية لعقود المنهجية حتى لا تُسقطها طبقة لاحقة بصمت."""
 

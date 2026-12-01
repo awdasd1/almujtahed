@@ -2123,6 +2123,7 @@ class ChatRequest(BaseModel):
     critique: Optional[Dict[str, Any]] = None # وضع «نقد ومقارنة»: {document_id, document_name, scope: {mode: all|categories|books, categories: [أسماء], books: [{id, title}]}, web: bool} — مواد النقد تُجمع خادميًا من الوثيقة ونطاق الشاملة المحدد (والويب إن فُعّل) حصرًا
     web_search: Optional[bool] = None # أداة بحث الويب (Tavily) بقرار الباحث في الحر والمخصص: مفعّلة يستدعيها النموذج عند عجز ذاكرته، معطّلة يعتذر ويطلب تفعيلها؛ None = لا شأن لها (الموسع عبر المشاريع)
     raw_mcp: bool = False # MCP خام مباشر: النموذج يقود أدوات المغني بنفسه، بلا وكلاء ولا توجيه ولا خط استرجاع
+    mcp_direct: Optional[List[Dict[str, Any]]] = None # أنماط MCP في المحادثات: [{name,url,internal,model,thinking,context,tools}] — كل خادم بنموذجه يقود أدواته؛ مجردًا بلا توجيه، أو موجّهًا بأدوات المغني الأربعة إن فُعّلت
     selected_books: Optional[List[str]] = None
     selected_categories: Optional[List[str]] = None  # تصنيفات الشاملة الأساسية المختارة في البحث المخصص — نطاق تصنيفي للبحث
     custom_focus_topics: Optional[str] = None  # موضوعات حرة من خيار «أخرى» في حدود البحث المخصص الموضوعية — تُركَّز في المراسي والتوجيه
@@ -22754,11 +22755,189 @@ def _is_solo_shamela_mcp_raw_request(req: "ChatRequest") -> bool:
     return False
 
 
+def _mcp_guidance_system(req: "ChatRequest") -> str:
+    """توجيه أدوات المغني الأربعة داخل حلقة نموذج MCP (النمط الموجّه):
+    إرشاد لكيفية الاستعلام والعرض فحسب — لا استرجاع محلي ولا فريق.
+    فارغ حين تكون الأربعة معطلة كلها (النمط المجرد)."""
+    parts = []
+    if getattr(req, "plan_indexes", False):
+        parts.append("رسم الخطة: قبل أول استدعاء أداة اكتب خطة بحث قصيرة معلنة "
+                     "(محاور المسألة وترتيب تناولها)، والتزمها في استعلاماتك، "
+                     "واختم ببيان ما تحقق منها وما تعذر.")
+    if getattr(req, "research_anchors", False):
+        parts.append("مراسي البحث: نوّع صياغات استعلاماتك إلى الأدوات بمراسٍ "
+                     "متعددة لألفاظ المسألة ومصطلحات أهل الفن فيها، ولا تكتفِ "
+                     "بصياغة السؤال كما هي إن رجعت خالية.")
+    if getattr(req, "tools_manager", False):
+        parts.append("مدير الأدوات: اختر فرع الأداة الأنسب لكل خطوة بحسب "
+                     "وظيفته، وتحقق من كل نقل تنوي إيراده بأداة المطابقة قبل "
+                     "اعتماده، ولا تُبقِ إلا ما ثبت.")
+    if getattr(req, "print_format", False):
+        parts.append("الطباعة المنسقة: رتّب جوابك النهائي في قالب طباعي "
+                     "منسق: عناوين للمحاور، وجداول مقارنة عند الاقتضاء، "
+                     "وإحالة كاملة بعد كل نقل (الكتاب، الجزء، الصفحة).")
+    if not parts:
+        return ""
+    return "توجيهات بحث من تطبيق المغني:\n" + "\n".join(f"- {p}" for p in parts)
+
+
+_MCP_MODEL_ALIAS = {
+    "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
+    "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
+    "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
+    "claude-3-opus": "anthropic/claude-3-opus",
+}
+
+
+def _mcp_model_loop(*, key: str, model: str, request: Any,
+                    messages: List[Dict[str, Any]], tools: List[dict],
+                    mapping: Dict[str, dict], thinking_level: Any = None,
+                    guidance: Optional[str] = None, max_rounds: int = 24,
+                    temperature: float = 0.2,
+                    read_fn: Any = None) -> Dict[str, Any]:
+    """حلقة نموذج يقود أدوات MCP بنفسه. التوجيه الوحيد ما مرّره المتصل
+    صراحة: guidance=None يعني نمطًا مجردًا تمامًا — رسائل المستخدم كما
+    هي، بلا رسالة نظام مضافة وبلا أي معالجة لاحقة للجواب."""
+
+    def _read(payload: dict) -> dict:
+        o_req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                     "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni MCP"},
+            data=json.dumps(payload).encode("utf-8"))
+        with urllib.request.urlopen(o_req, timeout=240) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+
+    read = read_fn or _read
+    dialog = ([{"role": "system", "content": guidance}] if guidance else []) + list(messages)
+    payload: Dict[str, Any] = {
+        "model": model, "messages": dialog, "temperature": float(temperature),
+        "max_tokens": 65536, "tools": tools, "tool_choice": "auto",
+    }
+    attach_reasoning(payload, model, thinking_level)
+    trace: List[str] = []
+    t0 = time.time()
+    data = read(payload)
+    for rnd in range(1, max_rounds + 1):
+        if isinstance(data, dict) and data.get("error"):
+            raise RuntimeError(f"خطأ المزود: {str(data.get('error'))[:300]}")
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        calls = msg.get("tool_calls") or []
+        if not calls:
+            text = (msg.get("content") or "").strip()
+            if not text and msg.get("reasoning"):
+                text = str(msg.get("reasoning") or "").strip()
+            print(f"🔁 [MCP Loop] {model} أُغلق في الجولة {rnd} "
+                  f"بعد {time.time() - t0:.0f}ث", flush=True)
+            return {"text": text, "rounds": rnd, "trace": trace}
+        dialog.append({"role": "assistant", "content": msg.get("content") or "",
+                       "tool_calls": calls})
+        names = []
+        for call in calls:
+            fn = call.get("function") or {}
+            mapped = mapping.get(fn.get("name") or "")
+            try:
+                args = json.loads(fn.get("arguments") or "{}")
+            except Exception:
+                args = {}
+            if not isinstance(args, dict):
+                args = {}
+            if mapped:
+                trace.append(mapped["name"])
+                names.append(mapped["name"])
+                try:
+                    if mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
+                        content = mcp_call_tool(mapped["url"], mapped.get("session"),
+                                                mapped["name"], args)
+                    else:
+                        content = json.dumps(
+                            _mcp_dispatch(mapped["name"], args, request),
+                            ensure_ascii=False)
+                except Exception as exc:
+                    content = f"تعذر تنفيذ الأداة: {exc}"
+                if len(content) > 200000:
+                    content = content[:200000] + "…[قُصّت نتيجة الأداة عند 200 ألف حرف]"
+            else:
+                content = "الأداة غير متاحة في هذا الخادم"
+            dialog.append({"role": "tool",
+                           "tool_call_id": call.get("id") or fn.get("name") or "tool",
+                           "content": content})
+        print(f"🔁 [MCP Loop] {model} جولة {rnd}: {names} "
+              f"({time.time() - t0:.0f}ث تراكمي)", flush=True)
+        payload["messages"] = dialog
+        data = read(payload)
+    payload["tool_choice"] = "none"
+    payload["messages"] = dialog
+    data = read(payload)
+    text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    print(f"🔁 [MCP Loop] {model} استنفد {max_rounds} جولة "
+          f"بعد {time.time() - t0:.0f}ث", flush=True)
+    return {"text": text, "rounds": max_rounds, "trace": trace}
+
+
+def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
+    """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
+    إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
+    الأربعة، وموجّهًا بها إن فُعّلت. لا وكلاء ولا استرجاع محلي."""
+    entries_in = [e for e in (req.mcp_direct or []) if isinstance(e, dict)]
+    base = {"model": req.model or "unknown", "provider": req.provider or "openrouter",
+            "thinking_level": req.thinking_level, "thinking_effort": None,
+            "agent_group": None, "witnesses": [], "raw_mcp": True,
+            "mcp_direct": True, "tool_trace": []}
+    key = owner_openrouter_key(request, req.api_key)
+    if not key:
+        return {**base, "reply": "⚠️ أنماط MCP تحتاج مفتاح OpenRouter مضبوطًا في حسابك."}
+    if not entries_in:
+        return {**base, "reply": "⚠️ لم يُحدد أي خادم MCP."}
+    guidance = _mcp_guidance_system(req) or None
+    messages = [{"role": m.role, "content": m.content} for m in req.messages
+                if m.role in ("user", "assistant") and (m.content or "").strip()]
+    port = os.environ.get("PORT", "8085")
+
+    def _one(entry: Dict[str, Any]) -> Dict[str, Any]:
+        name = str(entry.get("name") or entry.get("url") or "MCP")
+        model = _MCP_MODEL_ALIAS.get(
+            str(entry.get("model") or req.model or ""),
+            str(entry.get("model") or req.model or ""))
+        server = {"name": name, "tools": entry.get("tools") or []}
+        if entry.get("internal") or _is_internal_mcp_url(str(entry.get("url") or "")):
+            server["url"] = f"http://127.0.0.1:{port}/mcp"
+            tools, mapping = mcp_openai_tools([server], allow_internal=True)
+        else:
+            server["url"] = str(entry.get("url") or "")
+            tools, mapping = mcp_openai_tools([server])
+        if not tools:
+            return {"name": name, "model": model,
+                    "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
+        print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
+              f"({'موجّه' if guidance else 'مجرد'})", flush=True)
+        out = _mcp_model_loop(
+            key=key, model=model, request=request, messages=messages,
+            tools=tools, mapping=mapping,
+            thinking_level=entry.get("thinking") or "medium",
+            guidance=guidance,
+            temperature=float(req.temperature if req.temperature is not None else 0.2))
+        return {"name": name, "model": model, "reply": out["text"],
+                "rounds": out["rounds"]}
+
+    with ThreadPoolExecutor(max_workers=max(1, len(entries_in))) as ex:
+        results = list(ex.map(_one, entries_in))
+    if len(results) == 1:
+        reply = results[0]["reply"]
+    else:
+        reply = "\n\n".join(f"## {r['name']} — {r['model']}\n\n{r['reply']}"
+                            for r in results)
+    return {**base,
+            "model": results[0]["model"] if results else base["model"],
+            "reply": reply, "mcp_replies": results,
+            "tool_trace": [r["name"] for r in results]}
+
+
 def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
-    """وضع MCP الخام المباشر: النموذج المختار يقود أدوات خادم المغني بنفسه
-    كما يفعل أي عميل MCP خارجي — بلا وكلاء، وبلا خط استرجاع، وبلا قواعد
-    بحث أو إخراج، عدا قاعدة إحالة واحدة قصيرة (RAW_MCP_CITATION_RULE)
-    تضبط النقل والعزو فقط، وبوابة مطابقة لاحقة تتحقق منها آليًا."""
+    """وضع MCP الخام المباشر: النموذج المختار يقود أدوات خادم المغني
+    بنفسه كما يفعل أي عميل MCP خارجي — مجرد تمامًا (قرار الباحث
+    2026-12-01): سؤال المستخدم كما هو، بلا أي توجيه من المغني وبلا
+    تدقيق لاحق ولا إعادة كتابة؛ النموذج يرتب النتائج ويعرضها."""
     base = {"model": req.model or "unknown", "provider": req.provider or "openrouter",
             "thinking_level": req.thinking_level, "thinking_effort": None,
             "agent_group": None, "witnesses": [], "raw_mcp": True, "tool_trace": []}
@@ -22772,141 +22951,17 @@ def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
         return {**base, "reply": f"⚠️ تعذر تجهيز أدوات MCP: {exc}"}
     if not tools:
         return {**base, "reply": "⚠️ لم تتوفر أدوات MCP من الخادم الداخلي."}
-    alias = {
-        "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-        "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-        "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-        "claude-3-opus": "anthropic/claude-3-opus",
-    }
-    model = alias.get(req.model or "", req.model)
+    model = _MCP_MODEL_ALIAS.get(req.model or "", req.model)
     base["model"] = model
-    dialog = [{"role": "system", "content": RAW_MCP_CITATION_RULE}] + [
-        {"role": m.role, "content": m.content} for m in req.messages
-        if m.role in ("user", "assistant") and (m.content or "").strip()]
-
-    def _read(payload: dict) -> dict:
-        o_req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                     "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni Raw MCP"},
-            data=json.dumps(payload).encode("utf-8"))
-        with urllib.request.urlopen(o_req, timeout=240) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-
-    payload = {"model": model, "messages": dialog,
-               "temperature": float(req.temperature if req.temperature is not None else 0.2),
-               "max_tokens": min(int(req.max_tokens or 65536), 65536),
-               "tools": tools, "tool_choice": "auto"}
-    trace: List[str] = []
-    base["tool_trace"] = trace
-    seen_books: Dict[str, str] = {}
-    read_books: Dict[str, str] = {}
-
-    def _finalize(text: str) -> Dict[str, Any]:
-        """بوابة مطابقة لاحقة (لا توجيه مسبق): تُفحص اقتباسات الجواب على
-        الكتب التي لمستها الأدوات، فإن لم تثبت أُجبرت إعادة كتابة واحدة
-        بالسجل، وبقي ما عجز عنه موسومًا في ذيل الجواب بدل مروره صامتًا."""
-        if not text:
-            return {**base, "reply": "⚠️ أرجع النموذج ردًا فارغًا."}
-        topic_terms = _raw_topic_terms(req)
-        audit_books = dict(read_books)
-        for k, v in seen_books.items():
-            audit_books.setdefault(k, v)
-        entries, ok_count, failed = _audit_raw_quotes(text, audit_books, topic_terms)
-        base["quote_audit"] = {"checked": len(entries), "verified": ok_count, "failed": len(failed)}
-        if not failed:
-            return {**base, "reply": text}
-        lines = ["سجل مطابقة آلي من الخادم (فحص لاحق لجوابك، لا توجيه مسبق):"]
-        for e in failed:
-            if e["status"] == "WRONG_LOCATION":
-                lines.append(f"- اقتباس ثابت لكن إحالتك خاطئة: «{e['quote']}…» موضعه الصحيح: "
-                             f"{e.get('book_title')} ج{e.get('part')} ص{e.get('page_num')}.")
-            elif e["status"] == "OFF_TOPIC":
-                lines.append(f"- اقتباس ثابت في {e.get('book_title')} ج{e.get('part')} ص{e.get('page_num')} "
-                             f"لكنه لا يحمل لفظ مسألة السؤال ({'، '.join(topic_terms)})، فهو من باب آخر: "
-                             f"«{e['quote']}…» احذفه إلا إن بيّنت صلته بالمسألة بنص صريح.")
-            else:
-                lines.append(f"- اقتباس غير موجود في الكتب التي استعملتها: «{e['quote']}…»")
-        lines.append("أعد كتابة الجواب النهائي الآن كاملًا: احذف كل اقتباس مرفوض في السجل أو استبدله "
-                     "بنص حرفي مما أرجعته الأدوات في هذه المحادثة (لا سيما حقل الاقتباسات الموثقة "
-                     "quotes في نتائج الملفات إن وُجد)، وصحّح الجزء والصفحة إلى المواضع الثابتة، "
-                     "ولا تستدعِ أدوات جديدة.")
-        dialog.append({"role": "assistant", "content": text})
-        dialog.append({"role": "user", "content": "\n".join(lines)})
-        payload["messages"] = dialog
-        payload["tool_choice"] = "none"
-        try:
-            data2 = _read(payload)
-            text2 = ((data2.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
-            text2 = text2.strip()
-        except Exception:
-            text2 = ""
-        if not text2:
-            return {**base, "reply": text}
-        entries2, ok2, failed2 = _audit_raw_quotes(text2, audit_books, topic_terms)
-        base["quote_audit"] = {"checked": len(entries2), "verified": ok2,
-                               "failed": len(failed2), "repaired": True}
-        if failed2:
-            bad = "؛ ".join(f"«{e['quote'][:50]}…»" for e in failed2[:4])
-            text2 += (f"\n\n---\n⚠️ **سجل مطابقة آلي (MCP خام):** فُحص {len(entries2)} اقتباسًا، "
-                      f"ثبت {ok2}، وبقي {len(failed2)} غير ثابت رغم إعادة الكتابة: {bad}")
-        return {**base, "reply": text2}
-
+    messages = [{"role": m.role, "content": m.content} for m in req.messages
+                if m.role in ("user", "assistant") and (m.content or "").strip()]
     try:
-        data = _read(payload)
-        for _round in range(24):
-            if isinstance(data, dict) and data.get("error"):
-                raise RuntimeError(f"خطأ المزود: {str(data.get('error'))[:300]}")
-            choice = (data.get("choices") or [{}])[0]
-            msg = choice.get("message") or {}
-            calls = msg.get("tool_calls") or []
-            if not calls:
-                text = (msg.get("content") or "").strip()
-                if not text and msg.get("reasoning"):
-                    text = str(msg.get("reasoning") or "").strip()
-                return _finalize(text)
-            dialog.append({"role": "assistant", "content": msg.get("content") or "", "tool_calls": calls})
-            for call in calls:
-                fn = call.get("function") or {}
-                mapped = mapping.get(fn.get("name") or "")
-                try:
-                    args = json.loads(fn.get("arguments") or "{}")
-                except Exception:
-                    args = {}
-                if not isinstance(args, dict):
-                    args = {}
-                if mapped:
-                    trace.append(mapped["name"])
-                    if isinstance(args, dict) and args.get("book"):
-                        try:
-                            rb = shamela_local_mcp.resolve_book(args.get("book"))
-                            if rb.get("status") == "ok" and rb.get("book_id") is not None:
-                                read_books[str(rb["book_id"])] = rb.get("title") or ""
-                        except Exception:
-                            pass
-                    try:
-                        out = _mcp_dispatch(mapped["name"], args, request)
-                    except Exception as exc:
-                        out = {"status": "error", "error": f"تعذر تنفيذ الأداة: {exc}"}
-                    if isinstance(out, dict):
-                        _collect_book_ids(out, seen_books)
-                    content = json.dumps(out, ensure_ascii=False)
-                    if len(content) > 200000:
-                        content = content[:200000] + "…[قُصّت نتيجة الأداة عند 200 ألف حرف]"
-                else:
-                    content = "الأداة غير متاحة في هذا الخادم"
-                dialog.append({"role": "tool", "tool_call_id": call.get("id") or fn.get("name") or "tool",
-                               "content": content})
-            payload["messages"] = dialog
-            data = _read(payload)
-        payload["tool_choice"] = "none"
-        payload["messages"] = dialog
-        data = _read(payload)
-        choice = (data.get("choices") or [{}])[0]
-        text = ((choice.get("message") or {}).get("content") or "").strip()
-        if not text:
-            return {**base, "reply": "⚠️ انتهت جولات الأدوات (24) دون جواب نهائي من النموذج."}
-        return _finalize(text)
+        out = _mcp_model_loop(
+            key=key, model=model, request=request, messages=messages,
+            tools=tools, mapping=mapping, thinking_level=req.thinking_level,
+            guidance=None,
+            temperature=float(req.temperature if req.temperature is not None else 0.2))
+        return {**base, "reply": out["text"], "tool_trace": out["trace"]}
     except Exception as exc:
         return {**base, "reply": f"⚠️ فشل وضع MCP الخام: {exc}"}
 
@@ -23122,6 +23177,8 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
         req.agent_group = None
     if req.raw_mcp:
         return _raw_mcp_chat_sync(req, request)
+    if req.mcp_direct:
+        return _mcp_direct_chat_sync(req, request)
     if _is_solo_shamela_mcp_raw_request(req):
         # «الشاملة وحدها» بلا أي خيار من الأربعة: النموذج المحدد وحده
         # مسؤول، يقود أدوات المغني بنفسه كما في أي عميل MCP خارجي.
@@ -23991,6 +24048,36 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
 
         _last_harvested: List[str] = []
 
+        def _mcp_collector_report(ag: Dict[str, Any], topic: str) -> str:
+            """جامع من نوع MCP (النمط ٣): يستعلم بنموذجه عبر خادمه مباشرة
+            بدل فهارس الشاملة المحلية، ويعيد تقريره الموثق لمدير المشروع."""
+            url = str(ag.get("url") or "").strip()
+            chosen = [str(t.get("name") if isinstance(t, dict) else t)
+                      for t in (ag.get("tools") or [])]
+            tools, mapping = mcp_openai_tools([{
+                "name": ag.get("name") or url, "url": url,
+                "tools": [c for c in chosen if c]}])
+            if not tools:
+                return "تعذر فتح أدوات خادم MCP لهذا الوكيل الجامع."
+            sys_p = (
+                (ag.get("system_prompt") or ag.get("systemPrompt") or "")
+                + "\nأنت وكيل جمع متخصص: استعمل أدوات MCP المتاحة للبحث في "
+                  "موضوع المسألة، واجمع النصوص المؤثرة بنصها وإحالاتها كما "
+                  "ترجعها الأدوات حرفيًا، ثم أعد لمدير المشروع تقريرًا محررًا "
+                  "يبدأ ببطاقات أدلة مرقمة (الدعوى، الإحالة كما رجعت من "
+                  "الأدوات، النص الحرفي)، ثم تحرير مبني عليها. لا تكمل من "
+                  "ذاكرتك ما لم ترجعه الأدوات، وصرّح بما تعذر.")
+            out = _mcp_model_loop(
+                key=key,
+                model=normalize_model_id(ag.get("model") or "google/gemini-2.5-flash"),
+                request=request,
+                messages=[{"role": "system", "content": sys_p},
+                          {"role": "user", "content": f"موضوع المسألة: {topic}"}],
+                tools=tools, mapping=mapping,
+                thinking_level=str(ag.get("thinking") or "").strip() or None,
+                guidance=None, max_rounds=12)
+            return out["text"] or "لم يرجع الوكيل الجامع نصًا من خادمه."
+
         def _subagent_reply_with_tools(ag_model: str, sub_sys: str, sub_user: str, ag_temp: float, ag_max_tokens: int, ag_thinking: str = None, is_manager: bool = False) -> str:
             # لا يستدعي هذا المسار إلا مدير الأدوات وبكتالوجه الداخلي وحده.
             _tools = manager_tools if is_manager else []
@@ -24117,6 +24204,19 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         else:
                             _rest.append(_c)
                     cits = _first_pass + _rest
+
+            if (str(ag.get("kind") or "").strip().lower() == "mcp"
+                    and str(ag.get("url") or "").strip()):
+                # النمط ٣: الجامع يستعلم عبر خادمه MCP لا من فهارسنا المحلية
+                try:
+                    rep = _mcp_collector_report(ag, search_query)
+                except Exception as exc:
+                    rep = f"تعذر جمع هذا الوكيل عبر MCP: {exc}"
+                return {
+                    "name": ag_name, "desc": ag_desc, "model": ag_model,
+                    "books": [], "core_rank": ag.get("_core_rank", 99),
+                    "agent_index": idx, "citations": [], "report": rep,
+                }
 
             if not cits:
                 scope_label = f"{len(ag_books)} كتاباً محدداً" if ag_books else "كتبه المحددة"
