@@ -1745,7 +1745,7 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
     d["mandatory_next_steps"] = (
         "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH book texts only, NOT primary hadith takhrij. "
         "Before writing your final answer: "
-        "(1) Call hadith_dossier(text=...) for EVERY main proof hadith you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith from memory or secondhand from fiqh books; "
+        "(1) Call hadith_dossier(text=...) IN PARALLEL IN ONE ROUND (all hadiths simultaneously) for EVERY main proof hadith you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith from memory or secondhand from fiqh books, and NEVER cite a contemporary takhrij book before الصحيحان/السنن; "
         "(2) Open needed primary madhhab authority pages from key_authorities in one call using read_pages_batch; "
         "(3) Check your verbatim quotes with verify_batch before delivering."
     )

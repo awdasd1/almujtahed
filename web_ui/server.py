@@ -2467,25 +2467,37 @@ def _fold_mukhrij(text: str) -> str:
 
 
 _AMBIGUOUS_SINGLE_MUKHRIJ = frozenset({"أحمد", "مالك", "مسلم"})
+_AMBIGUOUS_PERSON_MUKHRIJ = frozenset({"أبي يعلى", "أبو يعلى"})
+_EXPLICIT_HADITH_BOOK_PREFIX = ("مسند ", "صحيح ", "سنن ", "موطأ ", "مصنف ", "مستدرك ", "المعجم ", "شعب الإيمان", "شرح معاني الآثار")
 
 
 def _pick_takhrij_hit(segment: str) -> Optional[Tuple[str, str]]:
     """المخرِّج الأقرب للموضع في الجملة: أبو يعلى لا أحمد إن ورد الاسمان،
     والمعجم الأوسط لا الكبير إن صُرِّح بالأوسط.
     كما لا يُلتقط «أحمد»/«مالك»/«مسلم» إن جاء اسم مؤلف أو محقق (مثل «ت أحمد»
-    أو «أحمد بن حجر» أو «الإمام أحمد» في الفقه) بلا قرينة تخريج."""
+    أو «أحمد بن حجر» أو «الإمام أحمد» في الفقه)، ولا «أبي يعلى» إن كان
+    القاضي أبا يعلى ابن الفراء الحنبلي أو في غير سياق تخريج حديثي صريح."""
     s = segment or ""
     hits: List[Tuple[int, int, str, str]] = []
     for alias, canon in _TAKHRIJ_BOOKS:
         idx = s.rfind(alias)
         if idx < 0:
             continue
+        before = s[max(0, idx - 32):idx]
+        after = s[idx + len(alias):idx + len(alias) + 18]
         if alias in _AMBIGUOUS_SINGLE_MUKHRIJ:
-            before = s[max(0, idx - 24):idx]
-            after = s[idx + len(alias):idx + len(alias) + 12]
             if re.search(r"(?:ت\s+|تحقيق\s+|ل|الإمام\s+|الشيخ\s+|بن\s+)$", before) or re.match(r"^\s+بن\b", after):
                 if not re.search(r"(?:أخرجه|رواه|في\s+مسند|مسند\s+|صحيح\s+|موطأ\s+)$", before):
                     continue
+        elif alias in _AMBIGUOUS_PERSON_MUKHRIJ:
+            # القاضي أبو يعلى ابن الفراء الحنبلي (صاحب الروايتين والتعليقة والأحكام السلطانية والعدة)
+            # أو ابنه «ابن أبي يعلى» ليس «مسند أبي يعلى الموصلي» أبدًا!
+            if (re.search(r"(?:القاضي|للقاضي|ابن|لابن|الروايتين|التعليقة|العدة|الأحكام\s+السلطانية|ل)\s*$", before)
+                    or re.match(r"^\s*(?:الفراء|ابن\s+الفراء|الحنبلي)", after)):
+                if not re.search(r"مسند\s+$", before):
+                    continue
+            if not re.search(r"(?:مسند\s+|أخرجه|رواه|خرجه|تخريج)", before):
+                continue
         hits.append((idx + len(alias), len(alias), alias, canon))
     if not hits:
         return None
@@ -2560,7 +2572,8 @@ def _realign_citation_stamps(text: str) -> str:
                 if meta:
                     new_row = meta
                     new_row["book_id"] = prev_attrs.get("book-id")
-        elif (hit and (_is_takhrij_context(clause) or len(hit[0].split()) >= 2)
+        elif (hit and (_is_takhrij_context(clause)
+                       or any(hit[0].startswith(p) for p in _EXPLICIT_HADITH_BOOK_PREFIX))
               and not _citation_fits_named(title, "", hit[1], hit[0])):
             try:
                 r = shamela_local_mcp.resolve_book(hit[1])
@@ -3457,6 +3470,76 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
     _unresolved = [0]
     _cache: Dict[str, Optional[dict]] = {}
     _quote_cache: Dict[tuple, str] = {}
+    _editions_cache: Dict[str, List[int]] = {}
+    _DERIVATIVE_HEADS = (
+        "مختصر ", "شرح ", "حاشية ", "تكملة ", "تهذيب ", "ملخص ",
+        "تخريج ", "مستخرج ", "اختصار ", "نكت ", "النكت ", "فوائد ",
+        "المسند المستخرج ",
+    )
+
+    def _is_unrequested_derivative(query: str, title: str) -> bool:
+        """لا يُختم أصل («صحيح مسلم») على مختصر أو شرح («مختصر صحيح مسلم للمنذري»)
+        ما لم يذكر الطلب لفظ المشتق نفسه."""
+        qf = _fold_book_text(query or "")
+        tf = _fold_book_text(title or "")
+        if not qf or not tf:
+            return False
+        for pref in _DERIVATIVE_HEADS:
+            pf = _fold_book_text(pref).strip()
+            if tf.startswith(pf + " ") and pf not in qf:
+                return True
+        return False
+
+    # بناء خريطة سياق المتن لكل حاشية fnN: الفقرة التي فيها (N) في المتن
+    # تُستخدم لاختيار الطبعة الصحيحة عندما يكون للعمل عدة طبعات (مثل كشاف القناع:
+    # ط وزارة العدل #598 في باب التيمم مقابل ت مصيلحي #5792 في سجود السهو).
+    _fn_context: Dict[int, str] = {}
+    for _pm in re.finditer(r"<p\b[^>]*>(.*?)</p>", text, re.I | re.S):
+        _phtml = _pm.group(1)
+        _pplain = re.sub(r"<[^>]+>", " ", _phtml)
+        for _fm in re.finditer(
+                r"<sup>\s*(?:<a\b[^>]*>\s*)?(?:<small>\s*)?\(\s*([0-9٠-٩۰-۹]{1,3})\s*\)",
+                _phtml, re.I):
+            try:
+                _fnum = int(_fm.group(1).translate(_EASTERN_DIGITS))
+                _fn_context[_fnum] = (_fn_context.get(_fnum, "") + " " + _pplain).strip()
+            except Exception:
+                pass
+    _current_fn = [0]
+
+    def _ctx_tokens(s: str) -> set:
+        stop = {
+            "انظر", "ينظر", "راجع", "صحيح", "مسلم", "البخاري", "كتاب", "الكتاب",
+            "الشرح", "شرح", "باب", "فصل", "مسالة", "قال", "قوله", "عليه", "وسلم",
+            "رسول", "الله", "تعالى", "رضي", "عنه", "عنها", "عنهم", "الذي", "التي",
+            "الذين", "وهو", "وهي", "وفي", "منه", "منها", "الي", "على", "عن", "في",
+            "بانه", "لان", "لانه", "انها", "يكون", "تكون", "كان", "كانت", "قبل", "بعد",
+        }
+        out = set()
+        for w in re.split(r"\W+", _fold_book_text(s or "")):
+            if len(w) >= 4 and w not in stop:
+                out.add(w)
+                if w.startswith("ال") and len(w) >= 6:
+                    out.add(w[2:])
+        return out
+
+    def _page_body_full(row: dict, part: str, page: str) -> str:
+        key = ("full", str(row.get("book_id") or ""), str(part or ""), str(page or ""))
+        if key in _quote_cache:
+            return _quote_cache[key]
+        body = ""
+        try:
+            rel = str(row.get("rel_path") or "")
+            if key[1] and key[3].isdigit() and rel and shamela_local_mcp._dir_for_rel(rel) is not None:
+                pg = shamela_local_mcp.get_page(int(key[1]), int(key[3]), part or None)
+                if pg.get("status") == "ok":
+                    body = " ".join(str((pg.get("page") or {}).get("body") or "").split())
+        except Exception:
+            body = ""
+        if not body:
+            body = _takhrij_page_body(row, part, page)
+        _quote_cache[key] = body
+        return body
 
     def _page_quote(row: dict, part: str, page: str) -> str:
         """نصّ الصفحة المُحالة نفسها ليحمله الختم شاهدًا قابلًا للتحقق عند النقر.
@@ -3465,17 +3548,111 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         key = (str(row.get("book_id") or ""), str(part or ""), str(page or ""))
         if key in _quote_cache:
             return _quote_cache[key]
-        q = ""
-        try:
-            rel = str(row.get("rel_path") or "")
-            if key[0] and key[2].isdigit() and rel and shamela_local_mcp._dir_for_rel(rel) is not None:
-                pg = shamela_local_mcp.get_page(int(key[0]), int(key[2]), part or None)
-                if pg.get("status") == "ok":
-                    q = " ".join(str((pg.get("page") or {}).get("body") or "").split())[:120]
-        except Exception:
-            q = ""
+        q = _page_body_full(row, part, page)[:120]
         _quote_cache[key] = q
         return q
+
+    def _editions_for_row(row: dict, query_hint: str = "") -> List[int]:
+        """كل أرقام طبعات العمل نفسه للتحقق من مطابقة الصفحة للطبعة."""
+        base_bid = int(row.get("book_id")) if str(row.get("book_id") or "").isdigit() else 0
+        head_title = re.split(r"\s*[-–—]\s*", str(row.get("title") or ""))[0].strip()
+        ckey = f"{base_bid}|{head_title}"
+        if ckey in _editions_cache:
+            return _editions_cache[ckey]
+        ids: List[int] = [base_bid] if base_bid else []
+        for qtry in (query_hint, head_title):
+            if not qtry:
+                continue
+            try:
+                _id = _book_identity_resolve(qtry)
+                cand_list = list(_id.get("book_ids") or [])
+                if not cand_list and _id.get("candidates"):
+                    cand_list = list(_id["candidates"][0].get("book_ids") or [])
+                for b in cand_list:
+                    bi = int(b)
+                    if bi not in ids:
+                        ids.append(bi)
+            except Exception:
+                pass
+        _editions_cache[ckey] = ids[:8]
+        return _editions_cache[ckey]
+
+    def _pick_best_edition(row: dict, query_raw: str, segment: str, part: str, page: str) -> dict:
+        """عند تعدد طبعات العمل الواحد (كشاف القناع، صحيح البخاري، صحيح مسلم):
+        يفضّل أولًا تلميح الطبعة الصريح (ط السلطانية/ط التأصيل/ت مصيلحي)،
+        ثم رقم الحديث المذكور في المقطع، ثم أكبر تقاطع لفظي بين صفحة الطبعة
+        وسياق الفقرة المرتبطة بالحاشية في المتن."""
+        if not row or not str(page or "").isdigit():
+            return row
+        ed_ids = _editions_for_row(row, query_raw)
+        if len(ed_ids) <= 1:
+            return row
+        ed_rows: List[dict] = []
+        for bid in ed_ids:
+            if str(row.get("book_id") or "") == str(bid):
+                er = row
+            else:
+                try:
+                    er = shamela_local_mcp.resolve_book(f"#{bid}")
+                except Exception:
+                    er = None
+            if not (er and er.get("status") == "ok" and er.get("book_id")):
+                continue
+            if _is_unrequested_derivative(query_raw, er.get("title") or ""):
+                continue
+            if not _part_plausible(er, part):
+                continue
+            ed_rows.append(er)
+        if len(ed_rows) <= 1:
+            return ed_rows[0] if ed_rows else row
+
+        # 1) تلميح طبعة صريح في الحاشية: ط السلطانية / ط التأصيل / ط عطاءات العلم / ت مصيلحي / ط التركية
+        _ed_hint_m = re.search(
+            r"(?:[-–—،,]\s*|\s+)(?<![\u0600-\u06FF])(?:ط|ن|ت)\s+([\u0600-\u06FF]+(?:\s+[\u0600-\u06FF]+)?)",
+            f"{query_raw} {segment}",
+        )
+        ed_hint_toks = _ctx_tokens(_ed_hint_m.group(1)) if _ed_hint_m else set()
+
+        # 2) رقم حديث صريح
+        _nms = re.findall(r"(?:حديث|برقم|رقم)\s*\(?\s*([0-9٠-٩]{2,5})", f"{query_raw} {segment}")
+        hadith_num = None
+        if _nms:
+            try:
+                hadith_num = int(_nms[-1].translate(_EASTERN_DIGITS))
+            except Exception:
+                hadith_num = None
+
+        # 3) سياق الفقرة المرتبطة بالحاشية في المتن
+        ctx_str = (_fn_context.get(_current_fn[0], "") + " " + (segment or "")).strip()
+        ctx_toks = _ctx_tokens(ctx_str)
+
+        best_row = ed_rows[0]
+        best_score = -1
+        for idx_r, er in enumerate(ed_rows):
+            sc = 0
+            title_f = _fold_book_text(er.get("title") or "")
+            if ed_hint_toks and any(tok in title_f for tok in ed_hint_toks):
+                sc += 200
+            body = _page_body_full(er, part, page)
+            if body:
+                if hadith_num:
+                    try:
+                        import hadith_takhrij as _HT
+                        if _HT.page_has_number(body, hadith_num):
+                            sc += 150
+                        elif int(page) > 1 and _HT.page_has_number(_page_body_full(er, part, str(int(page) - 1)), hadith_num):
+                            sc += 120
+                    except Exception:
+                        pass
+                if ctx_toks:
+                    bf = _fold_book_text(body)
+                    hits = sum(1 for tok in ctx_toks if tok in bf)
+                    sc += hits * 10
+            # تفضيل طفيف جدًا للترتيب الأصلي عند التساوي التام
+            if sc > best_score:
+                best_score = sc
+                best_row = er
+        return best_row if best_score > 0 else ed_rows[0]
 
     _takhrij_body_cache: Dict[tuple, str] = {}
 
@@ -3549,8 +3726,16 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         # بوابة هوية قبل أي ختم: الاسم المشترك بين مؤلفين («فتح الباري»)
         # لا يُختم صامتًا أبدًا — يبقى ⚠. المؤلف المصرّح به أو اسم لا
         # منافس له يمضي إلى الحلّ العادي. فشل الهوية لا يعيق شيئًا.
+        _key_for_ident = re.sub(
+            r"[،,]?\s*(?:حديث|برقم|رقم)\s*\(?\s*[0-9٠-٩]{1,5}\s*\)?",
+            "", key,
+        ).strip(" ،,-–—")
+        _key_for_ident = re.sub(
+            r"[،,]?\s*(?:[-–—]\s*)?(?<![\u0600-\u06FF])(?:ط|ن|ت)\s+[^،,؛(]+$",
+            "", _key_for_ident,
+        ).strip(" ،,-–—")
         try:
-            _idc = _book_identity_resolve(key)
+            _idc = _book_identity_resolve(_key_for_ident or key)
             if _idc.get("status") == "candidates" and _idc.get("candidates"):
                 _c0 = _idc["candidates"][0] or {}
                 _top_score = float(_c0.get("confidence") or _c0.get("score") or 0)
@@ -3560,7 +3745,8 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
             elif (_idc.get("status") == "resolved" and _idc.get("book_ids")
                     and float(_idc.get("confidence") or 0) >= 0.95):
                 _r = shamela_local_mcp.resolve_book(f"#{int(_idc['book_ids'][0])}")
-                if _r and _r.get("status") == "ok" and _r.get("book_id"):
+                if (_r and _r.get("status") == "ok" and _r.get("book_id")
+                        and not _is_unrequested_derivative(_key_for_ident or key, _r.get("title") or "")):
                     _cache[key] = _r
                     return _r
         except Exception:
@@ -3568,19 +3754,25 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         # المرشح يصل ملصوقًا به المؤلف غالبًا («الموافقات، الشاطبي»): والمؤلف
         # يضلّل المطابقة الضبابية فتُرجع كتابًا آخر يضم اللفظين في عنوانه.
         # تُجرَّب الصورة الكاملة أولًا، ثم بفصل آخر مقطع (المؤلف) تباعًا،
-        # وبنزع واو العطف البادئة («والمغني...» ← «المغني...») ولاحقة الطبعة («- ت ...»).
+        # وبنزع واو العطف البادئة («والمغني...» ← «المغني...») ولاحقة الطبعة («- ت ...»)
+        # ولاحقة رقم الحديث («، رقم (570)»).
         attempts = [key]
+        if _key_for_ident and _key_for_ident != key and _key_for_ident not in attempts:
+            attempts.append(_key_for_ident)
         _no_waw = re.sub(r"^[،,\s]*و(?=(?:ال|مجموع|مختصر|كشاف|صحيح|سنن|مسند|فتح|شرح|حاشية|بداية|نهاية|بدائع|مواهب|الأم|البيان|الفروع|مطالب|الجوهر|روضة|تحفة|نصب|إرواء|تلخيص|عون|معالم|بذل|مغني|موطأ|مصنف))", "", key).strip(" ،,")
         if _no_waw and _no_waw != key and _no_waw not in attempts:
             attempts.append(_no_waw)
         elif key.startswith("و") and len(key) >= 5 and key[1:].strip() not in attempts:
             attempts.append(key[1:].strip())
         for _a in list(attempts):
-            _no_ed = re.sub(r"\s*[-–—]\s*(?:ت|ط|ن)\s+[^،,؛(]+", "", _a).strip(" ،,-–—")
+            _no_ed = re.sub(r"[،,]?\s*(?:[-–—]\s*)?(?<![\u0600-\u06FF])(?:ت|ط|ن)\s+[^،,؛(]+", "", _a).strip(" ،,-–—")
             if _no_ed and _no_ed != _a and _no_ed not in attempts:
                 attempts.append(_no_ed)
-        trimmed = key
-        while re.search(r"[،,]", trimmed) and len(attempts) < 8:
+            _no_num = re.sub(r"[،,]?\s*(?:حديث|برقم|رقم)\s*\(?\s*[0-9٠-٩]{1,5}\s*\)?", "", _a).strip(" ،,-–—")
+            if _no_num and _no_num != _a and _no_num not in attempts:
+                attempts.append(_no_num)
+        trimmed = _key_for_ident or key
+        while re.search(r"[،,]", trimmed) and len(attempts) < 10:
             trimmed = re.sub(r"[،,][^،,]*$", "", trimmed).strip(" ،,")
             if trimmed and trimmed not in attempts:
                 attempts.append(trimmed)
@@ -3622,6 +3814,8 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
                 # الرقم الصريح أقوى من أي تشابه عنواني: هو هوية الكتاب نفسه.
                 row = r
                 break
+            if _is_unrequested_derivative(_key_for_ident or key, r.get("title") or ""):
+                continue
             cand_key = _stamp_title_key(attempt)
             res_key = _stamp_title_key(r.get("title") or "")
             variants = [cand_key]
@@ -3658,6 +3852,15 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         for match in _STAMP_LOCATOR.finditer(chunk):
             segment = chunk[pos:match.start()]
             cut = max(segment.rfind(mark) for mark in ("\n", "؛", ";", "•", "|", ")")) + 1
+            # إذا كانت آخر «)» تابعةً لقوس رقم الحديث «رقم (570)(2-83)» أو «برقم (1226) (2-68)»
+            # فالقوس ليس نهاية إحالة سابقة؛ نرجع cut إلى ما قبل «رقم (...)» حتى لا يصير raw_title فارغًا.
+            _raqam_tail = re.search(
+                r"[،,]?\s*(?:حديث|برقم|رقم)\s*\(\s*[0-9٠-٩]{1,5}\s*\)\s*$",
+                segment,
+            )
+            if _raqam_tail and cut >= _raqam_tail.end() - 1:
+                _before_raqam = segment[:_raqam_tail.start()]
+                cut = max(_before_raqam.rfind(mark) for mark in ("\n", "؛", ";", "•", "|", ")")) + 1
             raw_title = segment[cut:]
             part, page = _locator_parts(match)
             # الرقم الصريح يُبحث في كامل المقطع السابق للموضع: فالأقواس التوضيحية
@@ -3782,7 +3985,12 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
                             title_start = pos + cut + _q.start()
                             break
             if row and not _part_plausible(row, part):
-                row = None
+                # كتب مطبوعة بآخر كتاب كبير (مثل «اختلاف الحديث - ط الفكر بآخر كتاب الأم» ج8):
+                # يُسجل لها مجلد واحد في الفهرس لكن صفحاتها تحمل رقم الجزء الفعلي (8).
+                if not (_page_body_full(row, part, page) or "بآخر كتاب" in str(row.get("title") or "")):
+                    row = None
+            if row and not id_match:
+                row = _pick_best_edition(row, raw_title, segment, part, page)
             if not row:
                 _cand_txt = chunk[title_start:match.end()]
                 # إشارة نثرية خبرية («وقع في...»، «بينما ثبت في...») ليست
@@ -3828,6 +4036,12 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
     for part in parts:
         if part.startswith("<"):
             low = part.lower()
+            if low.startswith("<li"):
+                _fm_li = re.search(r'\bid=["\']fn(\d+)["\']', low)
+                if _fm_li:
+                    _current_fn[0] = int(_fm_li.group(1))
+            elif low.startswith("</li"):
+                _current_fn[0] = 0
             if low.startswith("<span") and "cit-src" in low:
                 inside_cit += 1
             elif low.startswith("</span") and inside_cit:
@@ -10171,6 +10385,33 @@ async def get_book_page(
     """
     resolved_rel, pages_file, virtual_idx = _resolve_book_for_reading(
         rel_path, book_title, book_id)
+    if virtual_idx is None and (not pages_file or not pages_file.exists()) and book_title and not book_id and not rel_path:
+        # إذا امتنع BookIdentity عن الحسم لاسم مشترك (مثل «المجموع»: المجموع اللفيف [1 مجلد]
+        # مقابل المجموع شرح المهذب للنووي [9 مجلدات])، وكان الطلب يحمل رقم جزء (part=4)،
+        # نصفي المرشحين بما يحتمل هذا الجزء فيزيائيًا فيُحسم للكتاب القادر على حمله بدل 404.
+        try:
+            _p_int = int(str(part or "").strip().translate(_EASTERN_DIGITS)) if str(part or "").strip() else 0
+            if _p_int >= 2:
+                _id_fb = _book_identity_resolve(book_title)
+                _qfold = _fold_book_text(book_title)
+                _deriv_heads = ("تكمله ", "شرح ", "حاشيه ", "مختصر ", "تهذيب ", "تخريج ")
+                _viable = []
+                for _c in (_id_fb.get("candidates") or [])[:6]:
+                    _ctitle = _fold_book_text(_c.get("title") or "")
+                    if any(_ctitle.startswith(dh) and dh.strip() not in _qfold for dh in _deriv_heads):
+                        continue
+                    _cbid = _c.get("book_id") or ((_c.get("book_ids") or [None])[0])
+                    if not _cbid:
+                        continue
+                    _vols, _ = _book_locator_facts(_cbid)
+                    if _vols is not None and _vols >= _p_int:
+                        _viable.append((float(_c.get("confidence") or 0), int(_cbid)))
+                if _viable:
+                    _viable.sort(key=lambda x: -x[0])
+                    resolved_rel, pages_file, virtual_idx = _resolve_book_for_reading(
+                        None, None, _viable[0][1])
+        except Exception:
+            pass
     if virtual_idx is not None:
         idx = virtual_idx
     elif not pages_file or not pages_file.exists():
@@ -11045,7 +11286,7 @@ ALMOGHNI_MCP_GUIDE = (
     "   - Fiqh / legal ruling → fiqh_dossier (returns key_authorities: المغني، الإنصاف، الأم، المجموع، بدائع الصنائع، المبسوط، المدونة، مواهب الجليل، المحلى + Kuwaiti Encyclopedia + chronological layers).\n"
     "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (returns identity + primary_sources verbatim texts and numbers from الصحيحان والسنن).\n"
     "   - Verse → ayah_dossier. Word → word_dossier. Creed → creed_issue. Maxims → qawaid_search. History → tarikh_search. Contemporary term → anchor_lookup then search_batch.\n"
-    "3. MANDATORY PRIMARY HADITH TAKHRIJ (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book. For EVERY main proof hadith in a fiqh or creed answer, call hadith_dossier(text=...) to verify its exact wording and number directly from الصحيحان/السنن (primary_sources) before delivering.\n"
+    "3. MANDATORY PRIMARY HADITH TAKHRIJ & PARALLEL CALLS (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book, and NEVER prefer a contemporary takhrij book over الصحيحان/السنن when the hadith is in the primary collections. For ALL main proof hadiths in a fiqh or creed answer, issue parallel hadith_dossier(text=...) tool calls IN THE SAME ROUND (one call per hadith simultaneously) to verify exact wording and numbers directly from الصحيحان/السنن (primary_sources) before delivering.\n"
     "4. PRIMARY MADHHAB AUTHORITIES & BATCH READING: Read full pages of key madhhab authorities (key_authorities) and chapter headings (search_headings, 4M headings) in parallel via read_pages_batch (up to 15 pages in one call). Distinguish body from footnotes (حاشية المحقق ليست قول المؤلف). Use search_library(mode='root'|'smart') or search_batch when phrasing varies.\n"
     "5. VERIFY BEFORE DELIVERING: Run verify_batch on verbatim quotes before finalizing (NOT_FOUND forbids quoting; MATCH_FOOTNOTE is editor's note). Order sources chronologically by author death year and report any truncation or absence transparently."
 )
@@ -23040,15 +23281,16 @@ def _mcp_plan_brief(*, key: str, model: str, question: str,
         messages=[
             {"role": "system", "content": (
                 "أنت مرسّم خطط البحث التراثي في تطبيق المغني. سؤال الباحث "
-                "سيُبحث عبر أدوات MCP خارجية يقودها نموذج باحث. ارسم خطة "
-                "بحث معلنة قصيرة: محاور المسألة مرتبة، ولكل محور ألفاظ "
-                "البحث التراثية المقترحة للاستعلام، والفرع الأنسب من "
-                "الكتالوج المرفق لكل خطوة، وما يُتحقق منه قبل الاعتماد. "
-                "لا تجب عن المسألة ولا تخترع نتائج.")},
+                "سيُبحث عبر أدوات المكتبة التراثية. ارسم خطة بحث معلنة "
+                "مرتبة ومكتملة: محاور المسألة مرتبة، ولكل محور ألفاظ البحث "
+                "التراثية المقترحة، ومسار الفحص العلمي المناسب بلغة عربية "
+                "واضحة للقارئ (لا تكتب بادئات برمجية مثل m0_ في النص)، "
+                "وما يُتحقق منه قبل الاعتماد. لا تجب عن المسألة ولا تخترع "
+                "نتائج، وأتمم الخطة كاملةً دون بتر.")},
             {"role": "user", "content": (
                 f"المسألة:\n{question[:1200]}\n\nكتالوج أدوات MCP المتاحة:\n"
                 f"{_mcp_tools_catalog_text(tools)}")}],
-        api_key=key, temperature=0.2, max_tokens=1800, timeout=120,
+        api_key=key, temperature=0.2, max_tokens=3200, timeout=120,
         thinking_level="low")
     return (raw or "").strip()
 
@@ -23096,7 +23338,10 @@ _MCP_PRINT_RULE = (
     "</ol>\n"
     "٥- صدّر النقل الحرفي بـ«انظر:» والنقل بالمعنى بـ«ينظر:»، والموضع "
     "بأرقام لاتينية بين قوسين إنجليزيين (جزء-صفحة)، ولذي الجزء الواحد "
-    "ص (صفحة)، باسم الكتاب وجزئه وصفحته كما أعادتها أدوات MCP حرفيًا.\n"
+    "ص (صفحة)، باسم الكتاب **وطبعته** وجزئه وصفحته كما أعادتها أدوات "
+    "MCP حرفيًا (مثل: كشاف القناع - ت مصيلحي (1-409)، صحيح البخاري - "
+    "ط السلطانية، رقم (1226) (2-68)). ولا تقدّم كتب التخريج المعاصرة "
+    "على الصحيحين والسنن متى ثبت الحديث في الصحيحين أو أحدهما.\n"
     "٦- يُمنع إنشاء أي جداول مطلقًا (لا <table> ولا جداول ماركداون بـ |)؛ "
     "اعرض الفروق والمقارنات بنثر مرتب وعناوين وفقرات، لأن في التطبيق أداة "
     "خاصة مستقلة لرسم الجداول متى احتاجها الباحث."
@@ -23185,9 +23430,50 @@ def _md_inline_to_html(s: str) -> str:
     return s
 
 
+_PLAN_TOOL_AR_LABELS = {
+    "fiqh_dossier": "ملف المسألة الفقهي وأمهات المذاهب",
+    "hadith_dossier": "تخريج الحديث من أصوله",
+    "ayah_dossier": "ملف الآية والتفاسير",
+    "word_dossier": "المعاجم وغريب الألفاظ",
+    "madhhab_authorities": "أمهات المذاهب المعتمدة",
+    "authority_books": "كتب الخلاف والإجماع والأسباب",
+    "search_headings": "فهرس الأبواب والعناوين",
+    "read_pages_batch": "قراءة الصفحات دفعةً واحدة",
+    "search_batch": "البحث المجمّع",
+    "search_in_book": "البحث داخل الكتاب",
+    "search_library": "البحث في المكتبة",
+    "verify_batch": "التحقق الحرفي من النقول",
+    "qawaid_search": "القواعد الفقهية",
+    "creed_issue": "ملف المسألة العقدية",
+    "tarikh_search": "التاريخ والتراجم",
+    "anchor_lookup": "مراسي المصطلحات",
+}
+
+
+def _clean_plan_line_for_display(line: str) -> str:
+    """ينقّي سطر خطة البحث من البادئات البرمجية m0_* وعلامات الكود الخام
+    ويحوّل رصاصات القائمة * / - قبل تحويل الماركداون حتى لا تتزاوج نجمة
+    القائمة مع *عنوان* فتكسر وسم <i>."""
+    s = line.strip()
+    # 1) تحويل رصاصة القائمة البادئة بـ * أو - إلى • قبل تحويل *italics*
+    s = re.sub(r"^[\*\-]\s+", "• ", s)
+    # 2) تعريب أسماء الأدوات البرمجية (مع أو بدون بادئة m0_ وbackticks)
+    def _rep_tool(m):
+        raw_name = m.group(1)
+        return _PLAN_TOOL_AR_LABELS.get(raw_name, raw_name.replace("_", " "))
+    s = re.sub(r"`?m\d+_([a-z][a-z0-9_]+)`?", _rep_tool, s)
+    s = re.sub(
+        r"`(" + "|".join(re.escape(k) for k in _PLAN_TOOL_AR_LABELS) + r")`",
+        _rep_tool, s,
+    )
+    # 3) إزالة أي backticks متبقية بلطف
+    s = re.sub(r"`([^`\n]+)`", r"\1", s)
+    return s
+
+
 def _mcp_plan_to_html(plan_text: str) -> str:
     """يحوّل خطة البحث إلى HTML نظيف عند إلصاقها في صدر جواب مطبوع
-    بوسوم HTML، حتى لا تظهر رموز ## و** خامًا داخل العرض الأكاديمي."""
+    بوسوم HTML، حتى لا تظهر رموز ## و** أو بادئات m0_* خامًا داخل العرض الأكاديمي."""
     plan_text = _strip_tables_to_prose(plan_text or "")
     parts = ['<div class="mcp-plan-box">', "<p><b>📋 خطة البحث</b></p>"]
     for raw_line in (plan_text or "").splitlines():
@@ -23198,9 +23484,11 @@ def _mcp_plan_to_html(plan_text: str) -> str:
             continue
         hm = re.match(r"^#{1,6}\s+(.*)$", line)
         if hm:
-            parts.append(f"<p><b>{_md_inline_to_html(hm.group(1).strip())}</b></p>")
+            clean_h = _clean_plan_line_for_display(hm.group(1))
+            parts.append(f"<p><b>{_md_inline_to_html(clean_h)}</b></p>")
             continue
-        parts.append(f"<p>{_md_inline_to_html(line)}</p>")
+        clean_l = _clean_plan_line_for_display(line)
+        parts.append(f"<p>{_md_inline_to_html(clean_l)}</p>")
     parts.append("</div><hr>")
     return "\n".join(parts)
 

@@ -2510,6 +2510,136 @@ class McpSearchUpgradeTests(unittest.TestCase):
             src_slm = fh.read()
         self.assertIn("_auth_b = 2500 if brief else 5000", src_slm)
 
+    def test_five_fixes_1_10_940_editions_raqam_majmu_abu_yala_plan_box(self):
+        """حادثة 2026-12-02 00:37 (مراجعة الأبحاث الأربعة على 1.10.939):
+        1) صيغة «صحيح مسلم، رقم (570)(2-83)» و«صحيح البخاري، ط السلطانية، رقم (1226)(2-68)» تُختم
+           ولا تسقط في unresolved بسبب قوس رقم (570) الملتصق بـ (2-83).
+        2) «صحيح مسلم (2-84)» لا يُختم على «مختصر صحيح مسلم للمنذري»، بل على أصل صحيح مسلم،
+           و«كشاف القناع (1-409)» في سياق سجود السهو يختار الطبعة التي فيها سجود السهو لا باب التيمم.
+        3) «القاضي أبي يعلى» / «الروايتين والوجهين لأبي يعلى» لا يُختطف إلى «مسند أبي يعلى الموصلي».
+        4) «المجموع» لا يمتنع عن الحسم أمام «المجموع اللفيف» (مجلد 1 أدب).
+        5) _mcp_plan_to_html لا يُبقي أسماء الأدوات التقنية m0_* ولا يكسر <i> بسبب نجمة القائمة * ."""
+        import shamela_local_mcp as slm
+        import server
+
+        # 1 + 2: صيغة رقم (570)(2-83) ومنع مختصر صحيح مسلم + اختيار طبعة كشاف القناع المطابقة للسياق
+        orig_resolve = slm.resolve_book
+        orig_ident = server._book_identity_resolve
+        orig_dir = slm._dir_for_rel
+        orig_get_page = slm.get_page
+        try:
+            _books = {
+                "683": {"status": "ok", "book_id": 683, "title": "صحيح مسلم - ط التركية",
+                        "author": "مسلم", "rel_path": "06/683", "volumes": 8},
+                "5377": {"status": "ok", "book_id": 5377, "title": "مختصر صحيح مسلم للمنذري ت الألباني",
+                         "author": "عبد العظيم المنذري", "rel_path": "06/5377", "volumes": 3},
+                "1458": {"status": "ok", "book_id": 1458, "title": "صحيح البخاري - ط السلطانية",
+                         "author": "البخاري", "rel_path": "06/1458", "volumes": 10},
+                "598": {"status": "ok", "book_id": 598, "title": "كشاف القناع عن متن الإقناع - ط وزارة العدل",
+                        "author": "البهوتي", "rel_path": "17/598", "volumes": 16},
+                "5792": {"status": "ok", "book_id": 5792, "title": "كشاف القناع عن متن الإقناع - ت مصيلحي",
+                         "author": "البهوتي", "rel_path": "17/5792", "volumes": 6},
+                "172": {"status": "ok", "book_id": 172, "title": "مسند أبي يعلى - ت السناري",
+                        "author": "أبو يعلى الموصلي", "rel_path": "06/172", "volumes": 10},
+                "4940": {"status": "ok", "book_id": 4940, "title": "الروايتين والوجهين - المسائل الفقهية منه",
+                         "author": "القاضي أبو يعلى ابن الفراء", "rel_path": "17/4940", "volumes": 3},
+            }
+
+            def fake_resolve(q):
+                qs = str(q or "").strip()
+                if qs.startswith("#"):
+                    return _books.get(qs[1:], {"status": "not_found"})
+                if "صحيح مسلم" in qs and "مختصر" not in qs:
+                    # تحاكي خطأ إرجاع المختصر أولًا عند الفحص الضبابي
+                    return _books["5377"]
+                if "صحيح البخاري" in qs:
+                    return _books["1458"]
+                if "كشاف القناع" in qs:
+                    return _books["598"]
+                if "مسند أبي يعلى" in qs:
+                    return _books["172"]
+                if "الروايتين" in qs:
+                    return _books["4940"]
+                return {"status": "not_found"}
+
+            def fake_ident(q, *a, **kw):
+                qs = str(q or "")
+                if "صحيح مسلم" in qs and "مختصر" not in qs:
+                    return {"status": "resolved", "confidence": 0.99, "book_ids": [683]}
+                if "صحيح البخاري" in qs:
+                    return {"status": "resolved", "confidence": 0.99, "book_ids": [1458]}
+                if "كشاف القناع" in qs:
+                    return {"status": "resolved", "confidence": 0.99, "book_ids": [598, 5792]}
+                if "الروايتين" in qs:
+                    return {"status": "resolved", "confidence": 0.99, "book_ids": [4940]}
+                return {"status": "not_found", "candidates": []}
+
+            def fake_get_page(bid, page_num, part=None):
+                if int(bid) == 598 and int(page_num) == 409:
+                    return {"status": "ok", "page": {"body": "باب التيمم: يتكرر نبشها جاز التيمم بترابها"}}
+                if int(bid) == 5792 and int(page_num) == 409:
+                    return {"status": "ok", "page": {"body": "باب سجود السهو محله ندبًا قبل السلام إلا إذا سلم عن نقص"}}
+                if int(bid) == 683 and int(page_num) == 83:
+                    return {"status": "ok", "page": {"body": "٨٥ - (٥٧٠) حديث عبد الله بن بحينة قام في الركعتين"}}
+                if int(bid) == 1458 and int(page_num) == 68:
+                    return {"status": "ok", "page": {"body": "١٢٢٦ - حدثنا عبد الله بن يوسف عن ابن بحينة"}}
+                return {"status": "not_found"}
+
+            slm.resolve_book = fake_resolve
+            server._book_identity_resolve = fake_ident
+            slm._dir_for_rel = lambda rel: "/tmp" if rel else None
+            slm.get_page = fake_get_page
+
+            sample = (
+                '<p>علّل البهوتي أن محل سجود السهو ندبًا قبل السلام إلا إذا سلّم عن نقص<sup><small>(١)</small></sup>.</p>\n'
+                '<p>وحديث ابن بحينة في ترك التشهد الأول<sup><small>(٢)</small></sup> و<sup><small>(٣)</small></sup>.</p>\n'
+                '<p>وقال القاضي أبو يعلى في الروايتين إن السجود قبل السلام في النقصان<sup><small>(٤)</small></sup>.</p>\n'
+                '<hr><ol>\n'
+                '<li id="fn1"><sup><small>(١)</small></sup> ينظر: كشاف القناع عن متن الإقناع للبهوتي (1-409).</li>\n'
+                '<li id="fn2"><sup><small>(٢)</small></sup> انظر: صحيح مسلم، رقم (570)(2-83).</li>\n'
+                '<li id="fn3"><sup><small>(٣)</small></sup> انظر: صحيح البخاري، ط السلطانية، رقم (1226)(2-68).</li>\n'
+                '<li id="fn4"><sup><small>(٤)</small></sup> ينظر: الروايتين والوجهين للقاضي أبي يعلى (1-147).</li>\n'
+                '</ol>'
+            )
+            stamped, unres = server.enrich_unstamped_citations(sample)
+            self.assertEqual(unres, 0, f"سقطت حواشٍ صحيحة في unresolved={unres}:\n{stamped}")
+            # fn1 يجب أن يختار طبعة ت مصيلحي (#5792) التي فيها سجود السهو لا #598 التيمم!
+            self.assertIn('data-book-id="5792"', stamped,
+                          f"ختم كشاف القناع (1-409) على طبعة التيمم #598 بدل طبعة سجود السهو #5792:\n{stamped}")
+            # fn2 لا يُختم على مختصر المنذري #5377، بل #683 صحيح مسلم
+            self.assertIn('data-book-id="683"', stamped, f"لم يُختم صحيح مسلم رقم (570)(2-83):\n{stamped}")
+            self.assertNotIn('data-book-id="5377"', stamped, f"خُتم صحيح مسلم على مختصر المنذري:\n{stamped}")
+            # fn3 يُختم صحيح البخاري رقم (1226)(2-68)
+            self.assertIn('data-book-id="1458"', stamped, f"لم يُختم صحيح البخاري ط السلطانية رقم (1226)(2-68):\n{stamped}")
+            # fn4 لا يُختطف إلى مسند أبي يعلى #172
+            self.assertNotIn('data-book-id="172"', stamped,
+                             f"اختُطفت إحالة القاضي أبي يعلى إلى مسند أبي يعلى الموصلي #172:\n{stamped}")
+            self.assertIn('data-book-id="4940"', stamped, f"لم تُختم إحالة القاضي أبي يعلى على #4940:\n{stamped}")
+        finally:
+            slm.resolve_book = orig_resolve
+            server._book_identity_resolve = orig_ident
+            slm._dir_for_rel = orig_dir
+            slm.get_page = orig_get_page
+
+        # 5: _mcp_plan_to_html يخفي بادئات m0_* ولا يكسر <i> بسبب نجمة القائمة *
+        plan_md = (
+            "### المحور الأول\n"
+            "* **المسار والأداة:** `m0_fiqh_dossier` أولًا ثم `m0_hadith_dossier` و`m0_verify_batch`.\n"
+            "* **الكتب:** (مثل: *المغني*، *المجموع*، *بداية المجتهد*).\n"
+        )
+        plan_html = server._mcp_plan_to_html(plan_md)
+        self.assertNotIn("m0_", plan_html, f"تسرّبت بادئة الأداة التقنية m0_ لخطة البحث:\n{plan_html}")
+        self.assertNotIn("<i> <b>", plan_html, f"كسرت نجمة القائمة وسم <i>:\n{plan_html}")
+        self.assertNotIn("*بداية المجتهد*", plan_html, f"بقيت نجمة ماركداون غير محوّلة:\n{plan_html}")
+        self.assertIn("<i>المغني</i>", plan_html)
+
+        # 4: عند طلب فتح «المجموع» مع part=4 (عبر /api/book/page)، يُستبعد «المجموع اللفيف» (مجلد 1)
+        # ويُحسم للنووي (#1618 ذي الـ 9 مجلدات) بدل 404.
+        import asyncio
+        res_pg = asyncio.run(server.get_book_page(book_title="المجموع", part="4", page_num=155))
+        self.assertIn("المجموع", res_pg.get("book_title") or "")
+        self.assertNotIn("اللفيف", res_pg.get("book_title") or "")
+
 
 if __name__ == "__main__":
     unittest.main()
