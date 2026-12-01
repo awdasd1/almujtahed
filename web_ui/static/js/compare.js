@@ -321,6 +321,9 @@ async function submitCompareQuestion(event) {
   }
 
   const generation = ++compareGeneration;
+  // تحديث منتقي المجموعات لحظة الإرسال من الفهرس الحالي، حتى لا تحكم لقطة
+  // قديمة رُسمت قبل وصول المجموعات إلى الواجهة فتتعطل المجموعة صامتة.
+  renderCompareAgents();
   const agentPayload = buildCompareAgentPayload();
   compareTurns.push({ role: 'user', content: fullQuestion, display: displayQuestion });
   const answerTurn = { role: 'assistant', answers: {}, searching: !!agentPayload };
@@ -660,6 +663,29 @@ function compareMergedAgents() {
   compareChosenGroups().forEach(group => {
     compareAgentsChosenInGroup(group).forEach(agent => {
       if (!agent || seen.has(agent.id)) return;
+      seen.add(agent.id);
+      out.push(agent);
+    });
+  });
+  return out;
+}
+
+// وكلاء حمولة المقارنة الفعلية: المختارون من الباحثين، ومعهم وكيل MCP نفسه
+// متى بقي له فرع مختار — فمجموعات كمجموعة «خزانة» وكيلها الوحيد من نوع MCP،
+// وكان يُرسَل باحثًا فيعمل؛ تصفيته على طريقة المحادثة أفرغت الحمولة فلم يجرِ
+// أي بحث وعادت النماذج تجيب من عندها.
+function comparePayloadAgents() {
+  const out = [];
+  const seen = new Set();
+  compareChosenGroups().forEach(group => {
+    compareAgentsChosenInGroup(group).forEach(agent => {
+      if (!agent || seen.has(agent.id)) return;
+      seen.add(agent.id);
+      out.push(agent);
+    });
+    (group.agents || []).filter(a => a && a.kind === 'mcp' && a.enabled !== false).forEach(agent => {
+      if (seen.has(agent.id)) return;
+      if (!toolsChosenInCompareMcp(agent).length) return;
       seen.add(agent.id);
       out.push(agent);
     });
@@ -1061,11 +1087,12 @@ function updateCompareDispatchModeUI() {
 }
 
 function buildCompareAgentPayload() {
-  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  if (!checkbox?.checked) return null;
+  // قرار التفعيل من مفتاح المقارنة المحفوظ لا من حالة خانة قديمة في الواجهة:
+  // تعطيل صريح من الباحث وحده يوقف المجموعة.
+  if (localStorage.getItem('almojtahed_compare_use_agent_group') === 'false') return null;
   const groups = compareChosenGroups();
   if (!groups.length) return null;
-  const agents = compareMergedAgents();
+  const agents = comparePayloadAgents();
   if (!agents.length) return null;
   const books = [];
   agents.forEach(agent => {
