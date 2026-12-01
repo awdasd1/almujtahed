@@ -7,7 +7,7 @@
     <title>المغني</title>
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.921">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.922">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,9 +26,9 @@
         <div class="header-top">
             <div class="brand-section">
                 <div class="brand-title">
-                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.921" alt="المغني">
+                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.922" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.921 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.922 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -1117,7 +1117,7 @@
                                     <h4>1. مدير المشروع (العقل الموجه)</h4>
                                     <span class="p-card-sub">إدارة خطة البحث وتنسيق استخراج الوكلاء والمقارنة</span>
                                 </div>
-                                <span class="p-card-quick-summary" id="pDirectorQuickSummary">Gemini 2.5 Flash</span>
+                                <span class="p-card-quick-summary" id="pDirectorQuickSummary">Gemini 3.5 Flash</span>
                                 <span class="p-status-pill active">نشط</span>
                                 <div class="p-card-collapse-icon">
                                     <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
@@ -1136,7 +1136,7 @@
                                     <div class="form-group" style="flex: 2; min-width: 260px;">
                                         <label>النموذج المقترح من OpenRouter (كامل القائمة):</label>
                                         <select id="pDirectorModel" class="form-select" data-model-picker="1">
-                                            <option value="google/gemini-2.5-flash">Gemini 2.5 Flash</option>
+                                            <option value="google/gemini-3.5-flash">Gemini 3.5 Flash</option>
                                             <option value="google/gemini-3.8-flash">Gemini 3.8 Flash</option>
                                             <option value="google/gemini-4-argon">Gemini 4 Argon</option>
                                             <option value="~anthropic/claude-opus-latest">Claude Opus Latest</option>
@@ -1632,7 +1632,7 @@
                                     <option value="google/gemini-4-carbon">Gemini Carbon — مساعد مدير التحقيق</option>
                                     <option value="google/gemini-3.1-pro-preview">Gemini 3.1 Pro — الأقوى</option>
                                     <option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5 — دقيق صادق</option>
-                                    <option value="google/gemini-2.5-flash">Gemini 2.5 Flash — سريع اقتصادي</option>
+                                    <option value="google/gemini-3.5-flash">Gemini 3.5 Flash — سريع اقتصادي</option>
                                 </select>
                             </label>
                             <button type="button" class="ms-btn ms-btn-primary" id="msAgentsBtn" onclick="msRunAgents()">شغّل الوكلاء على لوحات الأم</button>
@@ -1657,7 +1657,7 @@
                                     <option value="google/gemini-4-carbon">Gemini Carbon — مساعد مدير التحقيق</option>
                                     <option value="google/gemini-3.1-pro-preview">Gemini 3.1 Pro — الأقوى</option>
                                     <option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5</option>
-                                    <option value="google/gemini-2.5-flash">Gemini 2.5 Flash — أرخص</option>
+                                    <option value="google/gemini-3.5-flash">Gemini 3.5 Flash — أرخص</option>
                                 </select>
                             </label>
                             <button type="button" class="ms-btn" onclick="msShowAuthorBooks()">كتب المؤلف عندنا</button>
@@ -3866,7 +3866,7 @@
                             </div>
                             <select id="toolAiModelSelect" class="form-select" data-model-picker="1"
                                 style="width: 100%; padding: 7px 10px; font-size: 12.5px; border-radius: var(--radius-sm);">
-                                <option value="google/gemini-2.5-flash" selected>Gemini 2.5 Flash</option>
+                                <option value="google/gemini-3.5-flash" selected>Gemini 3.5 Flash</option>
                                 <option value="google/gemini-3.8-flash">Gemini 3.8 Flash</option>
                                 <option value="google/gemini-4-argon">Gemini 4 Argon</option>
                                 <option value="~anthropic/claude-opus-latest">Claude Opus Latest</option>
@@ -6307,7 +6307,7 @@
                         <label for="architectModelSelect">نموذج المهندس:</label>
                         <select id="architectModelSelect" class="form-select-sm" data-model-picker="1" style="max-width: 380px;">
                             <optgroup label="⭐ النماذج المقترحة">
-                                <option value="google/gemini-2.5-flash" selected>Gemini 2.5 Flash</option>
+                                <option value="google/gemini-3.5-flash" selected>Gemini 3.5 Flash</option>
                                 <option value="google/gemini-3.8-flash">Gemini 3.8 Flash</option>
                                 <option value="google/gemini-4-argon">Gemini 4 Argon</option>
                                 <option value="~anthropic/claude-opus-latest">Claude Opus Latest</option>
@@ -6501,7 +6501,7 @@
                     <div class="form-group" style="flex: 1.5;">
                         <label>نموذج مدير المشروع (OpenRouter):</label>
                         <select id="manualProjectDirectorModel" class="form-select" data-model-picker="1">
-                            <option value="google/gemini-2.5-flash" selected>Gemini 2.5 Flash</option>
+                            <option value="google/gemini-3.5-flash" selected>Gemini 3.5 Flash</option>
                             <option value="google/gemini-3.8-flash">Gemini 3.8 Flash</option>
                             <option value="google/gemini-4-argon">Gemini 4 Argon</option>
                             <option value="~anthropic/claude-opus-latest">Claude Opus Latest</option>
@@ -7653,27 +7653,27 @@
     <script src="/static/js/markmap-lib.min.js"></script>
     <script src="/static/js/g6.min.js"></script>
     <script src="/static/js/g2.min.js"></script>
-    <script src="/static/js/app.js?v=1.10.921"></script>
-    <script src="/static/js/theme_design.js?v=1.10.921"></script>
-    <script src="/static/js/search.js?v=1.10.921"></script>
-    <script src="/static/js/reader.js?v=1.10.921"></script>
-    <script src="/static/js/force3d.js?v=1.10.921"></script>
-    <script src="/static/js/share.js?v=1.10.921"></script>
-    <script src="/static/js/chat.js?v=1.10.921"></script>
-    <script src="/static/js/documents.js?v=1.10.921"></script>
-    <script src="/static/js/designs.js?v=1.10.921"></script>
-    <script src="/static/js/texts.js?v=1.10.921"></script>
-    <script src="/static/js/agents.js?v=1.10.921"></script>
-    <script src="/static/js/providers.js?v=1.10.921"></script>
-    <script src="/static/js/tools.js?v=1.10.921"></script>
-    <script src="/static/js/shamela_link.js?v=1.10.921"></script>
-    <script src="/static/js/projects.js?v=1.10.921"></script>
-    <script src="/static/js/manuscripts.js?v=1.10.921"></script>
-    <script src="/static/js/reading.js?v=1.10.921"></script>
-    <script src="/static/js/archive.js?v=1.10.921"></script>
-    <script src="/static/js/compare.js?v=1.10.921"></script>
-    <script src="/static/js/local_models.js?v=1.10.921"></script>
-    <script src="/static/js/changelog.js?v=1.10.921"></script>
+    <script src="/static/js/app.js?v=1.10.922"></script>
+    <script src="/static/js/theme_design.js?v=1.10.922"></script>
+    <script src="/static/js/search.js?v=1.10.922"></script>
+    <script src="/static/js/reader.js?v=1.10.922"></script>
+    <script src="/static/js/force3d.js?v=1.10.922"></script>
+    <script src="/static/js/share.js?v=1.10.922"></script>
+    <script src="/static/js/chat.js?v=1.10.922"></script>
+    <script src="/static/js/documents.js?v=1.10.922"></script>
+    <script src="/static/js/designs.js?v=1.10.922"></script>
+    <script src="/static/js/texts.js?v=1.10.922"></script>
+    <script src="/static/js/agents.js?v=1.10.922"></script>
+    <script src="/static/js/providers.js?v=1.10.922"></script>
+    <script src="/static/js/tools.js?v=1.10.922"></script>
+    <script src="/static/js/shamela_link.js?v=1.10.922"></script>
+    <script src="/static/js/projects.js?v=1.10.922"></script>
+    <script src="/static/js/manuscripts.js?v=1.10.922"></script>
+    <script src="/static/js/reading.js?v=1.10.922"></script>
+    <script src="/static/js/archive.js?v=1.10.922"></script>
+    <script src="/static/js/compare.js?v=1.10.922"></script>
+    <script src="/static/js/local_models.js?v=1.10.922"></script>
+    <script src="/static/js/changelog.js?v=1.10.922"></script>
 
     <script>
         window.refreshLucideIcons = function () {

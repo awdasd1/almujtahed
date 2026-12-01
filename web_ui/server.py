@@ -1647,27 +1647,34 @@ OPENROUTER_DEFAULT_KEY = os.getenv("OPENROUTER_API_KEY", "").strip()
 
 MODEL_ALIAS_MAP = {
     # Anthropic Claude aliases to official OpenRouter IDs
-    "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-    "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-    "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-    "claude-3-opus": "anthropic/claude-3-opus",
-    
+    # (سلسلة Claude 3 تقاعدت من الكتالوج — حادثة 2026-12-01)
+    "claude-3-7-sonnet": "anthropic/claude-sonnet-4.5",
+    "claude-3-5-sonnet": "anthropic/claude-sonnet-4.5",
+    "claude-3-5-haiku": "anthropic/claude-sonnet-4.5",
+    "claude-3-opus": "anthropic/claude-opus-4.8",
+    "anthropic/claude-3.7-sonnet": "anthropic/claude-sonnet-4.5",
+    "anthropic/claude-3.5-sonnet": "anthropic/claude-sonnet-4.5",
+    "anthropic/claude-3-opus": "anthropic/claude-opus-4.8",
+
     # Google Gemini aliases to active models
-    "gemini-2.5-flash": "google/gemini-2.5-flash",
-    "google/gemini-2.5-flash": "google/gemini-2.5-flash",
+    # (gemini-2.5-flash/pro تقاعدا من OpenRouter — حادثة 2026-12-01)
+    "gemini-2.5-flash": "google/gemini-3.5-flash",
+    "google/gemini-2.5-flash": "google/gemini-3.5-flash",
+    "gemini-2.5-pro": "google/gemini-3.1-pro-preview",
+    "google/gemini-2.5-pro": "google/gemini-3.1-pro-preview",
     "gemini-3.8-flash": "google/gemini-3.8-flash",
     "google/gemini-3.8-flash": "google/gemini-3.8-flash",
     "gemini-3.5-flash": "google/gemini-3.5-flash",
     "google/gemini-3.5-flash": "google/gemini-3.5-flash",
-    "gemini-2.0-flash": "google/gemini-2.5-flash",
-    "google/gemini-2.0-flash": "google/gemini-2.5-flash",
-    "google/gemini-2.0-flash-lite": "google/gemini-2.5-flash",
-    "google/gemini-1.5-pro": "google/gemini-2.5-pro",
-    "gemini-1.5-pro": "google/gemini-2.5-pro",
-    "gemini-flash-8": "google/gemini-2.5-flash",
-    "gemini-flash-8b": "google/gemini-2.5-flash",
-    "google/gemini-flash-1.5-8b": "google/gemini-2.5-flash",
-    "google/gemini-flash-8": "google/gemini-2.5-flash",
+    "gemini-2.0-flash": "google/gemini-3.5-flash",
+    "google/gemini-2.0-flash": "google/gemini-3.5-flash",
+    "google/gemini-2.0-flash-lite": "google/gemini-3.5-flash",
+    "google/gemini-1.5-pro": "google/gemini-3.1-pro-preview",
+    "gemini-1.5-pro": "google/gemini-3.1-pro-preview",
+    "gemini-flash-8": "google/gemini-3.5-flash",
+    "gemini-flash-8b": "google/gemini-3.5-flash",
+    "google/gemini-flash-1.5-8b": "google/gemini-3.5-flash",
+    "google/gemini-flash-8": "google/gemini-3.5-flash",
     
     # DeepSeek & OpenAI
     "deepseek-r1": "deepseek/deepseek-r1",
@@ -1680,7 +1687,7 @@ MODEL_ALIAS_MAP = {
 
 def normalize_model_id(m: str) -> str:
     if not m:
-        return "google/gemini-2.5-flash"
+        return "google/gemini-3.5-flash"
     m_clean = str(m).strip()
     return MODEL_ALIAS_MAP.get(m_clean, m_clean)
 
@@ -22539,13 +22546,7 @@ def _free_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     key = owner_openrouter_key(request, req.api_key)
     if not key:
         return {**base, "reply": "⚠️ البحث الحر يحتاج مفتاح OpenRouter مضبوطًا في الخدمات."}
-    alias = {
-        "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-        "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-        "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-        "claude-3-opus": "anthropic/claude-3-opus",
-    }
-    model = alias.get(req.model or "", req.model)
+    model = normalize_model_id(req.model or "")
     base["model"] = model
     dialog = [{"role": m.role, "content": m.content} for m in req.messages
               if m.role in ("user", "assistant") and (m.content or "").strip()]
@@ -22781,12 +22782,29 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
     return "توجيهات بحث من تطبيق المغني:\n" + "\n".join(f"- {p}" for p in parts)
 
 
-_MCP_MODEL_ALIAS = {
-    "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-    "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-    "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-    "claude-3-opus": "anthropic/claude-3-opus",
-}
+def _openrouter_chat_read(key: str, payload: dict) -> dict:
+    """نداء OpenRouter واحد؛ خطأ المزود يُرفع بنصّه (رسالته ورمزه)
+    لا برقم HTTP مجرد — حتى يعرف الباحث أن نموذجه تقاعد مثلًا
+    (حادثة 2026-12-01: «404» وحده أخفى سبب فشل وضع MCP الخام)."""
+    o_req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                 "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni MCP"},
+        data=json.dumps(payload).encode("utf-8"))
+    try:
+        with urllib.request.urlopen(o_req, timeout=240) as resp:
+            return json.loads(resp.read().decode("utf-8"))
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            raw_body = exc.read().decode("utf-8", "replace")
+            parsed = json.loads(raw_body)
+            detail = str((parsed.get("error") or {}).get("message")
+                         or raw_body)[:400]
+        except Exception:
+            detail = ""
+        raise RuntimeError(
+            f"خطأ المزود ({exc.code}): {detail or exc.reason}") from exc
 
 
 def _mcp_model_loop(*, key: str, model: str, request: Any,
@@ -22800,13 +22818,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     هي، بلا رسالة نظام مضافة وبلا أي معالجة لاحقة للجواب."""
 
     def _read(payload: dict) -> dict:
-        o_req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                     "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni MCP"},
-            data=json.dumps(payload).encode("utf-8"))
-        with urllib.request.urlopen(o_req, timeout=240) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        return _openrouter_chat_read(key, payload)
 
     read = read_fn or _read
     dialog = ([{"role": "system", "content": guidance}] if guidance else []) + list(messages)
@@ -22896,9 +22908,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
 
     def _one(entry: Dict[str, Any]) -> Dict[str, Any]:
         name = str(entry.get("name") or entry.get("url") or "MCP")
-        model = _MCP_MODEL_ALIAS.get(
-            str(entry.get("model") or req.model or ""),
-            str(entry.get("model") or req.model or ""))
+        model = normalize_model_id(str(entry.get("model") or req.model or ""))
         server = {"name": name, "tools": entry.get("tools") or []}
         if entry.get("internal") or _is_internal_mcp_url(str(entry.get("url") or "")):
             server["url"] = f"http://127.0.0.1:{port}/mcp"
@@ -22951,7 +22961,7 @@ def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
         return {**base, "reply": f"⚠️ تعذر تجهيز أدوات MCP: {exc}"}
     if not tools:
         return {**base, "reply": "⚠️ لم تتوفر أدوات MCP من الخادم الداخلي."}
-    model = _MCP_MODEL_ALIAS.get(req.model or "", req.model)
+    model = normalize_model_id(req.model or "")
     base["model"] = model
     messages = [{"role": m.role, "content": m.content} for m in req.messages
                 if m.role in ("user", "assistant") and (m.content or "").strip()]
@@ -25130,39 +25140,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                 except Exception as _rc_err:
                     print(f"🏛 [Risk Control] تعذر تجهيز توجيه الضبط: {_rc_err}", flush=True)
 
-            call_model = req.model
-            model_alias_map = {
-                # Anthropic Claude aliases to official OpenRouter IDs
-                "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-                "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-                "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-                "claude-3-opus": "anthropic/claude-3-opus",
-                
-                # Google Gemini aliases to active 1M-context models
-                "gemini-2.5-flash": "google/gemini-2.5-flash",
-                "google/gemini-2.5-flash": "google/gemini-2.5-flash",
-                "gemini-3.8-flash": "google/gemini-3.8-flash",
-                "google/gemini-3.8-flash": "google/gemini-3.8-flash",
-                "gemini-2.0-flash": "google/gemini-2.5-flash",
-                "google/gemini-2.0-flash": "google/gemini-2.5-flash",
-                "google/gemini-2.0-flash-lite": "google/gemini-2.5-flash",
-                "google/gemini-1.5-pro": "google/gemini-2.5-pro",
-                "gemini-1.5-pro": "google/gemini-2.5-pro",
-                "gemini-flash-8": "google/gemini-2.5-flash",
-                "gemini-flash-8b": "google/gemini-2.5-flash",
-                "google/gemini-flash-1.5-8b": "google/gemini-2.5-flash",
-                "google/gemini-flash-8": "google/gemini-2.5-flash",
-                
-                # DeepSeek & OpenAI
-                "deepseek-r1": "deepseek/deepseek-r1",
-                "deepseek-v3": "deepseek/deepseek-chat",
-                "deepseek/deepseek-v4.1-flash": "deepseek/deepseek-chat",
-                "o3-mini": "openai/o3-mini",
-                "gpt-4o": "openai/gpt-4o",
-                "gpt-4o-mini": "openai/gpt-4o-mini"
-            }
-            if call_model in model_alias_map:
-                call_model = model_alias_map[call_model]
+            call_model = normalize_model_id(req.model or "")
             def _get_safe_max_tokens_for_model(m_name: str, req_tokens: Optional[int] = None) -> int:
                 m_lower = (m_name or "").lower()
                 if "claude-3.7" in m_lower or "claude-3-7" in m_lower:
@@ -32558,19 +32536,7 @@ async def plan_project_architecture(req: PlanRequest, request: Request):
     توليد خطة قياسية متكاملة خطوة بخطوة لهندسة المشروع البحثي وتوزيع الوكلاء
     """
     key = owner_openrouter_key(request, req.api_key)
-    call_model = (req.planning_model or "").strip() or "google/gemini-2.5-flash"
-    
-    # تطبيع الاختصارات القديمة فقط دون المساس بنماذج Anthropic المختارة
-    legacy_aliases = {
-        "gemini-2.5-flash": "google/gemini-2.5-flash",
-        "gemini-2.0-flash": "google/gemini-2.5-flash",
-        "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-        "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-        "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-        "claude-3-opus": "anthropic/claude-3-opus"
-    }
-    if call_model in legacy_aliases:
-        call_model = legacy_aliases[call_model]
+    call_model = normalize_model_id((req.planning_model or "").strip())
 
     planner_system_prompt = (
         "أنت «العقل المدبر والمخطط المنهجي للمشاريع البحثية التراثية» في منظومة المغني المتصلة بالمكتبة الشاملة (8.15 مليون نص تراثي).\n"
@@ -34185,20 +34151,8 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
             "status": "error",
             "message": "لم يتم العثور على مفتاح OpenRouter API. يرجى إدخال المفتاح في إعدادات المنظومة أو ملف .env لمحادثة مهندس التخطيط المعماري."
         }
-    call_model = (req.planning_model or "").strip() or "google/gemini-2.5-flash"
+    call_model = normalize_model_id((req.planning_model or "").strip())
     ms_domain = str(req.domain or "").strip().lower() in ("manuscripts", "ms", "tahqeeq", "تحقيق")
-    
-    # تطبيع الاختصارات القديمة فقط دون المساس بنماذج Anthropic المختارة
-    legacy_aliases = {
-        "gemini-2.5-flash": "google/gemini-2.5-flash",
-        "gemini-2.0-flash": "google/gemini-2.5-flash",
-        "claude-3-7-sonnet": "anthropic/claude-3.7-sonnet",
-        "claude-3-5-sonnet": "anthropic/claude-3.5-sonnet",
-        "claude-3-5-haiku": "anthropic/claude-3.5-haiku",
-        "claude-3-opus": "anthropic/claude-3-opus"
-    }
-    if call_model in legacy_aliases:
-        call_model = legacy_aliases[call_model]
 
     # استكشاف الكتب المتوفرة في المخزن تلقائياً بناءً على حوار الباحث وفنون المسألة وحدودها الزمنية
     all_user_text = " ".join([str(m.get("content") or "") for m in req.messages if m.get("role") == "user"])

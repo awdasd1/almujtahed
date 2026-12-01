@@ -41,7 +41,7 @@ const PROVIDER_MODELS_PRESETS = {
 let openrouterModelsList = [];
 
 const SUGGESTED_MODELS = [
-  { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+  { id: 'google/gemini-3.5-flash', name: 'Gemini 3.5 Flash' },
   { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
   { id: 'google/gemini-4-argon', name: 'Gemini 4 Argon' },
   { id: '~anthropic/claude-opus-latest', name: 'Claude Opus Latest' },

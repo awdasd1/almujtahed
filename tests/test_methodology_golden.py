@@ -1612,6 +1612,66 @@ class McpModesContractTests(unittest.TestCase):
         self.assertIn('value="1048576" selected', html)
 
 
+class RetiredModelHealingTests(unittest.TestCase):
+    """نماذج متقاعدة عند المزود (حادثة 2026-12-01: حذف OpenRouter
+    gemini-2.5-flash/pro ففشل وضع MCP الخام بـ«404» مجرد بلا تفسير):
+    التطبيع المركزي يحوّل كل اسم متقاعد إلى خليفة حيّ، ومسارات MCP
+    تمرّ عبره، وخطأ المزود يُعرض بنصّه لا برقم HTTP وحده."""
+
+    RETIRED = ("google/gemini-2.5-flash", "google/gemini-2.5-pro",
+               "anthropic/claude-3.7-sonnet", "anthropic/claude-3.5-sonnet",
+               "anthropic/claude-3-opus")
+
+    def test_normalizer_heals_retired_ids(self):
+        for mid in ("google/gemini-2.5-flash", "gemini-2.5-flash",
+                    "google/gemini-2.0-flash", "google/gemini-2.5-pro",
+                    "google/gemini-1.5-pro", "", "claude-3-7-sonnet"):
+            out = server.normalize_model_id(mid)
+            self.assertNotIn(out, self.RETIRED,
+                             f"{mid!r} ما زال يحوّل إلى متقاعد: {out}")
+
+    def test_mcp_paths_normalize_model(self):
+        with open(os.path.join(ROOT, "web_ui", "server.py"),
+                  encoding="utf-8") as fh:
+            srv = fh.read()
+        raw = srv[srv.index("def _raw_mcp_chat_sync"):
+                  srv.index("def _record_research_metrics")]
+        self.assertIn("normalize_model_id", raw,
+                      "المسار الخام يتجاوز التطبيع المركزي")
+        direct = srv[srv.index("def _mcp_direct_chat_sync"):
+                     srv.index("def _raw_mcp_chat_sync")]
+        self.assertIn("normalize_model_id", direct,
+                      "المسار المباشر يتجاوز التطبيع المركزي")
+        self.assertEqual(srv.count('"claude-3-7-sonnet":'), 1,
+                         "خرائط أسماء مكررة خارج التطبيع المركزي "
+                         "(مصدر حقيقة واحد)")
+
+    def test_provider_error_body_surfaced(self):
+        import io
+        import json as _json
+        import urllib.error
+        import urllib.request
+        body = _json.dumps({"error": {
+            "message": "google/gemini-2.5-flash is no longer available "
+                       "on OpenRouter", "code": 404}}).encode("utf-8")
+        err = urllib.error.HTTPError(
+            "https://openrouter.ai/api/v1/chat/completions",
+            404, "Not Found", {}, io.BytesIO(body))
+
+        def _raise(*a, **k):
+            raise err
+
+        saved = urllib.request.urlopen
+        try:
+            urllib.request.urlopen = _raise
+            with self.assertRaises(Exception) as ctx:
+                server._openrouter_chat_read("k", {"model": "m"})
+        finally:
+            urllib.request.urlopen = saved
+        self.assertIn("no longer available", str(ctx.exception),
+                      "خطأ المزود يُبتلع ويبقى 404 مجردًا")
+
+
 class MethodologyContractTests(unittest.TestCase):
     """حراس نصية لعقود المنهجية حتى لا تُسقطها طبقة لاحقة بصمت."""
 
