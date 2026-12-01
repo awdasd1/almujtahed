@@ -1550,8 +1550,25 @@ def hadith_dossier(text: str = "", limit: int = 8, brief: bool = False,
     return _res
 
 
+def _format_ready_citation(title: Any, author: Any, part: Any, page_num: Any, book_id: Any) -> str:
+    """صيغة عزو جاهزة بالطبعة والرقم (على غرار citation.markdown في الشاملة):
+    ينسخها النموذج حرفيًا فتتطابق الطبعة والصفحة عند الختم بنسبة 100%."""
+    t = str(title or "").strip()
+    a = str(author or "").strip()
+    p = str(part or "").strip()
+    pg = str(page_num or "").strip()
+    bid = str(book_id or "").strip().lstrip("#")
+    if p and p != "None":
+        loc = f"({p}-{pg})" if pg else f"({p})"
+    else:
+        loc = f"ص ({pg})" if pg else ""
+    head = f"{t} لـ{a}" if (a and a not in t) else t
+    tag = f" [#{bid}]" if bid else ""
+    return f"{head} {loc}{tag}".strip()
+
+
 def _attach_texts(node: Any, budget: int, cap: List[int]) -> None:
-    """إرفاق نص الصفحة الأصلي بأول مواضع البنية (كتب/صفحات) حتى سقف عدد."""
+    """إرفاق نص الصفحة الأصلي وحقل citation الجاهز بالطبعة والرقم بأول مواضع البنية."""
     if cap[0] <= 0:
         return
     if isinstance(node, dict):
@@ -1561,6 +1578,14 @@ def _attach_texts(node: Any, budget: int, cap: List[int]) -> None:
             body = (page.get("body") or "").strip()
             if body:
                 node["text"] = body[:budget]
+                bk = gp.get("book") or {}
+                node["citation"] = _format_ready_citation(
+                    bk.get("title") or node.get("title"),
+                    bk.get("author") or node.get("author"),
+                    page.get("part") or node.get("part"),
+                    page.get("page_num") or node.get("page_num"),
+                    bk.get("book_id") or node.get("book_id"),
+                )
                 cap[0] -= 1
         for v in node.values():
             _attach_texts(v, budget, cap)
@@ -1703,11 +1728,17 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
     import library_search
     idx = library_search.get_index()
     d = idx.dossier_topic(topic, per_cell=int(per_cell or 2), death_max=death_max)
-    cap = [12 if brief else 24]
+    cap_start = 16 if brief else 30
+    cap = [cap_start]
     _enc_b = 900 if brief else 2200
     _cell_b = 900 if brief else 1800
     _auth_b = 5000 if brief else 10000
-    # أولوية قصوى: إرفاق نص كامل (حتى 10000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
+    # أولوية قصوى (1): شريحة كتب الخلاف العالي وشروح الحديث الجامعة (فتح الباري، شرح النووي،
+    # المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار) — تجمع سائر الأقوال وتعقّب الإجماعات
+    khilaf_rows = d.get("khilaf_and_shuruh") or []
+    for _kr in khilaf_rows[:(3 if brief else 5)]:
+        _attach_texts([_kr], _auth_b, cap)
+    # أولوية قصوى (2): إرفاق نص كامل (حتى 10000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
     # حتى لا ينقطع كلام المؤلف بعد حكاية قول المخالف قبل رده وترجيحه.
     key_auth = d.get("key_authorities") or {}
     for mh_rows in key_auth.values():
@@ -1729,12 +1760,13 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
                 hits = cell.get("hits") or []
                 if rnd < len(hits):
                     _attach_texts([hits[rnd]], _cell_b, cap)
-    d["texts_attached"] = (12 if brief else 24) - cap[0]
+    d["texts_attached"] = cap_start - cap[0]
     if brief:
         # تقليم الحقول: النحيف يبقي مفاتيح الاستدلال والنص فقط
-        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id", "text", "mode", "heading", "snippet")
+        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id", "text", "citation", "mode", "heading", "snippet")
         def _trim(rows):
             return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
+        d["khilaf_and_shuruh"] = _trim(d.get("khilaf_and_shuruh"))
         d["encyclopedia_entries"] = _trim(d.get("encyclopedia_entries"))
         d["headings"] = _trim(d.get("headings"))
         d["key_authorities"] = {mk: _trim(mv) for mk, mv in key_auth.items()}
@@ -1743,13 +1775,13 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
                 cell["hits"] = _trim(cell.get("hits"))
     _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
     mandatory_steps = (
-        "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH book texts only, NOT primary hadith takhrij. "
+        "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH + KHILAF/SHURUH texts (see khilaf_and_shuruh + key_authorities), NOT primary hadith takhrij. "
         "Before writing your final answer: "
         "(1) Call hadith_dossier(text=...) IN PARALLEL IN ONE ROUND (all hadiths simultaneously) for EVERY main proof hadith you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith from memory or secondhand from fiqh books, and NEVER cite a contemporary takhrij book before الصحيحان/السنن; "
-        "(2) Open needed primary madhhab authority pages from key_authorities in one call using read_pages_batch; "
-        "(3) Check your verbatim quotes with verify_batch before delivering."
+        "(2) Read khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الإشراف، نيل الأوطار) AND key_authorities to capture ALL positions (including التخيير/الظاهرية/تعقّب الإجماع), opening full chapters if needed via read_pages_batch(scope='section'); "
+        "(3) Attribute every view to its actual speaker, not the reporter (OWN VIEW vs REPORTED VIEW), copy the exact ready `citation` string, and check verbatim quotes with verify_batch."
     )
-    d["note"] = (d.get("note") or "") + " أُرفقت نصوص أمهات المذاهب (key_authorities) والموسوعات والطبقات الزمنية؛ استدعِ hadith_dossier لكل حديث رئيسي قبل الكتابة ولا تخرّجه بالواسطة من كتب الفقه، واقرأ ما يلزم من الصفحات دفعةً واحدة بـread_pages_batch."
+    d["note"] = (d.get("note") or "") + " أُرفقت نصوص شروح الحديث وكتب الخلاف العالي (khilaf_and_shuruh) وأمهات المذاهب (key_authorities) مع حقل citation جاهز بالطبعة والرقم؛ استدعِ hadith_dossier لكل حديث رئيسي بالتوازي في جولة واحدة، واستخدم read_pages_batch(scope='section') لفتح الفصل كاملًا عند الحاجة."
     return {"mandatory_next_steps": mandatory_steps, **d}
 
 
@@ -2202,7 +2234,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "read_pages_batch",
-            "description": "قراءة دفعية متوازية حتى ١٥ صفحة (أو مدى قصير من ١–٣ صفحات) من عدة كتب مختلفة في استدعاء واحد — تُرجع المتن مفصولًا عن الحاشية + العنوان الحاكم للباب + كائن الإحالة + تحذير بتر إن كان الكتاب ناقصًا. استخدمها بدل استدعاء get_page مرارًا.",
+            "description": "قراءة دفعية متوازية حتى ١٥ موضعًا من عدة كتب في استدعاء واحد — تدعم scope='section' لفتح الفصل/الباب كاملًا من فهرس الكتاب (حتى ٦ صفحات) وcontext لقراءة الصفحات المجاورة، وتعيد المتن مفصولًا عن الحاشية + العنوان الحاكم + citation_ready الجاهز بالطبعة والرقم.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2215,7 +2247,9 @@ SHAMELA_MCP_TOOLS_SPEC = [
                                 "book": {"type": "string", "description": "رقم الكتاب أو اسمه"},
                                 "page_num": {"type": "integer", "description": "رقم الصفحة"},
                                 "part": {"type": "string", "description": "رقم الجزء إن وجد"},
-                                "end_page": {"type": "integer", "description": "اختياري: لقراءة حتى 3 صفحات متتابعة"}
+                                "end_page": {"type": "integer", "description": "اختياري: لقراءة حتى 3 صفحات متتابعة"},
+                                "scope": {"type": "string", "enum": ["page", "section"], "description": "اختياري: 'section' لفتح الفصل/الباب الحاكم كاملًا حول الصفحة (حتى 6 صفحات)"},
+                                "context": {"type": "integer", "description": "اختياري (0–2): عدد الصفحات المجاورة قبل وبعد الصفحة المطلوبة"}
                             },
                             "required": ["book", "page_num"]
                         }
@@ -2983,10 +3017,70 @@ def _cached_book_coverage_warning(book: Any) -> Optional[str]:
     return warn
 
 
+def _section_pages_for_location(book: Any, page_num: int, part: Optional[str] = None,
+                                max_pages: int = 6) -> Optional[List[int]]:
+    """استخراج أرقام صفحات الفصل/الباب الحاكم لصفحة معينة من فهرس الكتاب (scope='section')."""
+    rb = _readable_book(book)
+    if not rb:
+        return None
+    p_str = str(part).strip() if part and str(part).strip() != "None" else None
+    entries = rb.get("entries") or []
+    target_idx = None
+    for idx_e, e in enumerate(entries):
+        if p_str and str(e.get("part") or "") != p_str:
+            continue
+        if e.get("page_num") is not None and int(e["page_num"]) == int(page_num):
+            target_idx = idx_e
+            break
+    if target_idx is None:
+        return None
+    target = entries[target_idx]
+    t_pid = target.get("page_id")
+    t_part = str(target.get("part") or "")
+    sec_start_pid, sec_end_pid = None, None
+    if t_pid is not None:
+        for item in (rb["toc"]() or []):
+            pid = item.get("page_id")
+            if pid is None:
+                continue
+            pid_i = int(pid)
+            if pid_i <= int(t_pid):
+                sec_start_pid = pid_i
+            else:
+                sec_end_pid = pid_i
+                break
+    pages: List[int] = []
+    if sec_start_pid is not None:
+        for e in entries:
+            if str(e.get("part") or "") != t_part:
+                continue
+            epid = e.get("page_id")
+            if epid is None:
+                continue
+            if int(epid) < sec_start_pid:
+                continue
+            if sec_end_pid is not None and int(epid) >= sec_end_pid:
+                break
+            pn = e.get("page_num")
+            if pn is not None and int(pn) not in pages:
+                pages.append(int(pn))
+    if not pages:
+        return None
+    if len(pages) > max_pages:
+        try:
+            pos = pages.index(int(page_num))
+        except ValueError:
+            pos = 0
+        start = max(0, min(pos - 1, len(pages) - max_pages))
+        pages = pages[start:start + max_pages]
+    return pages
+
+
 def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
                      max_chars_per_page: int = 4500) -> Dict[str, Any]:
     """قراءة دفعية متوازية حتى 15 موضعًا من كتب مختلفة في استدعاء واحد:
-    تعيد لكل موضع المتن مفصولًا عن الحاشية + العنوان الحاكم + كائن الإحالة + تحذير بتر إن وجد."""
+    تدعم scope='section' لقراءة الفصل كاملًا من الفهرس وcontext للصفحات المجاورة،
+    وتعيد لكل موضع المتن مفصولًا عن الحاشية + العنوان الحاكم + citation_ready الجاهز بالطبعة والرقم."""
     import concurrent.futures as _cf
     reqs = [it for it in (items or []) if isinstance(it, dict) and it.get("book") and it.get("page_num") is not None][:15]
     if not reqs:
@@ -2996,22 +3090,35 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
     def _one(it: Dict[str, Any]) -> Dict[str, Any]:
         book = str(it.get("book") or "").strip()
         part = it.get("part")
+        scope = str(it.get("scope") or "page").strip().lower()
         try:
             p_start = int(it.get("page_num"))
         except Exception:
             return {"status": "error", "book": book, "error": "page_num غير صالح"}
         p_end_raw = it.get("end_page")
-        p_end = p_start
-        if p_end_raw is not None:
+        ctx = 0
+        try:
+            ctx = max(0, min(int(it.get("context") or 0), 2))
+        except Exception:
+            ctx = 0
+        page_nums: List[int] = [p_start]
+        if scope == "section":
+            sec_pages = _section_pages_for_location(book, p_start, part=part, max_pages=6)
+            if sec_pages:
+                page_nums = sec_pages
+        elif p_end_raw is not None:
             try:
-                p_end = max(p_start, min(int(p_end_raw), p_start + 2))
+                p_end = max(p_start, min(int(p_end_raw), p_start + 3))
+                page_nums = list(range(p_start, p_end + 1))
             except Exception:
-                p_end = p_start
+                page_nums = [p_start]
+        elif ctx > 0:
+            page_nums = list(range(max(1, p_start - ctx), p_start + ctx + 1))
 
-        if p_end > p_start:
+        if len(page_nums) > 1:
             pages_body, pages_foot = [], []
             first_card, first_cit, actual_part = None, None, part
-            for pn in range(p_start, p_end + 1):
+            for pn in page_nums:
                 r = get_page(book, pn, part=part)
                 if r.get("status") != "ok":
                     continue
@@ -3027,9 +3134,10 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
             if not first_card:
                 return {"status": "error", "book": book, "part": part, "page_num": p_start,
                         "error": "تعذر قراءة الصفحات المطلوبة."}
-            body = "\n\n".join(pages_body)[:cap_chars * (p_end - p_start + 1)]
-            footnotes = "\n\n".join(pages_foot)[:cap_chars]
+            body = "\n\n".join(pages_body)[:min(cap_chars * len(page_nums), 24000)]
+            footnotes = "\n\n".join(pages_foot)[:min(cap_chars * 2, 12000)]
             card, citation = first_card, first_cit
+            p_start_eff, p_end_eff = page_nums[0], page_nums[-1]
         else:
             r = get_page(book, p_start, part=part)
             if r.get("status") != "ok":
@@ -3041,6 +3149,7 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
             card = r.get("book") or {}
             citation = r.get("citation")
             actual_part = pg.get("part") or part
+            p_start_eff, p_end_eff = p_start, None
 
         heading_title = None
         if include_heading:
@@ -3053,16 +3162,22 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
 
         bid_key = str((card or {}).get("book_id") or book)
         cov_warn = _cached_book_coverage_warning(bid_key)
+        cit_ready = _format_ready_citation(
+            (card or {}).get("title"), (card or {}).get("author"),
+            actual_part, p_start, (card or {}).get("book_id"),
+        )
         entry = {
             "status": "ok",
             "book": card,
             "part": actual_part,
-            "page_num": p_start,
-            "end_page": p_end if p_end > p_start else None,
+            "page_num": p_start_eff,
+            "end_page": p_end_eff,
+            "scope": scope,
             "heading": heading_title,
             "body": body,
             "footnotes": footnotes,
             "citation": citation,
+            "citation_ready": cit_ready,
         }
         if cov_warn:
             entry["coverage_warning"] = cov_warn

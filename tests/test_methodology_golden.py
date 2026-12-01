@@ -2668,6 +2668,105 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("المجموع", res_pg.get("book_title") or "")
         self.assertNotIn("اللفيف", res_pg.get("book_title") or "")
 
+    def test_mcp_secrets_1_10_942_khilaf_shuruh_citation_section_scope_and_attribution(self):
+        """ترقية 1.10.942 بأسرار الشاملة وخزانة المعارف:
+        1) library_search.dossier_topic يعيد شريحة khilaf_and_shuruh (فتح الباري/شرح النووي/المغني/بداية المجتهد/الإشراف/نيل الأوطار)
+           وينفّذ البحث بالتوازي الداخلي.
+        2) fiqh_dossier يرفق نصوص khilaf_and_shuruh بميزانية 10000 حرف وحقل citation جاهز بالطبعة والرقم.
+        3) read_pages_batch يدعم scope='section' لقراءة الفصل كاملًا من فهرس الكتاب ويعيد citation_ready.
+        4) ALMOGHNI_MCP_GUIDE ينص على نسبة القول لقائله لا لناقله واستخدام citation الجاهز وscope='section'."""
+        import library_search
+        import shamela_local_mcp as slm
+        import server
+
+        # 1) _KHILAF_SHURUH_IDS موجود ويضم أمهات شروح الحديث والخلاف العالي
+        k_ids = getattr(library_search.LibraryIndex, "_KHILAF_SHURUH_IDS", None)
+        self.assertIsNotNone(k_ids, "يجب تعريف _KHILAF_SHURUH_IDS في LibraryIndex")
+        for must_id in (1455, 1473, 2437, 5841, 8155, 1113):
+            self.assertIn(must_id, k_ids)
+
+        # 2) fiqh_dossier يرفق نص khilaf_and_shuruh مع حقل citation الجاهز
+        orig_get_idx = library_search.get_index
+        orig_gp = slm.get_page
+        try:
+            class _FakeIdx:
+                def dossier_topic(self, topic, per_cell=2, death_max=None):
+                    return {
+                        "status": "ok", "topic": topic,
+                        "khilaf_and_shuruh": [{
+                            "book_id": 1455, "title": "فتح الباري بشرح البخاري - ط السلفية",
+                            "author": "ابن حجر العسقلاني", "part": "3", "page_num": 94, "page_id": 1761,
+                        }],
+                        "key_authorities": {}, "encyclopedia_entries": [],
+                        "headings": [], "layers": [], "note": "",
+                    }
+            library_search.get_index = lambda: _FakeIdx()
+            slm.get_page = lambda bid, pn, part=None: {
+                "status": "ok",
+                "book": {"book_id": int(bid), "title": "فتح الباري بشرح البخاري - ط السلفية", "author": "ابن حجر العسقلاني"},
+                "page": {"part": str(part or "3"), "page_num": int(pn), "body": "قول ابن حجر في سجود السهو " * 120, "footnotes": ""},
+                "citation": {"book_id": int(bid), "book_title": "فتح الباري بشرح البخاري - ط السلفية", "part": "3", "page_num": 94},
+            }
+            d_out = slm.fiqh_dossier("سجود السهو", brief=False)
+            self.assertIn("khilaf_and_shuruh", d_out)
+            ks0 = d_out["khilaf_and_shuruh"][0]
+            self.assertIn("text", ks0, "لم يُرفق نص الصفحة لـ khilaf_and_shuruh")
+            self.assertIn("citation", ks0, "لم يُرفق حقل citation الجاهز بالطبعة والرقم")
+            self.assertIn("فتح الباري", ks0["citation"])
+            self.assertIn("3-94", ks0["citation"])
+            self.assertIn("#1455", ks0["citation"])
+        finally:
+            library_search.get_index = orig_get_idx
+            slm.get_page = orig_gp
+
+        # 3) read_pages_batch يدعم scope='section' لقراءة صفحات الفصل كاملًا من الفهرس
+        orig_rb = slm._readable_book
+        orig_gp2 = slm.get_page
+        orig_ih = slm.get_issue_heading
+        orig_cw = slm._cached_book_coverage_warning
+        try:
+            fake_entries = [
+                {"part": "3", "page_num": 93, "page_id": 10, "seq": 10},
+                {"part": "3", "page_num": 94, "page_id": 11, "seq": 11},
+                {"part": "3", "page_num": 95, "page_id": 12, "seq": 12},
+                {"part": "3", "page_num": 96, "page_id": 13, "seq": 13},
+            ]
+            slm._readable_book = lambda b: {
+                "entries": fake_entries,
+                "toc": lambda: [
+                    {"title_text": "باب ما جاء في السهو", "page_id": 10},
+                    {"title_text": "باب آخر", "page_id": 13},
+                ],
+            }
+            slm.get_page = lambda b, pn, part=None: {
+                "status": "ok",
+                "book": {"book_id": 1455, "title": "فتح الباري بشرح البخاري - ط السلفية", "author": "ابن حجر العسقلاني"},
+                "page": {"part": "3", "page_num": int(pn), "body": f"محتوى الصفحة {pn}", "footnotes": ""},
+                "citation": {"book_id": 1455, "book_title": "فتح الباري بشرح البخاري - ط السلفية", "part": "3", "page_num": int(pn)},
+            }
+            slm.get_issue_heading = lambda b, pn, part=None: {"status": "ok", "heading": {"title": "باب ما جاء في السهو"}}
+            slm._cached_book_coverage_warning = lambda k: None
+
+            rb_out = slm.read_pages_batch([{"book": "1455", "part": "3", "page_num": 94, "scope": "section"}])
+            self.assertEqual(rb_out.get("status"), "ok")
+            it0 = rb_out["items"][0]
+            self.assertIn("محتوى الصفحة 93", it0["body"])
+            self.assertIn("محتوى الصفحة 94", it0["body"])
+            self.assertIn("محتوى الصفحة 95", it0["body"])
+            self.assertNotIn("محتوى الصفحة 96", it0["body"], "تجاوز scope=section حدود الباب إلى الباب التالي")
+            self.assertIn("#1455", it0.get("citation_ready") or "")
+        finally:
+            slm._readable_book = orig_rb
+            slm.get_page = orig_gp2
+            slm.get_issue_heading = orig_ih
+            slm._cached_book_coverage_warning = orig_cw
+
+        # 4) ALMOGHNI_MCP_GUIDE يحتوي قاعدة نسبة القول لقائله وkhilaf_and_shuruh وscope='section'
+        guide = server.ALMOGHNI_MCP_GUIDE
+        self.assertIn("khilaf_and_shuruh", guide)
+        self.assertIn("scope", guide)
+        self.assertIn("OWN VIEW vs REPORTED VIEW", guide)
+
 
 if __name__ == "__main__":
     unittest.main()

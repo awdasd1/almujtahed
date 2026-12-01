@@ -425,6 +425,10 @@ class LibraryIndex:
                      "شافعي": ["الفقه الشافعي"], "حنبلي": ["الفقه الحنبلي"],
                      "ظاهري/فقه عام": ["الفقه العام"]}
     _ENCYCLOPEDIA_IDS = [4278, 417, 7747, 7560]  # الكويتية، جمال عبد الناصر (المصرية)، الموسوعة الفقهية، التويجري
+    # أمهات شروح الحديث وكتب الخلاف العالي الجامعة للأقوال والاعتراضات وتعقّب الإجماعات:
+    # فتح الباري (1455)، شرح النووي على مسلم (1473)، المغني (2437)، بداية المجتهد (5841)،
+    # الاستذكار (1478)، الإشراف لابن المنذر (8155)، الأوسط لابن المنذر (5653)، نيل الأوطار (1113)، طرح التثريب (3998)
+    _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
 
     @staticmethod
     def _edition_key(hit):
@@ -467,25 +471,49 @@ class LibraryIndex:
                 break
         cap = max(1, min(int(per_cell or 2), 4))
         fiqh_cats = [c for cats in self._MADHHAB_CATS.values() for c in cats]
-        enc_results = []
-        for eid in self._ENCYCLOPEDIA_IDS:  # حصة لكل موسوعة بترتيب الاعتماد، لا ترتيب BM25 وحده
-            r = self.search(topic, mode="phrase", book_ids=[eid], limit=2)
-            if not r.get("results"):
-                for alt in aliases:
-                    r = self.search(alt, mode="phrase", book_ids=[eid], limit=2)
-                    if r.get("results"):
-                        break
-            enc_results.extend(r.get("results", []))
-        enc = {"results": enc_results}
-        heads = self.search_headings(topic, mode="phrase", categories=fiqh_cats,
-                                     death_max=death_max, limit=8)
-        # أمهات المذاهب المعتمدة (المغني، الإنصاف، المجموع، الأم، البدائع، المبسوط، المدونة، المحلى...)
-        # بحث مركّز داخل أمهات كل مذهب لمنع طغيان الشروح الجانبية والتفريغات الصوتية عليها
-        key_authorities = {}
-        for madhhab in self._MADHHAB_CATS.keys():
+
+        def _fetch_enc():
+            out = []
+            for eid in self._ENCYCLOPEDIA_IDS:  # حصة لكل موسوعة بترتيب الاعتماد، لا ترتيب BM25 وحده
+                r = self.search(topic, mode="phrase", book_ids=[eid], limit=2)
+                if not r.get("results"):
+                    for alt in aliases:
+                        r = self.search(alt, mode="phrase", book_ids=[eid], limit=2)
+                        if r.get("results"):
+                            break
+                out.extend(r.get("results", []))
+            return {"results": out}
+
+        def _fetch_heads():
+            return self.search_headings(topic, mode="phrase", categories=fiqh_cats,
+                                        death_max=death_max, limit=8)
+
+        def _fetch_khilaf_shuruh():
+            # شريحة شروح الحديث وكتب الخلاف العالي الجامعة (فتح الباري، شرح النووي،
+            # المغني، بداية المجتهد، الاستذكار، الإشراف/الأوسط، نيل الأوطار، طرح التثريب)
+            r_ks = self.search(topic, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS),
+                               death_max=death_max, limit=18)
+            if len(r_ks.get("results") or []) < 4:
+                r_w = self.search(topic, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
+                                  death_max=death_max, limit=18)
+                combined = list(r_ks.get("results") or []) + list(r_w.get("results") or [])
+            else:
+                combined = list(r_ks.get("results") or [])
+            picked_ks, seen_ks = [], set()
+            for h in combined:
+                ek = self._edition_key(h)
+                if ek in seen_ks:
+                    continue
+                seen_ks.add(ek)
+                picked_ks.append(h)
+                if len(picked_ks) >= 6:
+                    break
+            return picked_ks
+
+        def _fetch_madhhab_auth(madhhab):
             auth_ids = self._authority_ids_for_madhhab(madhhab)
             if not auth_ids:
-                continue
+                return madhhab, []
             r_auth = self.search(topic, mode="phrase", book_ids=auth_ids,
                                  death_max=death_max, limit=12)
             if not r_auth.get("results"):
@@ -500,68 +528,101 @@ class LibraryIndex:
                 picked_auth.append(h)
                 if len(picked_auth) >= 4:
                     break
-            if picked_auth:
-                key_authorities[madhhab] = picked_auth
-        layers_out, zeros, filled = [], [], 0
+            return madhhab, picked_auth
+
+        def _fetch_cell(lname, dmin, eff_max, madhhab, cats):
+            alive = (eff_max is None and death_max is None)
+            r = self.search(topic, mode="phrase", categories=cats, death_min=dmin,
+                            death_max=eff_max, include_alive=alive, limit=cap * 3)
+            mode_used = "phrase"
+            if not r.get("results"):
+                r = self.search(topic, mode="words", categories=cats, death_min=dmin,
+                                death_max=eff_max, include_alive=alive, limit=cap * 3)
+                mode_used = "words"
+            if not r.get("results") and len(topic.split()) >= 2:
+                r = self.search(topic.split()[-1], mode="words", categories=cats, death_min=dmin,
+                                death_max=eff_max, include_alive=alive, limit=cap * 3)
+                mode_used = "head-word"
+            if not r.get("results"):
+                for alt in aliases:
+                    r = self.search(alt, mode="phrase", categories=cats, death_min=dmin,
+                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
+                    if r.get("results"):
+                        mode_used = "alias:" + alt
+                        break
+                    r = self.search(alt, mode="words", categories=cats, death_min=dmin,
+                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
+                    if r.get("results"):
+                        mode_used = "alias:" + alt
+                        break
+            picked, seen_ed = [], set()
+            for h in r.get("results", []):
+                ek = self._edition_key(h)
+                if ek in seen_ed:
+                    continue
+                seen_ed.add(ek)
+                picked.append(h)
+                if len(picked) >= cap:
+                    break
+            return (lname, madhhab, mode_used if picked else None, picked)
+
+        import concurrent.futures as _cf
+        active_layers = []
         for lname, dmin, dmax in self._DOSSIER_LAYERS:
             eff_max = dmax
             if death_max is not None:
                 if dmin is not None and dmin > death_max:
                     continue
                 eff_max = death_max if dmax is None else min(dmax, death_max)
+            active_layers.append((lname, dmin, eff_max))
+
+        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (threading.local SQLite) لتسريع الجولة الأولى
+        with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
+            fut_enc = _ex.submit(_fetch_enc)
+            fut_heads = _ex.submit(_fetch_heads)
+            fut_ks = _ex.submit(_fetch_khilaf_shuruh)
+            fut_auths = [_ex.submit(_fetch_madhhab_auth, m) for m in self._MADHHAB_CATS.keys()]
+            fut_cells = [
+                _ex.submit(_fetch_cell, lname, dmin, eff_max, madhhab, cats)
+                for lname, dmin, eff_max in active_layers
+                for madhhab, cats in self._MADHHAB_CATS.items()
+            ]
+            enc = fut_enc.result()
+            heads = fut_heads.result()
+            khilaf_and_shuruh = fut_ks.result()
+            key_authorities = {}
+            for fa in fut_auths:
+                mh, pa = fa.result()
+                if pa:
+                    key_authorities[mh] = pa
+            cell_map = {}
+            for fc in fut_cells:
+                lname, mh, mode_used, picked = fc.result()
+                cell_map[(lname, mh)] = (mode_used, picked)
+
+        layers_out, zeros, filled = [], [], 0
+        for lname, _dmin, _eff_max in active_layers:
             cells = {}
-            for madhhab, cats in self._MADHHAB_CATS.items():
-                alive = (dmax is None and death_max is None)
-                r = self.search(topic, mode="phrase", categories=cats, death_min=dmin,
-                                death_max=eff_max, include_alive=alive, limit=cap * 3)
-                mode_used = "phrase"
-                if not r.get("results"):
-                    r = self.search(topic, mode="words", categories=cats, death_min=dmin,
-                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
-                    mode_used = "words"
-                if not r.get("results") and len(topic.split()) >= 2:
-                    # كلمة الرأس وحدها (العينة في «بيع العينة») تلتقط كتبًا تستعمل الاسم مجردًا
-                    r = self.search(topic.split()[-1], mode="words", categories=cats, death_min=dmin,
-                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
-                    mode_used = "head-word"
-                if not r.get("results"):
-                    for alt in aliases:  # الاسم الذي يستعمله هذا المذهب للمسألة نفسها
-                        r = self.search(alt, mode="phrase", categories=cats, death_min=dmin,
-                                        death_max=eff_max, include_alive=alive, limit=cap * 3)
-                        if r.get("results"):
-                            mode_used = "alias:" + alt
-                            break
-                        r = self.search(alt, mode="words", categories=cats, death_min=dmin,
-                                        death_max=eff_max, include_alive=alive, limit=cap * 3)
-                        if r.get("results"):
-                            mode_used = "alias:" + alt
-                            break
-                picked, seen_ed = [], set()
-                for h in r.get("results", []):
-                    ek = self._edition_key(h)
-                    if ek in seen_ed:
-                        continue
-                    seen_ed.add(ek)
-                    picked.append(h)
-                    if len(picked) >= cap:
-                        break
+            for madhhab in self._MADHHAB_CATS.keys():
+                mode_used, picked = cell_map.get((lname, madhhab), (None, []))
                 if picked:
                     filled += 1
                 else:
                     zeros.append(f"{madhhab}/{lname}")
-                cells[madhhab] = {"mode": mode_used if picked else None, "hits": picked}
+                cells[madhhab] = {"mode": mode_used, "hits": picked}
             layers_out.append({"layer": lname, "cells": cells})
         total_cells = sum(len(l["cells"]) for l in layers_out)
         return {"status": "ok", "topic": topic, "death_max": death_max,
                 "topic_aliases": aliases,
+                "khilaf_and_shuruh": khilaf_and_shuruh,
                 "key_authorities": key_authorities,
                 "encyclopedia_entries": enc.get("results", []),
                 "headings": heads.get("results", []),
                 "layers": layers_out,
                 "coverage": {"cells_total": total_cells, "cells_filled": filled,
                              "zero_cells_documented": zeros,
-                             "scope": "مذاهب أهل السنة: الأربعة + الظاهرية/الفقه العام؛ بلا سقف معاصر إلا بسقف الباحث"},
-                "note": "ابدأ بأمهات كل مذهب في key_authorities (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى) واقرأ بقية المواضع دفعةً واحدة بـread_pages_batch، وخرّج كل حديث رئيسي بـhadith_dossier من الصحيحين والسنن ولا تنقله بالواسطة من كتب الفقه، وطابق نقولك بـverify_batch."}
+                             "scope": "مذاهب أهل السنة: الأربعة + الظاهرية/الفقه العام + شروح الحديث وكتب الخلاف العالي؛ بلا سقف معاصر إلا بسقف الباحث"},
+                "note": "ابدأ بشريحة khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار) وأمهات كل مذهب في key_authorities، واقرأ بقية المواضع دفعةً واحدة بـread_pages_batch (ويدعم scope='section' لفتح الفصل كاملًا)، وخرّج كل حديث رئيسي بـhadith_dossier بالتوازي في جولة واحدة، وطابق نقولك بـverify_batch."}
 
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
     def ayah_loci(self, surah, ayah, kind="all", limit=40):
