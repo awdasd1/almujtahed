@@ -10970,16 +10970,16 @@ class MCPExecuteRequest(BaseModel):
     arguments: Dict[str, Any]
 
 ALMOGHNI_MCP_GUIDE = (
-    "ضبط المغني: دقة بلا تشتت. لا تستدعِ هذا الدليل أولًا — ابدأ بالفهرس المناسب. "
-    "حديث مسمّى: hadith_dossier يعرّف الحديث ثم مواضعه على السلّم، لا search_library لمتنه ولا بعنوان بابه. "
-    "آية: ayah_loci ثم ayah_dossier. فقه: fiqh_topics ثم fiqh_topic_locations أو fiqh_dossier. "
-    "عقيدة: creed_issue وإلا creed_search. لفظ: lugha_search أو word_dossier. قاعدة: qawaid_search. تاريخ: tarikh_search. "
-    "معاصر: anchor_lookup ثم البحث بعباراته. مذهب/إجماع: madhhab_authorities وauthority_books. "
-    "search_library لعبارة من كلمتين فأكثر لسد فجوة الفهرس فقط وبقيد كتاب أو تصنيف؛ كلمة واحدة تُرفض. "
-    "إن خلا الفهرس غيّر الأداة أو صرّح بالخلو، ولا تقلّب الصفحات ولا تُكمل من الذاكرة. "
-    "اقرأ get_page: المتن في body والحاشية في footnotes ليست قول المؤلف. كائن الإحالة في الصفحة هو العزو. "
-    "قبل التسليم verify_batch: NOT_FOUND يمنع النقل، MATCH_FOOTNOTE حاشية محقق. "
-    "رتّب المصادر بالوفيات، وصرّح بما لم تجد. لا أدوات جديدة ولا شواهد زينة."
+    "ضبط المغني: دقة وسرعة بلا تشتت. ابدأ بالأداة المناسبة مباشرة: "
+    "فقه: fiqh_dossier (يجمع الموسوعة الكويتية + المذاهب × العصور بالنصوص). "
+    "حديث مسمّى: hadith_dossier (يُخرّج من سلم الأصول والشروح والتخريج). "
+    "آية: ayah_dossier. لفظ: word_dossier. عقيدة: creed_issue. قواعد: qawaid_search. تاريخ: tarikh_search. "
+    "معاصر: anchor_lookup ثم search_batch بعباراته. مذهب/إجماع: madhhab_authorities وauthority_books. "
+    "للوصول السريع لأبواب المسألة استعمل search_headings (٤ ملايين عنوان باب). "
+    "ولبحث عدة صياغات دفعة واحدة استعمل search_batch؛ وعند جفاف العبارة في search_library استخدم mode='root' (جذر صرفي) أو mode='smart'. "
+    "اقرأ حتى ١٥ صفحة من عدة كتب بضربة واحدة عبر read_pages_batch: المتن في body، والحاشية في footnotes لا تُنسب للمؤلف، والعنوان الحاكم في heading. "
+    "قبل التسليم طابق نقولك دفعةً عبر verify_batch: NOT_FOUND يمنع النقل، وMATCH_FOOTNOTE حاشية محقق. "
+    "رتّب المصادر بالوفيات، وصرّح بأي خلو أو تحذير بتر، ولا تُكمل تخريجًا أو لفظًا من المحفوظ العام."
 )
 
 ALMOGHNI_MCP_EXTRA_TOOLS = [
@@ -11220,32 +11220,64 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
     return await asyncio.to_thread(_mcp_dispatch, req.name, req.arguments, request)
 
 
-_MCP_LIBRARY_FIRST_ORDER = (
-    "search_library", "fiqh_dossier", "hadith_dossier", "ayah_dossier",
-    "word_dossier", "dossier_topic", "survey_topic", "search_headings",
-    "madhhab_authorities", "fiqh_topics", "fiqh_topic_locations",
-    "search_books_scoped", "search_batch", "trace_hadith",
-    "qawaid_search", "creed_search", "creed_issue", "lugha_search",
-    "tarikh_search", "authority_books", "anchor_search", "anchor_lookup",
+_MCP_CURATED_SURFACE = (
+    # 1) البحث الشامل والدفعي وفهرس العناوين الحقيقي (4)
+    "search_library", "search_batch", "search_headings", "survey_topic",
+    # 2) الملفات الموضوعية الشاملة Dossiers (5)
+    "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
+    # 3) القراءة الدفعية والتحقق الدفعي وتغطية الكتب (3)
+    "read_pages_batch", "verify_batch", "get_book_coverage",
+    # 4) الضبط والمرجعيات والفنون الخاصة (6)
+    "madhhab_authorities", "authority_books", "anchor_lookup",
+    "qawaid_search", "tarikh_search", "attestations",
+    # 5) أدوات الكتاب الواحد عند التخصيص (5)
+    "resolve_book", "locate_in_book", "get_book_toc", "get_page_range", "search_in_book",
 )
+
+# الأدوات المعتمدة على محرك فهرس المكتبة (FTS5 أو جسر Lucene الشاملة):
+# تُحجب تلقائيًا عن tools/list إذا تعذّر المحركان معًا (قاعدة صفر أدوات ميتة).
+_MCP_INDEX_DEPENDENT_TOOLS = frozenset({
+    "search_library", "search_batch", "search_headings", "survey_topic",
+    "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
+    "qawaid_search", "tarikh_search", "attestations",
+    "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
+    "fiqh_topics", "fiqh_topic_locations",
+})
+
+# توافق مع أي مستدعٍ قديم يقرأ الثابت باسمه السابق
+_MCP_LIBRARY_FIRST_ORDER = _MCP_CURATED_SURFACE
 
 
 def _mcp_protocol_tools() -> List[Dict[str, Any]]:
-    # تقديم أدوات البحث الشامل والملفات الموضوعية إلى صدر القائمة قبل
-    # أدوات الكتاب الواحد (حادثة 2026-12-01 19:46: اقتصر النموذج على
-    # «المغني» وحده لأن search_in_book وlocate_in_book كانتا في الصدارة).
-    rank = {name: i for i, name in enumerate(_MCP_LIBRARY_FIRST_ORDER)}
-    tools = []
-    for idx, spec in enumerate(shamela_local_mcp.SHAMELA_MCP_TOOLS_SPEC + ALMOGHNI_MCP_EXTRA_TOOLS):
+    # سطح رشيق موحّد (23 أداة ذهبية حادة بدل 41 مكررة) يتصدره البحث الشامل
+    # والدوسيهات والقراءة الدفعية، مع حجب أي أداة لا يتوفر محركها حاليًا
+    # (قاعدة صفر أدوات ميتة). _mcp_dispatch يظل يقبل كل الأسماء القديمة.
+    index_ready = True
+    try:
+        import library_search as _ls
+        index_ready = bool((_ls.index_status() or {}).get("available"))
+    except Exception:
+        index_ready = False
+
+    by_name: Dict[str, Dict[str, Any]] = {}
+    for spec in shamela_local_mcp.SHAMELA_MCP_TOOLS_SPEC + ALMOGHNI_MCP_EXTRA_TOOLS:
         fn = spec.get("function") or {}
         name = fn.get("name")
-        tools.append((rank.get(name, len(_MCP_LIBRARY_FIRST_ORDER) + idx), {
+        if not name:
+            continue
+        by_name[name] = {
             "name": name,
             "description": fn.get("description") or "",
             "inputSchema": fn.get("parameters") or {"type": "object", "properties": {}},
-        }))
-    tools.sort(key=lambda item: item[0])
-    return [item[1] for item in tools]
+        }
+    out = []
+    for name in _MCP_CURATED_SURFACE:
+        if name not in by_name:
+            continue
+        if not index_ready and name in _MCP_INDEX_DEPENDENT_TOOLS:
+            continue
+        out.append(by_name[name])
+    return out
 
 
 @app.post("/mcp")

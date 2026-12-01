@@ -1972,5 +1972,187 @@ class MethodologyContractTests(unittest.TestCase):
         self.assertIn("(2-368)", label)
 
 
+class McpSearchUpgradeTests(unittest.TestCase):
+    """عقود ترقية MCP الداخلي (المرحلتان 1 و2 — حادثة 2026-12-01):
+    (1) إحياء كل أدوات الفهرس والدوسيهات عبر Lucene الشاملة بلا library_fts،
+    (2) قبول صيغ المذاهب المتعددة في madhhab_authorities،
+    (3) القراءة الدفعية read_pages_batch لعدة كتب بضربة واحدة مع العنوان والحاشية،
+    (4) دعم الجذر الصرفي mode='root' والترتيب الطبقي وفهرس العناوين store/title،
+    (5) ترشيق سطح /mcp ومنع إعلان أي أداة ميتة عند غياب محركها."""
+
+    def test_shamela_lucene_index_revives_dossiers_without_fts_shards(self):
+        import tempfile
+        import library_search as ls
+        import shamela_search as ss
+        import shamela_local_mcp as slm
+
+        fake_hit = {
+            "book_id": 2437, "shamela_id": 8463,
+            "title": "المغني لابن قدامة", "author": "ابن قدامة",
+            "author_death_hijri": 620, "category": "الفقه الحنبلي",
+            "rel_path": "fiqh/2437", "part": "6", "page_num": 262,
+            "page_id": 2437000262, "snippet": "مسألة بيع العينة", "score": 12.5,
+        }
+        orig_fts = ls.FTS_DIR
+        orig_idx = ls._INDEX
+        orig_src = slm._library_source
+        orig_search = ss.search
+        orig_headings = ss.search_headings
+        orig_avail = getattr(ss, "is_available", None)
+        with tempfile.TemporaryDirectory() as empty_dir:
+            try:
+                ls.FTS_DIR = empty_dir
+                ls._INDEX = None
+                slm._library_source = lambda: "shamela"
+                ss.is_available = lambda: True
+                ss.search = lambda q, **kw: {
+                    "status": "ok", "query": q, "mode": kw.get("mode", "phrase"),
+                    "count": 1, "results": [dict(fake_hit)], "total_hits": 1,
+                }
+                ss.search_headings = lambda q, **kw: {
+                    "status": "ok", "query": q, "mode": kw.get("mode", "phrase"),
+                    "count": 1, "results": [dict(fake_hit)], "source": "store/title",
+                }
+                st = ls.index_status()
+                self.assertTrue(st["available"], "يجب أن يُعدّ الفهرس متاحًا عبر جسر Lucene")
+                self.assertEqual(st.get("backend"), "shamela_lucene")
+
+                idx = ls.get_index()
+                self.assertEqual(type(idx).__name__, "ShamelaLuceneIndex")
+
+                r_batch = ls.execute_library_tool(
+                    "search_batch", {"queries": ["بيع العينة", "سجود السهو"]})
+                self.assertEqual(r_batch.get("status"), "ok")
+                self.assertEqual(r_batch.get("queries"), 2)
+
+                r_dos = ls.execute_library_tool("dossier_topic", {"topic": "بيع العينة"})
+                self.assertEqual(r_dos.get("status"), "ok")
+                self.assertGreater(r_dos["coverage"]["cells_filled"], 0)
+
+                r_surv = ls.execute_library_tool("survey_topic", {"term": "بيع العينة"})
+                self.assertEqual(r_surv.get("status"), "ok")
+                self.assertGreaterEqual(r_surv.get("matching_pages", 0), 1)
+
+                r_head = ls.execute_library_tool("search_headings", {"query": "سجود السهو"})
+                self.assertEqual(r_head.get("status"), "ok")
+                self.assertEqual(r_head.get("source"), "store/title")
+            finally:
+                ls.FTS_DIR = orig_fts
+                ls._INDEX = orig_idx
+                slm._library_source = orig_src
+                ss.search = orig_search
+                ss.search_headings = orig_headings
+                if orig_avail is not None:
+                    ss.is_available = orig_avail
+                elif hasattr(ss, "is_available"):
+                    delattr(ss, "is_available")
+
+    def test_madhhab_authorities_accepts_plural_and_prefix_aliases(self):
+        import library_search as ls
+        for alias in ("الشافعية", "الحنابلة", "المالكية", "الحنفية",
+                      "الأحناف", "الظاهرية", "المذهب الحنبلي", "فقه شافعي"):
+            res = ls.madhhab_authorities(alias)
+            self.assertEqual(
+                res.get("status"), "ok",
+                f"madhhab_authorities رفضت صيغة شائعة: {alias!r} -> {res.get('status')}")
+
+    def test_read_pages_batch_reads_multiple_books_with_heading_and_footnotes(self):
+        import shamela_local_mcp as slm
+        self.assertTrue(hasattr(slm, "read_pages_batch"),
+                        "أداة القراءة الدفعية read_pages_batch غير موجودة")
+        orig_get_page = slm.get_page
+        orig_heading = slm.get_issue_heading
+        orig_cov = slm._cached_book_coverage_warning if hasattr(slm, "_cached_book_coverage_warning") else None
+        try:
+            def _fake_page(book, page_num, part=None):
+                return {
+                    "status": "ok",
+                    "book": {"book_id": int(book), "title": f"كتاب {book}", "author": "مؤلف"},
+                    "page": {"part": str(part or "1"), "page_num": int(page_num),
+                             "seq": int(page_num), "body": f"متن ص{page_num}",
+                             "footnotes": f"حاشية ص{page_num}", "chunks": 1},
+                    "citation": {"book_id": int(book), "part": str(part or "1"), "page_num": int(page_num)},
+                }
+            slm.get_page = _fake_page
+            slm.get_issue_heading = lambda book, page_num, part=None: {
+                "status": "ok", "heading": {"title": f"باب مسألة {book}"}
+            }
+            res = slm.execute_mcp_tool("read_pages_batch", {
+                "items": [
+                    {"book": "2437", "part": "6", "page_num": 262},
+                    {"book": "738", "part": "7", "page_num": 549},
+                ]
+            })
+            self.assertEqual(res.get("status"), "ok")
+            self.assertEqual(res.get("count"), 2)
+            self.assertEqual(len(res.get("items") or []), 2)
+            first = res["items"][0]
+            self.assertEqual(first["body"], "متن ص262")
+            self.assertEqual(first["footnotes"], "حاشية ص262")
+            self.assertEqual(first["heading"], "باب مسألة 2437")
+        finally:
+            slm.get_page = orig_get_page
+            slm.get_issue_heading = orig_heading
+            if orig_cov is not None:
+                slm._cached_book_coverage_warning = orig_cov
+
+    def test_shamela_search_scholarly_ranking_and_root_schema(self):
+        import shamela_search as ss
+        import shamela_local_mcp as slm
+        self.assertTrue(hasattr(ss, "_scholarly_rerank"),
+                        "الترتيب العلمي الطبقي مفقود من shamela_search")
+        rows = [
+            {"book_id": 1, "title": "مجلة البحوث المعاصرة", "category": "مجلات ودوريات",
+             "author_death_hijri": 99999, "score": 10.0},
+            {"book_id": 2, "title": "المغني", "category": "الفقه الحنبلي",
+             "author_death_hijri": 620, "score": 9.5},
+        ]
+        ranked = ss._scholarly_rerank(rows, requested_categories=None, include_alive=False, limit=10)
+        self.assertEqual(ranked[0]["book_id"], 2,
+                         "يجب تقديم أمّ التراث المتقدمة على المجلة المعاصرة عند تقارب الدرجة")
+        # التحقق من إدراج mode='root' و'smart' في مخطط search_library
+        spec = next(
+            (t["function"] for t in slm.SHAMELA_MCP_TOOLS_SPEC
+             if t["function"]["name"] == "search_library"),
+            None,
+        )
+        self.assertIsNotNone(spec)
+        modes = spec["parameters"]["properties"]["mode"]["enum"]
+        self.assertIn("root", modes)
+        self.assertIn("smart", modes)
+
+    def test_mcp_protocol_tools_curated_surface_and_no_dead_tools(self):
+        import tempfile
+        import library_search as ls
+        import shamela_local_mcp as slm
+        import shamela_search as ss
+
+        # 1) مع محرك فهرس متاح: سطح رشيق (<= 25 أداة بدل 41) ويتصدره الدوسيهات والقراءة الدفعية
+        orig_status = ls.index_status
+        try:
+            ls.index_status = lambda: {"available": True, "backend": "shamela_lucene", "shards": 0}
+            tools = server._mcp_protocol_tools()
+            names = [t["name"] for t in tools]
+            self.assertLessEqual(len(names), 25,
+                                 f"سطح /mcp ما زال متضخمًا ({len(names)} أداة): {names}")
+            for must in ("search_library", "search_batch", "search_headings",
+                         "fiqh_dossier", "hadith_dossier", "ayah_dossier",
+                         "word_dossier", "read_pages_batch", "verify_batch",
+                         "madhhab_authorities", "authority_books"):
+                self.assertIn(must, names, f"أداة جوهرية مفقودة من /mcp: {must}")
+            self.assertLess(names.index("read_pages_batch"), names.index("get_page_range"))
+
+            # 2) عند غياب الفهرس كليًا (لا FTS ولا Lucene): حجب الأدوات المعتمدة على الفهرس
+            ls.index_status = lambda: {"available": False, "building": False, "shards": 0}
+            degraded = [t["name"] for t in server._mcp_protocol_tools()]
+            for fts_only in ("search_library", "fiqh_dossier", "hadith_dossier", "search_batch"):
+                self.assertNotIn(fts_only, degraded,
+                                 f"أداة ميتة أُعلنت في /mcp رغم غياب الفهرس: {fts_only}")
+            self.assertIn("read_pages_batch", degraded)
+            self.assertIn("madhhab_authorities", degraded)
+        finally:
+            ls.index_status = orig_status
+
+
 if __name__ == "__main__":
     unittest.main()

@@ -43,11 +43,33 @@ def _default_fts_dir() -> str:
 FTS_DIR = _default_fts_dir()
 
 
+def _shamela_lucene_ready() -> bool:
+    """هل مصدر المكتبة shamela وفهرس Lucene متاح للبحث المباشر؟"""
+    try:
+        from shamela_local_mcp import _library_source
+        if _library_source() != "shamela":
+            return False
+        import shamela_search
+        return bool(shamela_search.is_available())
+    except Exception:
+        return False
+
+
 def index_status() -> dict:
-    """حالة الفهرس: جاهز / يُبنى الآن (عند أول تشغيل) / غير مبني."""
+    """حالة الفهرس: جاهز (FTS5 أو جسر Lucene الشاملة) / يُبنى الآن / غير مبني."""
     shards = glob.glob(os.path.join(FTS_DIR, "shard*.db"))
     building = os.path.exists(os.path.join(FTS_DIR, ".building"))
-    status = {"available": bool(shards), "building": building, "shards": len(shards), "dir": FTS_DIR}
+    if shards:
+        backend = "fts5"
+        available = True
+    elif _shamela_lucene_ready():
+        backend = "shamela_lucene"
+        available = True
+    else:
+        backend = "none"
+        available = False
+    status = {"available": available, "backend": backend,
+              "building": building, "shards": len(shards), "dir": FTS_DIR}
     if building:
         books_done = books_total = pages = 0
         started = None
@@ -1242,34 +1264,216 @@ class LibraryIndex:
                 "top_books": book_rows[:12]}
 
 
+class ShamelaLuceneIndex(LibraryIndex):
+    """محرك بحث المكتبة الموحد فوق فهرس Lucene الشاملة (المسار الكسول):
+    يرث كل أدوات الدوسيهات والتحقيق من LibraryIndex (dossier_topic, hadith_loci,
+    attestations, qawaid_search, creed_search, creed_issue, lugha_search,
+    tarikh_search, fiqh_topics, fiqh_topic_locations) ويشغّلها مباشرة على
+    فهرس الشاملة (store/page + store/title) دون الحاجة لبناء library_fts."""
+
+    def __init__(self, fts_dir: str = None, meta_db: str = None):
+        self.fts_dir = fts_dir or FTS_DIR
+        self.meta_db = meta_db or META_DB
+        self.shard_paths = []
+        self.meta = {}
+        try:
+            con = sqlite3.connect(f"file:{self.meta_db}?mode=ro", uri=True)
+            for r in con.execute("SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, category_name_ar FROM books"):
+                self.meta[r[0]] = {"title": r[1], "author": r[2], "death": r[3], "category": r[4]}
+            con.close()
+        except Exception:
+            pass
+        self._local = threading.local()
+
+    def warm_up(self):
+        import time as _time
+        import shamela_search
+        t0 = _time.time()
+        shamela_search.warm()
+        return round(_time.time() - t0, 2)
+
+    def search(self, query, mode="phrase", death_max=None, death_min=None, categories=None,
+               book_ids=None, include_alive=False, limit=10):
+        if _too_broad_library(query, book_ids, categories):
+            return {"status": "too_broad", "query": query, "mode": mode, "count": 0,
+                    "results": [], "message": _TOO_BROAD_MSG}
+        import shamela_search
+        return shamela_search.search(
+            query, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids,
+            include_alive=include_alive, limit=int(limit or 10))
+
+    def search_headings(self, query, mode="phrase", death_max=None, death_min=None, categories=None,
+                        book_ids=None, include_alive=False, limit=10, demote_lexica=True):
+        import shamela_search
+        return shamela_search.search_headings(
+            query, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids,
+            include_alive=include_alive, limit=int(limit or 10),
+            demote_lexica=demote_lexica)
+
+    def search_batch(self, queries, mode="phrase", death_max=None, death_min=None, categories=None,
+                     book_ids=None, include_alive=False, limit_per_query=5):
+        import shamela_search
+        return shamela_search.search_batch(
+            queries, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids,
+            include_alive=include_alive, limit_per_query=int(limit_per_query or 5))
+
+    def survey(self, term, death_max=None, categories=None, include_alive=False):
+        import shamela_search
+        return shamela_search.survey(
+            term, death_max=death_max, categories=categories, include_alive=include_alive)
+
+    def ayah_loci(self, surah, ayah, kind="all", limit=40):
+        db_path = os.path.join(self.fts_dir, "ayah_index.db")
+        if os.path.exists(db_path):
+            return super().ayah_loci(surah, ayah, kind=kind, limit=limit)
+        # بحث مباشر بنص الآية في التفاسير عبر فهرس الشاملة عند غياب ayah_index.db
+        try:
+            s_i, a_i = int(surah), int(ayah)
+        except Exception:
+            return {"status": "error", "message": "رقم سورة أو آية غير صالح."}
+        qpath = os.path.join(_HERE, "quran_uthmani.json")
+        ayah_text = ""
+        try:
+            with open(qpath, encoding="utf-8") as fh:
+                qdata = json.load(fh)
+            if isinstance(qdata, dict) and isinstance(qdata.get("quran"), list):
+                for item in qdata["quran"]:
+                    if int(item.get("chapter") or 0) == s_i and int(item.get("verse") or 0) == a_i:
+                        ayah_text = str(item.get("text") or "")
+                        break
+            elif isinstance(qdata, dict):
+                s_obj = qdata.get(str(s_i)) or qdata.get(s_i)
+                if isinstance(s_obj, dict):
+                    ayah_text = str(s_obj.get(str(a_i)) or s_obj.get(a_i) or "")
+                elif isinstance(s_obj, list) and 1 <= a_i <= len(s_obj):
+                    ayah_text = str(s_obj[a_i - 1] or "")
+            elif isinstance(qdata, list):
+                for item in qdata:
+                    if isinstance(item, dict) and int(item.get("chapter") or item.get("surah") or 0) == s_i:
+                        if int(item.get("verse") or 0) == a_i:
+                            ayah_text = str(item.get("text") or "")
+                            break
+                        ay = item.get("ayahs") or item.get("verses")
+                        if isinstance(ay, list) and 1 <= a_i <= len(ay):
+                            val = ay[a_i - 1]
+                            ayah_text = str(val.get("text") if isinstance(val, dict) else val)
+                            break
+        except Exception:
+            ayah_text = ""
+        words = [w for w in _normalize(ayah_text).split() if len(w) >= 2]
+        if not words:
+            return {"status": "unavailable", "message": "تعذر استخراج نص الآية للبحث المباشر."}
+        phrase = " ".join(words[:5]) if len(words) >= 3 else " ".join(words)
+        cats = ["التفسير", "علوم القرآن وأصول التفسير"] if kind == "tafsir" else None
+        r = self.search(phrase, mode="phrase", categories=cats, limit=max(int(limit or 40), 40))
+        if not r.get("results") and len(words) > 3:
+            r = self.search(" ".join(words[:3]), mode="words", categories=cats, limit=max(int(limit or 40), 40))
+        out, seen_books = [], set()
+        for h in r.get("results") or []:
+            bid = h.get("book_id")
+            if bid in seen_books:
+                continue
+            seen_books.add(bid)
+            out.append({
+                "book_id": bid, "title": h.get("title"), "author": h.get("author"),
+                "author_death_hijri": h.get("author_death_hijri"),
+                "category": h.get("category"), "part": h.get("part"),
+                "page_num": h.get("page_num"), "page_id": h.get("page_id"),
+                "kind": "tafsir" if (h.get("category") in ("التفسير", "علوم القرآن وأصول التفسير")) else "citation",
+            })
+        out.sort(key=lambda h: h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998)
+        return {
+            "status": "ok", "surah": s_i, "ayah": a_i, "ayah_query": phrase,
+            "loci": out[: int(limit or 40)],
+            "coverage": {"total_loci": len(out), "tafsir_books_with_locus": len(out),
+                         "backend": "shamela_lucene",
+                         "note": "مواضع الآية مستخرجة بالبحث المباشر في التفاسير عبر فهرس الشاملة مرتبةً بوفاة المفسر."},
+        }
+
+    def _page_text(self, book_id, page_id):
+        cache = getattr(self, "_page_text_cache", None)
+        if cache is None:
+            cache = self._page_text_cache = {}
+        key = (book_id, page_id)
+        if key in cache:
+            return cache[key]
+        try:
+            import shamela_local_mcp as _slm
+            seq = int(page_id) % 1000000 if page_id else 0
+            rb = _slm._readable_book(str(book_id))
+            if rb and seq:
+                for e in rb.get("entries") or []:
+                    if e.get("seq") == seq:
+                        pg = _slm.get_page(str(book_id), e["page_num"], part=e.get("part"))
+                        txt = ((pg.get("page") or {}).get("body") or "") if pg.get("status") == "ok" else ""
+                        if len(cache) > 300:
+                            cache.clear()
+                        cache[key] = txt
+                        return txt
+        except Exception:
+            pass
+        return None
+
+    def _year_headings(self, book_id):
+        cache = getattr(self, "_year_headings_cache", None)
+        if cache is None:
+            cache = self._year_headings_cache = {}
+        if book_id in cache:
+            return cache[book_id]
+        rows_out = []
+        try:
+            import shamela_local_mcp as _slm
+            toc = (_slm.get_book_toc(str(book_id)) or {}).get("toc") or []
+            for item in toc:
+                txt = str(item.get("title_text") or "")
+                n = _normalize(txt)
+                if self._YEAR_STRONG.search(n) or self._YEAR_WEAK.search(n):
+                    rows_out.append((int(item.get("page_id") or 0), txt))
+            rows_out.sort(key=lambda x: x[0])
+        except Exception:
+            rows_out = []
+        cache[book_id] = rows_out
+        return rows_out
+
+
 _INDEX = None
+
 
 def get_index():
     global _INDEX
-    if _INDEX is None:
+    if _INDEX is not None:
+        return _INDEX
+    if glob.glob(os.path.join(FTS_DIR, "shard*.db")):
+        _INDEX = LibraryIndex()
+    elif _shamela_lucene_ready():
+        _INDEX = ShamelaLuceneIndex()
+    else:
         _INDEX = LibraryIndex()
     return _INDEX
 
 
 LIBRARY_MCP_TOOLS_SPEC = [
     {"name": "search_library",
-     "description": "بحث عبارة من كلمتين فأكثر لسد فجوة الفهرس، وبقيد كتاب أو تصنيف. كلمة واحدة في المكتبة كلها تُرفض. للحديث والآية والفقه والعقيدة واللفظ استخدم فهارسها أولًا.",
+     "description": "بحث عبارة من كلمتين فأكثر في المكتبة مع ترتيب طبقي علمي (أمهات التراث قبل المجلات)، ويدعم البحث بالجذر الصرفي (mode='root') والذكي (mode='smart') لتفادي الأصفار الكاذبة. كلمة واحدة في المكتبة كلها تُرفض؛ قيّدها بكتاب أو تصنيف.",
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string"}, "mode": {"type": "string", "enum": ["phrase", "words", "any", "boolean"]},
+         "query": {"type": "string"}, "mode": {"type": "string", "enum": ["phrase", "words", "smart", "root", "any", "boolean"]},
          "death_max": {"type": "integer"}, "death_min": {"type": "integer"},
          "categories": {"type": "array", "items": {"type": "string"}},
          "book_ids": {"type": "array", "items": {"type": "integer"}},
          "include_alive": {"type": "boolean"}, "limit": {"type": "integer"}}, "required": ["query"]}},
     {"name": "search_headings",
-     "description": "بحث في عناوين الأبواب والفصول (٤ ملايين عنوان) للوصول إلى فصل المسألة قبل قراءة المتون. يقدّم صيغ الأبواب (باب/فصل/مسألة/حكم) ويؤخّر معاجم البلدان واللغة افتراضيًا.",
+     "description": "بحث حقيقي في فهرس عناوين الأبواب والفصول (٤ ملايين عنوان) للوصول إلى فصل المسألة قبل قراءة المتون. يقدّم صيغ الأبواب (باب/فصل/مسألة/حكم) ويدعم البحث بالجذر (mode='root') ويؤخّر معاجم البلدان واللغة افتراضيًا.",
      "inputSchema": {"type": "object", "properties": {
-         "query": {"type": "string"}, "mode": {"type": "string", "enum": ["phrase", "words", "any"]},
+         "query": {"type": "string"}, "mode": {"type": "string", "enum": ["phrase", "words", "root", "any"]},
          "death_max": {"type": "integer"}, "categories": {"type": "array", "items": {"type": "string"}},
          "book_ids": {"type": "array", "items": {"type": "integer"}}, "limit": {"type": "integer"}}, "required": ["query"]}},
     {"name": "search_batch",
-     "description": "حتى ٢٤ بحثًا في استدعاء واحد بنفس المرشحات، مدموجة ومنزوعة التكرار — مثالية لمراسي اللجنة الخمس دفعة واحدة.",
+     "description": "حتى ٢٤ بحثًا متوازيًا في استدعاء واحد بنفس المرشحات، مدموجة ومنزوعة التكرار — مثالية لمراسي المسألة وصياغاتها المتعددة دفعة واحدة.",
      "inputSchema": {"type": "object", "properties": {
-         "queries": {"type": "array", "items": {"type": "string"}}, "mode": {"type": "string", "enum": ["phrase", "words", "any"]},
+         "queries": {"type": "array", "items": {"type": "string"}}, "mode": {"type": "string", "enum": ["phrase", "words", "smart", "root", "any"]},
          "death_max": {"type": "integer"}, "categories": {"type": "array", "items": {"type": "string"}},
          "book_ids": {"type": "array", "items": {"type": "integer"}}, "limit_per_query": {"type": "integer"}}, "required": ["queries"]}},
     {"name": "survey_topic",
@@ -1351,11 +1555,27 @@ def _load_madhhab_authority():
     return _MADHHAB_AUTHORITY_CACHE
 
 
+_MADHHAB_ALIASES = {
+    "الحنفي": ("حنفي", "الحنفي", "الحنفية", "حنفية", "الاحناف", "الأحناف", "احناف", "أحناف", "ابو حنيفة", "أبو حنيفة"),
+    "المالكي": ("مالكي", "المالكي", "المالكية", "مالكيه", "مالكية", "الامام مالك", "الإمام مالك"),
+    "الشافعي": ("شافعي", "الشافعي", "الشافعية", "شافعية", "الشوافع", "الامام الشافعي", "الإمام الشافعي"),
+    "الحنبلي": ("حنبلي", "الحنبلي", "الحنابلة", "حنابلة", "الحنابله", "الامام احمد", "الإمام أحمد"),
+    "الظاهري": ("ظاهري", "الظاهري", "الظاهرية", "ظاهرية", "ابن حزم"),
+}
+
+
 def madhhab_authorities(madhhab: str):
     """خريطة ضبط مذهب: طبقات الكتب المعتمدة + الاصطلاح + قواعد الترجيح، بمصادر موثّقة."""
     data = _load_madhhab_authority()
     madahib = data.get("madahib") or {}
-    key = (madhhab or "").strip()
+    raw = (madhhab or "").strip()
+    key = raw
+    if key not in madahib:
+        norm = _normalize(raw)
+        for canon, aliases in _MADHHAB_ALIASES.items():
+            if canon in madahib and any(_normalize(a) in norm for a in aliases):
+                key = canon
+                break
     if key not in madahib:
         for k in madahib:
             if key and (key in k or k in key or key.replace("ال", "") == k.replace("ال", "")):
@@ -1462,9 +1682,6 @@ def execute_library_tool(name: str, args: dict):
         return madhhab_authorities((args or {}).get("madhhab", ""))
     if name == "authority_books":
         return authority_books((args or {}).get("kind", ""))
-    bridged = _shamela_bridge(name, args or {})
-    if bridged is not None:
-        return bridged
     st = index_status()
     if not st["available"]:
         return {"status": "unavailable",

@@ -2111,12 +2111,12 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "search_library",
-            "description": "بحث عبارة من كلمتين فأكثر لسد فجوة الفهرس فقط، وبقيد كتاب أو تصنيف. كلمة واحدة تُرفض لأنها ضجيج. للحديث والآية والفقه والعقيدة واللفظ استخدم فهارسها أولًا. النتائج مرشحات: اقرأ وطابق قبل النقل.",
+            "description": "بحث عبارة من كلمتين فأكثر في المكتبة مع ترتيب طبقي علمي (أمهات التراث قبل المجلات) وفصل المتن عن الحاشية، ويدعم البحث بالجذر الصرفي (mode='root') والذكي (mode='smart') لتفادي الأصفار الكاذبة. كلمة واحدة تُرفض بلا قيد كتاب/تصنيف.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "عبارة البحث بصياغة تراثية"},
-                    "mode": {"type": "string", "enum": ["phrase", "words", "any", "boolean"], "description": "نمط المطابقة"},
+                    "mode": {"type": "string", "enum": ["phrase", "words", "smart", "root", "any", "boolean"], "description": "نمط المطابقة: phrase حرفي، words كل الكلمات، smart ذكي مع تراجع جذري، root جذر صرفي"},
                     "death_max": {"type": "integer", "description": "سقف وفاة المؤلف هجريًا (اختياري)"},
                     "death_min": {"type": "integer", "description": "حد أدنى لوفاة المؤلف (اختياري)"},
                     "categories": {"type": "array", "items": {"type": "string"}, "description": "تصنيفات بعينها"},
@@ -2132,12 +2132,12 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "search_headings",
-            "description": "بحث في عناوين الأبواب والفصول (٤ ملايين عنوان) للوصول إلى فصل المسألة قبل قراءة المتون. يقدّم صيغ الأبواب التراثية (باب/فصل/مسألة/حكم) ويؤخّر معاجم البلدان واللغة. مرر death_max/categories/book_ids بنفس مرشحات search_library.",
+            "description": "بحث حقيقي في فهرس عناوين الأبواب والفصول (٤ ملايين عنوان) للوصول إلى فصل المسألة قبل قراءة المتون. يقدّم صيغ الأبواب التراثية (باب/فصل/مسألة/حكم) ويدعم البحث بالجذر (mode='root') ويؤخّر معاجم البلدان واللغة.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "query": {"type": "string", "description": "اسم المسألة أو الباب"},
-                    "mode": {"type": "string", "enum": ["phrase", "words", "any"]},
+                    "mode": {"type": "string", "enum": ["phrase", "words", "root", "any"]},
                     "death_max": {"type": "integer"},
                     "categories": {"type": "array", "items": {"type": "string"}},
                     "book_ids": {"type": "array", "items": {"type": "integer"}},
@@ -2151,18 +2151,47 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "search_batch",
-            "description": "حتى ٢٤ بحثًا في استدعاء واحد بنفس المرشحات (سقف وفاة/تصنيفات/كتب)، مدموجة ومنزوعة التكرار. مثالية لبحث مراسي اللجنة الخمس دفعة واحدة بدل خمس جولات متتابعة.",
+            "description": "حتى ٢٤ بحثًا متوازيًا في استدعاء واحد بنفس المرشحات (سقف وفاة/تصنيفات/كتب)، مدموجة ومنزوعة التكرار. مثالية لبحث عدة صياغات ومراسي للمسألة دفعة واحدة بدل جولات متتابعة.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "queries": {"type": "array", "items": {"type": "string"}, "description": "قائمة العبارات التراثية"},
-                    "mode": {"type": "string", "enum": ["phrase", "words", "any"]},
+                    "mode": {"type": "string", "enum": ["phrase", "words", "smart", "root", "any"]},
                     "death_max": {"type": "integer"},
                     "categories": {"type": "array", "items": {"type": "string"}},
                     "book_ids": {"type": "array", "items": {"type": "integer"}},
                     "limit_per_query": {"type": "integer"}
                 },
                 "required": ["queries"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_pages_batch",
+            "description": "قراءة دفعية متوازية حتى ١٥ صفحة (أو مدى قصير من ١–٣ صفحات) من عدة كتب مختلفة في استدعاء واحد — تُرجع المتن مفصولًا عن الحاشية + العنوان الحاكم للباب + كائن الإحالة + تحذير بتر إن كان الكتاب ناقصًا. استخدمها بدل استدعاء get_page مرارًا.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "items": {
+                        "type": "array",
+                        "description": "قائمة مواضع القراءة (حتى 15 موضعًا من كتب مختلفة)",
+                        "items": {
+                            "type": "object",
+                            "properties": {
+                                "book": {"type": "string", "description": "رقم الكتاب أو اسمه"},
+                                "page_num": {"type": "integer", "description": "رقم الصفحة"},
+                                "part": {"type": "string", "description": "رقم الجزء إن وجد"},
+                                "end_page": {"type": "integer", "description": "اختياري: لقراءة حتى 3 صفحات متتابعة"}
+                            },
+                            "required": ["book", "page_num"]
+                        }
+                    },
+                    "include_heading": {"type": "boolean", "description": "إرفاق عنوان الباب الحاكم (افتراضي true)"},
+                    "max_chars_per_page": {"type": "integer", "description": "حد الحروف لكل صفحة (افتراضي 4500)"}
+                },
+                "required": ["items"]
             }
         }
     },
@@ -2898,6 +2927,130 @@ def get_page(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, 
             "note": "متن المؤلف في page.body. page.footnotes حاشية المحقق لا تُنسب إلى المؤلف. انقل بعد المطابقة من المتن."}
 
 
+_BOOK_COVERAGE_WARN_CACHE: Dict[str, Optional[str]] = {}
+
+
+def _cached_book_coverage_warning(book: Any) -> Optional[str]:
+    """تحذير بتر مخبأ لكل كتاب: يُحسب مرة واحدة دون إبطاء القراءة الدفعية."""
+    key = str(book or "").strip()
+    if not key:
+        return None
+    if key in _BOOK_COVERAGE_WARN_CACHE:
+        return _BOOK_COVERAGE_WARN_CACHE[key]
+    warn = None
+    try:
+        cov = get_book_coverage(key)
+        ws = cov.get("warnings") or []
+        if ws:
+            warn = str(ws[0])
+    except Exception:
+        warn = None
+    if len(_BOOK_COVERAGE_WARN_CACHE) > 512:
+        _BOOK_COVERAGE_WARN_CACHE.clear()
+    _BOOK_COVERAGE_WARN_CACHE[key] = warn
+    return warn
+
+
+def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
+                     max_chars_per_page: int = 4500) -> Dict[str, Any]:
+    """قراءة دفعية متوازية حتى 15 موضعًا من كتب مختلفة في استدعاء واحد:
+    تعيد لكل موضع المتن مفصولًا عن الحاشية + العنوان الحاكم + كائن الإحالة + تحذير بتر إن وجد."""
+    import concurrent.futures as _cf
+    reqs = [it for it in (items or []) if isinstance(it, dict) and it.get("book") and it.get("page_num") is not None][:15]
+    if not reqs:
+        return {"status": "error", "message": "يلزم تمرير قائمة items تحوي book وpage_num."}
+    cap_chars = max(500, min(int(max_chars_per_page or 4500), 12000))
+
+    def _one(it: Dict[str, Any]) -> Dict[str, Any]:
+        book = str(it.get("book") or "").strip()
+        part = it.get("part")
+        try:
+            p_start = int(it.get("page_num"))
+        except Exception:
+            return {"status": "error", "book": book, "error": "page_num غير صالح"}
+        p_end_raw = it.get("end_page")
+        p_end = p_start
+        if p_end_raw is not None:
+            try:
+                p_end = max(p_start, min(int(p_end_raw), p_start + 2))
+            except Exception:
+                p_end = p_start
+
+        if p_end > p_start:
+            pages_body, pages_foot = [], []
+            first_card, first_cit, actual_part = None, None, part
+            for pn in range(p_start, p_end + 1):
+                r = get_page(book, pn, part=part)
+                if r.get("status") != "ok":
+                    continue
+                if first_card is None:
+                    first_card = r.get("book")
+                    first_cit = r.get("citation")
+                    actual_part = (r.get("page") or {}).get("part") or part
+                pg = r.get("page") or {}
+                if (pg.get("body") or "").strip():
+                    pages_body.append(f"[ص {pn}]\n{pg['body']}")
+                if (pg.get("footnotes") or "").strip():
+                    pages_foot.append(f"[حاشية ص {pn}]\n{pg['footnotes']}")
+            if not first_card:
+                return {"status": "error", "book": book, "part": part, "page_num": p_start,
+                        "error": "تعذر قراءة الصفحات المطلوبة."}
+            body = "\n\n".join(pages_body)[:cap_chars * (p_end - p_start + 1)]
+            footnotes = "\n\n".join(pages_foot)[:cap_chars]
+            card, citation = first_card, first_cit
+        else:
+            r = get_page(book, p_start, part=part)
+            if r.get("status") != "ok":
+                return {"status": "error", "book": book, "part": part, "page_num": p_start,
+                        "error": r.get("message") or r.get("error") or "PAGE_NOT_FOUND"}
+            pg = r.get("page") or {}
+            body = (pg.get("body") or "")[:cap_chars]
+            footnotes = (pg.get("footnotes") or "")[:cap_chars]
+            card = r.get("book") or {}
+            citation = r.get("citation")
+            actual_part = pg.get("part") or part
+
+        heading_title = None
+        if include_heading:
+            try:
+                hr = get_issue_heading(book, p_start, part=actual_part)
+                if hr.get("status") == "ok" and isinstance(hr.get("heading"), dict):
+                    heading_title = hr["heading"].get("title") or None
+            except Exception:
+                heading_title = None
+
+        bid_key = str((card or {}).get("book_id") or book)
+        cov_warn = _cached_book_coverage_warning(bid_key)
+        entry = {
+            "status": "ok",
+            "book": card,
+            "part": actual_part,
+            "page_num": p_start,
+            "end_page": p_end if p_end > p_start else None,
+            "heading": heading_title,
+            "body": body,
+            "footnotes": footnotes,
+            "citation": citation,
+        }
+        if cov_warn:
+            entry["coverage_warning"] = cov_warn
+        return entry
+
+    if len(reqs) <= 1:
+        out = [_one(reqs[0])]
+    else:
+        with _cf.ThreadPoolExecutor(max_workers=min(6, len(reqs))) as ex:
+            out = list(ex.map(_one, reqs))
+    ok_n = sum(1 for x in out if x.get("status") == "ok")
+    return {
+        "status": "ok",
+        "count": ok_n,
+        "requested": len(reqs),
+        "items": out,
+        "note": "متن المؤلف في body؛ الحاشية في footnotes لا تُنسب إلى المؤلف. طابق نقولك بـverify_batch.",
+    }
+
+
 def get_issue_heading(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, Any]:
     """الرجوع من صفحة إلى عنوان الباب أو المسألة الحاكم لها في فهرس الكتاب."""
     rb = _readable_book(book)
@@ -3272,6 +3425,12 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                               offset=int(args.get("offset") or 0), limit=int(args.get("limit") or 5))
     elif name == "verify_batch":
         return verify_batch(citations=args.get("citations") or [])
+    elif name == "read_pages_batch":
+        return read_pages_batch(
+            items=args.get("items") or [],
+            include_heading=bool(args.get("include_heading", True)),
+            max_chars_per_page=int(args.get("max_chars_per_page") or 4500),
+        )
     elif name == "get_book_coverage":
         return get_book_coverage(book=args.get("book", ""))
     elif name in ("search_library", "search_headings", "search_batch", "survey_topic", "dossier_topic",

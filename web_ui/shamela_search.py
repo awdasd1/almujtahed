@@ -25,7 +25,7 @@ if str(_HERE) not in sys.path:
 
 _LOCK = threading.Lock()
 _STATE = {"jpype": None, "reader": None, "searcher": None, "sf": None, "root": None,
-          "executor": None}
+          "executor": None, "title_reader": None, "title_searcher": None, "title_store": None}
 
 
 def _total_ram_gb() -> float:
@@ -67,12 +67,54 @@ def _jvm_heap() -> str:
 _PAGE_TABLES: dict = {}          # their_id -> {seq: (part, page)}
 _PAGE_TABLE_ORDER: list = []     # LRU أسماء الكتب المحمّلة
 _PAGE_TABLE_MAX = 96
+_TITLE_PAGE_TABLES: dict = {}    # their_id -> {title_id: seq}
+_TITLE_TABLE_ORDER: list = []
 _DB_PATHS: dict = {}             # their_id -> مسار قاعدة الكتاب عندهم
 _T2O = {"sig": None, "inv": {}}
 from collections import OrderedDict as _OD
 _RESULT_CACHE: "_OD" = _OD()     # مفتاح البحث -> النتيجة
 _CACHE_LOCK = threading.Lock()
 _CACHE_MAX = 256
+
+
+def _title_page_table(tid: int) -> dict:
+    """جدول مواضع عناوين الأبواب للكتاب {their_title_id: page_seq} بقضية واحدة (LRU)."""
+    tab = _TITLE_PAGE_TABLES.get(tid)
+    if tab is not None:
+        return tab
+    tab = {}
+    book_db = _book_db_path(tid)
+    if book_db:
+        try:
+            con = sqlite3.connect(f"file:{book_db}?mode=ro", uri=True)
+            for ttid, tpage in con.execute("SELECT id, page FROM title"):
+                tab[int(ttid)] = int(tpage or 0)
+            con.close()
+        except Exception:
+            tab = {}
+    _TITLE_PAGE_TABLES[tid] = tab
+    _TITLE_TABLE_ORDER.append(tid)
+    while len(_TITLE_TABLE_ORDER) > _PAGE_TABLE_MAX:
+        _TITLE_PAGE_TABLES.pop(_TITLE_TABLE_ORDER.pop(0), None)
+    return tab
+
+
+def is_available() -> bool:
+    """فحص سريع لجاهزية فهرس الشاملة (store/page + JRE) دون إقلاع JVM."""
+    if _STATE.get("reader") is not None:
+        return True
+    try:
+        import shamela_link as SL
+        root = SL.find_shamela_root()
+        db_dir = SL.data_database_dir()
+        if not root or not db_dir:
+            return False
+        if not (db_dir / "store" / "page").exists():
+            return False
+        jvm, jars = SL._find_jvm_and_jars(root)
+        return bool(jvm and jars)
+    except Exception:
+        return False
 
 
 def _their2our(id_map: dict) -> dict:
@@ -582,6 +624,121 @@ def _id_map_cached() -> dict:
     return m
 
 
+_MODERN_DEMOTE_TOKENS = ("مجلات", "دوريات", "فتاوى", "معاصر", "بحوث", "رسائل جامعية")
+_HEADING_BOOST_PREFIX = ("باب", "فصل", "مسألة", "مسالة", "كتاب", "حكم", "مبحث", "فرع", "تنبيه")
+_GEO_CATS = {"البلدان والرحلات", "الأنساب والقبائل"}
+_LEX_CATS = {"الغريب والمعاجم", "كتب اللغة"}
+
+
+def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limit=10, book_ids=None):
+    """ترتيب علمي طبقي على مرشحي Lucene:
+    يرجّح أمهات التراث المتقدمة (ت ≤ 700 ثم 701–1100) ويؤخّر المجلات والفتاوى
+    المعاصرة ما لم تُطلب صراحةً أو يُسمح بالأحياء، مع تنويع أولي للكتب."""
+    if not rows:
+        return []
+    req_cats = set(requested_categories or [])
+    req_allows_modern = bool(include_alive) or any(
+        any(tok in str(c) for tok in _MODERN_DEMOTE_TOKENS) for c in req_cats
+    )
+    strict_few_books = bool(book_ids) and len(book_ids) <= 3
+    scored = []
+    for idx, r in enumerate(rows):
+        base = float(r.get("score") or 0.0)
+        cat = str(r.get("category") or "")
+        death_raw = r.get("author_death_hijri")
+        death = int(death_raw) if str(death_raw or "").isdigit() else 99999
+        mult = 1.0
+        if not req_allows_modern:
+            if any(tok in cat for tok in _MODERN_DEMOTE_TOKENS) or death >= 99999:
+                mult *= 0.78
+            elif death <= 700:
+                mult *= 1.18
+            elif death <= 1100:
+                mult *= 1.08
+        else:
+            if death <= 700:
+                mult *= 1.06
+        scored.append((base * mult, -idx, r))
+    scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
+    if strict_few_books:
+        return [item[2] for item in scored[:int(limit)]]
+    # تنويع أولي: لا يحتكر كتاب واحد أكثر من 3 نتائج في الصدارة
+    per_book_cap = 3 if int(limit) <= 20 else 5
+    picked, overflow, counts = [], [], {}
+    for _, _, r in scored:
+        bid = r.get("book_id")
+        c = counts.get(bid, 0)
+        if c < per_book_cap:
+            counts[bid] = c + 1
+            picked.append(r)
+            if len(picked) >= int(limit):
+                break
+        else:
+            overflow.append(r)
+    if len(picked) < int(limit):
+        picked.extend(overflow[:int(limit) - len(picked)])
+    return picked[:int(limit)]
+
+
+def _resolve_scope_book_ids(book_ids=None, categories=None, death_max=None,
+                            death_min=None, include_alive=False):
+    """ترجمة فلاتر التصنيف وسقف الوفاة إلى قائمة book_ids قبل استعلام Lucene
+    حتى لا تسقط كتب المتقدمين خلف طوفان نتائج المعاصرين قبل الفلترة البعدية."""
+    if not categories and death_max is None and death_min is None:
+        return list(book_ids) if book_ids else None
+    ours = _ours()
+    if not ours:
+        return list(book_ids) if book_ids else None
+    cat_set = set(categories or [])
+    base_ids = [int(b) for b in book_ids] if book_ids else list(ours.keys())
+    out = []
+    for bid in base_ids:
+        m = ours.get(bid)
+        if m is None:
+            continue
+        if cat_set and (m.get("category") or "") not in cat_set:
+            continue
+        d_raw = m.get("death")
+        d = int(d_raw) if str(d_raw or "").isdigit() else 99999
+        if death_max is not None and d > int(death_max) and not include_alive:
+            continue
+        if death_min is not None and d < int(death_min):
+            continue
+        out.append(bid)
+    return out
+
+
+def _ensure_title_reader():
+    """فتح قارئ فهرس عناوين الأبواب الحقيقي في الشاملة (store/title — ٤ ملايين عنوان)."""
+    base = _ensure_reader()
+    if base is None:
+        return None
+    import shamela_link as SL
+    db_dir = SL.data_database_dir()
+    if not db_dir:
+        return None
+    tstore = db_dir / "store" / "title"
+    if not tstore.exists():
+        return None
+    with _LOCK:
+        if _STATE.get("title_reader") is not None and _STATE.get("title_store") == str(tstore):
+            return _STATE["title_reader"]
+        jpype = _STATE["jpype"]
+        _attach()
+        try:
+            J = jpype.JClass
+            FSDir = J("org.apache.lucene.store.FSDirectory")
+            Paths = J("java.nio.file.Paths")
+            DirReader = J("org.apache.lucene.index.DirectoryReader")
+            tr = DirReader.open(FSDir.open(Paths.get(str(tstore))))
+            _STATE["title_reader"] = tr
+            _STATE["title_searcher"] = _new_searcher(jpype, tr)
+            _STATE["title_store"] = str(tstore)
+            return tr
+        except Exception:
+            return None
+
+
 def _search_local(query, mode="phrase", death_max=None, death_min=None, categories=None,
                   book_ids=None, include_alive=False, limit=10):
     """التنفيذ المحلي المباشر في فهرس الشاملة (JVM هذه العملية)."""
@@ -594,23 +751,29 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
     _attach()
     J = jpype.JClass
     # حقل body عندهم مصطلحاته بتطبيع قريب من تطبيعنا (حذف تشكيل وتوحيد
-    # حروف) — نبحث فيه مباشرة، وm_body (جذور صرفية) توسيع عند الجفاف.
+    # حروف) — وm_body (جذور صرفية) للبحث الجذري mode="root" أو التوسيع عند الجفاف.
     q_text = _MCP.clean_arabic_text(query or "")
     tokens = [re.sub(r"[^\w]", "", t) for t in q_text.split()]
     tokens = [t for t in tokens if t]
     if not tokens:
         return {"status": "error", "message": "empty query", "results": []}
 
+    eff_book_ids = _resolve_scope_book_ids(
+        book_ids=book_ids, categories=categories,
+        death_max=death_max, death_min=death_min, include_alive=include_alive)
+    if eff_book_ids is not None and len(eff_book_ids) == 0:
+        return {"status": "ok", "query": query, "mode": mode, "effective_mode": mode,
+                "count": 0, "total_hits": 0, "results": [],
+                "coverage": {"returned": 0, "limit": limit, "books_in_scope": 0,
+                             "note": "لا توجد كتب مطابقة للقيود المحددة (التصنيف/سقف الوفاة)."}}
+
     Term = J("org.apache.lucene.index.Term")
     Builder = J("org.apache.lucene.search.BooleanQuery$Builder")
     Occur = J("org.apache.lucene.search.BooleanClause$Occur")
 
-    def _build(field):
+    def _build(field, qmode):
         b = Builder()
-        if mode == "smart":
-            # صيغة واحدة لا ثلاث متتابعة: كل الكلمات لازمة (دقة الجمع)
-            # والعبارة الحرفية مرجِّحة ترفع مطابقاتها إلى الصدارة —
-            # استعلام Lucene واحد بدل عبارة ثم كلمات ثم أي كلمة.
+        if qmode == "smart":
             for t in tokens:
                 b.add(J("org.apache.lucene.search.TermQuery")(Term(field, _bytesref(jpype, t))), Occur.MUST)
             if len(tokens) > 1:
@@ -619,57 +782,73 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
                 for t in tokens:
                     pq.add(Term(field, _bytesref(jpype, t)))
                 b.add(pq.build(), Occur.SHOULD)
-        elif mode == "phrase" and len(tokens) > 1:
+        elif qmode == "phrase" and len(tokens) > 1:
             PhraseQuery = J("org.apache.lucene.search.PhraseQuery")
             pq = PhraseQuery.Builder()
             for t in tokens:
                 pq.add(Term(field, _bytesref(jpype, t)))
             b.add(pq.build(), Occur.MUST)
-        elif mode == "any":
+        elif qmode == "any":
             for t in tokens:
                 b.add(J("org.apache.lucene.search.TermQuery")(Term(field, _bytesref(jpype, t))), Occur.SHOULD)
             try:
                 b.setMinimumNumberShouldMatch(1)
             except Exception:
                 pass
-        else:  # words
+        else:  # words / root / boolean
             for t in tokens:
                 b.add(J("org.apache.lucene.search.TermQuery")(Term(field, _bytesref(jpype, t))), Occur.MUST)
         return b
 
     # فلتر نطاق الكتب: أرقامنا → أرقامهم عبر خريطة الهوية
     id_map = _id_map_cached()  # {our_id(str): their_id}
+    filt = _book_id_filter(jpype, id_map, eff_book_ids) if eff_book_ids else None
+    if eff_book_ids and filt is None:
+        return {"status": "ok", "query": query, "mode": mode, "effective_mode": mode,
+                "count": 0, "total_hits": 0, "results": [],
+                "coverage": {"returned": 0, "limit": limit, "books_in_scope": 0,
+                             "note": "كتب النطاق غير مربوطة بفهرس الشاملة."}}
 
-    def _full_query(field):
-        bb = _build(field)
-        if book_ids:
-            filt = _book_id_filter(jpype, id_map, book_ids)
-            if filt is not None:
-                bb.add(filt, Occur.FILTER)
+    def _full_query(field, qmode):
+        bb = _build(field, qmode)
+        if filt is not None:
+            bb.add(filt, Occur.FILTER)
         return bb.build()
 
     searcher = _STATE["searcher"]
-    fetch = max(int(limit) * 4, int(limit))
+    fetch = max(int(limit) * 6, 48)
+
+    def _total_hits_val(h):
+        try:
+            th = h.totalHits
+            return int(th.value) if hasattr(th, "value") else int(th)
+        except Exception:
+            return len(h.scoreDocs)
 
     def _run_search():
-        # StoredFields طازج لكل استعلام: المثال المشترك الواحد كان يفسد فكّ
-        # ضغطه تحت التزامن (DataFormatException) فيسقط بحوثًا كاملة بصمت.
         _sf = _STATE["reader"].storedFields()
-        _hits = searcher.search(_full_query("body"), fetch)
-        if _hits.totalHits == 0 and mode != "phrase":
-            _hits = searcher.search(_full_query("m_body"), fetch)  # جذور صرفية أوسع
-        return _hits, _sf
+        eff_mode = mode
+        if mode == "root":
+            _hits = searcher.search(_full_query("m_body", "words"), fetch)
+            eff_mode = "root"
+        else:
+            _hits = searcher.search(_full_query("body", mode), fetch)
+            if _total_hits_val(_hits) == 0 and mode != "phrase":
+                _hits = searcher.search(_full_query("m_body", "words"), fetch)
+                eff_mode = "root"
+        return _hits, _sf, eff_mode
 
     try:
-        hits, sf = _run_search()
+        hits, sf, eff_mode = _run_search()
     except Exception:
-        hits, sf = _run_search()  # محاولة ثانية وحيدة للعابر من أخطاء الإدخال/الإخراج
+        hits, sf, eff_mode = _run_search()
     their2our = _their2our(id_map)
+    total_hits = _total_hits_val(hits)
 
     def _part_page(tid: int, seq: int):
         return _page_table(tid).get(seq, ("", 0))
 
-    out, seen = [], set()
+    raw_out, seen = [], set()
     for sd in hits.scoreDocs:
         doc = sf.document(int(sd.doc))
         idv = str(doc.get("id") or "")
@@ -682,7 +861,7 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
             continue
         our_id = their2our.get(tid)
         if our_id is None:
-            continue  # كتاب لا نعرفه عندنا إطلاقًا (لا توأم ولا تسجيل)
+            continue
         if (our_id, seq) in seen:
             continue
         meta = _book_meta(our_id)
@@ -701,14 +880,13 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
         seen.add((our_id, seq))
         part, pnum = _part_page(tid, seq)
         body = " ".join(re.sub(r"<[^>]+>", " ", str(doc.get("body") or "")).split())
-        # مقطع متمركز حول أول لفظ من ألفاظ البحث لا من مطلع الصفحة
         _at = -1
         for _tok in tokens:
             _i = body.find(_tok)
             if _i >= 0 and (_at < 0 or _i < _at):
                 _at = _i
         snippet = body[max(0, _at - 120):(_at + 560)] if _at >= 0 else body[:480]
-        out.append({
+        raw_out.append({
             "book_id": int(our_id), "shamela_id": tid,
             "title": meta.get("title") or "", "author": meta.get("author") or "",
             "author_death_hijri": death, "category": meta.get("category") or "",
@@ -718,12 +896,156 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
             "snippet": snippet, "score": round(float(sd.score), 3),
             "_seq": seq,
         })
-        if len(out) >= int(limit):
-            break
-    return {"status": "ok", "query": query, "mode": mode,
-            "count": len(out), "results": out,
-            "coverage": {"returned": len(out), "limit": limit,
-                         "note": "بحث مباشر في فهرس الشاملة المثبتة (مسار كسول)"}}
+    out = _scholarly_rerank(
+        raw_out, requested_categories=categories,
+        include_alive=include_alive, limit=int(limit), book_ids=book_ids)
+    return {"status": "ok", "query": query, "mode": mode, "effective_mode": eff_mode,
+            "count": len(out), "total_hits": total_hits, "results": out,
+            "coverage": {"returned": len(out), "limit": limit, "total_hits": total_hits,
+                         "books_in_scope": len(eff_book_ids) if eff_book_ids is not None else len(_ours()),
+                         "note": "بحث مباشر في فهرس الشاملة (متن مفصول عن الحاشية + ترتيب طبقي علمي)"}}
+
+
+def _search_headings_local(query, mode="phrase", death_max=None, death_min=None,
+                           categories=None, book_ids=None, include_alive=False,
+                           limit=10, demote_lexica=True):
+    """بحث حقيقي في فهرس عناوين الأبواب (store/title — ٤ ملايين عنوان)."""
+    treader = _ensure_title_reader()
+    if treader is None:
+        r = _search_local(query, mode=mode, death_max=death_max, death_min=death_min,
+                          categories=categories, book_ids=book_ids,
+                          include_alive=include_alive, limit=limit)
+        r["source"] = "page_fallback"
+        return r
+    import shamela_local_mcp as _MCP
+    jpype = _STATE["jpype"]
+    _attach()
+    J = jpype.JClass
+    q_text = _MCP.clean_arabic_text(query or "")
+    tokens = [re.sub(r"[^\w]", "", t) for t in q_text.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return {"status": "error", "message": "empty query", "results": []}
+
+    eff_book_ids = _resolve_scope_book_ids(
+        book_ids=book_ids, categories=categories,
+        death_max=death_max, death_min=death_min, include_alive=include_alive)
+    if eff_book_ids is not None and len(eff_book_ids) == 0:
+        return {"status": "ok", "query": query, "mode": mode, "source": "store/title",
+                "count": 0, "results": []}
+
+    Term = J("org.apache.lucene.index.Term")
+    Builder = J("org.apache.lucene.search.BooleanQuery$Builder")
+    Occur = J("org.apache.lucene.search.BooleanClause$Occur")
+    id_map = _id_map_cached()
+    filt = _book_id_filter(jpype, id_map, eff_book_ids) if eff_book_ids else None
+    if eff_book_ids and filt is None:
+        return {"status": "ok", "query": query, "mode": mode, "source": "store/title",
+                "count": 0, "results": []}
+
+    def _build_q(field, qmode):
+        b = Builder()
+        if qmode == "phrase" and len(tokens) > 1:
+            pq = J("org.apache.lucene.search.PhraseQuery").Builder()
+            for t in tokens:
+                pq.add(Term(field, _bytesref(jpype, t)))
+            b.add(pq.build(), Occur.MUST)
+        elif qmode == "any":
+            for t in tokens:
+                b.add(J("org.apache.lucene.search.TermQuery")(Term(field, _bytesref(jpype, t))), Occur.SHOULD)
+            try:
+                b.setMinimumNumberShouldMatch(1)
+            except Exception:
+                pass
+        else:
+            for t in tokens:
+                b.add(J("org.apache.lucene.search.TermQuery")(Term(field, _bytesref(jpype, t))), Occur.MUST)
+        if filt is not None:
+            b.add(filt, Occur.FILTER)
+        return b.build()
+
+    tsearcher = _STATE["title_searcher"]
+    fetch = max(int(limit) * 6, 48)
+
+    def _th_val(h):
+        try:
+            th = h.totalHits
+            return int(th.value) if hasattr(th, "value") else int(th)
+        except Exception:
+            return len(h.scoreDocs)
+
+    def _run():
+        _sf = treader.storedFields()
+        eff_mode = mode
+        if mode == "root":
+            _hits = tsearcher.search(_build_q("m_body", "words"), fetch)
+            eff_mode = "root"
+        else:
+            _hits = tsearcher.search(_build_q("body", mode), fetch)
+            if _th_val(_hits) == 0 and mode == "phrase" and len(tokens) > 1:
+                _hits = tsearcher.search(_build_q("body", "words"), fetch)
+                eff_mode = "words"
+            if _th_val(_hits) == 0:
+                _hits = tsearcher.search(_build_q("m_body", "words"), fetch)
+                eff_mode = "root"
+        return _hits, _sf, eff_mode
+
+    try:
+        hits, sf, eff_mode = _run()
+    except Exception:
+        hits, sf, eff_mode = _run()
+
+    their2our = _their2our(id_map)
+    req_cats = set(categories or [])
+    scored, seen = [], set()
+    for sd in hits.scoreDocs:
+        doc = sf.document(int(sd.doc))
+        idv = str(doc.get("id") or "")
+        if "-" not in idv:
+            continue
+        tid_s, ttid_s = idv.rsplit("-", 1)
+        try:
+            tid, ttid = int(tid_s), int(ttid_s)
+        except ValueError:
+            continue
+        our_id = their2our.get(tid)
+        if our_id is None:
+            continue
+        meta = _book_meta(our_id)
+        cat = meta.get("category") or ""
+        if req_cats and cat not in req_cats:
+            continue
+        seq = _title_page_table(tid).get(ttid, 0)
+        if seq <= 0:
+            seq = 1
+        if (our_id, seq) in seen:
+            continue
+        seen.add((our_id, seq))
+        part, pnum = _page_table(tid).get(seq, ("", 0))
+        heading_text = " ".join(re.sub(r"<[^>]+>", " ", str(doc.get("body") or "")).split())
+        score = float(sd.score)
+        if heading_text.startswith(_HEADING_BOOST_PREFIX):
+            score *= 1.35
+        if cat in _GEO_CATS and not req_cats:
+            score *= 0.45
+        elif demote_lexica and cat in _LEX_CATS and not req_cats:
+            score *= 0.72
+        scored.append({
+            "book_id": int(our_id), "shamela_id": tid,
+            "title": meta.get("title") or "", "author": meta.get("author") or "",
+            "author_death_hijri": meta.get("death"), "category": cat,
+            "rel_path": meta.get("rel_path") or "",
+            "part": part, "page_num": pnum,
+            "page_id": int(our_id) * 1000000 + seq,
+            "snippet": heading_text, "heading": heading_text,
+            "score": round(score, 3), "_seq": seq,
+        })
+    out = _scholarly_rerank(
+        scored, requested_categories=categories,
+        include_alive=include_alive, limit=int(limit), book_ids=book_ids)
+    return {"status": "ok", "query": query, "mode": mode, "effective_mode": eff_mode,
+            "source": "store/title", "count": len(out), "results": out,
+            "note": "عناوين أبواب وفصول حقيقية من فهرس العناوين (٤ ملايين عنوان)."}
 
 
 _LAST_ERROR = {"message": "", "at": 0.0}
@@ -808,6 +1130,118 @@ def search(query, mode="phrase", death_max=None, death_min=None, categories=None
     return result
 
 
-def search_headings(query, **kw):
-    """عناوين الأبواب: نبحث في المتن المطبّع نفسه (وسوم العناوين داخله)."""
-    return search(query, **kw)
+def search_headings(query, mode="phrase", death_max=None, death_min=None,
+                    categories=None, book_ids=None, include_alive=False,
+                    limit=10, demote_lexica=True):
+    """بحث حقيقي في فهرس عناوين الأبواب (store/title) مع التخزين المؤقت وتوزيع حوض الجسور."""
+    _ckey = ("H", str(query or ""), mode, death_max, death_min,
+             tuple(categories or ()), tuple(sorted(int(b) for b in book_ids or [])),
+             bool(include_alive), int(limit), bool(demote_lexica))
+    with _CACHE_LOCK:
+        _hit_cache = _RESULT_CACHE.get(_ckey)
+        if _hit_cache is not None:
+            _RESULT_CACHE.move_to_end(_ckey)
+            return {**_hit_cache, "results": [dict(r) for r in _hit_cache["results"]]}
+    result = None
+    import time as _tmod
+    if _tmod.time() >= _POOL_FAIL["until"] and os.environ.get("ALMOGHNI_BRIDGE_WORKER") != "1" and _POOL_N > 0:
+        if not _POOL["started"]:
+            _pool_start()
+        if _POOL["workers"]:
+            try:
+                result = _pool_route({
+                    "op": "headings", "q": query, "mode": mode,
+                    "death_max": death_max, "death_min": death_min,
+                    "categories": list(categories or []),
+                    "book_ids": [int(b) for b in book_ids or []],
+                    "include_alive": bool(include_alive),
+                    "limit": int(limit), "demote_lexica": bool(demote_lexica),
+                })
+                if not result or result.get("status") != "ok":
+                    result = None
+            except Exception:
+                result = None
+    if result is None:
+        result = _search_headings_local(
+            query, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids,
+            include_alive=include_alive, limit=limit, demote_lexica=demote_lexica)
+    if result.get("status") == "ok":
+        with _CACHE_LOCK:
+            _RESULT_CACHE[_ckey] = result
+            _RESULT_CACHE.move_to_end(_ckey)
+            while len(_RESULT_CACHE) > _CACHE_MAX:
+                _RESULT_CACHE.popitem(last=False)
+        return {**result, "results": [dict(r) for r in result["results"]]}
+    return result
+
+
+def search_batch(queries, mode="phrase", death_max=None, death_min=None,
+                 categories=None, book_ids=None, include_alive=False, limit_per_query=5):
+    """بحث دفعي متوازٍ حتى 24 استعلامًا في استدعاء واحد عبر حوض جسور الشاملة."""
+    import concurrent.futures as _cf
+    qs = [str(q).strip() for q in (queries or []) if q and str(q).strip()][:24]
+    if not qs:
+        return {"status": "ok", "queries": 0, "death_max": death_max, "groups": [], "merged": []}
+
+    def _one(q):
+        r = search(q, mode=mode, death_max=death_max, death_min=death_min,
+                   categories=categories, book_ids=book_ids,
+                   include_alive=include_alive, limit=int(limit_per_query or 5))
+        return q, r
+
+    if len(qs) <= 1:
+        pairs = [_one(qs[0])]
+    else:
+        with _cf.ThreadPoolExecutor(max_workers=min(4, len(qs))) as ex:
+            pairs = list(ex.map(_one, qs))
+
+    groups, merged, seen = [], [], set()
+    for q, r in pairs:
+        res_list = r.get("results") or []
+        groups.append({"query": q, "count": len(res_list), "effective_mode": r.get("effective_mode", mode),
+                       "results": res_list})
+        for hit in res_list:
+            k = (hit.get("book_id"), hit.get("page_id"))
+            if k not in seen:
+                seen.add(k)
+                merged.append(hit)
+    merged.sort(key=lambda h: float(h.get("score") or 0.0), reverse=True)
+    return {"status": "ok", "queries": len(qs), "death_max": death_max,
+            "groups": groups, "merged": merged[: int(limit_per_query or 5) * len(qs)]}
+
+
+def survey(term, death_max=None, categories=None, include_alive=False):
+    """مسح إحصائي لمصطلح عبر فهرس الشاملة: توزيع الكتب والتصنيفات والقرون الهجرية."""
+    if not (term or "").strip():
+        return {"status": "error", "message": "empty term"}
+    r = search(term, mode="words", death_max=death_max, categories=categories,
+               include_alive=include_alive, limit=240)
+    if r.get("status") != "ok":
+        return r
+    hits = r.get("results") or []
+    per_book, by_cat, by_century, book_meta = {}, {}, {}, {}
+    for h in hits:
+        bid = h.get("book_id")
+        per_book[bid] = per_book.get(bid, 0) + 1
+        book_meta[bid] = h
+        cat = h.get("category") or "غير مصنف"
+        by_cat[cat] = by_cat.get(cat, 0) + 1
+        d = h.get("author_death_hijri")
+        d_int = int(d) if str(d or "").isdigit() else None
+        cent = ((d_int - 1) // 100 + 1) if d_int and d_int != 99999 else None
+        by_century[cent] = by_century.get(cent, 0) + 1
+    book_rows = sorted(
+        [{"book_id": bid, "title": book_meta[bid].get("title"),
+          "death": book_meta[bid].get("author_death_hijri"), "hits": c}
+         for bid, c in per_book.items()],
+        key=lambda x: -x["hits"],
+    )
+    total_reported = int(r.get("total_hits") or len(hits))
+    return {"status": "ok", "term": term, "death_max": death_max,
+            "matching_pages": max(total_reported, len(hits)),
+            "sampled_pages": len(hits),
+            "books_with_hits": len(book_rows),
+            "by_category": dict(sorted(by_cat.items(), key=lambda kv: -kv[1])),
+            "by_century": {str(k): v for k, v in sorted(by_century.items(), key=lambda kv: (kv[0] is None, kv[0]))},
+            "top_books": book_rows[:12]}

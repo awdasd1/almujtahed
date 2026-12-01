@@ -57,6 +57,18 @@ def main():
         elif req.get("op") == "pages":
             resp = SS._fetch_pages_local(
                 int(req.get("tid") or 0), req.get("seqs") or [])
+        elif req.get("op") == "headings":
+            try:
+                resp = SS._search_headings_local(
+                    req.get("q") or "", mode=req.get("mode") or "phrase",
+                    death_max=req.get("death_max"), death_min=req.get("death_min"),
+                    categories=req.get("categories"),
+                    book_ids=req.get("book_ids"),
+                    include_alive=bool(req.get("include_alive")),
+                    limit=int(req.get("limit") or 10),
+                    demote_lexica=bool(req.get("demote_lexica", True)))
+            except Exception as exc:
+                resp = {"status": "error", "message": str(exc)[:200], "results": []}
         else:
             try:
                 resp = SS._search_local(
