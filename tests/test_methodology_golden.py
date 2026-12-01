@@ -1750,9 +1750,18 @@ class McpModesContractTests(unittest.TestCase):
                 "(١) انظر: مجموع الفتاوى لابن تيمية (2-368)\n"
                 "(٢) ينظر: الموافقات للشاطبي (2-413)")
         out, unresolved, stats = server._mcp_print_finalize(text, "")
-        self.assertTrue("cit-" in out or "⚠" in out,
-                        "جواب MCP المطبوع بلا أختام cit ولا وسم ⚠")
+        self.assertIn("cit-src", out,
+                      "جواب MCP المطبوع بلا أختام cit-src من الكتالوج")
         self.assertIn("defs", stats)
+        # بحوث MCP بلا جهاز تحذير ولا تقرير بحث (قرار 2026-12-01
+        # 18:19): إحالة وهمية لا تُحلّ تبقى نصًا مقروءًا بلا ⚠ ولا
+        # وسم cit-unresolved يشوّه البحث.
+        fake = ("نص (١).\n\n"
+                "(١) انظر: كتاب وهمي لا يوجد في المكتبة أصلا (3-99)")
+        out2, _, _ = server._mcp_print_finalize(fake, "")
+        self.assertNotIn("⚠", out2)
+        self.assertNotIn("cit-unresolved", out2)
+        self.assertIn("كتاب وهمي", out2)
 
     def test_print_leads_adjusted_by_print_agent(self):
         # وكيل الطباعة الأكاديمي بنموذجه الخاص يحكم انظر/ينظر قبل

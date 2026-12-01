@@ -22997,17 +22997,31 @@ def _mcp_print_leads_adjust(text: str, key: str) -> Tuple[str, int]:
     return text, changed
 
 
+def _mcp_drop_warning_marks(text: str) -> str:
+    """بحوث MCP بلا جهاز تحذير ولا تقرير بحث (قرار الباحث 2026-12-01
+    18:19): ما لم يُحلّ من إحالات الخادم الخارجي يبقى نصُّه مقروءًا
+    كما كتبه النموذج — بلا ⚠ ولا تلوين ولا أختام تنبيه — فتحقق
+    الكتالوج المحلي ليس حكمًا على خادم بطبعاته ومواضعه، وعدُّ غير
+    المحلول للسجل وحده."""
+    text = re.sub(r'<span class="cit-unresolved"[^>]*>⚠\s*(.*?)</span>',
+                  r"\1", text or "", flags=re.S)
+    text = re.sub(r'<span class="cit-unresolved"[^>]*>(.*?)</span>',
+                  r"\1", text, flags=re.S)
+    return text.replace("⚠", "")
+
+
 def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
-    """ختم طباعة المغني الحتمي لجواب MCP كما في بحوث الفريق تمامًا:
-    ضبط الصدور بوكيل الطباعة، توحيد الإحالات، ختمها من قاعدة
-    الشاملة أختام cit-src (تُعرض حواشٍ مرتبطة بالمتن ونوافذ
-    إحالات في الواجهة) أو وسم ⚠ لما لم يُحلّ، كنسة الحواشي،
-    والتحقق الأخير من سلامة الأختام."""
+    """ختم طباعة المغني لجواب MCP: ضبط الصدور بوكيل الطباعة، توحيد
+    الإحالات، ختمها من قاعدة الشاملة أختام cit-src (تُعرض حواشٍ
+    مرتبطة بالمتن ونوافذ إحالات في الواجهة)، كنسة الحواشي، والتحقق
+    الأخير من سلامة الأختام — ثم إسقاط كل وسم تحذير: بحوث MCP بلا
+    تقرير بحث ولا تحذيرات في المتن."""
     adjusted, leads = _mcp_print_leads_adjust(text, key)
     stamped, unresolved = enrich_unstamped_citations(
         enforce_standard_citations(adjusted))
     swept, stats = _footnote_icon_sweep(stamped)
     out = _validate_citation_stamps(swept)
+    out = _mcp_drop_warning_marks(out)
     stats = dict(stats or {})
     stats["leads_adjusted"] = leads
     return out, unresolved, stats
@@ -23142,7 +23156,8 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                     print(f"🖨 [MCP Guided] {name}: طباعة المغني — "
                           f"{_pstats.get('defs', 0)} حاشية، "
                           f"{_pstats.get('with_icon', 0)} مختومة بزر "
-                          f"تصفح، {_unres} بعلامة ⚠، وضُبط "
+                          f"تصفح، {_unres} لم تُحلّ (بلا وسم في المتن "
+                          f"ولا تقرير)، وضُبط "
                           f"{_pstats.get('leads_adjusted', 0)} صدر "
                           f"بنموذج الطباعة", flush=True)
                 except Exception as exc:
