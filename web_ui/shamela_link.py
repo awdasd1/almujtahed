@@ -696,6 +696,80 @@ def direct_read_pages(their_id, seqs) -> dict:
             return {}
 
 
+def direct_search_book(their_id, query_text, limit=48) -> list:
+    """[{seq, score}] صفحات كتاب واحد الحاوية كلمات البحث، من فهرس
+    المخزن نفسه (حقل body مفهرس بمصطلحات مطبّعة كما في جسر البحث)."""
+    tid = int(their_id)
+    if _store_fields() is None or _STORE_STATE.get("reader") is None:
+        return []
+    try:
+        sys.path.insert(0, str(_HERE))
+        from shamela_local_mcp import clean_arabic_text
+        q = clean_arabic_text(query_text or "")
+    except Exception:
+        q = str(query_text or "")
+    tokens = [re.sub(r"[^\w]", "", t) for t in q.split()]
+    tokens = [t for t in tokens if t]
+    if not tokens:
+        return []
+    with _STORE_LOCK:
+        try:
+            import jpype  # type: ignore
+            try:
+                jpype.attachThreadToJVM()
+            except Exception:
+                pass
+            reader = _STORE_STATE["reader"]
+            searcher = _STORE_STATE.get("searcher")
+            if searcher is None:
+                searcher = jpype.JClass(
+                    "org.apache.lucene.search.IndexSearcher")(reader)
+                _STORE_STATE["searcher"] = searcher
+            Term = jpype.JClass("org.apache.lucene.index.Term")
+            TermQuery = jpype.JClass("org.apache.lucene.search.TermQuery")
+            Builder = jpype.JClass("org.apache.lucene.search.BooleanQuery$Builder")
+            Occur = jpype.JClass("org.apache.lucene.search.BooleanClause$Occur")
+            BytesRef = jpype.JClass("org.apache.lucene.util.BytesRef")
+            JByte, JArray = jpype.JByte, jpype.JArray
+
+            def _br(s):
+                return BytesRef(JArray(JByte)(s.encode("utf-8")))
+
+            def _run(field, must_all):
+                b = Builder()
+                b.add(TermQuery(Term("book_key", _br(str(tid)))), Occur.FILTER)
+                for t in tokens:
+                    b.add(TermQuery(Term(field, _br(t))),
+                          Occur.MUST if must_all else Occur.SHOULD)
+                if not must_all:
+                    try:
+                        b.setMinimumNumberShouldMatch(1)
+                    except Exception:
+                        pass
+                return searcher.search(b.build(), max(1, int(limit)))
+
+            hits = _run("body", True)
+            if int(hits.totalHits) == 0:
+                hits = _run("m_body", True)
+            if int(hits.totalHits) == 0 and len(tokens) > 1:
+                hits = _run("body", False)
+            sfresh = reader.storedFields()
+            out = []
+            for sd in hits.scoreDocs:
+                doc = sfresh.document(int(sd.doc))
+                idv = str(doc.get("id") or "")
+                if "-" not in idv:
+                    continue
+                try:
+                    seq = int(idv.rsplit("-", 1)[1])
+                except ValueError:
+                    continue
+                out.append({"seq": seq, "score": float(sd.score)})
+            return out
+        except Exception:
+            return []
+
+
 def direct_toc(their_id) -> list:
     """[{their_title_id, parent_their_id, seq, title}] من قاعدة الكتاب
     وعناوينه المزروعة في متن صفحات بداياتها."""

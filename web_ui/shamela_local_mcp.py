@@ -338,6 +338,16 @@ def _direct_ctx(book: Any) -> Optional[Dict[str, Any]]:
     entries = [{"seq": r["seq"], "part": r["part"], "page_num": r["page_num"],
                 "page_id": our_id * 1000000 + r["seq"], "offset": None}
                for r in rows]
+    # مسبار جاهزية: خريطة الصفحات من SQLite وحدها لا تكفي؛ إن تعذر جلب
+    # أول صفحة من المخزن (لا JVM/لا فهرس) فالقراءة المباشرة وهمية
+    # وتُترك للاستخراج الكسول بدل صفحات فارغة صامتة.
+    try:
+        import shamela_link as SL
+        probe = SL.direct_read_pages(their_id, [entries[0]["seq"]])
+    except Exception:
+        return None
+    if entries[0]["seq"] not in probe:
+        return None
     by_loc: Dict[str, list] = {}
     for e in entries:
         if e.get("page_num") is not None:
@@ -380,7 +390,18 @@ def _direct_ctx(book: Any) -> Optional[Dict[str, Any]]:
             })
         return out
 
+    by_seq = {e["seq"]: e for e in entries}
+
+    def search(query, limit=48, _tid=their_id, _by_seq=by_seq):
+        try:
+            import shamela_link as SL
+            hits = SL.direct_search_book(_tid, query, limit)
+        except Exception:
+            return None
+        return [_by_seq[h["seq"]] for h in (hits or []) if h.get("seq") in _by_seq]
+
     return {"entries": entries, "by_loc": by_loc, "fetch": fetch, "toc": toc,
+            "search": search,
             "b_dir": None, "meta": {}, "direct": True,
             "our_id": our_id, "their_id": their_id}
 
@@ -806,12 +827,11 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
     """
     أداة 3: مطابقة نص الاقتباس الحرفي داخل صفحات الكتاب بدقة 100%.
     """
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"error": f"تعذر العثور على ملفات الكتاب: {book}"}
 
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     clean_target = clean_arabic_text(quote_text)
     if len(clean_target) < 6:
         return {"error": "النص المراد التحقق منه قصير جداً."}
@@ -881,8 +901,6 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
 
     target_words = _words(clean_target)
 
-    pages_file = b_dir / "pages.jsonl"
-    
     # تحديد نطاق الفحص: إذا وجد رقم صفحة تقريبي نفحص الصفحات المحيطة أولاً
     scan_entries = entries
     if page_hint is not None:
@@ -893,7 +911,37 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
     # تسريع بالفهرس: صفحات مرشحة من FTS داخل الكتاب نفسه (± صفحة للامتداد)،
     # تُفحص أولًا؛ فإن لم يُعثر فيها على مطابقة تابعنا المسح الكامل — الدقة لا تتغير
     cand_phase = 0
+    if rb.get("direct") and rb.get("search"):
+        # مرشحون من فهرس مخزن الشاملة مباشرة بلا استخراج الكتاب ولا مسحه.
+        # الكتب الضخمة (>1500 صفحة) تُفحص مرشحيها فقط؛ الصغيرة تُمسح
+        # كاملة عبر القراءة المباشرة فتبقى دقة الرفض تامة.
+        try:
+            _sig_q = " ".join(
+                [w for w in clean_arabic_text(quote_text).split()
+                 if len(w) >= 3][:6])
+            cand_hits = rb["search"](_sig_q, 384) or []
+            pos_by_seq = {e.get("seq"): i for i, e in enumerate(entries)}
+            seen_i, cand = set(), []
+            for e in cand_hits:
+                i = pos_by_seq.get(e.get("seq"))
+                if i is None:
+                    continue
+                for j in (i - 1, i, i + 1):
+                    if 0 <= j < len(entries) and j not in seen_i:
+                        seen_i.add(j)
+                        cand.append(entries[j])
+            if cand:
+                if len(entries) > 1500:
+                    scan_entries = cand
+                else:
+                    scan_entries = cand + [e for k, e in enumerate(scan_entries)
+                                           if k not in seen_i]
+                cand_phase = len(cand)
+        except Exception:
+            cand_phase = 0
     try:
+        if rb.get("b_dir") is None:
+            raise RuntimeError("direct-mode: FTS candidates skipped")
         card = resolve_book(book)
         bid = card.get("book_id") if card.get("status") == "ok" else None
         if bid:
@@ -938,21 +986,26 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
                 scan_entries = cand + [e for e in scan_entries if e["offset"] not in seen_off]
                 cand_phase = len(cand)
     except Exception:
-        cand_phase = 0
+        if not rb.get("direct"):
+            cand_phase = 0
 
     matches = []
     q_words = set(w for w in clean_target.split() if len(w) >= 3)
     target_word_set = set(target_words)
     best = None
     try:
-        with open(pages_file, "rb") as f:
-            for ci, entry in enumerate(scan_entries):
-                f.seek(entry["offset"])
-                line = f.readline()
-                if line:
-                    data = json.loads(line.decode("utf-8"))
-                    body = data.get("body", "")
-                    footnotes = data.get("footnotes") or ""
+        _done_scan = False
+        for _ci0 in range(0, len(scan_entries), 48):
+            if _done_scan:
+                break
+            _chunk = scan_entries[_ci0:_ci0 + 48]
+            _fetched = {p["seq"]: p for p in rb["fetch"](_chunk)}
+            for _off, entry in enumerate(_chunk):
+                ci = _ci0 + _off
+                _pdata = _fetched.get(entry["seq"]) or {}
+                if True:
+                    body = re.sub(r"\s+", " ", _pdata.get("body") or "").strip()
+                    footnotes = re.sub(r"\s+", " ", _pdata.get("footnotes") or "").strip()
                     clean_b = clean_arabic_text(body)
                     clean_fn = clean_arabic_text(footnotes) if footnotes else ""
                     if q_words:
@@ -995,8 +1048,10 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
                             "continuation": plain[max(0, pos):pos + len(clean_target) + 300] if pos >= 0 else plain[:300]
                         })
                         if len(matches) >= 3:
+                            _done_scan = True
                             break
                 if cand_phase and ci + 1 >= cand_phase and matches:
+                    _done_scan = True
                     break  # وُجدت المطابقة في صفحات الفهرس المرشحة؛ لا حاجة لمسح بقية الكتاب
     except Exception as e:
         return {"error": f"خطأ أثناء التحقق من الاقتباس: {e}"}
@@ -1010,15 +1065,14 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
             _bi = _seq_pos.get(best.get("seq"), 0)
             pair_entries = entries[max(0, _bi - 60):_bi + 61]
             prev = None
-            with open(pages_file, "rb") as f:
+            _pfetched = {p["seq"]: p for p in rb["fetch"](pair_entries)}
+            if True:
                 for entry in pair_entries:
-                    f.seek(entry["offset"])
-                    line = f.readline()
-                    if not line:
+                    _pdata = _pfetched.get(entry["seq"])
+                    if not _pdata:
                         prev = None
                         continue
-                    data = json.loads(line.decode("utf-8"))
-                    clean_b = clean_arabic_text(data.get("body", ""))
+                    clean_b = clean_arabic_text(_pdata.get("body", ""))
                     cur = (entry, clean_b)
                     if prev is not None:
                         pe, pc = prev
@@ -1031,7 +1085,7 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
                         if ov >= 0.5:
                             joined = pc + " " + clean_b
                             if clean_target in joined or clean_target_np in _strip_parens(joined) or _seq_match(_words(joined), target_words):
-                                plain = re.sub(r"<[^>]+>", " ", data.get("body", ""))
+                                plain = re.sub(r"<[^>]+>", " ", _pdata.get("body", ""))
                                 plain = re.sub(r"\s+", " ", plain).strip()
                                 matches.append({
                                     "verified": True,
@@ -1048,21 +1102,19 @@ def verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hi
         except Exception:
             pass
 
-    meta_file = b_dir / "book_metadata.json"
-    title = b_dir.name.split("__")[-1].replace("-", " ")
-    if meta_file.exists():
-        try:
-            with open(meta_file, "r", encoding="utf-8") as mf:
-                m = json.load(mf)
-                title = m.get("title_ar") or title
-        except Exception:
-            pass
+    title = _readable_title(rb, book)
 
-    try:
-        clean_rel = str(b_dir.relative_to(SHAMELA_DATA_DIR))
-    except ValueError:
-        # الكتاب وُجد في جذر بيانات آخر (لقطة/نسخة دعم): المسار المطلق صالح للعرض
-        clean_rel = str(b_dir)
+    if rb.get("b_dir") is not None:
+        try:
+            clean_rel = str(rb["b_dir"].relative_to(SHAMELA_DATA_DIR))
+        except ValueError:
+            # الكتاب وُجد في جذر بيانات آخر (لقطة/نسخة دعم): المسار المطلق صالح للعرض
+            clean_rel = str(rb["b_dir"])
+    else:
+        try:
+            clean_rel = (resolve_book(book) or {}).get("rel_path") or ""
+        except Exception:
+            clean_rel = ""
     found = len(matches) > 0
     return {
         "status": "ok",
@@ -1642,14 +1694,51 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
     """
     أداة 4: بحث حرفي سريع ومحصور داخل نطاق كتاب واحد.
     """
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"error": f"تعذر العثور على ملفات الكتاب: {book}"}
 
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     clean_q = clean_arabic_text(query)
     q_words = clean_q.split()
+
+    def _hit(entry, body):
+        clean_b = clean_arabic_text(body)
+        if not (clean_q in clean_b or (len(q_words) > 1 and all(w in clean_b for w in q_words))):
+            return None
+        clean_plain = re.sub(r"<[^>]+>", " ", body)
+        clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
+        # مقتطف متمركز حول أول مطابقة (بتجاوز التشكيل) لا من أول الصفحة
+        snippet = clean_plain[:350]
+        if q_words:
+            flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
+            m = re.search(flex, clean_plain)
+            if m:
+                snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+        return {"part": entry["part"], "page_num": entry["page_num"],
+                "seq": entry["seq"], "snippet": snippet}
+
+    hits = []
+    if rb.get("direct") and rb.get("search"):
+        # مرشحو فهرس المخزن مباشرة، يُتحقق منهم باختبار التطابق نفسه
+        try:
+            cand_entries = rb["search"](query, max(int(limit) * 4, 24)) or []
+            _fetched = {p["seq"]: p for p in rb["fetch"](cand_entries)}
+            for entry in cand_entries:
+                h = _hit(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""))
+                if h:
+                    hits.append(h)
+                    if len(hits) >= limit:
+                        break
+        except Exception as e:
+            return {"error": f"فشل البحث داخل الكتاب: {e}"}
+        return {
+            "status": "ok",
+            "book_title": _readable_title(rb, book),
+            "query": query,
+            "results_count": len(hits),
+            "results": hits
+        }
 
     # خريطة المواضع أولًا: إن دلّ فهرس الأبواب على مدى المسألة فُحص قبله
     # بقية الكتاب؛ الترتيب لا الدقة هو ما يتغير، فالمسح الكامل احتياط باقٍ.
@@ -1666,43 +1755,24 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
     except Exception:
         scan_entries = entries
 
-    pages_file = b_dir / "pages.jsonl"
-    hits = []
-
     try:
-        with open(pages_file, "rb") as f:
-            for entry in scan_entries:
-                f.seek(entry["offset"])
-                line = f.readline()
-                if line:
-                    data = json.loads(line.decode("utf-8"))
-                    body = data.get("body", "")
-                    clean_b = clean_arabic_text(body)
-
-                    if clean_q in clean_b or (len(q_words) > 1 and all(w in clean_b for w in q_words)):
-                        clean_plain = re.sub(r"<[^>]+>", " ", body)
-                        clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
-                        # مقتطف متمركز حول أول مطابقة (بتجاوز التشكيل) لا من أول الصفحة
-                        snippet = clean_plain[:350]
-                        if q_words:
-                            flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
-                            m = re.search(flex, clean_plain)
-                            if m:
-                                snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
-                        hits.append({
-                            "part": entry["part"],
-                            "page_num": entry["page_num"],
-                            "seq": entry["seq"],
-                            "snippet": snippet
-                        })
-                        if len(hits) >= limit:
-                            break
+        for _ci0 in range(0, len(scan_entries), 48):
+            _chunk = scan_entries[_ci0:_ci0 + 48]
+            _fetched = {p["seq"]: p for p in rb["fetch"](_chunk)}
+            for entry in _chunk:
+                h = _hit(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""))
+                if h:
+                    hits.append(h)
+                    if len(hits) >= limit:
+                        break
+            if len(hits) >= limit:
+                break
     except Exception as e:
         return {"error": f"فشل البحث داخل الكتاب: {e}"}
 
     return {
         "status": "ok",
-        "book_title": idx["meta"].get("title_ar") or b_dir.name.split("__")[-1].replace("-", " "),
+        "book_title": _readable_title(rb, book),
         "query": query,
         "results_count": len(hits),
         "results": hits
@@ -1711,61 +1781,67 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
 
 def search_in_book_all_parts(book: Any, query: str, limit_per_part: int = 16, limit: int = 240) -> Dict[str, Any]:
     """بحث حرفي في كل أجزاء الكتاب: لا يتوقف عند أول جزء يمتلئ فيه السقف."""
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"status": "error", "error": f"تعذر العثور على ملفات الكتاب: {book}", "results": []}
 
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     clean_q = clean_arabic_text(query)
     q_words = clean_q.split()
     if not clean_q:
         return {"status": "error", "error": "empty query", "results": []}
 
-    pages_file = b_dir / "pages.jsonl"
+    def _hit_all(entry, body):
+        clean_b = clean_arabic_text(body)
+        if not (clean_q in clean_b or (len(q_words) > 1 and all(w in clean_b for w in q_words))):
+            return None
+        clean_plain = re.sub(r"<[^>]+>", " ", body)
+        clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
+        snippet = clean_plain[:350]
+        if q_words:
+            flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
+            m = re.search(flex, clean_plain)
+            if m:
+                snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+        return {"part": entry.get("part"), "page_num": entry.get("page_num"),
+                "seq": entry.get("seq"), "snippet": snippet}
+
     hits = []
     per_part: Dict[str, int] = {}
     cap_part = max(1, min(int(limit_per_part or 16), 40))
     cap_all = max(cap_part, min(int(limit or 240), 500))
 
+    if rb.get("direct") and rb.get("search"):
+        scan_entries = rb["search"](query, cap_all) or []
+    else:
+        scan_entries = entries
+
     try:
-        with open(pages_file, "rb") as f:
-            for entry in entries:
+        for _ci0 in range(0, len(scan_entries), 48):
+            _chunk = [e for e in scan_entries[_ci0:_ci0 + 48]
+                      if per_part.get(str(e.get("part") or ""), 0) < cap_part]
+            if not _chunk:
+                continue
+            _fetched = {p["seq"]: p for p in rb["fetch"](_chunk)}
+            for entry in _chunk:
                 part_key = str(entry.get("part") or "")
                 if per_part.get(part_key, 0) >= cap_part:
                     continue
-                f.seek(entry["offset"])
-                line = f.readline()
-                if not line:
+                h = _hit_all(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""))
+                if not h:
                     continue
-                data = json.loads(line.decode("utf-8"))
-                body = data.get("body", "")
-                clean_b = clean_arabic_text(body)
-                if not (clean_q in clean_b or (len(q_words) > 1 and all(w in clean_b for w in q_words))):
-                    continue
-                clean_plain = re.sub(r"<[^>]+>", " ", body)
-                clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
-                snippet = clean_plain[:350]
-                if q_words:
-                    flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
-                    m = re.search(flex, clean_plain)
-                    if m:
-                        snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
-                hits.append({
-                    "part": entry.get("part"),
-                    "page_num": entry.get("page_num"),
-                    "seq": entry.get("seq"),
-                    "snippet": snippet,
-                })
+                hits.append(h)
                 per_part[part_key] = per_part.get(part_key, 0) + 1
                 if len(hits) >= cap_all:
                     break
+            if len(hits) >= cap_all:
+                break
     except Exception as e:
         return {"status": "error", "error": f"فشل البحث داخل الكتاب: {e}", "results": []}
 
     return {
         "status": "ok",
-        "book_title": idx["meta"].get("title_ar") or b_dir.name.split("__")[-1].replace("-", " "),
+        "book_title": _readable_title(rb, book),
         "query": query,
         "results_count": len(hits),
         "parts_hit": len(per_part),

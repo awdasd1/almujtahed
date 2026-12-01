@@ -1385,6 +1385,68 @@ class DirectStoreReadTests(unittest.TestCase):
             self.assertIn("_readable_book", seg,
                           f"{fn} لا يمر بطبقة القراءة المباشرة")
 
+    def test_search_and_verify_also_direct(self):
+        src = self._read("web_ui/shamela_link.py")
+        self.assertIn("def direct_search_book", src,
+                      "لا بحث داخل كتاب على فهرس المخزن مباشرة")
+        mcp_src = self._read("web_ui/shamela_local_mcp.py")
+        for fn in ("def verify_quote(", "def search_in_book(",
+                   "def search_in_book_all_parts("):
+            seg = mcp_src[mcp_src.index(fn):mcp_src.index(fn) + 1200]
+            self.assertIn("_readable_book", seg,
+                          f"{fn} ما زال على مسار الاستخراج الكامل")
+
+    def test_search_verify_behavior_without_extraction(self):
+        import shamela_local_mcp as mcp
+        import shamela_link as SL
+
+        entries = [
+            {"seq": 11, "part": "1", "page_num": 5},
+            {"seq": 12, "part": "1", "page_num": 6},
+            {"seq": 13, "part": "1", "page_num": 7},
+        ]
+        pages = {
+            11: {"body": "<p>باب سجود السهو قبل السلام وبعده</p>",
+                 "footnotes": ""},
+            12: {"body": "<p>قال إنما الأعمال بالنيات وإنما لكل امرئ</p>",
+                 "footnotes": ""},
+            13: {"body": "<p>كلام آخر لا علاقة له</p>", "footnotes": ""},
+        }
+        saved = (mcp.resolve_book_files, mcp._direct_ids,
+                 SL.direct_page_map, SL.direct_read_pages,
+                 SL.direct_toc, SL.direct_search_book, mcp.resolve_book)
+        try:
+            def no_disk(book, allow_lazy=True):
+                if allow_lazy:
+                    raise AssertionError(
+                        "استُدعي الاستخراج الكسول الكامل في بحث/تحقق")
+                return None
+
+            mcp.resolve_book_files = no_disk
+            mcp._direct_ids = lambda book: (777, 4242)
+            SL.direct_page_map = lambda tid: list(entries)
+            SL.direct_read_pages = lambda tid, seqs: {
+                s: pages[s] for s in seqs if s in pages}
+            SL.direct_toc = lambda tid: []
+            SL.direct_search_book = lambda tid, q, limit=48: [
+                {"seq": 11, "score": 3.0}, {"seq": 12, "score": 2.0}]
+            mcp.resolve_book = lambda book: {
+                "status": "ok", "book_id": 777, "title": "كتاب تجريبي",
+                "author": "مؤلف", "volumes": 1, "rel_path": "x/777"}
+
+            hits = mcp.search_in_book(777, "سجود السهو", limit=5)
+            self.assertEqual(hits.get("results_count"), 1)
+            self.assertEqual(hits["results"][0]["seq"], 11)
+
+            ver = mcp.verify_quote(777, "إنما الأعمال بالنيات")
+            self.assertTrue(ver.get("verified"),
+                            f"مطابقة مباشرة فشلت: {ver.get('match_status')}")
+            self.assertEqual(ver["matches"][0]["seq"], 12)
+        finally:
+            (mcp.resolve_book_files, mcp._direct_ids, SL.direct_page_map,
+             SL.direct_read_pages, SL.direct_toc, SL.direct_search_book,
+             mcp.resolve_book) = saved
+
     def test_page_read_without_extraction_behavior(self):
         import shamela_local_mcp as mcp
         import shamela_link as SL
