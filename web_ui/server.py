@@ -22954,12 +22954,14 @@ def _mcp_print_render(*, key: str, model: str, text: str) -> str:
         model_id=model,
         messages=[
             {"role": "system", "content": (
-                "أنت محرر الطباعة والإخراج الأكاديمي في تطبيق المغني. "
-                "أعد إخراج الجواب المرفق في قالب طباعي منسق: عنوان "
-                "رئيس، وعناوين فرعية للمحاور، والنقول في فقرات مميزة "
-                "بنصها الحرفي كما هي بلا تغيير حرف واحد، وإحالة كاملة "
-                "بعد كل نقل كما وردت في الأصل (الكتاب، الجزء، الصفحة)، "
-                "وجداول مقارنة عند الاقتضاء، وخلاصة ختامية إن وجدت "
+                "أنت محرر الطباعة والإخراج الأكاديمي في تطبيق المغني "
+                "(طباعة منسقة مع الحواشي). أعد إخراج الجواب المرفق "
+                "بحثًا مطبوعًا: عنوان رئيس، ومحاور بعناوين مرقمة، "
+                "والنقول في فقرات مميزة بنصها الحرفي كما هي بلا تغيير "
+                "حرف واحد، ولكل نقل رقم حاشية بين معقوفين [١] [٢]… "
+                "بالتسلسل، ثم قسم ختامي بعنوان «ثبت الحواشي» يورد لكل "
+                "رقم إحالته الكاملة كما وردت في الأصل (الكتاب، الجزء، "
+                "الصفحة)، وجداول مقارنة عند الاقتضاء، وخلاصة إن وجدت "
                 "مادتها. ممنوع إضافة واقعة أو نقل أو إحالة ليست في "
                 "الأصل، وممنوع حذف نقل أو اختصاره.")},
             {"role": "user", "content": src}],
@@ -22970,6 +22972,8 @@ def _mcp_print_render(*, key: str, model: str, text: str) -> str:
         print("🖨 [MCP Guided] أُبقي الأصل: إخراج الطباعة أقصر من حد "
               "السلامة", flush=True)
         return src
+    print(f"🖨 [MCP Guided] أُخرجت الطباعة: من {len(src)} إلى "
+          f"{len(out)} حرف", flush=True)
     return out
 
 
@@ -23013,6 +23017,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                         "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
             loop_guidance = guidance
             stage_names = []
+            plan_text = ""
             if guidance is not None:
                 # النمط الموجّه: أدوات المغني الأربع تعمل فعلًا حول
                 # الحلقة — لجنة المراسي بنماذجها تعتمد مراسي تُحقن،
@@ -23045,6 +23050,15 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                                   f"{stage_key}: {exc}", flush=True)
                 sections = []
                 plan_text = str(jobs.get("plan") or "").strip()
+                if plan_text:
+                    print(f"🧭 [MCP Guided] {name}: رُسمت الخطة "
+                          f"({len(plan_text)} حرف) بنموذج {model}",
+                          flush=True)
+                tools_brief_text = str(jobs.get("tools") or "").strip()
+                if tools_brief_text:
+                    print(f"🧰 [MCP Guided] {name}: بُنيت استراتيجية "
+                          f"الأدوات ({len(tools_brief_text)} حرف) "
+                          f"بنموذج {model}", flush=True)
                 if plan_text:
                     sections.append(
                         "[خطة البحث المعتمدة من أداة رسم خطة المغني — "
@@ -23090,6 +23104,11 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 except Exception as exc:
                     print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
                           f"({exc}) — أُبقي الأصل", flush=True)
+            if plan_text:
+                # الخطة معلنة في صدر الجواب لا توجيهًا خفيًا: يراها
+                # الباحث ويرى تنفيذ محاورها في متن البحث بعدها.
+                reply_text = ("## 📋 خطة البحث\n\n" + plan_text
+                              + "\n\n---\n\n" + reply_text)
             return {"name": name, "model": model, "reply": reply_text,
                     "rounds": out["rounds"]}
         except Exception as exc:

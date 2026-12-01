@@ -1731,8 +1731,14 @@ class McpModesContractTests(unittest.TestCase):
                       "خطة البحث لم تُرسم قبل الحلقة")
         self.assertIn("استراتيجية أدوات", guidance,
                       "استراتيجية مدير الأدوات لم تُبنَ قبل الحلقة")
-        self.assertEqual(out["reply"], "إخراج مطبوع",
-                         "الطباعة لم تُنفَّذ بمرور أخير على الإخراج")
+        self.assertIn("إخراج مطبوع", out["reply"],
+                      "الطباعة لم تُنفَّذ بمرور أخير على الإخراج")
+        # الخطة معلنة في صدر الجواب لا توجيهًا خفيًا (حادثة 17:20:
+        # رُسمت وحُقنت سرًا فبدت للباحث معطلة).
+        self.assertIn("📋 خطة البحث", out["reply"])
+        self.assertLess(out["reply"].index("خطة مرسومة"),
+                        out["reply"].index("إخراج مطبوع"),
+                        "الخطة لا تتصدر الجواب قبل متن البحث")
 
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
