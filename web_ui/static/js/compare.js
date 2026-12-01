@@ -9,9 +9,11 @@ let compareAgentsRendering = false;
 const compareFolded = new Set();
 
 function compareModelCatalog() {
-  const live = (window.openrouterModelsList || []).filter(model => model && model.id && model.id !== 'local-almojtahed-8b' && (typeof modelOutputKind !== 'function' || modelOutputKind(model) === 'text'));
+  // ‏gemini-2.5-flash مستبعد من المقارنة مطلقًا بقرار الباحث: لا يُعرض في
+  // قوائمها ولا يُختار افتراضيًا ولا يسند إليه أي دور فيها.
+  const noFlash25 = (model) => !/gemini-2\.5-flash/.test(String(model?.id || ''));
+  const live = (window.openrouterModelsList || []).filter(model => model && model.id && model.id !== 'local-almojtahed-8b' && noFlash25(model) && (typeof modelOutputKind !== 'function' || modelOutputKind(model) === 'text'));
   const base = live.length ? live : (window.SUGGESTED_MODELS || [
-    { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
     { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
     { id: 'google/gemini-4-argon', name: 'Gemini 4 Argon' },
     { id: '~anthropic/claude-opus-latest', name: 'Claude Opus Latest' },
@@ -21,12 +23,30 @@ function compareModelCatalog() {
     { id: '~openai/gpt-sol-latest', name: 'GPT Sol Latest' },
     { id: 'openai/gpt-4o', name: 'GPT-4o' }
   ]);
-  return typeof modelsWithSuggestedFirst === 'function' ? modelsWithSuggestedFirst(base, true) : base;
+  const merged = typeof modelsWithSuggestedFirst === 'function' ? modelsWithSuggestedFirst(base, true) : base;
+  return (merged || []).filter(noFlash25);
 }
 
 function compareModelName(modelId) {
   const found = compareModelCatalog().find(model => model.id === modelId);
   return found ? (found.name || found.id) : (modelId || 'اختر نموذجاً');
+}
+
+function cmpThinkingOptions(value) {
+  const opts = [['low', 'منخفض · سريع'], ['medium', 'متوسط · متزن'], ['high', 'عالي · أعمق']];
+  return opts.map(([v, label]) => `<option value="${v}" ${value === v ? 'selected' : ''}>${label}</option>`).join('');
+}
+
+function cmpContextOptions(value) {
+  const opts = [[262144, '264K'], [524288, '500K'], [1048576, '1M'], [2097152, '2M']];
+  return opts.map(([v, label]) => `<option value="${v}" ${Number(value) === v ? 'selected' : ''}>${label}</option>`).join('');
+}
+
+function compareSlotDefaults(index) {
+  return {
+    thinking: localStorage.getItem(`almojtahed_cmp_p${index}_thinking`) || 'medium',
+    context: parseInt(localStorage.getItem(`almojtahed_cmp_p${index}_context`) || '1048576', 10) || 1048576
+  };
 }
 
 function initCompareTab() {
@@ -35,15 +55,18 @@ function initCompareTab() {
     const catalog = compareModelCatalog();
     const savedModel = catalog.find(model => model.id === saved);
     const savedIsImage = savedModel && /image|vision/i.test(`${savedModel.id} ${savedModel.name || ''}`);
-    const preferred = catalog.find(model => /gemini-2\.5-flash/.test(model.id) && !/image/i.test(model.id));
+    const preferred = catalog.find(model => /claude-sonnet/.test(model.id) && !/image/i.test(model.id));
     const first = (savedModel && !savedIsImage) ? savedModel.id : (preferred || catalog[0]).id;
-    compareSlots = [{ id: first, query: '', open: false }];
+    compareSlots = [{ id: first, query: '', open: false, ...compareSlotDefaults(0) }];
   }
+  compareSlots.forEach((slot, i) => {
+    if (!slot.thinking || !slot.context) Object.assign(slot, compareSlotDefaults(i));
+  });
   if (typeof loadOpenRouterModelsList === 'function' && !(window.openrouterModelsList || []).length) {
     loadOpenRouterModelsList();
   }
   renderCompareTab();
-  renderCompareAgents();
+  refreshComparePaths();
 }
 
 function refreshCompareModelLists() {
@@ -55,8 +78,21 @@ function addCompareSlot() {
   if (compareSlots.length >= 2) return;
   const used = new Set(compareSlots.map(slot => slot.id));
   const next = compareModelCatalog().find(model => !used.has(model.id)) || compareModelCatalog()[0];
-  compareSlots.push({ id: next.id, query: '', open: false });
+  compareSlots.push({ id: next.id, query: '', open: false, ...compareSlotDefaults(compareSlots.length) });
   renderCompareTab();
+  refreshComparePaths();
+}
+
+function setCompareSlotThinking(index, value) {
+  if (!compareSlots[index]) return;
+  compareSlots[index].thinking = value || 'medium';
+  localStorage.setItem(`almojtahed_cmp_p${index}_thinking`, compareSlots[index].thinking);
+}
+
+function setCompareSlotContext(index, value) {
+  if (!compareSlots[index]) return;
+  compareSlots[index].context = parseInt(value, 10) || 1048576;
+  localStorage.setItem(`almojtahed_cmp_p${index}_context`, String(compareSlots[index].context));
 }
 
 function removeCompareSlot(index) {
@@ -122,6 +158,24 @@ function renderCompareTab() {
         <input class="compare-slot-search" placeholder="ابحث عن النموذج" value="${escapeHtml(slot.query || '')}">
         <div class="compare-slot-items">${compareSlotItems(slot, (slot.query || '').toLowerCase())}</div>
       </div>
+      <div class="compare-path-controls">
+        <label class="cmp-ctl"><span>درجة التفكير</span>
+          <select onchange="setCompareSlotThinking(${index}, this.value)">${cmpThinkingOptions(slot.thinking)}</select>
+        </label>
+        <label class="cmp-ctl"><span>السياق</span>
+          <select onchange="setCompareSlotContext(${index}, this.value)">${cmpContextOptions(slot.context)}</select>
+        </label>
+        <label class="cmp-ctl cmp-group-toggle" title="تفعيل بحث مجموعة الوكلاء لهذا النموذج وحده">
+          <input type="checkbox" id="cmpUseGroup${index}" onchange="cmpToggleUseGroup(${index}, this.checked)">
+          <span>المجموعات:</span>
+        </label>
+        <button type="button" class="cmp-path-btn" id="cmpGrpBtn${index}" onclick="toggleCmpMenu(${index}, 'g', event)" title="مجموعة هذا النموذج">
+          <span id="cmpGrpLabel${index}">جارٍ التحميل...</span><span class="cmp-chev">▾</span>
+        </button>
+        <button type="button" class="cmp-path-btn" id="cmpAgtBtn${index}" onclick="toggleCmpMenu(${index}, 'a', event)" title="وكلاء هذا النموذج وخيارات بحثه">
+          <span id="cmpAgtLabel${index}">كل وكلاء المجموعة</span><span class="cmp-chev">▾</span>
+        </button>
+      </div>
     </div>
   `).join('') + (compareSlots.length < 2 ? '<button type="button" class="compare-add-btn" id="compareAddModel" title="إضافة النموذج الآخر">+</button>' : '');
 
@@ -156,6 +210,7 @@ function renderCompareTab() {
   columns.querySelectorAll('.compare-column-body').forEach(body => {
     body.scrollTop = body.scrollHeight;
   });
+  refreshComparePaths();
 }
 
 function renderCompareMessages(modelId) {
@@ -321,12 +376,9 @@ async function submitCompareQuestion(event) {
   }
 
   const generation = ++compareGeneration;
-  // تحديث منتقي المجموعات لحظة الإرسال من الفهرس الحالي، حتى لا تحكم لقطة
-  // قديمة رُسمت قبل وصول المجموعات إلى الواجهة فتتعطل المجموعة صامتة.
-  renderCompareAgents();
-  const agentPayload = buildCompareAgentPayload();
+  refreshComparePaths();
   compareTurns.push({ role: 'user', content: fullQuestion, display: displayQuestion });
-  const answerTurn = { role: 'assistant', answers: {}, searching: !!agentPayload };
+  const answerTurn = { role: 'assistant', answers: {}, searching: true };
   compareTurns.push(answerTurn);
   input.value = '';
   compareBusy = true;
@@ -343,129 +395,50 @@ async function submitCompareQuestion(event) {
   let savedKeys = {};
   try { savedKeys = readProviderKeys(); } catch (e) { }
 
-  let sharedSystem = '';
-  if (agentPayload) {
-    const prep = await fetch('/api/chat', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({
-        model: compareSlots[0].id,
-        provider: 'openrouter',
-        api_key: savedKeys.openrouter || '',
-        messages: historyForCompareModel(compareSlots[0].id),
-        use_hybrid: true,
-        context_only: true,
-        context_tokens: (typeof currentContextTokens === 'function') ? currentContextTokens() : parseInt(document.getElementById('compareContextSelect')?.value || '1048576', 10),
-        research_anchors: compareResearchOption('anchors'),
-        print_format: compareResearchOption('print'),
-        plan_indexes: compareResearchOption('plan'),
-        tools_manager: compareResearchOption('tools'),
-        agent_group: agentPayload,
-        agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel'
-      })
-    });
-    const prepData = await prep.json().catch(() => ({}));
-    if (generation !== compareGeneration) return;
-    if (!prep.ok || !prepData.system) {
-      const message = prepData.detail || 'تعذر بحث الوكلاء في الشاملة';
-      compareSlots.forEach(slot => {
-        answerTurn.answers[slot.id] = { error: message };
-        compareTimers[slot.id] = {
-          startedAt: compareTimers[slot.id]?.startedAt || Date.now(),
-          elapsedMs: Date.now() - (compareTimers[slot.id]?.startedAt || Date.now()),
-          running: false
-        };
-      });
-      renderCompareTab();
-      compareBusy = false;
-      if (button) button.disabled = false;
-      if (stopButton) stopButton.disabled = true;
-      return;
-    }
-    sharedSystem = prepData.system;
-    compareSlots.forEach(slot => {
-      answerTurn.answers[slot.id] = { reply: '', streaming: true };
-    });
-    answerTurn.searching = false;
-    renderCompareTab();
-  }
-
-  await Promise.all(compareSlots.map(async slot => {
-    const messages = historyForCompareModel(slot.id);
-    const finish = (elapsedMs) => {
+  // طريقة المحادثة كما هي لكل نموذج على حدة: طلب /api/chat كامل بمدير هو
+  // النموذج نفسه وبمجموعة مساره ووكلائها وخيارات بحثه ودرجة تفكيره وسياقه،
+  // فيتوازى المساران ويصل كل عمود جواب نموذجه النهائي كما في المحادثات.
+  await Promise.all(compareSlots.map(async (slot, index) => {
+    const finish = () => {
       compareTimers[slot.id] = {
         startedAt: compareTimers[slot.id]?.startedAt || Date.now(),
-        elapsedMs,
+        elapsedMs: Date.now() - (compareTimers[slot.id]?.startedAt || Date.now()),
         running: false
       };
       refreshCompareTimers();
     };
     try {
-      const response = await fetch('/api/compare/stream', {
+      const agentPayload = buildCmpPathPayload(index);
+      const response = await fetch('/api/chat', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
-          api_key: savedKeys.openrouter || '',
           model: slot.id,
-          messages,
-          system: sharedSystem || undefined,
-          thinking_level: (typeof currentThinkingLevel !== 'undefined' ? currentThinkingLevel : 'medium')
+          provider: 'openrouter',
+          api_key: savedKeys.openrouter || '',
+          thinking_level: slot.thinking || 'medium',
+          context_tokens: slot.context || 1048576,
+          use_hybrid: true,
+          messages: historyForCompareModel(slot.id),
+          agent_group: agentPayload,
+          mcp_servers: [],
+          research_anchors: cmpOpt(index, 'anchors'),
+          print_format: cmpOpt(index, 'print'),
+          plan_indexes: cmpOpt(index, 'plan'),
+          tools_manager: cmpOpt(index, 'tools'),
+          agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel'
         })
       });
-      if (!response.ok || !response.body) {
-        const data = await response.json().catch(() => ({}));
-        throw new Error(data.detail || 'تعذر الاتصال بالنموذج');
-      }
-      answerTurn.answers[slot.id] = { reply: '', streaming: true };
-      paintCompareColumn(slot.id, false);
-      const reader = response.body.getReader();
-      const decoder = new TextDecoder();
-      let buffer = '';
-      let reply = '';
-      let reasoning = '';
-      let paintQueued = false;
-      const queuePaint = () => {
-        if (paintQueued) return;
-        paintQueued = true;
-        requestAnimationFrame(() => {
-          paintQueued = false;
-          if (generation !== compareGeneration) return;
-          answerTurn.answers[slot.id] = { reply, streaming: true };
-          paintCompareColumn(slot.id, false);
-        });
-      };
-      while (true) {
-        const step = await reader.read();
-        if (step.done || generation !== compareGeneration) break;
-        buffer += decoder.decode(step.value, { stream: true });
-        const pieces = buffer.split('\n\n');
-        buffer = pieces.pop() || '';
-        for (const piece of pieces) {
-          const line = piece.split('\n').map(item => item.trim()).find(item => item.startsWith('data:'));
-          if (!line) continue;
-          let payload = null;
-          try { payload = JSON.parse(line.slice(5).trim()); } catch (e) { continue; }
-          if (payload.error) throw new Error(payload.error);
-          if (payload.kind === 'reasoning') reasoning += payload.delta || '';
-          if (payload.kind === 'content' && payload.delta) {
-            reply += payload.delta;
-            queuePaint();
-          }
-        }
-      }
+      const data = await response.json().catch(() => ({}));
       if (generation !== compareGeneration) return;
-      // لا يُعرض تفكير النموذج الداخلي جوابًا: إن استهلكت رموز التفكير
-      // المخصص ولم يخرج جواب نهائي، فالتنبيه العربي الصريح أولى من نص
-      // إنجليزي خام يبدو جوابًا أجنبيًا عن السؤال.
-      answerTurn.answers[slot.id] = { reply: reply || '⚠️ استهلك النموذج مخصص التفكير ولم يُخرج جوابًا نهائيًا. أعد الإرسال أو اختر نموذجًا آخر.' };
-      finish(Date.now() - (compareTimers[slot.id]?.startedAt || Date.now()));
-      paintCompareColumn(slot.id, true);
+      if (!response.ok) throw new Error(data.detail || 'تعذر الاتصال بالنموذج');
+      answerTurn.answers[slot.id] = { reply: data.reply || 'عذرًا، لم أتلقَّ استجابة واضحة من الخادم.' };
     } catch (error) {
       if (generation !== compareGeneration) return;
       answerTurn.answers[slot.id] = { error: error.message || 'تعذر الجواب' };
-      finish(Date.now() - (compareTimers[slot.id]?.startedAt || Date.now()));
-      paintCompareColumn(slot.id, true);
     }
+    finish();
+    paintCompareColumn(slot.id, true);
   }));
 
   if (generation !== compareGeneration) return;
@@ -533,13 +506,16 @@ function compareAgentGroups() {
   return (Array.isArray(groups) ? groups : []).filter(g => g && g.id && g.name);
 }
 
-// ===== حالة اختيار مجموعات المقارنة ووكلائها: مستقلة تمامًا عن المحادثة =====
-// القوائم مستنسخة من المحادثة شكلًا وسلوكًا (مجموعة واحدة فقط، وكلاء لكل
-// مجموعة، فروع MCP، خيارات البحث الأربعة)، لكن كل اختيار هنا يُحفظ بمفاتيح
-// مقارنة خاصة فلا يمسّ اختيار المحادثة ولا يتأثر به.
-function readCompareSelectedGroupIds(groups) {
+// ===== مسارات المقارنة: لكل نموذج مجموعته ووكلاؤه وخيارات بحثه =====
+// طريقة المحادثة مستنسخة كما هي: كل نموذج يُرسَل عبر /api/chat كاملًا
+// مديرًا لمساره بمجموعته المختارة له وحده ووكلائها وخيارات بحثها الأربعة
+// ودرجة تفكيره وسياقه؛ وحالة كل مسار محفوظة بمفاتيحه الخاصة فلا يتداخل
+// المساران ولا يمسّان اختيار المحادثة.
+function cmpKey(slot, name) { return `almojtahed_cmp_p${slot}_${name}`; }
+
+function cmpReadGroupIds(slot, groups) {
   const valid = new Set((groups || []).map(g => g.id));
-  const raw = localStorage.getItem('almojtahed_compare_selected_group_ids');
+  const raw = localStorage.getItem(cmpKey(slot, 'group_ids'));
   if (raw !== null) {
     try {
       const ids = JSON.parse(raw);
@@ -549,56 +525,31 @@ function readCompareSelectedGroupIds(groups) {
       }
     } catch (e) {}
   }
-  const one = localStorage.getItem('almojtahed_compare_selected_group_id');
+  const one = localStorage.getItem(cmpKey(slot, 'group_id'));
   if (one && valid.has(one)) return [one];
   if (!groups || !groups.length) return [];
   const def = groups.find(g => g && g.is_default) || groups[0];
   return def ? [def.id] : [];
 }
 
-function updateCompareSourceLabels() {
-  const groups = compareAgentGroups();
-  const ids = readCompareSelectedGroupIds(groups);
-  const label = document.getElementById('compareGroupBtnLabel');
-  if (label) {
-    if (!groups.length) label.textContent = 'لا توجد مجموعات';
-    else if (!ids.length) label.textContent = 'لم تُحدد أي مجموعة';
-    else label.textContent = groups.find(group => group.id === ids[0])?.name || 'مجموعة';
-  }
-  const badge = document.getElementById('compareGroupCountBadge');
-  if (badge) badge.textContent = ids.length
-    ? `تم تحديد مجموعة واحدة من أصل ${groups.length} (اختيار واحد فقط)`
-    : 'لم تُحدد أي مجموعة';
-}
-
-function writeCompareSelectedGroupIds(ids) {
+function cmpWriteGroupIds(slot, ids) {
   const groups = compareAgentGroups();
   const valid = new Set(groups.map(g => g.id));
   ids = (Array.isArray(ids) ? ids : []).filter(id => valid.has(id)).slice(0, 1);
-  localStorage.setItem('almojtahed_compare_selected_group_ids', JSON.stringify(ids));
-  localStorage.setItem('almojtahed_compare_selected_group_id', ids[0] || '');
-  const select = document.getElementById('compareAgentGroupSelect');
-  if (select) {
-    select.innerHTML = groups.map(g => `<option value="${escapeHtml(g.id)}" ${g.id === ids[0] ? 'selected' : ''}>${escapeHtml(g.name)}</option>`).join('')
-      || '<option value="">لا توجد مجموعات</option>';
-    select.value = ids[0] || '';
-  }
-  updateCompareSourceLabels();
-  const items = document.getElementById('compareGroupChecklistItems');
-  if (items) {
-    items.querySelectorAll('input[data-group-id]').forEach(cb => {
-      const on = ids.includes(cb.getAttribute('data-group-id'));
-      cb.checked = on;
-      const row = cb.closest('.chat-checklist-item');
-      if (row) row.classList.toggle('is-selected', on);
-    });
-  }
+  localStorage.setItem(cmpKey(slot, 'group_ids'), JSON.stringify(ids));
+  localStorage.setItem(cmpKey(slot, 'group_id'), ids[0] || '');
   return ids;
 }
 
-function compareAgentsChosenInGroup(group) {
+function cmpChosenGroup(slot) {
+  const groups = compareAgentGroups();
+  const ids = cmpReadGroupIds(slot, groups);
+  return groups.find(g => ids.includes(g.id)) || null;
+}
+
+function cmpAgentsChosen(slot, group) {
   const agents = (Array.isArray(group?.agents) ? group.agents : []).filter(agent => agent.kind !== 'mcp');
-  const raw = localStorage.getItem('almojtahed_compare_selected_agents_' + group.id);
+  const raw = localStorage.getItem(cmpKey(slot, 'agents_' + group.id));
   if (raw === null) return agents.slice();
   let selectedIds = [];
   try { selectedIds = JSON.parse(raw); } catch (e) { return agents.slice(); }
@@ -606,9 +557,9 @@ function compareAgentsChosenInGroup(group) {
   return agents.filter(a => selectedIds.includes(a.id));
 }
 
-function toolsChosenInCompareMcp(mcp) {
+function cmpMcpToolsChosen(slot, mcp) {
   const tools = Array.isArray(mcp?.tools) ? mcp.tools : [];
-  const raw = localStorage.getItem('almojtahed_compare_selected_mcp_tools_' + mcp.id);
+  const raw = localStorage.getItem(cmpKey(slot, 'mcp_tools_' + mcp.id));
   if (raw === null) return tools.slice();
   let names = [];
   try { names = JSON.parse(raw); } catch (e) { return tools.slice(); }
@@ -616,537 +567,384 @@ function toolsChosenInCompareMcp(mcp) {
   return tools.filter(tool => names.includes(tool.name));
 }
 
-// خيارات بحث المقارنة الأربعة: مفاتيح مستقلة عن خيارات المحادثة.
-const COMPARE_RESEARCH_OPTION_KEYS = {
-  anchors: 'almojtahed_compare_research_anchors',
-  print: 'almojtahed_compare_research_print',
-  plan: 'almojtahed_compare_research_plan',
-  tools: 'almojtahed_compare_research_tools',
-};
-const COMPARE_RESEARCH_OPTION_BOXES = {
-  anchors: 'compareAnchorsCheckbox',
-  print: 'comparePrintFormatCheckbox',
-  plan: 'comparePlanIndexesCheckbox',
-  tools: 'compareToolsManagerCheckbox',
-};
+const CMP_RESEARCH_OPTIONS = [
+  ['anchors', 'مراسي البحث والبحث الدلالي'],
+  ['print', 'طباعة منسقة مع الحواشي'],
+  ['plan', 'رسم خطة البحث وفهارسها'],
+  ['tools', 'مدير الأدوات — جامع الشواهد الموثقة']
+];
 
-function compareResearchOption(name) {
-  const key = COMPARE_RESEARCH_OPTION_KEYS[name];
-  if (!key) return true;
-  const raw = localStorage.getItem(key);
+function cmpOpt(slot, name) {
+  const raw = localStorage.getItem(cmpKey(slot, 'research_' + name));
   return raw === null ? true : raw === '1';
 }
 
-function setCompareResearchOption(name, checked) {
-  const key = COMPARE_RESEARCH_OPTION_KEYS[name];
-  if (!key) return;
-  localStorage.setItem(key, checked ? '1' : '0');
-  syncCompareResearchOptions();
-}
-window.setCompareResearchOption = setCompareResearchOption;
-
-function syncCompareResearchOptions() {
-  Object.keys(COMPARE_RESEARCH_OPTION_BOXES).forEach((name) => {
-    const box = document.getElementById(COMPARE_RESEARCH_OPTION_BOXES[name]);
-    if (box) box.checked = compareResearchOption(name);
-  });
-}
-window.syncCompareResearchOptions = syncCompareResearchOptions;
-
-function compareChosenGroups() {
-  const groups = compareAgentGroups();
-  const ids = readCompareSelectedGroupIds(groups);
-  const chosen = groups.filter(g => ids.includes(g.id));
-  return chosen.length ? chosen : groups.slice(0, 1);
+function cmpSetOpt(slot, name, checked) {
+  localStorage.setItem(cmpKey(slot, 'research_' + name), checked ? '1' : '0');
+  const box = document.getElementById(`cmpOpt${slot}_${name}`);
+  if (box) box.checked = !!checked;
 }
 
-function compareMergedAgents() {
-  const out = [];
-  const seen = new Set();
-  compareChosenGroups().forEach(group => {
-    compareAgentsChosenInGroup(group).forEach(agent => {
-      if (!agent || seen.has(agent.id)) return;
-      seen.add(agent.id);
-      out.push(agent);
-    });
-  });
-  return out;
-}
-
-// وكلاء حمولة المقارنة الفعلية: المختارون من الباحثين، ومعهم وكيل MCP نفسه
-// متى بقي له فرع مختار — فمجموعات كمجموعة «خزانة» وكيلها الوحيد من نوع MCP،
-// وكان يُرسَل باحثًا فيعمل؛ تصفيته على طريقة المحادثة أفرغت الحمولة فلم يجرِ
-// أي بحث وعادت النماذج تجيب من عندها.
-function comparePayloadAgents() {
-  const out = [];
-  const seen = new Set();
-  compareChosenGroups().forEach(group => {
-    compareAgentsChosenInGroup(group).forEach(agent => {
-      if (!agent || seen.has(agent.id)) return;
-      seen.add(agent.id);
-      out.push(agent);
-    });
-    (group.agents || []).filter(a => a && a.kind === 'mcp' && a.enabled !== false).forEach(agent => {
-      if (seen.has(agent.id)) return;
-      if (!toolsChosenInCompareMcp(agent).length) return;
-      seen.add(agent.id);
-      out.push(agent);
-    });
-  });
-  return out;
-}
-
-function renderCompareAgents() {
-  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  const picker = document.getElementById('compareAgentGroupPicker');
-  const items = document.getElementById('compareGroupChecklistItems');
-  const label = document.getElementById('compareGroupBtnLabel');
-  const groupBtn = document.getElementById('compareGroupDropdownBtn');
-  const wrap = document.getElementById('compareGroupSelectWrap');
-  if (!items || compareAgentsRendering) return;
-  compareAgentsRendering = true;
-  const groups = compareAgentGroups();
-  if (!groups.length) {
-    if (checkbox) checkbox.checked = false;
-    if (picker) picker.classList.remove('active');
-    if (wrap) wrap.dataset.empty = '1';
-    if (groupBtn) groupBtn.disabled = true;
-    if (label) label.textContent = 'لا توجد مجموعات';
-    items.innerHTML = '';
-    renderCompareSubAgents();
-    compareAgentsRendering = false;
+function cmpToggleUseGroup(slot, checked) {
+  if (checked && !cmpReadGroupIds(slot, compareAgentGroups()).length) {
+    const box = document.getElementById(`cmpUseGroup${slot}`);
+    if (box) box.checked = false;
+    if (typeof showToast === 'function') showToast('حدد مجموعة أولًا من قائمة مجموعات هذا النموذج', 2500);
     return;
   }
-  if (wrap) wrap.dataset.empty = '0';
-  if (groupBtn) groupBtn.disabled = false;
-  const savedEnabled = localStorage.getItem('almojtahed_compare_use_agent_group');
-  const isEnabled = savedEnabled === null ? true : (savedEnabled === 'true');
-  const ids = writeCompareSelectedGroupIds(readCompareSelectedGroupIds(groups));
-  items.innerHTML = groups.map(g => {
-    const on = ids.includes(g.id);
-    const agentCount = g.agents ? g.agents.length : 0;
-    return `
-      <div class="chat-checklist-item ${on ? 'is-selected' : ''}" onclick="handleCompareGroupCheckItemClick(event, '${escapeHtml(g.id)}')">
-        <input type="checkbox" class="chat-agent-item-checkbox" data-group-id="${escapeHtml(g.id)}" ${on ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleSingleCompareGroup('${escapeHtml(g.id)}', this.checked)">
+  localStorage.setItem(cmpKey(slot, 'use_group'), checked ? 'true' : 'false');
+}
+
+function ensureCmpMenus(slot) {
+  if (document.getElementById(`cmpMenu${slot}G`)) return;
+  const g = document.createElement('div');
+  g.className = 'chat-subagent-checklist-dropdown cmp-path-menu';
+  g.id = `cmpMenu${slot}G`;
+  g.style.display = 'none';
+  g.innerHTML = `
+    <div class="chat-checklist-header">
+      <div class="chat-checklist-title"><span>تحديد المجموعات</span></div>
+      <div class="chat-checklist-actions">
+        <button type="button" class="btn-checklist-action" onclick="cmpClearGroup(${slot})">إلغاء التحديد</button>
+      </div>
+    </div>
+    <div class="chat-checklist-items" id="cmpGrpItems${slot}"></div>
+    <div class="chat-checklist-footer">
+      <span id="cmpGrpBadge${slot}" class="chat-checklist-count-badge">لم تُحدد أي مجموعة</span>
+      <button type="button" class="btn-checklist-done" onclick="closeCmpMenus()">تم الاعتماد ✓</button>
+    </div>`;
+  document.body.appendChild(g);
+  const a = document.createElement('div');
+  a.className = 'chat-subagent-checklist-dropdown cmp-path-menu';
+  a.id = `cmpMenu${slot}A`;
+  a.style.display = 'none';
+  a.innerHTML = `
+    <div class="chat-checklist-header">
+      <div class="chat-checklist-title"><span>👥</span><span>تحديد الوكلاء وفروع MCP</span></div>
+      <div class="chat-checklist-actions">
+        <button type="button" class="btn-checklist-action" onclick="cmpSelectAllAgents(${slot}, true)">تحديد الكل</button>
+        <span class="checklist-sep">•</span>
+        <button type="button" class="btn-checklist-action" onclick="cmpSelectAllAgents(${slot}, false)">إلغاء الكل</button>
+      </div>
+    </div>
+    <div class="chat-checklist-items" id="cmpAgtItems${slot}"></div>
+    ${CMP_RESEARCH_OPTIONS.map(([name, label]) => `
+    <label class="chat-checklist-mcp-toggle">
+      <input type="checkbox" id="cmpOpt${slot}_${name}" checked onchange="cmpSetOpt(${slot}, '${name}', this.checked)">
+      <span>${label}</span>
+    </label>`).join('')}
+    <div class="chat-checklist-footer">
+      <span id="cmpAgtBadge${slot}" class="chat-checklist-count-badge">تم تحديد 0 وكلاء و 0 فروع</span>
+      <button type="button" class="btn-checklist-done" onclick="closeCmpMenus()">تم الاعتماد ✓</button>
+    </div>`;
+  document.body.appendChild(a);
+}
+
+function renderCmpPath(slot) {
+  ensureCmpMenus(slot);
+  const groups = compareAgentGroups();
+  const ids = cmpWriteGroupIds(slot, cmpReadGroupIds(slot, groups));
+  const useBox = document.getElementById(`cmpUseGroup${slot}`);
+  const savedUse = localStorage.getItem(cmpKey(slot, 'use_group'));
+  if (useBox) useBox.checked = (savedUse === null ? true : savedUse === 'true') && ids.length > 0;
+  const grpLabel = document.getElementById(`cmpGrpLabel${slot}`);
+  if (grpLabel) {
+    grpLabel.textContent = !groups.length ? 'لا توجد مجموعات'
+      : (!ids.length ? 'لم تُحدد أي مجموعة' : (groups.find(g => g.id === ids[0])?.name || 'مجموعة'));
+  }
+  const grpBadge = document.getElementById(`cmpGrpBadge${slot}`);
+  if (grpBadge) grpBadge.textContent = ids.length
+    ? `تم تحديد مجموعة واحدة من أصل ${groups.length} (اختيار واحد فقط)` : 'لم تُحدد أي مجموعة';
+  const grpItems = document.getElementById(`cmpGrpItems${slot}`);
+  if (grpItems) {
+    grpItems.innerHTML = groups.map(gr => {
+      const on = ids.includes(gr.id);
+      const agentCount = gr.agents ? gr.agents.length : 0;
+      return `
+      <div class="chat-checklist-item ${on ? 'is-selected' : ''}" onclick="cmpGroupItemClick(${slot}, '${escapeHtml(gr.id)}')">
+        <input type="checkbox" class="chat-agent-item-checkbox" data-group-id="${escapeHtml(gr.id)}" ${on ? 'checked' : ''} onclick="event.stopPropagation()" onchange="cmpToggleGroup(${slot}, '${escapeHtml(gr.id)}', this.checked)">
         <div class="chat-agent-item-info">
           <div class="chat-agent-item-name">
-            <span>${escapeHtml(g.name)}</span>
+            <span>${escapeHtml(gr.name)}</span>
             <span class="chat-agent-scope-badge">${agentCount} وكلاء</span>
           </div>
-          <div class="chat-agent-item-desc" title="${escapeHtml(g.desc || '')}">${escapeHtml(g.desc || 'مجموعة وكلاء مساعدين')}</div>
+          <div class="chat-agent-item-desc" title="${escapeHtml(gr.desc || '')}">${escapeHtml(gr.desc || 'مجموعة وكلاء مساعدين')}</div>
         </div>
       </div>`;
-  }).join('');
-  if (checkbox) checkbox.checked = isEnabled && ids.length > 0;
-  if (picker) picker.classList.toggle('active', !!(checkbox && checkbox.checked));
-  renderCompareSubAgents();
-  updateCompareDispatchModeUI();
-  compareAgentsRendering = false;
-}
-
-function handleCompareGroupCheckItemClick(event, groupId) {
-  const items = document.getElementById('compareGroupChecklistItems');
-  const cb = items?.querySelector(`input[data-group-id="${groupId}"]`);
-  if (!cb) return;
-  toggleSingleCompareGroup(groupId, !cb.checked);
-}
-
-function toggleSingleCompareGroup(groupId, isChecked) {
-  const groups = compareAgentGroups();
-  // اختيار مجموعة واحدة فقط في المقارنة أيضًا: تحديد مجموعة يلغي ما عداها
-  let ids = isChecked ? [groupId] : readCompareSelectedGroupIds(groups).filter(id => id !== groupId);
-  ids = writeCompareSelectedGroupIds(ids);
-  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  const picker = document.getElementById('compareAgentGroupPicker');
-  if (ids.length && checkbox) {
-    checkbox.checked = true;
-    if (picker) picker.classList.add('active');
-    localStorage.setItem('almojtahed_compare_use_agent_group', 'true');
+    }).join('');
   }
-  renderCompareSubAgents();
+
+  CMP_RESEARCH_OPTIONS.forEach(([name]) => {
+    const box = document.getElementById(`cmpOpt${slot}_${name}`);
+    if (box) box.checked = cmpOpt(slot, name);
+  });
+
+  const group = groups.find(gr => ids.includes(gr.id)) || null;
+  const agtBtn = document.getElementById(`cmpAgtBtn${slot}`);
+  const agtLabel = document.getElementById(`cmpAgtLabel${slot}`);
+  const agtItems = document.getElementById(`cmpAgtItems${slot}`);
+  const agtBadge = document.getElementById(`cmpAgtBadge${slot}`);
+  const mcpAgents = group ? (group.agents || []).filter(x => x.kind === 'mcp' && x.enabled !== false && (x.tools || []).length) : [];
+  if (!group || (!(group.agents || []).length && !mcpAgents.length)) {
+    if (agtBtn) agtBtn.style.display = 'none';
+    return;
+  }
+  if (agtBtn) agtBtn.style.display = '';
+  const chosenAgents = cmpAgentsChosen(slot, group);
+  const chosenIds = new Set(chosenAgents.map(x => x.id));
+  let toolTotal = 0;
+  let toolCount = 0;
+  mcpAgents.forEach(mcp => {
+    toolTotal += (mcp.tools || []).length;
+    toolCount += cmpMcpToolsChosen(slot, mcp).length;
+  });
+  const agentTotal = (group.agents || []).filter(x => x.kind !== 'mcp').length;
+  if (agtLabel) {
+    const parts = [];
+    if (agentTotal) {
+      if (!chosenIds.size) parts.push('لم يُحدد وكيل');
+      else if (chosenIds.size === agentTotal) parts.push(`كل وكلاء المجموعة (${agentTotal})`);
+      else parts.push(`${chosenIds.size} وكلاء من ${agentTotal}`);
+    }
+    if (toolTotal) parts.push(toolCount === toolTotal ? `كل فروع MCP (${toolTotal})` : `${toolCount} فروع MCP من ${toolTotal}`);
+    agtLabel.textContent = parts.length ? parts.join(' + ') : 'لا توجد فروع';
+  }
+  if (agtBadge) agtBadge.textContent = `تم تحديد ${chosenIds.size} وكلاء و ${toolCount} فروع`;
+  if (agtItems) {
+    let html = '';
+    (group.agents || []).forEach(x => {
+      if (x.kind === 'mcp') return;
+      const isChecked = chosenIds.has(x.id);
+      const scopeCount = (x.booksScope && x.booksScope.length) ? x.booksScope.length : ((x.books && x.books.length) ? x.books.length : 0);
+      const scopeText = scopeCount > 0 ? `${scopeCount} كتب` : 'شامل التراث';
+      html += `
+      <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}" onclick="cmpAgentItemClick(${slot}, '${escapeHtml(x.id)}')">
+        <input type="checkbox" class="chat-agent-item-checkbox" data-agent-id="${escapeHtml(x.id)}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="cmpToggleAgent(${slot}, '${escapeHtml(x.id)}', this.checked)">
+        <div class="chat-agent-item-info">
+          <div class="chat-agent-item-name">
+            <span>${escapeHtml(x.name)}</span>
+            <span class="chat-agent-scope-badge">${escapeHtml(scopeText)}</span>
+          </div>
+          <div class="chat-agent-item-desc" title="${escapeHtml(x.desc || '')}">${escapeHtml(x.desc || 'وكيل مساعد متخصص')}</div>
+        </div>
+        <button type="button" class="btn-secondary-action" style="font-size: 11px; padding: 4px 10px; white-space: nowrap;" onclick="event.stopPropagation(); editAgentFromChat('${escapeHtml(group.id)}', '${escapeHtml(x.id)}')" title="تعديل بطاقة هذا الوكيل">تعديل</button>
+      </div>`;
+    });
+    mcpAgents.forEach(mcp => {
+      const selectedNames = cmpMcpToolsChosen(slot, mcp).map(tool => tool.name);
+      html += `<div class="chat-checklist-group-label">${escapeHtml(mcp.name)}</div>`;
+      (mcp.tools || []).forEach(tool => {
+        const isChecked = selectedNames.includes(tool.name);
+        html += `
+      <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}">
+        <input type="checkbox" class="chat-agent-item-checkbox" data-mcp-id="${escapeHtml(mcp.id)}" data-tool-name="${escapeHtml(tool.name)}" ${isChecked ? 'checked' : ''} onchange="cmpToggleMcpTool(${slot}, this)">
+        <div class="chat-agent-item-info">
+          <div class="chat-agent-item-name"><span>${escapeHtml(tool.name)}</span></div>
+          <div class="chat-agent-item-desc" title="${escapeHtml(tool.description || '')}">${escapeHtml(tool.description || 'فرع من خادم MCP')}</div>
+        </div>
+      </div>`;
+      });
+    });
+    agtItems.innerHTML = html;
+  }
 }
 
-// قوائم المقارنة تُفتح منقولة إلى body بوضع ثابت فوق الزر — كما في المحادثة —
-// لأن بقاءها داخل .chat-input-left (overflow-x:auto) يقصّها إلى شريط الإدخال
-// فلا تظهر المجموعات والوكلاء وإن امتلأت القائمة بعناصرها.
-function placeCompareMenu(menu, btn) {
+function refreshComparePaths() {
+  compareSlots.forEach((_, i) => renderCmpPath(i));
+}
+window.refreshComparePaths = refreshComparePaths;
+window.renderCompareAgents = refreshComparePaths;
+
+function placeCmpMenu(slot, kind) {
+  const menu = document.getElementById(`cmpMenu${slot}${kind}`);
+  const btn = document.getElementById(kind === 'G' ? `cmpGrpBtn${slot}` : `cmpAgtBtn${slot}`);
   if (!menu || !btn || menu.style.display === 'none') return;
   const rect = btn.getBoundingClientRect();
   const width = Math.min(420, window.innerWidth - 16);
   let left = rect.right - width;
   if (left < 8) left = 8;
   if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
-  const spaceAbove = Math.max(160, rect.top - 12);
+  const spaceBelow = window.innerHeight - rect.bottom - 12;
+  const spaceAbove = rect.top - 12;
   menu.style.position = 'fixed';
   menu.style.left = `${Math.round(left)}px`;
   menu.style.right = 'auto';
-  menu.style.top = 'auto';
-  menu.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
   menu.style.width = `${Math.round(width)}px`;
-  menu.style.maxHeight = `${Math.round(spaceAbove)}px`;
   menu.style.zIndex = '100050';
+  if (spaceBelow >= 240 || spaceBelow >= spaceAbove) {
+    menu.style.top = `${Math.round(rect.bottom + 8)}px`;
+    menu.style.bottom = 'auto';
+    menu.style.maxHeight = `${Math.round(Math.max(180, spaceBelow))}px`;
+  } else {
+    menu.style.top = 'auto';
+    menu.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
+    menu.style.maxHeight = `${Math.round(Math.max(180, spaceAbove))}px`;
+  }
 }
 
-function placeCompareGroupsMenu() {
-  placeCompareMenu(document.getElementById('compareGroupChecklistMenu'), document.getElementById('compareGroupDropdownBtn'));
-}
-
-function placeCompareSubAgentsMenu() {
-  placeCompareMenu(document.getElementById('compareSubAgentChecklistMenu'), document.getElementById('compareSubAgentDropdownBtn'));
-}
-
-if (!window._compareMenusBound) {
-  window._compareMenusBound = true;
-  window.addEventListener('resize', placeCompareGroupsMenu);
-  window.addEventListener('resize', placeCompareSubAgentsMenu);
-  document.addEventListener('scroll', placeCompareGroupsMenu, true);
-  document.addEventListener('scroll', placeCompareSubAgentsMenu, true);
-}
-
-function toggleCompareGroupsDropdown(event) {
+function toggleCmpMenu(slot, kind, event) {
   if (event) { event.preventDefault(); event.stopPropagation(); }
-  const menu = document.getElementById('compareGroupChecklistMenu');
-  const btn = document.getElementById('compareGroupDropdownBtn');
+  ensureCmpMenus(slot);
+  const menu = document.getElementById(`cmpMenu${slot}${kind}`);
   if (!menu) return;
-  if (menu.style.display !== 'none') { closeCompareGroupsDropdown(); return; }
-  closeCompareSubAgentsDropdown();
-  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  const isOpen = menu.style.display !== 'none';
+  closeCmpMenus();
+  if (isOpen) return;
   menu.style.display = 'flex';
-  menu.classList.add('is-portaled');
-  placeCompareGroupsMenu();
+  placeCmpMenu(slot, kind);
 }
 
-function closeCompareGroupsDropdown() {
-  const menu = document.getElementById('compareGroupChecklistMenu');
-  const wrap = document.getElementById('compareGroupSelectWrap');
-  if (menu) {
-    menu.style.display = 'none';
-    menu.classList.remove('is-portaled');
-    if (wrap && menu.parentElement !== wrap) wrap.appendChild(menu);
-  }
+function closeCmpMenus() {
+  document.querySelectorAll('.cmp-path-menu').forEach(menu => { menu.style.display = 'none'; });
 }
 
-function selectAllCompareGroups(selectAll) {
-  const groups = compareAgentGroups();
-  // مجموعة واحدة فقط: «إلغاء التحديد» يفرّغ الاختيار، والتحديد يقع على الافتراضية
-  const def = groups.find(g => g && g.is_default) || groups[0];
-  const ids = writeCompareSelectedGroupIds(selectAll ? (def ? [def.id] : []) : []);
-  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  const picker = document.getElementById('compareAgentGroupPicker');
-  if (checkbox) {
-    checkbox.checked = ids.length > 0;
-    if (picker) picker.classList.toggle('active', checkbox.checked);
-    if (checkbox.checked) localStorage.setItem('almojtahed_compare_use_agent_group', 'true');
-  }
-  renderCompareAgents();
+if (!window._cmpMenusBound) {
+  window._cmpMenusBound = true;
+  window.addEventListener('resize', () => document.querySelectorAll('.cmp-path-menu').forEach(m => { if (m.style.display !== 'none') { const id = m.id; placeCmpMenu(Number(id.replace('cmpMenu', '').slice(0, 1)), id.slice(-1)); } }));
+  document.addEventListener('scroll', () => document.querySelectorAll('.cmp-path-menu').forEach(m => { if (m.style.display !== 'none') { const id = m.id; placeCmpMenu(Number(id.replace('cmpMenu', '').slice(0, 1)), id.slice(-1)); } }), true);
+  document.addEventListener('click', (e) => {
+    if (e.target.closest('.cmp-path-menu') || e.target.closest('.compare-path-controls')) return;
+    closeCmpMenus();
+  });
 }
 
-function renderCompareSubAgents() {
-  const wrap = document.getElementById('compareSubAgentSelectWrap');
-  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
-  const subSelect = document.getElementById('compareSubAgentSelect');
-  if (!wrap || !itemsContainer) return;
-  syncCompareResearchOptions();
-
-  const groups = compareAgentGroups();
-  const ids = readCompareSelectedGroupIds(groups);
-  const chosen = groups.filter(g => ids.includes(g.id) && g.agents && g.agents.length);
-  const mcpChosen = [];
-  chosen.forEach(group => {
-    (group.agents || []).filter(agent => agent.kind === 'mcp' && agent.enabled !== false && (agent.tools || []).length)
-      .forEach(agent => mcpChosen.push(agent));
-  });
-  if (!chosen.length && !mcpChosen.length) {
-    wrap.style.display = 'none';
-    if (subSelect) subSelect.innerHTML = '<option value="">لا يوجد وكلاء</option>';
-    return;
-  }
-
-  wrap.style.display = 'inline-flex';
-  let itemsHtml = '';
-  chosen.forEach(group => {
-    const selectedIds = compareAgentsChosenInGroup(group).map(a => a.id);
-    if (chosen.length > 1 || mcpChosen.length) {
-      itemsHtml += `<div class="chat-checklist-group-label">${escapeHtml(group.name)}</div>`;
-    }
-    group.agents.forEach(a => {
-      if (a.kind === 'mcp') return;
-      const isChecked = selectedIds.includes(a.id);
-      const scopeCount = (a.booksScope && a.booksScope.length) ? a.booksScope.length : ((a.books && a.books.length) ? a.books.length : 0);
-      const scopeText = scopeCount > 0 ? `${scopeCount} كتب` : 'شامل التراث';
-      itemsHtml += `
-        <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}" onclick="handleCompareSubAgentCheckItemClick(event, '${escapeHtml(a.id)}', '${escapeHtml(group.id)}')">
-          <input type="checkbox" class="chat-agent-item-checkbox" data-agent-id="${escapeHtml(a.id)}" data-group-id="${escapeHtml(group.id)}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleSingleCompareSubAgent('${escapeHtml(a.id)}', this.checked, '${escapeHtml(group.id)}')">
-          <div class="chat-agent-item-info">
-            <div class="chat-agent-item-name">
-              <span>${escapeHtml(a.name)}</span>
-              <span class="chat-agent-scope-badge">${escapeHtml(scopeText)}</span>
-            </div>
-            <div class="chat-agent-item-desc" title="${escapeHtml(a.desc || '')}">${escapeHtml(a.desc || 'وكيل مساعد متخصص')}</div>
-          </div>
-          <button type="button" class="btn-secondary-action" style="font-size: 11px; padding: 4px 10px; white-space: nowrap;" onclick="event.stopPropagation(); editAgentFromChat('${escapeHtml(group.id)}', '${escapeHtml(a.id)}')" title="تعديل بطاقة هذا الوكيل في نافذة الوكلاء الأساسية: النموذج والتفكير والشواهد والكتب والتوجيه والقيادة">تعديل</button>
-        </div>`;
-    });
-  });
-  mcpChosen.forEach(mcp => {
-    const selectedNames = toolsChosenInCompareMcp(mcp).map(tool => tool.name);
-    itemsHtml += `<div class="chat-checklist-group-label">${escapeHtml(mcp.name)}</div>`;
-    (mcp.tools || []).forEach(tool => {
-      const isChecked = selectedNames.includes(tool.name);
-      itemsHtml += `
-        <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}">
-          <input type="checkbox" class="chat-agent-item-checkbox" data-mcp-id="${escapeHtml(mcp.id)}" data-tool-name="${escapeHtml(tool.name)}" ${isChecked ? 'checked' : ''} onchange="toggleCompareMcpTool(this)">
-          <div class="chat-agent-item-info">
-            <div class="chat-agent-item-name"><span>${escapeHtml(tool.name)}</span></div>
-            <div class="chat-agent-item-desc" title="${escapeHtml(tool.description || '')}">${escapeHtml(tool.description || 'فرع من خادم MCP')}</div>
-          </div>
-        </div>`;
-    });
-  });
-  itemsContainer.innerHTML = itemsHtml;
-  updateCompareCombinedUI(chosen);
-}
-
-function updateCompareCombinedUI(chosen) {
-  const groups = chosen || compareChosenGroups();
-  let total = 0;
-  let count = 0;
-  groups.forEach(group => {
-    total += (group.agents || []).filter(a => a.kind !== 'mcp').length;
-    count += compareAgentsChosenInGroup(group).length;
-  });
-  const mcpChosen = [];
-  groups.forEach(group => {
-    (group.agents || []).filter(agent => agent.kind === 'mcp' && agent.enabled !== false).forEach(agent => mcpChosen.push(agent));
-  });
-  let toolTotal = 0;
-  let toolCount = 0;
-  mcpChosen.forEach(mcp => {
-    toolTotal += (mcp.tools || []).length;
-    toolCount += toolsChosenInCompareMcp(mcp).length;
-  });
-  const btnLabel = document.getElementById('compareSubAgentBtnLabel');
-  const countBadge = document.getElementById('compareChecklistCountBadge');
-  const subSelect = document.getElementById('compareSubAgentSelect');
-  const parts = [];
-  if (total) {
-    if (count === 0) parts.push('لم يُحدد وكيل');
-    else if (count === total) parts.push(groups.length > 1 ? `كل الوكلاء (${total})` : `كل وكلاء المجموعة (${total})`);
-    else parts.push(`${count} وكلاء من ${total}`);
-  }
-  if (toolTotal) {
-    if (toolCount === toolTotal) parts.push(`كل فروع MCP (${toolTotal})`);
-    else parts.push(`${toolCount} فروع MCP من ${toolTotal}`);
-  }
-  const labelText = parts.length ? parts.join(' + ') : 'لا توجد فروع';
-  if (btnLabel) btnLabel.textContent = labelText;
-  if (countBadge) countBadge.textContent = `تم تحديد ${count} وكلاء و ${toolCount} فروع`;
-  if (subSelect) {
-    subSelect.innerHTML = `<option value="all" selected>${escapeHtml(labelText)}</option>`;
-    subSelect.value = 'all';
-  }
-}
-
-function handleCompareSubAgentCheckItemClick(event, agentId, groupId) {
-  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
-  if (!itemsContainer) return;
-  const cb = groupId
-    ? itemsContainer.querySelector(`input[data-agent-id="${agentId}"][data-group-id="${groupId}"]`)
-    : itemsContainer.querySelector(`input[data-agent-id="${agentId}"]`);
+function cmpGroupItemClick(slot, groupId) {
+  const items = document.getElementById(`cmpGrpItems${slot}`);
+  const cb = items?.querySelector(`input[data-group-id="${groupId}"]`);
   if (!cb) return;
-  toggleSingleCompareSubAgent(agentId, !cb.checked, groupId || cb.getAttribute('data-group-id'));
+  cmpToggleGroup(slot, groupId, !cb.checked);
 }
 
-function toggleSingleCompareSubAgent(agentId, isChecked, groupId) {
-  if (!groupId) return;
-  const currentGroup = compareAgentGroups().find(g => g.id === groupId);
-  if (!currentGroup) return;
-  let selectedIds = [];
-  const rawSel = localStorage.getItem('almojtahed_compare_selected_agents_' + groupId);
-  if (rawSel === null) {
-    selectedIds = (currentGroup.agents || []).filter(a => a.kind !== 'mcp').map(a => a.id);
-  } else {
-    try { selectedIds = JSON.parse(rawSel); } catch (e) { selectedIds = []; }
-    if (!Array.isArray(selectedIds)) selectedIds = [];
-  }
-  if (isChecked) {
-    if (!selectedIds.includes(agentId)) selectedIds.push(agentId);
-  } else {
-    selectedIds = selectedIds.filter(id => id !== agentId);
-  }
-  localStorage.setItem('almojtahed_compare_selected_agents_' + groupId, JSON.stringify(selectedIds));
-  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
-  if (itemsContainer) {
-    const cb = itemsContainer.querySelector(`input[data-agent-id="${agentId}"][data-group-id="${groupId}"]`)
-      || itemsContainer.querySelector(`input[data-agent-id="${agentId}"]`);
-    if (cb) {
-      cb.checked = isChecked;
-      const row = cb.closest('.chat-checklist-item');
-      if (row) row.classList.toggle('is-selected', isChecked);
-    }
-  }
-  updateCompareCombinedUI();
+function cmpToggleGroup(slot, groupId, isChecked) {
+  let ids = isChecked ? [groupId] : cmpReadGroupIds(slot, compareAgentGroups()).filter(id => id !== groupId);
+  ids = cmpWriteGroupIds(slot, ids);
+  if (ids.length) localStorage.setItem(cmpKey(slot, 'use_group'), 'true');
+  renderCmpPath(slot);
 }
 
-function toggleCompareMcpTool(el) {
-  const mcpId = el.getAttribute('data-mcp-id');
-  const toolName = el.getAttribute('data-tool-name');
-  let mcp = null;
-  compareAgentGroups().forEach(group => {
-    (group.agents || []).forEach(agent => { if (agent.id === mcpId) mcp = agent; });
-  });
+function cmpClearGroup(slot) {
+  cmpWriteGroupIds(slot, []);
+  renderCmpPath(slot);
+}
+
+function cmpAgentItemClick(slot, agentId) {
+  const items = document.getElementById(`cmpAgtItems${slot}`);
+  const cb = items?.querySelector(`input[data-agent-id="${agentId}"]`);
+  if (!cb) return;
+  cmpToggleAgent(slot, agentId, !cb.checked);
+}
+
+function cmpToggleAgent(slot, agentId, isChecked) {
+  const group = cmpChosenGroup(slot);
+  if (!group) return;
+  let selectedIds = cmpAgentsChosen(slot, group).map(x => x.id);
+  if (isChecked) { if (!selectedIds.includes(agentId)) selectedIds.push(agentId); }
+  else selectedIds = selectedIds.filter(id => id !== agentId);
+  localStorage.setItem(cmpKey(slot, 'agents_' + group.id), JSON.stringify(selectedIds));
+  renderCmpPath(slot);
+}
+
+function cmpToggleMcpTool(slot, el) {
+  const group = cmpChosenGroup(slot);
+  if (!group) return;
+  const mcp = (group.agents || []).find(x => x.id === el.getAttribute('data-mcp-id'));
   if (!mcp) return;
-  let names = toolsChosenInCompareMcp(mcp).map(tool => tool.name);
-  if (el.checked) {
-    if (!names.includes(toolName)) names.push(toolName);
-  } else {
-    names = names.filter(name => name !== toolName);
-  }
-  localStorage.setItem('almojtahed_compare_selected_mcp_tools_' + mcpId, JSON.stringify(names));
+  const toolName = el.getAttribute('data-tool-name');
+  let names = cmpMcpToolsChosen(slot, mcp).map(tool => tool.name);
+  if (el.checked) { if (!names.includes(toolName)) names.push(toolName); }
+  else names = names.filter(n => n !== toolName);
+  localStorage.setItem(cmpKey(slot, 'mcp_tools_' + mcp.id), JSON.stringify(names));
   el.closest('.chat-checklist-item')?.classList.toggle('is-selected', el.checked);
-  updateCompareCombinedUI();
+  renderCmpPath(slot);
 }
 
-function selectAllCompareSubAgents(selectAll) {
-  const groups = compareAgentGroups();
-  const ids = readCompareSelectedGroupIds(groups);
-  const chosen = groups.filter(g => ids.includes(g.id));
-  chosen.forEach(group => {
-    const selectedIds = selectAll ? (group.agents || []).filter(a => a.kind !== 'mcp').map(a => a.id) : [];
-    localStorage.setItem('almojtahed_compare_selected_agents_' + group.id, JSON.stringify(selectedIds));
-    (group.agents || []).filter(agent => agent.kind === 'mcp').forEach(agent => {
-      const names = selectAll ? (agent.tools || []).map(tool => tool.name) : [];
-      localStorage.setItem('almojtahed_compare_selected_mcp_tools_' + agent.id, JSON.stringify(names));
-    });
+function cmpSelectAllAgents(slot, selectAll) {
+  const group = cmpChosenGroup(slot);
+  if (!group) return;
+  const ids = selectAll ? (group.agents || []).filter(x => x.kind !== 'mcp').map(x => x.id) : [];
+  localStorage.setItem(cmpKey(slot, 'agents_' + group.id), JSON.stringify(ids));
+  (group.agents || []).filter(x => x.kind === 'mcp').forEach(mcp => {
+    localStorage.setItem(cmpKey(slot, 'mcp_tools_' + mcp.id), JSON.stringify(selectAll ? (mcp.tools || []).map(t => t.name) : []));
   });
-  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
-  if (itemsContainer) {
-    itemsContainer.querySelectorAll('.chat-agent-item-checkbox').forEach(cb => {
-      cb.checked = selectAll;
-      const row = cb.closest('.chat-checklist-item');
-      if (row) row.classList.toggle('is-selected', selectAll);
-    });
-  }
-  updateCompareCombinedUI(chosen);
+  renderCmpPath(slot);
 }
 
-function handleCompareAgentToggle() {
-  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  const picker = document.getElementById('compareAgentGroupPicker');
-  const isChecked = !!checkbox?.checked;
-  if (isChecked && !readCompareSelectedGroupIds(compareAgentGroups()).length) {
-    checkbox.checked = false;
-    if (picker) picker.classList.remove('active');
-    const empty = document.getElementById('compareGroupSelectWrap')?.dataset.empty === '1';
-    if (typeof showToast === 'function') {
-      showToast(empty ? 'لا توجد مجموعات وكلاء' : 'حدد مجموعة أولًا من قائمة المجموعات', 2500);
-    }
-    return;
-  }
-  localStorage.setItem('almojtahed_compare_use_agent_group', isChecked ? 'true' : 'false');
-  if (picker) picker.classList.toggle('active', isChecked);
-  renderCompareAgents();
-}
-
-function handleCompareAgentGroupChange() {
-  renderCompareAgents();
-}
-
-function toggleCompareSubAgentsDropdown(event) {
-  event.preventDefault();
-  event.stopPropagation();
-  const menu = document.getElementById('compareSubAgentChecklistMenu');
-  const btn = document.getElementById('compareSubAgentDropdownBtn');
-  if (!menu) return;
-  if (menu.style.display !== 'none') { closeCompareSubAgentsDropdown(); return; }
-  closeCompareGroupsDropdown();
-  if (menu.parentElement !== document.body) document.body.appendChild(menu);
-  menu.style.display = 'flex';
-  menu.classList.add('is-portaled');
-  placeCompareSubAgentsMenu();
-}
-
-function closeCompareSubAgentsDropdown() {
-  const menu = document.getElementById('compareSubAgentChecklistMenu');
-  const wrap = document.getElementById('compareSubAgentSelectWrap');
-  if (menu) {
-    menu.style.display = 'none';
-    menu.classList.remove('is-portaled');
-    if (wrap && menu.parentElement !== wrap) wrap.appendChild(menu);
-  }
-}
-
-function toggleCompareDispatchMode() {
-  if (typeof window.toggleChatDispatchMode === 'function') window.toggleChatDispatchMode();
-  updateCompareDispatchModeUI();
-}
-
-function updateCompareDispatchModeUI() {
-  const icon = document.getElementById('compareDispatchModeIcon');
-  const text = document.getElementById('compareDispatchModeText');
-  const direct = (window.chatAgentDispatchMode || localStorage.getItem('almojtahed_chat_dispatch_mode')) === 'direct';
-  if (icon) icon.textContent = direct ? '🎯' : '⚡';
-  if (text) text.textContent = direct ? 'موحد مباشر' : 'توزيع متوازي';
-}
-
-function buildCompareAgentPayload() {
-  // قرار التفعيل من مفتاح المقارنة المحفوظ لا من حالة خانة قديمة في الواجهة:
-  // تعطيل صريح من الباحث وحده يوقف المجموعة.
-  if (localStorage.getItem('almojtahed_compare_use_agent_group') === 'false') return null;
-  const groups = compareChosenGroups();
-  if (!groups.length) return null;
-  const agents = comparePayloadAgents();
-  if (!agents.length) return null;
-  const books = [];
-  agents.forEach(agent => {
-    const list = (agent.booksScope && Array.isArray(agent.booksScope)) ? agent.booksScope : (agent.scopeBooks || agent.books || []);
-    list.forEach(book => {
-      const name = String(book || '').trim();
-      if (name && !books.includes(name)) books.push(name);
-    });
+// حمولة مجموعة مسار واحد، ببنية حمولة المحادثة نفسها: الوكلاء المختارون،
+// ووكلاء MCP أنفسهم باحثين متى بقي لهم فرع مختار (مجموعات كمجموعة خزانة
+// وكيلها الوحيد MCP)، ومن لا نموذج في بطاقته فنموذج هذا المسار نموذجه —
+// فلا يدخل ‏gemini-2.5-flash المقارنة من أي باب.
+function buildCmpPathPayload(slot) {
+  if (localStorage.getItem(cmpKey(slot, 'use_group')) === 'false') return null;
+  const group = cmpChosenGroup(slot);
+  if (!group) return null;
+  const fallbackModel = compareSlots[slot]?.id || '';
+  const bundles = [];
+  cmpAgentsChosen(slot, group).forEach(agent => bundles.push(agent));
+  (group.agents || []).filter(x => x && x.kind === 'mcp' && x.enabled !== false).forEach(agent => {
+    if (!cmpMcpToolsChosen(slot, agent).length) return;
+    if (!bundles.some(b => b.id === agent.id)) bundles.push(agent);
   });
-  const first = agents[0];
-  const many = agents.length > 1;
-  const groupNames = groups.map(g => g.name).join(' + ');
+  if (!bundles.length) return null;
+  const chosenIds = new Set(cmpAgentsChosen(slot, group).map(x => x.id));
+  const booksSet = new Set();
+  bundles.forEach(agent => {
+    const bList = (agent.booksScope && Array.isArray(agent.booksScope)) ? agent.booksScope : (agent.scopeBooks || agent.books || []);
+    bList.forEach(b => { if (b && String(b).trim()) booksSet.add(String(b).trim()); });
+  });
+  const activeAgent = bundles[0];
+  const isMulti = bundles.length > 1;
+  const mapAgent = (agent) => {
+    const booksList = (agent.booksScope && Array.isArray(agent.booksScope)) ? agent.booksScope : (agent.scopeBooks || agent.books || []);
+    return {
+      id: agent.id,
+      name: agent.name,
+      desc: agent.desc || '',
+      system_prompt: agent.systemPrompt || agent.system_prompt || '',
+      systemPrompt: agent.systemPrompt || agent.system_prompt || '',
+      model: agent.model || fallbackModel,
+      thinking: agent.thinking || 'medium',
+      books: booksList,
+      booksScope: booksList,
+      death_max: agent.death_max != null ? Number(agent.death_max) : null,
+      is_director: !!(agent.is_director || agent.role === 'director' || agent.kind === 'director'),
+      role: agent.role || '',
+      kind: agent.kind || '',
+      search_mode: agent.search_mode || ((agent.use_hybrid === false) ? 'semantic' : 'hybrid'),
+      use_hybrid: agent.use_hybrid !== false,
+      context_tokens: agent.context_tokens || agent.contextTokens || 1048576,
+      extract_count: agent.extract_count || agent.topK || agent.top_k || 80,
+      pool_size: parseInt(agent.poolSize) || 250,
+      top_k: parseInt(agent.topK || agent.top_k || agent.topRerank) || 40,
+      temp: agent.temp !== undefined ? agent.temp : 0.2,
+      scope_summary: booksList.length > 0 ? `${booksList.length} كتاب محدد` : 'شامل المخزن التراثي'
+    };
+  };
   return {
-    id: groups.map(g => g.id).join(','),
-    name: groupNames,
-    desc: groups.map(g => g.desc || '').filter(Boolean).join(' | '),
+    id: group.id,
+    name: group.name,
+    desc: group.desc || '',
+    death_max: group.death_max != null ? Number(group.death_max)
+      : (activeAgent.death_max != null ? Number(activeAgent.death_max) : null),
+    research_profile: group.research_profile || null,
     active_agent: {
-      id: first.id,
-      name: many ? `فريق الوكلاء المختارين (${agents.length})` : first.name,
-      desc: many ? agents.map(agent => `[${agent.name}]: ${agent.desc || ''}`).join(' | ') : (first.desc || ''),
-      model: first.model || 'google/gemini-2.5-flash',
-      thinking: 'low',
-      max_tokens: 8192,
-      system_prompt: many ? agents.map(agent => `### اختصاص وتوجيه الوكيل المساعد «${agent.name}»:\n${agent.systemPrompt || agent.desc || ''}`).join('\n\n') : (first.systemPrompt || ''),
-      books,
-      death_max: first.death_max != null ? Number(first.death_max) : null,
-      pool_size: parseInt(first.poolSize) || 250,
-      top_k: parseInt(first.topK || first.top_k || first.topRerank) || 40,
-      temp: first.temp !== undefined ? first.temp : 0.2
+      id: activeAgent.id,
+      name: isMulti ? `فريق الوكلاء المختارين (${bundles.length}): ${bundles.map(b => b.name).join(' + ')}` : activeAgent.name,
+      desc: isMulti ? bundles.map(b => `[${b.name}]: ${b.desc || ''}`).join(' | ') : (activeAgent.desc || ''),
+      model: activeAgent.model || fallbackModel,
+      thinking: activeAgent.thinking || 'medium',
+      system_prompt: isMulti
+        ? bundles.map(b => `### اختصاص وتوجيه الوكيل «${b.name}» من مجموعة «${group.name}»:\n${b.systemPrompt || b.desc || ''}`).join('\n\n')
+        : (activeAgent.systemPrompt || ''),
+      books: Array.from(booksSet),
+      death_max: activeAgent.death_max != null ? Number(activeAgent.death_max) : null,
+      pool_size: parseInt(activeAgent.poolSize) || 250,
+      top_k: parseInt(activeAgent.topK || activeAgent.top_k || activeAgent.topRerank) || 40,
+      temp: activeAgent.temp !== undefined ? activeAgent.temp : 0.2
     },
-    agents: agents.map(agent => {
-      const list = (agent.booksScope && Array.isArray(agent.booksScope)) ? agent.booksScope : (agent.scopeBooks || agent.books || []);
-      return {
-        id: agent.id,
-        name: agent.name,
-        desc: agent.desc || '',
-        system_prompt: agent.systemPrompt || '',
-        model: agent.model || 'google/gemini-2.5-flash',
-        // تجهيز المقارنة جمعُ شواهد لا صياغة نهائية: تفكير منخفض وسقف
-        // إخراج محمي، فلا يلتهم عامل واحد دقائق في تقرير مطوّل (362 ثانية
-        // لوكيل وحيد بسقف 65536) قبل أن يبدأ النموذجان المقارَنان.
-        thinking: 'low',
-        max_tokens: 8192,
-        books: list,
-        death_max: agent.death_max != null ? Number(agent.death_max) : null,
-        pool_size: parseInt(agent.poolSize) || 250,
-        top_k: parseInt(agent.topK || agent.top_k || agent.topRerank) || 40,
-        temp: agent.temp !== undefined ? agent.temp : 0.2,
-        scope_summary: list.length ? `${list.length} كتاب محدد` : 'شامل المخزن التراثي'
-      };
-    })
+    disabled_agents: (group.agents || [])
+      .filter(a => a && a.kind !== 'mcp' && !chosenIds.has(a.id))
+      .map(a => ({ name: a.name, desc: a.desc || '' })),
+    agents: bundles.map(mapAgent)
   };
 }
 
@@ -1195,8 +993,7 @@ document.addEventListener('click', (event) => {
     chooseCompareModel(Number(slot.dataset.slot), item.dataset.id);
     return;
   }
-  if (!event.target.closest('#compareSubAgentSelectWrap, #compareSubAgentChecklistMenu')) closeCompareSubAgentsDropdown();
-  if (!event.target.closest('#compareGroupSelectWrap, #compareGroupChecklistMenu')) closeCompareGroupsDropdown();
+  if (!event.target.closest('.cmp-path-menu, .compare-path-controls')) closeCmpMenus();
   if (!event.target.closest('.compare-slot')) {
     if (compareSlots.some(slot => slot.open)) {
       compareSlots.forEach(slot => { slot.slotOpen = false; slot.open = false; });
@@ -1283,21 +1080,19 @@ window.handleCompareFileSelected = handleCompareFileSelected;
 window.removeCompareAttachment = removeCompareAttachment;
 
 window.clearCompareAnswers = clearCompareAnswers;
-window.handleCompareAgentToggle = handleCompareAgentToggle;
-window.handleCompareAgentGroupChange = handleCompareAgentGroupChange;
-window.selectAllCompareSubAgents = selectAllCompareSubAgents;
-window.toggleCompareSubAgentsDropdown = toggleCompareSubAgentsDropdown;
-window.closeCompareSubAgentsDropdown = closeCompareSubAgentsDropdown;
-window.toggleCompareDispatchMode = toggleCompareDispatchMode;
-window.renderCompareAgents = renderCompareAgents;
-window.toggleCompareGroupsDropdown = toggleCompareGroupsDropdown;
-window.closeCompareGroupsDropdown = closeCompareGroupsDropdown;
-window.handleCompareGroupCheckItemClick = handleCompareGroupCheckItemClick;
-window.toggleSingleCompareGroup = toggleSingleCompareGroup;
-window.handleCompareSubAgentCheckItemClick = handleCompareSubAgentCheckItemClick;
-window.toggleSingleCompareSubAgent = toggleSingleCompareSubAgent;
-window.toggleCompareMcpTool = toggleCompareMcpTool;
-window.selectAllCompareGroups = selectAllCompareGroups;
+window.setCompareSlotThinking = setCompareSlotThinking;
+window.setCompareSlotContext = setCompareSlotContext;
+window.cmpToggleUseGroup = cmpToggleUseGroup;
+window.toggleCmpMenu = toggleCmpMenu;
+window.closeCmpMenus = closeCmpMenus;
+window.cmpGroupItemClick = cmpGroupItemClick;
+window.cmpToggleGroup = cmpToggleGroup;
+window.cmpClearGroup = cmpClearGroup;
+window.cmpAgentItemClick = cmpAgentItemClick;
+window.cmpToggleAgent = cmpToggleAgent;
+window.cmpToggleMcpTool = cmpToggleMcpTool;
+window.cmpSelectAllAgents = cmpSelectAllAgents;
+window.cmpSetOpt = cmpSetOpt;
 window.handleCompareInputKey = handleCompareInputKey;
 window.stopCompareGeneration = stopCompareGeneration;
 window.submitCompareQuestion = submitCompareQuestion;

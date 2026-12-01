@@ -1200,18 +1200,43 @@ class CompareChatBoxTests(unittest.TestCase):
         self.assertNotIn("compare-template-row", pane)
         self.assertIn('id="compareInput" class="chat-textarea"', pane)
         self.assertIn("compareFileUploadInput", pane)
-        self.assertIn("compareGroupChecklistItems", pane)
         self.assertIn('id="compareSendBtn" onclick="submitCompareQuestion()"', pane)
+        # لا منتقي مشتركًا واحدًا في المؤلّف السفلي: المساران في الأعلى.
+        self.assertNotIn("compareAgentGroupPicker", pane)
+        self.assertNotIn("compareGroupChecklistItems", pane)
+        self.assertNotIn("compareKeepGroupsCheckbox", pane)
 
     def test_compare_logic_sends_to_both_models(self):
         src = self._read("web_ui/static/js/compare.js")
         for fn in ("handleCompareFileSelected", "renderCompareAttachmentsPreview",
-                   "toggleCompareGroupsDropdown", "toggleCompareGroup",
-                   "compareChosenGroups", "compareMergedAgents",
+                   "cmpKey", "cmpReadGroupIds", "cmpChosenGroup",
+                   "cmpAgentsChosen", "cmpMcpToolsChosen", "cmpOpt",
+                   "cmpToggleUseGroup", "renderCmpPath", "refreshComparePaths",
+                   "toggleCmpMenu", "cmpToggleGroup", "cmpToggleAgent",
+                   "cmpToggleMcpTool", "cmpSelectAllAgents",
+                   "buildCmpPathPayload", "setCompareSlotThinking",
+                   "setCompareSlotContext",
                    "handleCompareInputKey", "stopCompareGeneration"):
             self.assertIn(fn, src, fn)
         self.assertIn("compareAttachments", src)
         self.assertIn("/api/chat/upload", src)
+        # طريقة المحادثة نفسها: طلب كامل per نموذج، بلا تجهيز خفي ولا بثّ.
+        self.assertIn("/api/chat", src)
+        self.assertNotIn("context_only: true", src)
+        self.assertNotIn("/api/compare/stream", src)
+        # مساران مستقلان بمفاتيح خاصة لكل نموذج لا تمسّ المحادثة.
+        self.assertIn("almojtahed_cmp_p${slot}_", src)
+        self.assertIn("cmpUseGroup${index}", src)
+
+    def test_compare_defaults_and_excludes(self):
+        src = self._read("web_ui/static/js/compare.js")
+        # السياق الافتراضي مليون والتفكير متوسط لكل نموذج.
+        self.assertIn("1048576", src)
+        self.assertIn("'medium'", src)
+        # gemini-2.5-flash مستبعد من المقارنة مطلقًا.
+        self.assertIn("noFlash25", src)
+        self.assertIn("gemini-2\\.5-flash", src)
+        self.assertNotIn("model: 'google/gemini-2.5-flash'", src)
 
 
 class BridgeSpeedContractTests(unittest.TestCase):
