@@ -7,7 +7,7 @@
     <title>المغني</title>
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.908">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.909">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,9 +26,9 @@
         <div class="header-top">
             <div class="brand-section">
                 <div class="brand-title">
-                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.908" alt="المغني">
+                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.909" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.908 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.909 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3165,7 +3165,7 @@
                                 <!-- فاصل عمودي أنيق -->
                                 <span class="chat-input-divider"></span>
 
-                                <!-- ربط المقارنة بمجموعات الوكلاء المساعدين: الاختيار نفسه يذهب للنموذجين -->
+                                <!-- ربط المقارنة بمجموعات الوكلاء المساعدين: اختيار مستقل عن المحادثة يذهب للنموذجين -->
                                 <div class="chat-agent-group-picker active" id="compareAgentGroupPicker">
                                     <label class="chat-agent-checkbox-label"
                                         title="تفعيل توجيه واستخراج البيانات عبر مجموعة الوكلاء المحددة">
@@ -3188,9 +3188,7 @@
                                                     <span>تحديد المجموعات</span>
                                                 </div>
                                                 <div class="chat-checklist-actions">
-                                                    <button type="button" class="btn-checklist-action" onclick="selectAllCompareGroups(true)">تحديد الكل</button>
-                                                    <span class="checklist-sep">•</span>
-                                                    <button type="button" class="btn-checklist-action" onclick="selectAllCompareGroups(false)">إلغاء الكل</button>
+                                                    <button type="button" class="btn-checklist-action" onclick="selectAllCompareGroups(false)">إلغاء التحديد</button>
                                                 </div>
                                             </div>
                                             <div class="chat-checklist-items" id="compareGroupChecklistItems"></div>
@@ -3233,11 +3231,33 @@
 
                                             <div class="chat-checklist-items" id="compareSubAgentChecklistItems"></div>
 
+                                            <label class="chat-checklist-mcp-toggle" title="إن فُعّل أرسل مدير المجموعة سؤالك إلى نماذج مراسي البحث الثلاثة لتوليد مراسي الاسترجاع والبحث الدلالي قبل توزيع البحث؛ وإن عُطّل ذهب سؤالك كما هو إلى مدير المجموعة مباشرة">
+                                                <input type="checkbox" id="compareAnchorsCheckbox" checked onchange="setCompareResearchOption('anchors', this.checked)">
+                                                <span>مراسي البحث والبحث الدلالي</span>
+                                            </label>
+                                            <label class="chat-checklist-mcp-toggle" title="إن فُعّل خرج البحث منسّقًا طباعيًا مع الحواشي؛ وإن عُطّل بقي النص بلا تنسيق طباعي">
+                                                <input type="checkbox" id="comparePrintFormatCheckbox" checked onchange="setCompareResearchOption('print', this.checked)">
+                                                <span>طباعة منسقة مع الحواشي</span>
+                                            </label>
+                                            <label class="chat-checklist-mcp-toggle" title="إن فُعّل رسم وكيل الخطة خطة البحث وفهارسها؛ وإن عُطّل لم تُرسم خطة ولا فهارس">
+                                                <input type="checkbox" id="comparePlanIndexesCheckbox" checked onchange="setCompareResearchOption('plan', this.checked)">
+                                                <span>رسم خطة البحث وفهارسها</span>
+                                            </label>
+                                            <label class="chat-checklist-mcp-toggle" title="إن فُعّل عمل مدير الأدوات جامعًا للشواهد الموثقة بأدوات المغني الداخلية، وإن لم يكن في المجموعة أُضيف افتراضيًا؛ وإن عُطّل لم يعمل مدير أدوات ولو كان في المجموعة">
+                                                <input type="checkbox" id="compareToolsManagerCheckbox" checked onchange="setCompareResearchOption('tools', this.checked)">
+                                                <span>مدير الأدوات — جامع الشواهد الموثقة</span>
+                                            </label>
+
                                             <div class="chat-checklist-footer">
                                                 <span id="compareChecklistCountBadge" class="chat-checklist-count-badge">تم تحديد 0 وكيل</span>
                                                 <button type="button" class="btn-checklist-done" onclick="closeCompareSubAgentsDropdown()">تم الاعتماد ✓</button>
                                             </div>
                                         </div>
+
+                                        <!-- عنصر Select خفي لضمان التوافقية البرمجية التامة -->
+                                        <select id="compareSubAgentSelect" style="display: none;">
+                                            <option value="all">كل وكلاء المجموعة</option>
+                                        </select>
                                     </div>
 
                                 </div>
@@ -7681,27 +7701,27 @@
     <script src="/static/js/markmap-lib.min.js"></script>
     <script src="/static/js/g6.min.js"></script>
     <script src="/static/js/g2.min.js"></script>
-    <script src="/static/js/app.js?v=1.10.908"></script>
-    <script src="/static/js/theme_design.js?v=1.10.908"></script>
-    <script src="/static/js/search.js?v=1.10.908"></script>
-    <script src="/static/js/reader.js?v=1.10.908"></script>
-    <script src="/static/js/force3d.js?v=1.10.908"></script>
-    <script src="/static/js/share.js?v=1.10.908"></script>
-    <script src="/static/js/chat.js?v=1.10.908"></script>
-    <script src="/static/js/documents.js?v=1.10.908"></script>
-    <script src="/static/js/designs.js?v=1.10.908"></script>
-    <script src="/static/js/texts.js?v=1.10.908"></script>
-    <script src="/static/js/agents.js?v=1.10.908"></script>
-    <script src="/static/js/providers.js?v=1.10.908"></script>
-    <script src="/static/js/tools.js?v=1.10.908"></script>
-    <script src="/static/js/shamela_link.js?v=1.10.908"></script>
-    <script src="/static/js/projects.js?v=1.10.908"></script>
-    <script src="/static/js/manuscripts.js?v=1.10.908"></script>
-    <script src="/static/js/reading.js?v=1.10.908"></script>
-    <script src="/static/js/archive.js?v=1.10.908"></script>
-    <script src="/static/js/compare.js?v=1.10.908"></script>
-    <script src="/static/js/local_models.js?v=1.10.908"></script>
-    <script src="/static/js/changelog.js?v=1.10.908"></script>
+    <script src="/static/js/app.js?v=1.10.909"></script>
+    <script src="/static/js/theme_design.js?v=1.10.909"></script>
+    <script src="/static/js/search.js?v=1.10.909"></script>
+    <script src="/static/js/reader.js?v=1.10.909"></script>
+    <script src="/static/js/force3d.js?v=1.10.909"></script>
+    <script src="/static/js/share.js?v=1.10.909"></script>
+    <script src="/static/js/chat.js?v=1.10.909"></script>
+    <script src="/static/js/documents.js?v=1.10.909"></script>
+    <script src="/static/js/designs.js?v=1.10.909"></script>
+    <script src="/static/js/texts.js?v=1.10.909"></script>
+    <script src="/static/js/agents.js?v=1.10.909"></script>
+    <script src="/static/js/providers.js?v=1.10.909"></script>
+    <script src="/static/js/tools.js?v=1.10.909"></script>
+    <script src="/static/js/shamela_link.js?v=1.10.909"></script>
+    <script src="/static/js/projects.js?v=1.10.909"></script>
+    <script src="/static/js/manuscripts.js?v=1.10.909"></script>
+    <script src="/static/js/reading.js?v=1.10.909"></script>
+    <script src="/static/js/archive.js?v=1.10.909"></script>
+    <script src="/static/js/compare.js?v=1.10.909"></script>
+    <script src="/static/js/local_models.js?v=1.10.909"></script>
+    <script src="/static/js/changelog.js?v=1.10.909"></script>
 
     <script>
         window.refreshLucideIcons = function () {

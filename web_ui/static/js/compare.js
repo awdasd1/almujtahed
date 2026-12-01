@@ -353,10 +353,10 @@ async function submitCompareQuestion(event) {
         use_hybrid: true,
         context_only: true,
         context_tokens: (typeof currentContextTokens === 'function') ? currentContextTokens() : parseInt(document.getElementById('compareContextSelect')?.value || '1048576', 10),
-        research_anchors: (typeof chatResearchOption === 'function') ? chatResearchOption('anchors') : true,
-        print_format: (typeof chatResearchOption === 'function') ? chatResearchOption('print') : true,
-        plan_indexes: (typeof chatResearchOption === 'function') ? chatResearchOption('plan') : true,
-        tools_manager: (typeof chatResearchOption === 'function') ? chatResearchOption('tools') : true,
+        research_anchors: compareResearchOption('anchors'),
+        print_format: compareResearchOption('print'),
+        plan_indexes: compareResearchOption('plan'),
+        tools_manager: compareResearchOption('tools'),
         agent_group: agentPayload,
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel'
       })
@@ -519,16 +519,129 @@ function compareAgentGroups() {
   return groups || [];
 }
 
+// ===== حالة اختيار مجموعات المقارنة ووكلائها: مستقلة تمامًا عن المحادثة =====
+// القوائم مستنسخة من المحادثة شكلًا وسلوكًا (مجموعة واحدة فقط، وكلاء لكل
+// مجموعة، فروع MCP، خيارات البحث الأربعة)، لكن كل اختيار هنا يُحفظ بمفاتيح
+// مقارنة خاصة فلا يمسّ اختيار المحادثة ولا يتأثر به.
+function readCompareSelectedGroupIds(groups) {
+  const valid = new Set((groups || []).map(g => g.id));
+  const raw = localStorage.getItem('almojtahed_compare_selected_group_ids');
+  if (raw !== null) {
+    try {
+      const ids = JSON.parse(raw);
+      if (Array.isArray(ids)) {
+        const kept = ids.filter(id => valid.has(id));
+        if (kept.length) return kept.slice(0, 1);
+      }
+    } catch (e) {}
+  }
+  const one = localStorage.getItem('almojtahed_compare_selected_group_id');
+  if (one && valid.has(one)) return [one];
+  if (!groups || !groups.length) return [];
+  const def = groups.find(g => g && g.is_default) || groups[0];
+  return def ? [def.id] : [];
+}
+
+function updateCompareSourceLabels() {
+  const groups = compareAgentGroups();
+  const ids = readCompareSelectedGroupIds(groups);
+  const label = document.getElementById('compareGroupBtnLabel');
+  if (label) {
+    if (!groups.length) label.textContent = 'لا توجد مجموعات';
+    else if (!ids.length) label.textContent = 'لم تُحدد أي مجموعة';
+    else label.textContent = groups.find(group => group.id === ids[0])?.name || 'مجموعة';
+  }
+  const badge = document.getElementById('compareGroupCountBadge');
+  if (badge) badge.textContent = ids.length
+    ? `تم تحديد مجموعة واحدة من أصل ${groups.length} (اختيار واحد فقط)`
+    : 'لم تُحدد أي مجموعة';
+}
+
+function writeCompareSelectedGroupIds(ids) {
+  const groups = compareAgentGroups();
+  const valid = new Set(groups.map(g => g.id));
+  ids = (Array.isArray(ids) ? ids : []).filter(id => valid.has(id)).slice(0, 1);
+  localStorage.setItem('almojtahed_compare_selected_group_ids', JSON.stringify(ids));
+  localStorage.setItem('almojtahed_compare_selected_group_id', ids[0] || '');
+  const select = document.getElementById('compareAgentGroupSelect');
+  if (select) {
+    select.innerHTML = groups.map(g => `<option value="${escapeHtml(g.id)}" ${g.id === ids[0] ? 'selected' : ''}>${escapeHtml(g.name)}</option>`).join('')
+      || '<option value="">لا توجد مجموعات</option>';
+    select.value = ids[0] || '';
+  }
+  updateCompareSourceLabels();
+  const items = document.getElementById('compareGroupChecklistItems');
+  if (items) {
+    items.querySelectorAll('input[data-group-id]').forEach(cb => {
+      const on = ids.includes(cb.getAttribute('data-group-id'));
+      cb.checked = on;
+      const row = cb.closest('.chat-checklist-item');
+      if (row) row.classList.toggle('is-selected', on);
+    });
+  }
+  return ids;
+}
+
+function compareAgentsChosenInGroup(group) {
+  const agents = (Array.isArray(group?.agents) ? group.agents : []).filter(agent => agent.kind !== 'mcp');
+  const raw = localStorage.getItem('almojtahed_compare_selected_agents_' + group.id);
+  if (raw === null) return agents.slice();
+  let selectedIds = [];
+  try { selectedIds = JSON.parse(raw); } catch (e) { return agents.slice(); }
+  if (!Array.isArray(selectedIds)) return agents.slice();
+  return agents.filter(a => selectedIds.includes(a.id));
+}
+
+function toolsChosenInCompareMcp(mcp) {
+  const tools = Array.isArray(mcp?.tools) ? mcp.tools : [];
+  const raw = localStorage.getItem('almojtahed_compare_selected_mcp_tools_' + mcp.id);
+  if (raw === null) return tools.slice();
+  let names = [];
+  try { names = JSON.parse(raw); } catch (e) { return tools.slice(); }
+  if (!Array.isArray(names)) return tools.slice();
+  return tools.filter(tool => names.includes(tool.name));
+}
+
+// خيارات بحث المقارنة الأربعة: مفاتيح مستقلة عن خيارات المحادثة.
+const COMPARE_RESEARCH_OPTION_KEYS = {
+  anchors: 'almojtahed_compare_research_anchors',
+  print: 'almojtahed_compare_research_print',
+  plan: 'almojtahed_compare_research_plan',
+  tools: 'almojtahed_compare_research_tools',
+};
+const COMPARE_RESEARCH_OPTION_BOXES = {
+  anchors: 'compareAnchorsCheckbox',
+  print: 'comparePrintFormatCheckbox',
+  plan: 'comparePlanIndexesCheckbox',
+  tools: 'compareToolsManagerCheckbox',
+};
+
+function compareResearchOption(name) {
+  const key = COMPARE_RESEARCH_OPTION_KEYS[name];
+  if (!key) return true;
+  const raw = localStorage.getItem(key);
+  return raw === null ? true : raw === '1';
+}
+
+function setCompareResearchOption(name, checked) {
+  const key = COMPARE_RESEARCH_OPTION_KEYS[name];
+  if (!key) return;
+  localStorage.setItem(key, checked ? '1' : '0');
+  syncCompareResearchOptions();
+}
+window.setCompareResearchOption = setCompareResearchOption;
+
+function syncCompareResearchOptions() {
+  Object.keys(COMPARE_RESEARCH_OPTION_BOXES).forEach((name) => {
+    const box = document.getElementById(COMPARE_RESEARCH_OPTION_BOXES[name]);
+    if (box) box.checked = compareResearchOption(name);
+  });
+}
+window.syncCompareResearchOptions = syncCompareResearchOptions;
+
 function compareChosenGroups() {
   const groups = compareAgentGroups();
-  let ids = [];
-  try {
-    if (typeof readSelectedChatGroupIds === 'function') ids = readSelectedChatGroupIds(groups);
-  } catch (e) {}
-  if (!ids.length) {
-    const one = localStorage.getItem('almojtahed_chat_selected_group_id');
-    if (one && groups.some(g => g.id === one)) ids = [one];
-  }
+  const ids = readCompareSelectedGroupIds(groups);
   const chosen = groups.filter(g => ids.includes(g.id));
   return chosen.length ? chosen : groups.slice(0, 1);
 }
@@ -537,7 +650,7 @@ function compareMergedAgents() {
   const out = [];
   const seen = new Set();
   compareChosenGroups().forEach(group => {
-    (group.agents || []).forEach(agent => {
+    compareAgentsChosenInGroup(group).forEach(agent => {
       if (!agent || seen.has(agent.id)) return;
       seen.add(agent.id);
       out.push(agent);
@@ -551,35 +664,69 @@ function renderCompareAgents() {
   const picker = document.getElementById('compareAgentGroupPicker');
   const items = document.getElementById('compareGroupChecklistItems');
   const label = document.getElementById('compareGroupBtnLabel');
-  const badge = document.getElementById('compareGroupCountBadge');
-  const hiddenSelect = document.getElementById('compareAgentGroupSelect');
+  const groupBtn = document.getElementById('compareGroupDropdownBtn');
+  const wrap = document.getElementById('compareGroupSelectWrap');
   if (!items || compareAgentsRendering) return;
   compareAgentsRendering = true;
   const groups = compareAgentGroups();
-  const chosen = compareChosenGroups();
-  const chosenIds = new Set(chosen.map(g => g.id));
-  const savedEnabled = localStorage.getItem('almojtahed_chat_use_agent_group');
-  const isEnabled = savedEnabled === null ? true : (savedEnabled === 'true');
-  items.innerHTML = groups.length
-    ? groups.map(group => `
-      <label class="chat-checklist-item">
-        <input type="checkbox" data-compare-group-id="${escapeHtml(group.id)}" ${chosenIds.has(group.id) ? 'checked' : ''} onchange="toggleCompareGroup('${escapeHtml(group.id)}', this.checked)">
-        <span>${escapeHtml(group.name)} (${(group.agents || []).length} وكلاء)</span>
-      </label>`).join('')
-    : '<div class="chat-checklist-item">لا توجد مجموعات وكلاء</div>';
-  if (label) label.textContent = chosen.length
-    ? (chosen.length === 1 ? chosen[0].name : `${chosen.length} مجموعات محددة`)
-    : 'لا توجد مجموعات';
-  if (badge) badge.textContent = `تم تحديد ${chosen.length} مجموعات`;
-  if (hiddenSelect) {
-    hiddenSelect.innerHTML = chosen.map(g => `<option value="${escapeHtml(g.id)}">${escapeHtml(g.name)}</option>`).join('');
-    hiddenSelect.value = chosen[0]?.id || '';
+  if (!groups.length) {
+    if (checkbox) checkbox.checked = false;
+    if (picker) picker.classList.remove('active');
+    if (wrap) wrap.dataset.empty = '1';
+    if (groupBtn) groupBtn.disabled = true;
+    if (label) label.textContent = 'لا توجد مجموعات';
+    items.innerHTML = '';
+    renderCompareSubAgents();
+    compareAgentsRendering = false;
+    return;
   }
-  if (checkbox) checkbox.checked = isEnabled && !!groups.length;
+  if (wrap) wrap.dataset.empty = '0';
+  if (groupBtn) groupBtn.disabled = false;
+  const savedEnabled = localStorage.getItem('almojtahed_compare_use_agent_group');
+  const isEnabled = savedEnabled === null ? true : (savedEnabled === 'true');
+  const ids = writeCompareSelectedGroupIds(readCompareSelectedGroupIds(groups));
+  items.innerHTML = groups.map(g => {
+    const on = ids.includes(g.id);
+    const agentCount = g.agents ? g.agents.length : 0;
+    return `
+      <div class="chat-checklist-item ${on ? 'is-selected' : ''}" onclick="handleCompareGroupCheckItemClick(event, '${escapeHtml(g.id)}')">
+        <input type="checkbox" class="chat-agent-item-checkbox" data-group-id="${escapeHtml(g.id)}" ${on ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleSingleCompareGroup('${escapeHtml(g.id)}', this.checked)">
+        <div class="chat-agent-item-info">
+          <div class="chat-agent-item-name">
+            <span>${escapeHtml(g.name)}</span>
+            <span class="chat-agent-scope-badge">${agentCount} وكلاء</span>
+          </div>
+          <div class="chat-agent-item-desc" title="${escapeHtml(g.desc || '')}">${escapeHtml(g.desc || 'مجموعة وكلاء مساعدين')}</div>
+        </div>
+      </div>`;
+  }).join('');
+  if (checkbox) checkbox.checked = isEnabled && ids.length > 0;
   if (picker) picker.classList.toggle('active', !!(checkbox && checkbox.checked));
   renderCompareSubAgents();
   updateCompareDispatchModeUI();
   compareAgentsRendering = false;
+}
+
+function handleCompareGroupCheckItemClick(event, groupId) {
+  const items = document.getElementById('compareGroupChecklistItems');
+  const cb = items?.querySelector(`input[data-group-id="${groupId}"]`);
+  if (!cb) return;
+  toggleSingleCompareGroup(groupId, !cb.checked);
+}
+
+function toggleSingleCompareGroup(groupId, isChecked) {
+  const groups = compareAgentGroups();
+  // اختيار مجموعة واحدة فقط في المقارنة أيضًا: تحديد مجموعة يلغي ما عداها
+  let ids = isChecked ? [groupId] : readCompareSelectedGroupIds(groups).filter(id => id !== groupId);
+  ids = writeCompareSelectedGroupIds(ids);
+  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
+  const picker = document.getElementById('compareAgentGroupPicker');
+  if (ids.length && checkbox) {
+    checkbox.checked = true;
+    if (picker) picker.classList.add('active');
+    localStorage.setItem('almojtahed_compare_use_agent_group', 'true');
+  }
+  renderCompareSubAgents();
 }
 
 // قوائم المقارنة تُفتح منقولة إلى body بوضع ثابت فوق الزر — كما في المحادثة —
@@ -642,91 +789,230 @@ function closeCompareGroupsDropdown() {
   }
 }
 
-function toggleCompareGroup(groupId, isChecked) {
-  const groups = compareAgentGroups();
-  let ids = compareChosenGroups().map(g => g.id);
-  if (isChecked) { if (!ids.includes(groupId)) ids.push(groupId); }
-  else ids = ids.filter(id => id !== groupId);
-  try {
-    if (typeof writeSelectedChatGroupIds === 'function') writeSelectedChatGroupIds(ids);
-    else {
-      localStorage.setItem('almojtahed_chat_selected_group_ids', JSON.stringify(ids));
-      localStorage.setItem('almojtahed_chat_selected_group_id', ids[0] || '');
-    }
-  } catch (e) {}
-  localStorage.removeItem('almojtahed_compare_selected_agents');
-  renderCompareAgents();
-  if (typeof populateChatAgentGroupsDropdown === 'function' && !compareAgentsRendering) populateChatAgentGroupsDropdown();
-}
-
 function selectAllCompareGroups(selectAll) {
-  const ids = selectAll ? compareAgentGroups().map(g => g.id) : [];
-  try {
-    if (typeof writeSelectedChatGroupIds === 'function') writeSelectedChatGroupIds(ids);
-    else {
-      localStorage.setItem('almojtahed_chat_selected_group_ids', JSON.stringify(ids));
-      localStorage.setItem('almojtahed_chat_selected_group_id', ids[0] || '');
-    }
-  } catch (e) {}
-  localStorage.removeItem('almojtahed_compare_selected_agents');
+  const groups = compareAgentGroups();
+  // مجموعة واحدة فقط: «إلغاء التحديد» يفرّغ الاختيار، والتحديد يقع على الافتراضية
+  const def = groups.find(g => g && g.is_default) || groups[0];
+  const ids = writeCompareSelectedGroupIds(selectAll ? (def ? [def.id] : []) : []);
+  const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
+  const picker = document.getElementById('compareAgentGroupPicker');
+  if (checkbox) {
+    checkbox.checked = ids.length > 0;
+    if (picker) picker.classList.toggle('active', checkbox.checked);
+    if (checkbox.checked) localStorage.setItem('almojtahed_compare_use_agent_group', 'true');
+  }
   renderCompareAgents();
 }
 
 function renderCompareSubAgents() {
   const wrap = document.getElementById('compareSubAgentSelectWrap');
-  const items = document.getElementById('compareSubAgentChecklistItems');
-  const label = document.getElementById('compareSubAgentBtnLabel');
-  const badge = document.getElementById('compareChecklistCountBadge');
-  if (!wrap || !items) return;
-  const agents = compareMergedAgents();
-  if (!agents.length) {
+  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
+  const subSelect = document.getElementById('compareSubAgentSelect');
+  if (!wrap || !itemsContainer) return;
+  syncCompareResearchOptions();
+
+  const groups = compareAgentGroups();
+  const ids = readCompareSelectedGroupIds(groups);
+  const chosen = groups.filter(g => ids.includes(g.id) && g.agents && g.agents.length);
+  const mcpChosen = [];
+  chosen.forEach(group => {
+    (group.agents || []).filter(agent => agent.kind === 'mcp' && agent.enabled !== false && (agent.tools || []).length)
+      .forEach(agent => mcpChosen.push(agent));
+  });
+  if (!chosen.length && !mcpChosen.length) {
     wrap.style.display = 'none';
+    if (subSelect) subSelect.innerHTML = '<option value="">لا يوجد وكلاء</option>';
     return;
   }
+
   wrap.style.display = 'inline-flex';
+  let itemsHtml = '';
+  chosen.forEach(group => {
+    const selectedIds = compareAgentsChosenInGroup(group).map(a => a.id);
+    if (chosen.length > 1 || mcpChosen.length) {
+      itemsHtml += `<div class="chat-checklist-group-label">${escapeHtml(group.name)}</div>`;
+    }
+    group.agents.forEach(a => {
+      if (a.kind === 'mcp') return;
+      const isChecked = selectedIds.includes(a.id);
+      const scopeCount = (a.booksScope && a.booksScope.length) ? a.booksScope.length : ((a.books && a.books.length) ? a.books.length : 0);
+      const scopeText = scopeCount > 0 ? `${scopeCount} كتب` : 'شامل التراث';
+      itemsHtml += `
+        <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}" onclick="handleCompareSubAgentCheckItemClick(event, '${escapeHtml(a.id)}', '${escapeHtml(group.id)}')">
+          <input type="checkbox" class="chat-agent-item-checkbox" data-agent-id="${escapeHtml(a.id)}" data-group-id="${escapeHtml(group.id)}" ${isChecked ? 'checked' : ''} onclick="event.stopPropagation()" onchange="toggleSingleCompareSubAgent('${escapeHtml(a.id)}', this.checked, '${escapeHtml(group.id)}')">
+          <div class="chat-agent-item-info">
+            <div class="chat-agent-item-name">
+              <span>${escapeHtml(a.name)}</span>
+              <span class="chat-agent-scope-badge">${escapeHtml(scopeText)}</span>
+            </div>
+            <div class="chat-agent-item-desc" title="${escapeHtml(a.desc || '')}">${escapeHtml(a.desc || 'وكيل مساعد متخصص')}</div>
+          </div>
+          <button type="button" class="btn-secondary-action" style="font-size: 11px; padding: 4px 10px; white-space: nowrap;" onclick="event.stopPropagation(); editAgentFromChat('${escapeHtml(group.id)}', '${escapeHtml(a.id)}')" title="تعديل بطاقة هذا الوكيل في نافذة الوكلاء الأساسية: النموذج والتفكير والشواهد والكتب والتوجيه والقيادة">تعديل</button>
+        </div>`;
+    });
+  });
+  mcpChosen.forEach(mcp => {
+    const selectedNames = toolsChosenInCompareMcp(mcp).map(tool => tool.name);
+    itemsHtml += `<div class="chat-checklist-group-label">${escapeHtml(mcp.name)}</div>`;
+    (mcp.tools || []).forEach(tool => {
+      const isChecked = selectedNames.includes(tool.name);
+      itemsHtml += `
+        <div class="chat-checklist-item ${isChecked ? 'is-selected' : ''}">
+          <input type="checkbox" class="chat-agent-item-checkbox" data-mcp-id="${escapeHtml(mcp.id)}" data-tool-name="${escapeHtml(tool.name)}" ${isChecked ? 'checked' : ''} onchange="toggleCompareMcpTool(this)">
+          <div class="chat-agent-item-info">
+            <div class="chat-agent-item-name"><span>${escapeHtml(tool.name)}</span></div>
+            <div class="chat-agent-item-desc" title="${escapeHtml(tool.description || '')}">${escapeHtml(tool.description || 'فرع من خادم MCP')}</div>
+          </div>
+        </div>`;
+    });
+  });
+  itemsContainer.innerHTML = itemsHtml;
+  updateCompareCombinedUI(chosen);
+}
+
+function updateCompareCombinedUI(chosen) {
+  const groups = chosen || compareChosenGroups();
+  let total = 0;
+  let count = 0;
+  groups.forEach(group => {
+    total += (group.agents || []).filter(a => a.kind !== 'mcp').length;
+    count += compareAgentsChosenInGroup(group).length;
+  });
+  const mcpChosen = [];
+  groups.forEach(group => {
+    (group.agents || []).filter(agent => agent.kind === 'mcp' && agent.enabled !== false).forEach(agent => mcpChosen.push(agent));
+  });
+  let toolTotal = 0;
+  let toolCount = 0;
+  mcpChosen.forEach(mcp => {
+    toolTotal += (mcp.tools || []).length;
+    toolCount += toolsChosenInCompareMcp(mcp).length;
+  });
+  const btnLabel = document.getElementById('compareSubAgentBtnLabel');
+  const countBadge = document.getElementById('compareChecklistCountBadge');
+  const subSelect = document.getElementById('compareSubAgentSelect');
+  const parts = [];
+  if (total) {
+    if (count === 0) parts.push('لم يُحدد وكيل');
+    else if (count === total) parts.push(groups.length > 1 ? `كل الوكلاء (${total})` : `كل وكلاء المجموعة (${total})`);
+    else parts.push(`${count} وكلاء من ${total}`);
+  }
+  if (toolTotal) {
+    if (toolCount === toolTotal) parts.push(`كل فروع MCP (${toolTotal})`);
+    else parts.push(`${toolCount} فروع MCP من ${toolTotal}`);
+  }
+  const labelText = parts.length ? parts.join(' + ') : 'لا توجد فروع';
+  if (btnLabel) btnLabel.textContent = labelText;
+  if (countBadge) countBadge.textContent = `تم تحديد ${count} وكلاء و ${toolCount} فروع`;
+  if (subSelect) {
+    subSelect.innerHTML = `<option value="all" selected>${escapeHtml(labelText)}</option>`;
+    subSelect.value = 'all';
+  }
+}
+
+function handleCompareSubAgentCheckItemClick(event, agentId, groupId) {
+  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
+  if (!itemsContainer) return;
+  const cb = groupId
+    ? itemsContainer.querySelector(`input[data-agent-id="${agentId}"][data-group-id="${groupId}"]`)
+    : itemsContainer.querySelector(`input[data-agent-id="${agentId}"]`);
+  if (!cb) return;
+  toggleSingleCompareSubAgent(agentId, !cb.checked, groupId || cb.getAttribute('data-group-id'));
+}
+
+function toggleSingleCompareSubAgent(agentId, isChecked, groupId) {
+  if (!groupId) return;
+  const currentGroup = compareAgentGroups().find(g => g.id === groupId);
+  if (!currentGroup) return;
   let selectedIds = [];
-  try {
-    const raw = localStorage.getItem('almojtahed_compare_selected_agents');
-    if (raw) selectedIds = JSON.parse(raw);
-  } catch (e) {}
-  const selected = new Set(selectedIds);
-  const useAll = !selectedIds.length;
-  items.innerHTML = agents.map(agent => `
-    <label class="chat-checklist-item">
-      <input type="checkbox" value="${escapeHtml(agent.id)}" ${useAll || selected.has(agent.id) ? 'checked' : ''} onchange="saveCompareSubAgents()">
-      <span>${escapeHtml(agent.name || 'وكيل')}</span>
-    </label>
-  `).join('');
-  const count = useAll ? agents.length : agents.filter(agent => selected.has(agent.id)).length;
-  if (label) label.textContent = (useAll || count === agents.length) ? 'كل وكلاء المجموعة' : `${count} من الوكلاء`;
-  if (badge) badge.textContent = `تم تحديد ${count} وكيل`;
+  const rawSel = localStorage.getItem('almojtahed_compare_selected_agents_' + groupId);
+  if (rawSel === null) {
+    selectedIds = (currentGroup.agents || []).filter(a => a.kind !== 'mcp').map(a => a.id);
+  } else {
+    try { selectedIds = JSON.parse(rawSel); } catch (e) { selectedIds = []; }
+    if (!Array.isArray(selectedIds)) selectedIds = [];
+  }
+  if (isChecked) {
+    if (!selectedIds.includes(agentId)) selectedIds.push(agentId);
+  } else {
+    selectedIds = selectedIds.filter(id => id !== agentId);
+  }
+  localStorage.setItem('almojtahed_compare_selected_agents_' + groupId, JSON.stringify(selectedIds));
+  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
+  if (itemsContainer) {
+    const cb = itemsContainer.querySelector(`input[data-agent-id="${agentId}"][data-group-id="${groupId}"]`)
+      || itemsContainer.querySelector(`input[data-agent-id="${agentId}"]`);
+    if (cb) {
+      cb.checked = isChecked;
+      const row = cb.closest('.chat-checklist-item');
+      if (row) row.classList.toggle('is-selected', isChecked);
+    }
+  }
+  updateCompareCombinedUI();
+}
+
+function toggleCompareMcpTool(el) {
+  const mcpId = el.getAttribute('data-mcp-id');
+  const toolName = el.getAttribute('data-tool-name');
+  let mcp = null;
+  compareAgentGroups().forEach(group => {
+    (group.agents || []).forEach(agent => { if (agent.id === mcpId) mcp = agent; });
+  });
+  if (!mcp) return;
+  let names = toolsChosenInCompareMcp(mcp).map(tool => tool.name);
+  if (el.checked) {
+    if (!names.includes(toolName)) names.push(toolName);
+  } else {
+    names = names.filter(name => name !== toolName);
+  }
+  localStorage.setItem('almojtahed_compare_selected_mcp_tools_' + mcpId, JSON.stringify(names));
+  el.closest('.chat-checklist-item')?.classList.toggle('is-selected', el.checked);
+  updateCompareCombinedUI();
+}
+
+function selectAllCompareSubAgents(selectAll) {
+  const groups = compareAgentGroups();
+  const ids = readCompareSelectedGroupIds(groups);
+  const chosen = groups.filter(g => ids.includes(g.id));
+  chosen.forEach(group => {
+    const selectedIds = selectAll ? (group.agents || []).filter(a => a.kind !== 'mcp').map(a => a.id) : [];
+    localStorage.setItem('almojtahed_compare_selected_agents_' + group.id, JSON.stringify(selectedIds));
+    (group.agents || []).filter(agent => agent.kind === 'mcp').forEach(agent => {
+      const names = selectAll ? (agent.tools || []).map(tool => tool.name) : [];
+      localStorage.setItem('almojtahed_compare_selected_mcp_tools_' + agent.id, JSON.stringify(names));
+    });
+  });
+  const itemsContainer = document.getElementById('compareSubAgentChecklistItems');
+  if (itemsContainer) {
+    itemsContainer.querySelectorAll('.chat-agent-item-checkbox').forEach(cb => {
+      cb.checked = selectAll;
+      const row = cb.closest('.chat-checklist-item');
+      if (row) row.classList.toggle('is-selected', selectAll);
+    });
+  }
+  updateCompareCombinedUI(chosen);
 }
 
 function handleCompareAgentToggle() {
   const checkbox = document.getElementById('compareUseAgentGroupCheckbox');
-  localStorage.setItem('almojtahed_chat_use_agent_group', checkbox?.checked ? 'true' : 'false');
-  if (!compareAgentsRendering && typeof populateChatAgentGroupsDropdown === 'function') populateChatAgentGroupsDropdown();
+  const picker = document.getElementById('compareAgentGroupPicker');
+  const isChecked = !!checkbox?.checked;
+  if (isChecked && !readCompareSelectedGroupIds(compareAgentGroups()).length) {
+    checkbox.checked = false;
+    if (picker) picker.classList.remove('active');
+    const empty = document.getElementById('compareGroupSelectWrap')?.dataset.empty === '1';
+    if (typeof showToast === 'function') {
+      showToast(empty ? 'لا توجد مجموعات وكلاء' : 'حدد مجموعة أولًا من قائمة المجموعات', 2500);
+    }
+    return;
+  }
+  localStorage.setItem('almojtahed_compare_use_agent_group', isChecked ? 'true' : 'false');
+  if (picker) picker.classList.toggle('active', isChecked);
   renderCompareAgents();
 }
 
 function handleCompareAgentGroupChange() {
   renderCompareAgents();
-}
-
-function saveCompareSubAgents() {
-  const boxes = [...document.querySelectorAll('#compareSubAgentChecklistItems input[type="checkbox"]')];
-  const chosen = boxes.filter(box => box.checked).map(box => box.value);
-  const all = !boxes.length || chosen.length === boxes.length;
-  localStorage.setItem('almojtahed_compare_selected_agents', JSON.stringify(all ? [] : chosen));
-  const label = document.getElementById('compareSubAgentBtnLabel');
-  const badge = document.getElementById('compareChecklistCountBadge');
-  if (label) label.textContent = all ? 'كل وكلاء المجموعة' : `${chosen.length} من الوكلاء`;
-  if (badge) badge.textContent = `تم تحديد ${chosen.length} وكيل`;
-}
-
-function selectAllCompareSubAgents(selectAll) {
-  document.querySelectorAll('#compareSubAgentChecklistItems input[type="checkbox"]').forEach(box => { box.checked = !!selectAll; });
-  saveCompareSubAgents();
 }
 
 function toggleCompareSubAgentsDropdown(event) {
@@ -771,16 +1057,7 @@ function buildCompareAgentPayload() {
   if (!checkbox?.checked) return null;
   const groups = compareChosenGroups();
   if (!groups.length) return null;
-  let selectedIds = [];
-  try {
-    const raw = localStorage.getItem('almojtahed_compare_selected_agents');
-    if (raw) selectedIds = JSON.parse(raw);
-  } catch (e) {}
-  let agents = compareMergedAgents();
-  if (selectedIds.length) {
-    const filtered = agents.filter(agent => selectedIds.includes(agent.id));
-    if (filtered.length) agents = filtered;
-  }
+  const agents = compareMergedAgents();
   if (!agents.length) return null;
   const books = [];
   agents.forEach(agent => {
@@ -965,7 +1242,6 @@ window.removeCompareAttachment = removeCompareAttachment;
 window.clearCompareAnswers = clearCompareAnswers;
 window.handleCompareAgentToggle = handleCompareAgentToggle;
 window.handleCompareAgentGroupChange = handleCompareAgentGroupChange;
-window.saveCompareSubAgents = saveCompareSubAgents;
 window.selectAllCompareSubAgents = selectAllCompareSubAgents;
 window.toggleCompareSubAgentsDropdown = toggleCompareSubAgentsDropdown;
 window.closeCompareSubAgentsDropdown = closeCompareSubAgentsDropdown;
@@ -973,7 +1249,11 @@ window.toggleCompareDispatchMode = toggleCompareDispatchMode;
 window.renderCompareAgents = renderCompareAgents;
 window.toggleCompareGroupsDropdown = toggleCompareGroupsDropdown;
 window.closeCompareGroupsDropdown = closeCompareGroupsDropdown;
-window.toggleCompareGroup = toggleCompareGroup;
+window.handleCompareGroupCheckItemClick = handleCompareGroupCheckItemClick;
+window.toggleSingleCompareGroup = toggleSingleCompareGroup;
+window.handleCompareSubAgentCheckItemClick = handleCompareSubAgentCheckItemClick;
+window.toggleSingleCompareSubAgent = toggleSingleCompareSubAgent;
+window.toggleCompareMcpTool = toggleCompareMcpTool;
 window.selectAllCompareGroups = selectAllCompareGroups;
 window.handleCompareInputKey = handleCompareInputKey;
 window.stopCompareGeneration = stopCompareGeneration;
