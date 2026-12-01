@@ -1524,11 +1524,12 @@ def hadith_dossier(text: str, limit: int = 8, brief: bool = False) -> Dict[str, 
                 h["text_from_original"] = True
                 attached += 1
     _res = {"status": "ok", "text": text, "identity": loci.get("identity") or {},
+            "primary_sources": [h for h in (groups.get("أصول") or []) if h.get("text") or h.get("from_ladder")][:4],
             "loci_groups": groups,
             "original_texts_attached": attached,
             "gradings_auto": gradings,
             "gradings_index": "hadith_gradings.db" if os.path.exists(gdb) else "unavailable (تعدين مباشر)",
-            "note": "انقل متن الحديث من نصوص مجموعة «أصول» المرفقة بعد تعريفه (identity). حاشية المحقق ليست قول المؤلف. الأحكام الآلية تُقرأ في سياقها."}
+            "note": "انقل لفظ الحديث ورقمه من primary_sources ومجموعة «أصول» (الصحيحين والسنن) المرفقة مباشرة بعد تعريفه (identity)، ولا تُخرّج بالواسطة من كتب الفقه. حاشية المحقق ليست قول المؤلف."}
     _attach_quotes(_res, [w for w in re.split(r"\s+", clean_arabic_text(text)) if len(w) >= 4][:6])
     return _res
 
@@ -1686,13 +1687,18 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
     import library_search
     idx = library_search.get_index()
     d = idx.dossier_topic(topic, per_cell=int(per_cell or 2), death_max=death_max)
-    cap = [8 if brief else 20]
+    cap = [12 if brief else 24]
     _enc_b = 900 if brief else 2000
+    _cell_b = 900 if brief else 1800
+    # أولوية قصوى: إرفاق نص واحد على الأقل من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
+    key_auth = d.get("key_authorities") or {}
+    for mh_rows in key_auth.values():
+        if mh_rows:
+            _attach_texts([mh_rows[0]], _cell_b, cap)
     _attach_texts(d.get("encyclopedia_entries", []), _enc_b, cap)
     # إرفاق موزع على الطبقات: نص مضمون من كل طبقة أولًا حتى لا تنحصر النصوص
     # في المتقدمين وتُهمل الوسطى والمتأخرون، ثم جولات استيفاء على الخلايا
     layers = d.get("layers") or []
-    _cell_b = 900 if brief else 1800
     for layer in layers:
         for cell in (layer.get("cells") or {}).values():
             hits = cell.get("hits") or []
@@ -1705,7 +1711,7 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
                 hits = cell.get("hits") or []
                 if rnd < len(hits):
                     _attach_texts([hits[rnd]], _cell_b, cap)
-    d["texts_attached"] = (8 if brief else 20) - cap[0]
+    d["texts_attached"] = (12 if brief else 24) - cap[0]
     if brief:
         # تقليم الحقول: النحيف يبقي مفاتيح الاستدلال والنص فقط
         keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id", "text", "mode", "heading", "snippet")
@@ -1713,11 +1719,12 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
             return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
         d["encyclopedia_entries"] = _trim(d.get("encyclopedia_entries"))
         d["headings"] = _trim(d.get("headings"))
+        d["key_authorities"] = {mk: _trim(mv) for mk, mv in key_auth.items()}
         for layer in layers:
             for cell in (layer.get("cells") or {}).values():
                 cell["hits"] = _trim(cell.get("hits"))
     _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
-    d["note"] = (d.get("note") or "") + " أُرفق نص أول موضع من الموسوعات والخلايا موزعًا على الطبقات الزمنية كلها للقراءة المباشرة؛ بقية المواضع تُقرأ بـget_page. مثّل في جوابك طبقات كل مذهب (متقدمًا ومتوسطًا ومتأخرًا) ما وجدت نصوصها."
+    d["note"] = (d.get("note") or "") + " أُرفقت نصوص أمهات المذاهب (key_authorities) والموسوعات والطبقات الزمنية؛ اقرأ ما يلزم من بقية المواضع دفعةً واحدة بـread_pages_batch، وخرّج كل حديث رئيسي مباشرة بـhadith_dossier من الصحيحين والسنن ولا تنقله بالمعنى أو بالواسطة."
     return d
 
 

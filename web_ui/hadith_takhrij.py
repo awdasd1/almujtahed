@@ -203,12 +203,22 @@ def hadith_number_at(body: str, quote: str) -> Optional[int]:
     text = _prep(body)
     qf = fold(quote)
     pos = -1
-    for a, b in ((0, 42), (len(qf) // 3, len(qf) // 3 + 42),
-                 (max(0, len(qf) - 42), len(qf))):
-        seg = qf[a:b].strip()
-        if len(seg) >= 14 and seg in text:
-            pos = text.find(seg)
-            break
+    if len(qf) >= 8 and qf in text:
+        pos = text.find(qf)
+    if pos < 0:
+        for a, b in ((0, 42), (len(qf) // 3, len(qf) // 3 + 42),
+                     (max(0, len(qf) - 42), len(qf))):
+            seg = qf[a:b].strip()
+            if len(seg) >= 8 and seg in text:
+                pos = text.find(seg)
+                break
+    if pos < 0:
+        words = [w for w in qf.split() if len(w) >= 3]
+        for w in sorted(words, key=len, reverse=True):
+            idx = text.find(w)
+            if idx >= 0:
+                pos = idx
+                break
     if pos < 0:
         return None
     found = None
@@ -274,23 +284,40 @@ def _page_body(book_id: int, page: Any, part: Any) -> str:
     return page_text(book_id, part, page)
 
 
+_STOP_HADITH = frozenset({"في", "من", "عن", "على", "الي", "إلى", "ان", "أن", "لا", "ما", "هو", "هي", "كان", "قال", "رسول", "الله", "صلي", "عليه", "وسلم", "ثم", "او", "أو", "اذا", "إذا"})
+
+
+def _distinctive_words(quote: str) -> List[str]:
+    qf = fold(quote)
+    raw = [w for w in re.findall(r"[\u0600-\u06FF]{2,}", qf) if w not in _STOP_HADITH]
+    if len(raw) < 2:
+        raw = [w for w in re.findall(r"[\u0600-\u06FF]{2,}", qf)]
+    return raw
+
+
 def _contains(page_body: str, quote: str) -> bool:
     pf, qf = fold(page_body), fold(quote)
-    if not pf or len(qf) < 14:
+    if not pf or len(qf) < 8:
         return False
+    if qf in pf:
+        return True
     for a, b in ((0, 42), (len(qf) // 3, len(qf) // 3 + 42),
                  (max(0, len(qf) - 42), len(qf))):
         seg = qf[a:b].strip()
-        if len(seg) >= 14 and seg in pf:
+        if len(seg) >= 8 and seg in pf:
             return True
-    words = {w for w in qf.split() if len(w) >= 4}
+    words = [w for w in _distinctive_words(quote) if len(w) >= 3]
+    if not words:
+        words = _distinctive_words(quote)
     if not words:
         return False
-    return sum(1 for w in words if w in pf) / len(words) >= 0.8
+    matched = sum(1 for w in words if w in pf)
+    threshold = 1.0 if len(words) <= 2 else 0.7
+    return (matched / len(words)) >= threshold
 
 
 def page_contains_text(page_body: str, quote: str) -> bool:
-    """الصفحة تحمل متن النقل (بتسامح الروايات المختلفة اللفظ)."""
+    """الصفحة تحمل متن النقل (بتسامح الروايات المختلفة اللفظ والعبارات القصيرة)."""
     return _contains(page_body or "", quote)
 
 
@@ -298,8 +325,8 @@ def locate_in_book(book_id: int, quote: str, limit: int = 6) -> List[Dict[str, A
     """كل مواضع النقل المثبتة في كتاب واحد: جزء وصفحة ورقم حديث."""
     out: List[Dict[str, Any]] = []
     try:
-        words = [w for w in re.findall(r"[\u0600-\u06FF]{3,}", fold(quote))]
-        if len(words) < 4:
+        words = _distinctive_words(quote)
+        if len(words) < 2:
             return out
         search = _search()
         hits = []
@@ -308,10 +335,16 @@ def locate_in_book(book_id: int, quote: str, limit: int = 6) -> List[Dict[str, A
         hits.extend(r.get("results") or [])
         if not hits:
             distinct = sorted(set(words), key=len, reverse=True)[:6]
-            if len(distinct) >= 3:
+            if len(distinct) >= 2:
                 r2 = search.search(" ".join(distinct), mode="words",
                                    book_ids=[int(book_id)], limit=limit)
                 hits.extend(r2.get("results") or [])
+        if not hits:
+            distinct = sorted(set(words), key=len, reverse=True)[:5]
+            if len(distinct) >= 2:
+                r3 = search.search(" ".join(distinct), mode="root",
+                                   book_ids=[int(book_id)], limit=limit)
+                hits.extend(r3.get("results") or [])
         seen = set()
         for h in hits:
             key = (str(h.get("part") or ""), str(h.get("page_num") or ""))
@@ -323,11 +356,73 @@ def locate_in_book(book_id: int, quote: str, limit: int = 6) -> List[Dict[str, A
                 out.append({"book_id": int(book_id),
                             "part": str(h.get("part") or ""),
                             "page": to_int(h.get("page_num")) or h.get("page_num"),
-                            "number": hadith_number_at(body, quote)})
+                            "page_id": h.get("page_id"),
+                            "number": hadith_number_at(body, quote),
+                            "snippet": h.get("snippet") or body[:320]})
     except Exception:
         return out
     out.sort(key=lambda x: (str(x["part"]), int(x["page"]) if str(x["page"]).isdigit() else 0))
     return out
+
+
+def _search_tier_batch(works: List[tuple], quote: str, db_path: str) -> List[Dict[str, Any]]:
+    """بحث مجمّع فوري لطبقة كاملة (مثل الصحيحين معًا أو السنن الأربع معًا)
+    في استعلام Lucene واحد بدل استعلام لكل طبعة على حدة."""
+    words = _distinctive_words(quote)
+    if len(words) < 2:
+        return []
+    bid_to_work: Dict[int, tuple] = {}
+    all_bids: List[int] = []
+    for work_name, famous in works:
+        for ed in editions_for_work(work_name, db_path):
+            bid = int(ed["book_id"])
+            if bid not in bid_to_work:
+                bid_to_work[bid] = (work_name, famous, ed.get("title") or work_name)
+                all_bids.append(bid)
+    if not all_bids:
+        return []
+    search = _search()
+    hits = []
+    probe_phrase = " ".join(words[:7])
+    distinct = sorted(set(words), key=len, reverse=True)[:6]
+    for q_try, q_mode in (
+        (probe_phrase, "phrase"),
+        (" ".join(distinct), "words"),
+        (" ".join(distinct[:5]), "root"),
+    ):
+        r = search.search(q_try, mode=q_mode, book_ids=all_bids, limit=max(12, len(works) * 4))
+        hits = r.get("results") or []
+        if hits:
+            break
+    if not hits:
+        return []
+    # تجميع النتائج حسب العمل بترتيب أعمال الطبقة (البخاري قبل مسلم، إلخ)
+    work_order = {w: idx for idx, (w, _) in enumerate(works)}
+    by_work: Dict[str, Dict[str, Any]] = {}
+    for h in hits:
+        bid = int(h.get("book_id") or 0)
+        info = bid_to_work.get(bid)
+        if not info:
+            continue
+        work_name, famous, title = info
+        if work_name in by_work:
+            by_work[work_name]["occurrences"] += 1
+            continue
+        body = _page_body(bid, h.get("page_num"), h.get("part"))
+        if not body or not _contains(body, quote):
+            continue
+        by_work[work_name] = {
+            "work": work_name, "famous": famous, "book_id": bid,
+            "title": h.get("title") or title,
+            "part": str(h.get("part") or ""),
+            "page": to_int(h.get("page_num")) or h.get("page_num"),
+            "page_id": h.get("page_id"),
+            "number": hadith_number_at(body, quote),
+            "snippet": h.get("snippet") or body[:320],
+            "occurrences": 1,
+        }
+    ordered = sorted(by_work.values(), key=lambda x: work_order.get(x["work"], 99))
+    return ordered
 
 
 def _search_work(work_name: str, famous: str, quote: str,
@@ -340,7 +435,8 @@ def _search_work(work_name: str, famous: str, quote: str,
         first = locs[0]
         return {"work": work_name, "famous": famous, "book_id": ed["book_id"],
                 "title": ed.get("title") or work_name, "part": first["part"],
-                "page": first["page"], "number": first["number"],
+                "page": first["page"], "page_id": first.get("page_id"),
+                "number": first["number"], "snippet": first.get("snippet") or "",
                 "occurrences": len(locs)}
     return None
 
@@ -383,28 +479,22 @@ def _hinted_works_from_guides(guides: List[Dict[str, Any]]) -> List[tuple]:
 
 
 def takhrij(text: str, db_path: str, guides: bool = True) -> Dict[str, Any]:
-    """تخريج متدرج بنص الحديث: الأطراف دلالةً ثم سلّم الأصول طبقة طبقة.
-
-    الرجوع: {in_sahih, found, tier, sufficient, note, guides}.
-    """
+    """تخريج متدرج بنص الحديث: سلّم الأصول طبقة طبقة بضربة مجمّعة (الصحيحان
+    أولًا ثم بقية الكتب الستة ثم الصحاح والمسانيد)، ولا يُستعان بالأطراف إلا
+    عند خلوّ الطبقات العليا لتسريع التخريج إلى أجزاء من الثانية."""
     result: Dict[str, Any] = {"in_sahih": [], "found": [], "tier": None,
                               "sufficient": False, "note": "", "guides": [],
                               "identity": {}}
     quote = " ".join(str(text or "").split())
-    if len(quote) < 14:
+    if len(fold(quote)) < 8 or len(_distinctive_words(quote)) < 2:
         result["note"] = "نص أقصر من أن يُبحث عنه"
         return result
     try:
-        if guides:
-            result["guides"] = guide_hits(quote, db_path=db_path)
         for tier_name, works in TIERS:
-            tier_hits = []
-            for work_name, famous in works:
-                hit = _search_work(work_name, famous, quote, db_path)
-                if hit:
-                    hit["tier"] = tier_name
-                    tier_hits.append(hit)
+            tier_hits = _search_tier_batch(works, quote, db_path)
             if tier_hits:
+                for hit in tier_hits:
+                    hit["tier"] = tier_name
                 result["found"] = tier_hits
                 result["tier"] = tier_name
                 top = tier_hits[0]
@@ -423,7 +513,8 @@ def takhrij(text: str, db_path: str, guides: bool = True) -> Dict[str, Any]:
                 else:
                     result["note"] = f"أول وجود في طبقة: {tier_name}"
                 break
-        if not result["found"]:
+        if not result["found"] and guides:
+            result["guides"] = guide_hits(quote, db_path=db_path)
             for work_name, famous in _hinted_works_from_guides(result.get("guides") or []):
                 hit = _search_work(work_name, famous, quote, db_path)
                 if hit:

@@ -431,10 +431,30 @@ class LibraryIndex:
         t = re.split(r"\s+-\s+|، ت|، ط|\s+ط\s+", (hit.get("title") or ""))[0].strip()
         return t + "|" + (hit.get("author") or "")[:14]
 
+    _MADHHAB_AUTH_MAP = {
+        "حنفي": "الحنفي", "مالكي": "المالكي", "شافعي": "الشافعي",
+        "حنبلي": "الحنبلي", "ظاهري/فقه عام": "الظاهري",
+    }
+
+    @classmethod
+    def _authority_ids_for_madhhab(cls, madhhab_label: str) -> list:
+        key = cls._MADHHAB_AUTH_MAP.get(madhhab_label)
+        if not key:
+            return []
+        info = (_load_madhhab_authority().get("madahib") or {}).get(key) or {}
+        ids, seen = [], set()
+        for lay in info.get("layers") or []:
+            for b in lay.get("books") or []:
+                bid = b.get("book_id")
+                if bid and int(bid) not in seen:
+                    seen.add(int(bid))
+                    ids.append(int(bid))
+        return ids
+
     def dossier_topic(self, topic, per_cell=2, death_max=None):
-        """قائمة قراءة مركّبة قبل الحفر: طبقات زمنية أربع × مذاهب أهل السنة
-        (الأربعة + الظاهرية/الفقه العام)، بمواضع من الفهرس، وسطر تغطية يوثّق
-        كل خلية صفرية بدل إخفائها. death_max سقف الباحث يقصّ الطبقات عنده."""
+        """قائمة قراءة مركّبة قبل الحفر: أمهات كل مذهب المعتمدة (key_authorities)
+        + الموسوعات + عناوين الأبواب + طبقات زمنية أربع × مذاهب أهل السنة
+        (الأربعة + الظاهرية/الفقه العام)، وسطر تغطية يوثّق كل خلية صفرية."""
         topic = (topic or "").strip()
         if not topic:
             return {"status": "error", "message": "empty topic"}
@@ -459,6 +479,29 @@ class LibraryIndex:
         enc = {"results": enc_results}
         heads = self.search_headings(topic, mode="phrase", categories=fiqh_cats,
                                      death_max=death_max, limit=8)
+        # أمهات المذاهب المعتمدة (المغني، الإنصاف، المجموع، الأم، البدائع، المبسوط، المدونة، المحلى...)
+        # بحث مركّز داخل أمهات كل مذهب لمنع طغيان الشروح الجانبية والتفريغات الصوتية عليها
+        key_authorities = {}
+        for madhhab in self._MADHHAB_CATS.keys():
+            auth_ids = self._authority_ids_for_madhhab(madhhab)
+            if not auth_ids:
+                continue
+            r_auth = self.search(topic, mode="phrase", book_ids=auth_ids,
+                                 death_max=death_max, limit=12)
+            if not r_auth.get("results"):
+                r_auth = self.search(topic, mode="words", book_ids=auth_ids,
+                                     death_max=death_max, limit=12)
+            picked_auth, seen_a = [], set()
+            for h in r_auth.get("results", []):
+                ek = self._edition_key(h)
+                if ek in seen_a:
+                    continue
+                seen_a.add(ek)
+                picked_auth.append(h)
+                if len(picked_auth) >= 4:
+                    break
+            if picked_auth:
+                key_authorities[madhhab] = picked_auth
         layers_out, zeros, filled = [], [], 0
         for lname, dmin, dmax in self._DOSSIER_LAYERS:
             eff_max = dmax
@@ -511,13 +554,14 @@ class LibraryIndex:
         total_cells = sum(len(l["cells"]) for l in layers_out)
         return {"status": "ok", "topic": topic, "death_max": death_max,
                 "topic_aliases": aliases,
+                "key_authorities": key_authorities,
                 "encyclopedia_entries": enc.get("results", []),
                 "headings": heads.get("results", []),
                 "layers": layers_out,
                 "coverage": {"cells_total": total_cells, "cells_filled": filled,
                              "zero_cells_documented": zeros,
                              "scope": "مذاهب أهل السنة: الأربعة + الظاهرية/الفقه العام؛ بلا سقف معاصر إلا بسقف الباحث"},
-                "note": "مواضع مرشحة من الفهرس: اقرأ كل صفحة بـget_page وطابق النقل بـverify_quote قبل العزو. الخلية الصفرية موثقة هنا ولا تعني نفي المسألة من كتب المذهب؛ جرّب صياغات وصفية بـsearch_library."}
+                "note": "ابدأ بأمهات كل مذهب في key_authorities (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى) واقرأ بقية المواضع دفعةً واحدة بـread_pages_batch، وخرّج كل حديث رئيسي بـhadith_dossier من الصحيحين والسنن ولا تنقله بالواسطة من كتب الفقه، وطابق نقولك بـverify_batch."}
 
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
     def ayah_loci(self, surah, ayah, kind="all", limit=40):
@@ -612,8 +656,10 @@ class LibraryIndex:
                     "book_id": bid, "title": hit.get("title") or m.get("title"),
                     "author": m.get("author"), "author_death_hijri": m.get("death"),
                     "part": hit.get("part"), "page_num": hit.get("page"),
-                    "page_id": None, "from_ladder": True, "number": hit.get("number"),
-                    "work": hit.get("work"), "snippet": "",
+                    "page_id": hit.get("page_id"), "from_ladder": True,
+                    "number": hit.get("number"), "work": hit.get("work"),
+                    "famous": hit.get("famous"), "tier": hit.get("tier"),
+                    "snippet": hit.get("snippet") or "",
                 }
                 ladder_rows.append(row)
                 seen.add((bid, hit.get("page")))

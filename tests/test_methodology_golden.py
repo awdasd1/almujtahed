@@ -2190,6 +2190,119 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             ls.index_status = orig_status
 
+    def test_hadith_takhrij_handles_short_famous_matn_and_sahihayn_first(self):
+        # حادثة 2026-12-01 (20:51): رفض hadith_takhrij حديثي «فليتحر الصواب»
+        # (13 حرفًا، كلمتان) و«إذا شك أحدكم في صلاته» (3 كلمات >=3 حروف) فعاد
+        # identity={} وتجاهل الصحيحين والسنن.
+        import hadith_takhrij as ht
+        self.assertTrue(
+            ht.page_contains_text("فإذا شك أحدكم في صلاته فليتحر الصواب ثم ليتم عليه", "فليتحر الصواب"),
+            "رفض _contains عبارة حديثية مميزة قصيرة (فليتحر الصواب)")
+        self.assertTrue(
+            ht.page_contains_text("قال رسول الله إذا شك أحدكم في صلاته فلم يدر كم صلى", "إذا شك أحدكم في صلاته"),
+            "رفض _contains حديث (إذا شك أحدكم في صلاته)")
+
+        # محاكاة بحث طبقة الصحيحين: يجب أن تجد الصحيح وتعيد identity دون إضاعة الوقت في الأطراف أولًا
+        orig_eds = ht.editions_for_work
+        orig_search = ht._search
+        orig_body = ht._page_body
+        guides_called = []
+        orig_guides = ht.guide_hits
+
+        class _FakeSearch:
+            def search(self, q, mode="phrase", book_ids=None, limit=6, **kw):
+                if book_ids and 1001 in book_ids:
+                    return {"status": "ok", "results": [{
+                        "book_id": 1001, "title": "صحيح البخاري",
+                        "part": "1", "page_num": 89, "snippet": "فليتحر الصواب",
+                    }]}
+                return {"status": "ok", "results": []}
+
+        try:
+            ht.editions_for_work = lambda w, db: [{"book_id": 1001, "title": w}] if "البخاري" in w else []
+            ht._search = lambda: _FakeSearch()
+            ht._page_body = lambda bid, p, part: "401 - حدثنا ... فإذا شك أحدكم في صلاته فليتحر الصواب ثم ليتم عليه"
+            ht.guide_hits = lambda *a, **k: (guides_called.append(1) or [])
+
+            res = ht.takhrij("فليتحر الصواب", db_path="dummy.db", guides=True)
+            self.assertEqual(res.get("tier"), "الصحيحان")
+            self.assertTrue(res.get("sufficient"))
+            self.assertEqual((res.get("identity") or {}).get("famous"), "البخاري")
+            self.assertEqual((res.get("identity") or {}).get("number"), 401)
+            self.assertEqual(guides_called, [], "لا يجوز استدعاء الأطراف قبل فحص الصحيحين متى وُجد فيهما")
+        finally:
+            ht.editions_for_work = orig_eds
+            ht._search = orig_search
+            ht._page_body = orig_body
+            ht.guide_hits = orig_guides
+
+    def test_scholarly_rerank_boosts_madhhab_authorities_and_demotes_audio(self):
+        # حادثة 2026-12-01 (20:51): قدّم الفهرس «الشرح الصوتي لزاد المستقنع»
+        # وكتبًا جانبية وتجاهل «المغني #2437» و«الإنصاف #5772».
+        import shamela_search as ss
+        rows = [
+            {"book_id": 99901, "title": "الشرح الصوتي لزاد المستقنع - ابن عثيمين",
+             "category": "الفقه الحنبلي", "author_death_hijri": 1421, "score": 11.0},
+            {"book_id": 99902, "title": "التذكرة في الفقه على مذهب الإمام أحمد",
+             "category": "الفقه الحنبلي", "author_death_hijri": 513, "score": 10.5},
+            {"book_id": 2437, "title": "المغني لابن قدامة - ت التركي",
+             "category": "الفقه الحنبلي", "author_death_hijri": 620, "score": 9.8},
+            {"book_id": 5772, "title": "الإنصاف في معرفة الراجح من الخلاف - ت الفقي",
+             "category": "الفقه الحنبلي", "author_death_hijri": 885, "score": 9.6},
+        ]
+        ranked = ss._scholarly_rerank(rows, requested_categories=["الفقه الحنبلي"],
+                                      include_alive=True, limit=4)
+        top_two = {ranked[0]["book_id"], ranked[1]["book_id"]}
+        self.assertEqual(top_two, {2437, 5772},
+                         f"يجب تصدّر أمهات المذهب (المغني والإنصاف)، لكن الترتيب كان: {[r['title'] for r in ranked]}")
+        self.assertEqual(ranked[-1]["book_id"], 99901,
+                         "يجب تأخير الشرح الصوتي المفرغ إلى ذيل القائمة")
+
+    def test_dossier_topic_surfaces_key_authorities(self):
+        import tempfile
+        import library_search as ls
+        import shamela_search as ss
+        import shamela_local_mcp as slm
+
+        orig_fts, orig_idx, orig_src = ls.FTS_DIR, ls._INDEX, slm._library_source
+        orig_search, orig_head = ss.search, ss.search_headings
+        orig_avail = ss.is_available
+        with tempfile.TemporaryDirectory() as empty_dir:
+            try:
+                ls.FTS_DIR = empty_dir
+                ls._INDEX = None
+                slm._library_source = lambda: "shamela"
+                ss.is_available = lambda: True
+
+                def _fake_search(q, **kw):
+                    bids = kw.get("book_ids") or []
+                    if 2437 in bids:
+                        return {"status": "ok", "count": 1, "results": [{
+                            "book_id": 2437, "title": "المغني لابن قدامة - ت التركي",
+                            "author": "ابن قدامة", "author_death_hijri": 620,
+                            "category": "الفقه الحنبلي", "part": "2", "page_num": 15,
+                            "page_id": 2437000015, "snippet": "باب سجود السهو", "score": 14.0,
+                        }]}
+                    return {"status": "ok", "count": 1, "results": [{
+                        "book_id": 9999, "title": "كتاب فرعي", "author": "مؤلف",
+                        "author_death_hijri": 600, "category": (kw.get("categories") or ["الفقه العام"])[0],
+                        "part": "1", "page_num": 10, "page_id": 9999000010,
+                        "snippet": q, "score": 8.0,
+                    }]}
+
+                ss.search = _fake_search
+                ss.search_headings = lambda q, **kw: {"status": "ok", "count": 0, "results": []}
+
+                res = ls.execute_library_tool("dossier_topic", {"topic": "سجود السهو", "per_cell": 2})
+                self.assertEqual(res.get("status"), "ok")
+                self.assertIn("key_authorities", res, "dossier_topic لم يرجع key_authorities لأمهات المذاهب")
+                hanbali_auth = res["key_authorities"].get("حنابلة") or res["key_authorities"].get("حنبلي") or []
+                self.assertTrue(any(h.get("book_id") == 2437 for h in hanbali_auth),
+                                "المغني لم يظهر في key_authorities للحنابلة")
+            finally:
+                ls.FTS_DIR, ls._INDEX, slm._library_source = orig_fts, orig_idx, orig_src
+                ss.search, ss.search_headings, ss.is_available = orig_search, orig_head, orig_avail
+
 
 if __name__ == "__main__":
     unittest.main()

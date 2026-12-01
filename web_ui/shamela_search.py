@@ -625,39 +625,82 @@ def _id_map_cached() -> dict:
 
 
 _MODERN_DEMOTE_TOKENS = ("مجلات", "دوريات", "فتاوى", "معاصر", "بحوث", "رسائل جامعية")
+_AUDIO_TRANSCRIPT_TOKENS = ("الشرح الصوتي", "شرح صوتي", "اللقاء الشهري", "نور على الدرب", "دروس صوتية", "أحمد الخليل", "مفرغ", "فتاوى اللجنة")
 _HEADING_BOOST_PREFIX = ("باب", "فصل", "مسألة", "مسالة", "كتاب", "حكم", "مبحث", "فرع", "تنبيه")
 _GEO_CATS = {"البلدان والرحلات", "الأنساب والقبائل"}
 _LEX_CATS = {"الغريب والمعاجم", "كتب اللغة"}
+_AUTHORITY_IDS_CACHE = None
+
+
+def _authority_book_ids() -> set:
+    """أرقام أمهات المذاهب وكتب الإجماع والخلاف العالي المعتمدة (تُحمَّل مرة واحدة)."""
+    global _AUTHORITY_IDS_CACHE
+    if _AUTHORITY_IDS_CACHE is not None:
+        return _AUTHORITY_IDS_CACHE
+    ids = set()
+    for fname in ("madhhab_authority.json", "discipline_books.json"):
+        fp = _HERE / fname
+        if not fp.exists():
+            continue
+        try:
+            data = json.loads(fp.read_text(encoding="utf-8"))
+        except Exception:
+            continue
+        buckets = (data.get("madahib") or {}).values() if "madahib" in data else (data.get("sections") or {}).values()
+        for sec in buckets:
+            for lay in (sec.get("layers") or []):
+                for b in (lay.get("books") or []):
+                    bid = b.get("book_id")
+                    if bid:
+                        try:
+                            ids.add(int(bid))
+                        except Exception:
+                            pass
+    _AUTHORITY_IDS_CACHE = ids
+    return ids
 
 
 def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limit=10, book_ids=None):
     """ترتيب علمي طبقي على مرشحي Lucene:
-    يرجّح أمهات التراث المتقدمة (ت ≤ 700 ثم 701–1100) ويؤخّر المجلات والفتاوى
-    المعاصرة ما لم تُطلب صراحةً أو يُسمح بالأحياء، مع تنويع أولي للكتب."""
+    يرجّح أمهات المذاهب المعتمدة (المغني، الإنصاف، المجموع، البدائع، المدونة...)
+    والمتقدمين (ت ≤ 700 ثم 701–1100)، ويؤخّر التفريغات الصوتية والمجلات والفتاوى
+    المعاصرة ما لم تُطلب صراحةً، مع تنويع أولي للكتب."""
     if not rows:
         return []
     req_cats = set(requested_categories or [])
     req_allows_modern = bool(include_alive) or any(
         any(tok in str(c) for tok in _MODERN_DEMOTE_TOKENS) for c in req_cats
     )
+    auth_ids = _authority_book_ids()
     strict_few_books = bool(book_ids) and len(book_ids) <= 3
     scored = []
     for idx, r in enumerate(rows):
         base = float(r.get("score") or 0.0)
         cat = str(r.get("category") or "")
+        title = str(r.get("title") or "")
+        try:
+            bid_int = int(r.get("book_id") or 0)
+        except Exception:
+            bid_int = 0
         death_raw = r.get("author_death_hijri")
         death = int(death_raw) if str(death_raw or "").isdigit() else 99999
         mult = 1.0
-        if not req_allows_modern:
+        if bid_int in auth_ids:
+            mult *= 1.45
+        if any(tok in title for tok in _AUDIO_TRANSCRIPT_TOKENS):
+            mult *= 0.48
+        elif not req_allows_modern:
             if any(tok in cat for tok in _MODERN_DEMOTE_TOKENS) or death >= 99999:
-                mult *= 0.78
+                mult *= 0.72
             elif death <= 700:
                 mult *= 1.18
             elif death <= 1100:
                 mult *= 1.08
         else:
             if death <= 700:
-                mult *= 1.06
+                mult *= 1.10
+            elif death <= 1100:
+                mult *= 1.04
         scored.append((base * mult, -idx, r))
     scored.sort(key=lambda item: (item[0], item[1]), reverse=True)
     if strict_few_books:
