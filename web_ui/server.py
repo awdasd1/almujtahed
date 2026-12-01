@@ -22887,6 +22887,92 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     return {"text": text, "rounds": max_rounds, "trace": trace}
 
 
+def _mcp_tools_catalog_text(tools: List[dict]) -> str:
+    lines = []
+    for t in tools or []:
+        fn = (t or {}).get("function") or {}
+        name = str(fn.get("name") or "")
+        desc = re.sub(r"\s+", " ", str(fn.get("description") or "")).strip()[:220]
+        if name:
+            lines.append(f"- {name}: {desc}" if desc else f"- {name}")
+    return "\n".join(lines)
+
+
+def _mcp_plan_brief(*, key: str, model: str, question: str,
+                    tools: List[dict]) -> str:
+    """رسم خطة البحث (أداة المغني) قبل حلقة MCP: خطة معلنة بمحاور
+    وترتيب وألفاظ بحث مقترحة لكل محور، يرسمها نموذج الخادم نفسه."""
+    raw = call_openrouter_raw(
+        model_id=model,
+        messages=[
+            {"role": "system", "content": (
+                "أنت مرسّم خطط البحث التراثي في تطبيق المغني. سؤال الباحث "
+                "سيُبحث عبر أدوات MCP خارجية يقودها نموذج باحث. ارسم خطة "
+                "بحث معلنة قصيرة: محاور المسألة مرتبة، ولكل محور ألفاظ "
+                "البحث التراثية المقترحة للاستعلام، والفرع الأنسب من "
+                "الكتالوج المرفق لكل خطوة، وما يُتحقق منه قبل الاعتماد. "
+                "لا تجب عن المسألة ولا تخترع نتائج.")},
+            {"role": "user", "content": (
+                f"المسألة:\n{question[:1200]}\n\nكتالوج أدوات MCP المتاحة:\n"
+                f"{_mcp_tools_catalog_text(tools)}")}],
+        api_key=key, temperature=0.2, max_tokens=1800, timeout=120,
+        thinking_level="low")
+    return (raw or "").strip()
+
+
+def _mcp_tools_brief(*, key: str, model: str, question: str,
+                     tools: List[dict]) -> str:
+    """استراتيجية مدير الأدوات (أداة المغني) قبل حلقة MCP: توزيع فروع
+    الخادم على خطوات البحث وقاعدة التحقق من النقول قبل اعتمادها."""
+    raw = call_openrouter_raw(
+        model_id=model,
+        messages=[
+            {"role": "system", "content": (
+                "أنت مدير أدوات بحث في تطبيق المغني. أمامك كتالوج فروع "
+                "خادم MCP سيقودها نموذج باحث للإجابة عن مسألة. ضع "
+                "استراتيجية أدوات ملزمة قصيرة: أي فرع للبحث الأولي، وأي "
+                "فرع لفتح النصوص وقراءتها، وكيف يتحقق الباحث من كل نقل "
+                "قبل اعتماده (بفرع المطابقة/التحقق إن وجد في الكتالوج، "
+                "وإلا بإعادة فتح موضعه)، ومتى يتوقف عن التوسع. "
+                "لا تجب عن المسألة.")},
+            {"role": "user", "content": (
+                f"المسألة:\n{question[:1200]}\n\nكتالوج أدوات MCP المتاحة:\n"
+                f"{_mcp_tools_catalog_text(tools)}")}],
+        api_key=key, temperature=0.2, max_tokens=1500, timeout=120,
+        thinking_level="low")
+    return (raw or "").strip()
+
+
+def _mcp_print_render(*, key: str, model: str, text: str) -> str:
+    """الطباعة المنسقة (أداة المغني) بمرور أخير على إخراج الحلقة:
+    قالب طباعي أكاديمي بلا إضافة وقائع ولا حذف نقول؛ وعند أي شك
+    (إخراج أقصر من حد السلامة) يبقى الأصل كما هو."""
+    src = (text or "").strip()
+    if len(src) < 200 or len(src) > 60000:
+        return src
+    raw = call_openrouter_raw(
+        model_id=model,
+        messages=[
+            {"role": "system", "content": (
+                "أنت محرر الطباعة والإخراج الأكاديمي في تطبيق المغني. "
+                "أعد إخراج الجواب المرفق في قالب طباعي منسق: عنوان "
+                "رئيس، وعناوين فرعية للمحاور، والنقول في فقرات مميزة "
+                "بنصها الحرفي كما هي بلا تغيير حرف واحد، وإحالة كاملة "
+                "بعد كل نقل كما وردت في الأصل (الكتاب، الجزء، الصفحة)، "
+                "وجداول مقارنة عند الاقتضاء، وخلاصة ختامية إن وجدت "
+                "مادتها. ممنوع إضافة واقعة أو نقل أو إحالة ليست في "
+                "الأصل، وممنوع حذف نقل أو اختصاره.")},
+            {"role": "user", "content": src}],
+        api_key=key, temperature=0.1, max_tokens=8000, timeout=180,
+        thinking_level="low")
+    out = (raw or "").strip()
+    if len(out) < max(200, int(len(src) * 0.4)):
+        print("🖨 [MCP Guided] أُبقي الأصل: إخراج الطباعة أقصر من حد "
+              "السلامة", flush=True)
+        return src
+    return out
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
@@ -22904,6 +22990,11 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     guidance = _mcp_guidance_system(req) or None
     messages = [{"role": m.role, "content": m.content} for m in req.messages
                 if m.role in ("user", "assistant") and (m.content or "").strip()]
+    question = ""
+    for m in reversed(messages):
+        if m["role"] == "user":
+            question = m["content"]
+            break
     port = os.environ.get("PORT", "8085")
 
     def _one(entry: Dict[str, Any]) -> Dict[str, Any]:
@@ -22920,15 +23011,86 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             if not tools:
                 return {"name": name, "model": model,
                         "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
+            loop_guidance = guidance
+            stage_names = []
+            if guidance is not None:
+                # النمط الموجّه: أدوات المغني الأربع تعمل فعلًا حول
+                # الحلقة — لجنة المراسي بنماذجها تعتمد مراسي تُحقن،
+                # والخطة والاستراتيجية يرسمهما نموذج الخادم، والطباعة
+                # مرور أخير على الإخراج. تعذّر مرحلة لا يُسقط البحث.
+                stage_names = [label for label, on in (
+                    ("مراسٍ", getattr(req, "research_anchors", False)),
+                    ("خطة", getattr(req, "plan_indexes", False)),
+                    ("أدوات", getattr(req, "tools_manager", False)),
+                    ("طباعة", getattr(req, "print_format", False))) if on]
+                jobs: Dict[str, Any] = {}
+                with concurrent.futures.ThreadPoolExecutor(max_workers=3) as gx:
+                    futs = {}
+                    if getattr(req, "research_anchors", False):
+                        futs["anchors"] = gx.submit(
+                            generate_anchor_panel, question, key)
+                    if getattr(req, "plan_indexes", False):
+                        futs["plan"] = gx.submit(
+                            _mcp_plan_brief, key=key, model=model,
+                            question=question, tools=tools)
+                    if getattr(req, "tools_manager", False):
+                        futs["tools"] = gx.submit(
+                            _mcp_tools_brief, key=key, model=model,
+                            question=question, tools=tools)
+                    for stage_key, fut in futs.items():
+                        try:
+                            jobs[stage_key] = fut.result()
+                        except Exception as exc:
+                            print(f"🧭 [MCP Guided] {name}: تعذرت مرحلة "
+                                  f"{stage_key}: {exc}", flush=True)
+                sections = []
+                plan_text = str(jobs.get("plan") or "").strip()
+                if plan_text:
+                    sections.append(
+                        "[خطة البحث المعتمدة من أداة رسم خطة المغني — "
+                        "نفّذ محاورها بترتيبها، واختم ببيان ما تحقق منها "
+                        "وما تعذر]:\n" + plan_text)
+                adopted = (jobs.get("anchors") or {}).get("adopted") or []
+                anchor_lines = "\n".join(
+                    f"- {a.get('phrase')} ({a.get('genre') or 'عام'}، "
+                    f"ثقة {a.get('confidence') or 'متوسطة'})"
+                    for a in adopted if a.get("phrase"))
+                if anchor_lines:
+                    sections.append(
+                        "[مراسي البحث المعتمدة من لجنة مراسي المغني — "
+                        "لكل مرساة استعلام مستقل بأدوات البحث قبل فتح "
+                        "أي نتيجة، ولا تكتفِ بصياغة السؤال كما هي]:\n"
+                        + anchor_lines)
+                tools_text = str(jobs.get("tools") or "").strip()
+                if tools_text:
+                    sections.append(
+                        "[استراتيجية مدير أدوات المغني — التزم توزيع "
+                        "الفروع وقاعدة التحقق قبل اعتماد أي نقل]:\n"
+                        + tools_text)
+                if sections:
+                    loop_guidance = (guidance
+                                     + "\n\n══ مواد التوجيه التنفيذية ══\n"
+                                     + "\n\n".join(sections))
             print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
-                  f"({'موجّه' if guidance else 'مجرد'})", flush=True)
+                  f"({('موجّه: ' + '، '.join(stage_names)) if stage_names else 'مجرد'})",
+                  flush=True)
             out = _mcp_model_loop(
                 key=key, model=model, request=request, messages=messages,
                 tools=tools, mapping=mapping,
                 thinking_level=entry.get("thinking") or "medium",
-                guidance=guidance,
+                guidance=loop_guidance,
                 temperature=float(req.temperature if req.temperature is not None else 0.2))
-            return {"name": name, "model": model, "reply": out["text"],
+            reply_text = out["text"]
+            if getattr(req, "print_format", False) and reply_text:
+                try:
+                    reply_text = _mcp_print_render(
+                        key=key, model=model, text=reply_text)
+                    print(f"🖨 [MCP Guided] {name}: الطباعة المنسقة "
+                          f"بنموذج {model}", flush=True)
+                except Exception as exc:
+                    print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
+                          f"({exc}) — أُبقي الأصل", flush=True)
+            return {"name": name, "model": model, "reply": reply_text,
                     "rounds": out["rounds"]}
         except Exception as exc:
             # انهيار خادم واحد نصُّ خطأ في قسمه، لا 500 يُسقط المحادثة

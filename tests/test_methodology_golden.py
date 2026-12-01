@@ -1672,6 +1672,68 @@ class McpModesContractTests(unittest.TestCase):
             (server.owner_openrouter_key, server.mcp_openai_tools,
              server._mcp_model_loop) = saved
 
+    def test_guided_mode_runs_four_tools(self):
+        # حادثة 2026-12-01 (17:07): فعّل الباحث الأدوات الأربعة كلها
+        # فجاء البحث مطابقًا للمجرد — لأن «التوجيه» كان فقرات إرشاد
+        # لا عملًا: لا لجنة مراسٍ اشتغلت بنماذجها، ولا خطة رُسمت،
+        # ولا طباعة نُفّذت. النمط الموجّه = الأدوات الأربع تعمل فعلًا
+        # حول حلقة MCP: مراسٍ معتمدة تُحقن، وخطة واستراتيجية تُرسمان
+        # بنموذج الخادم، وطباعة بمرور أخير على الإخراج.
+        import types
+
+        req = types.SimpleNamespace(
+            mcp_direct=[{"name": "الشاملة",
+                         "url": "https://mcp.example.com/mcp",
+                         "model": "anthropic/claude-sonnet-4.5",
+                         "thinking": "medium", "tools": ["search"]}],
+            model="anthropic/claude-sonnet-4.5", provider="openrouter",
+            thinking_level="medium", temperature=0.2, api_key=None,
+            research_anchors=True, print_format=True,
+            plan_indexes=True, tools_manager=True,
+            messages=[types.SimpleNamespace(role="user",
+                                            content="ما حكم كذا؟")])
+        saved = {name: getattr(server, name, None) for name in (
+            "owner_openrouter_key", "mcp_openai_tools", "_mcp_model_loop",
+            "generate_anchor_panel", "_mcp_plan_brief", "_mcp_tools_brief",
+            "_mcp_print_render")}
+        seen = {}
+        try:
+            server.owner_openrouter_key = lambda *a, **k: "k"
+            server.mcp_openai_tools = lambda servers, allow_internal=False: (
+                [{"type": "function", "function": {"name": "m0_search"}}],
+                {"m0_search": {"name": "search", "url": ""}})
+            server.generate_anchor_panel = lambda q, k: {"adopted": [
+                {"phrase": "مرساة الحكم", "confidence": "عالية",
+                 "genre": "فقه"}]}
+            server._mcp_plan_brief = lambda **kw: "خطة مرسومة"
+            server._mcp_tools_brief = lambda **kw: "استراتيجية أدوات"
+
+            def fake_loop(**kw):
+                seen.update(kw)
+                return {"text": "جواب خام", "rounds": 2, "trace": []}
+
+            server._mcp_model_loop = fake_loop
+            server._mcp_print_render = lambda **kw: "إخراج مطبوع"
+            out = server._mcp_direct_chat_sync(req, None)
+        finally:
+            for name, val in saved.items():
+                if val is None:
+                    try:
+                        delattr(server, name)
+                    except AttributeError:
+                        pass
+                else:
+                    setattr(server, name, val)
+        guidance = seen.get("guidance") or ""
+        self.assertIn("مرساة الحكم", guidance,
+                      "مراسي لجنة المراسي لم تُحقن في توجيه الحلقة")
+        self.assertIn("خطة مرسومة", guidance,
+                      "خطة البحث لم تُرسم قبل الحلقة")
+        self.assertIn("استراتيجية أدوات", guidance,
+                      "استراتيجية مدير الأدوات لم تُبنَ قبل الحلقة")
+        self.assertEqual(out["reply"], "إخراج مطبوع",
+                         "الطباعة لم تُنفَّذ بمرور أخير على الإخراج")
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)
