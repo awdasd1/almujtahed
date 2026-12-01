@@ -27928,6 +27928,45 @@ def _standard_agent_groups():
         return []
 
 
+def _sync_internal_mcp_agent_tools(groups):
+    """مزامنة تلقائية لقائمة أدوات وكيل MCP الداخلي المحفوظ سابقًا مع السطح
+    الحالي في _mcp_protocol_tools(): إذا احتوت القائمة المحفوظة أسماء قديمة
+    أُزيلت من السطح الموحّد (مثل 41 أداة سابقة) تُحدَّث تلقائيًا إلى السطح
+    الحيّ كاملًا (بما فيه الأدوات الجديدة مثل read_pages_batch)، بينما يُحترم
+    أي تخصيص فرعي مقصود كل أدواته من السطح الحالي."""
+    if not isinstance(groups, list):
+        return groups
+    try:
+        live_tools = _mcp_protocol_tools()
+    except Exception:
+        return groups
+    if not live_tools:
+        return groups
+    live_names = {t["name"] for t in live_tools if isinstance(t, dict) and t.get("name")}
+    live_compact = [
+        {"name": t["name"], "description": t.get("description") or ""}
+        for t in live_tools if isinstance(t, dict) and t.get("name")
+    ]
+    for grp in groups:
+        if not isinstance(grp, dict):
+            continue
+        for ag in (grp.get("agents") or []):
+            if not isinstance(ag, dict) or ag.get("kind") != "mcp":
+                continue
+            url = str(ag.get("url") or "").strip()
+            if not (ag.get("internal") or (url and _is_internal_mcp_url(url))):
+                continue
+            cur = ag.get("tools") or []
+            cur_names = [
+                (t.get("name") if isinstance(t, dict) else str(t))
+                for t in cur if (isinstance(t, dict) and t.get("name")) or (isinstance(t, str) and t.strip())
+            ]
+            has_stale = any(n not in live_names for n in cur_names)
+            if not cur_names or has_stale:
+                ag["tools"] = [dict(item) for item in live_compact]
+    return groups
+
+
 def load_stored_agent_groups(owner_id: str):
     """قراءة مجموعات وكلاء هذا العضو فقط. من لا مخزون له بعد (تثبيت أو حساب
     جديد، أو قائمة فارغة نُسخت مع الحزمة قبل الزراعة) تُزرع له المجموعات
@@ -27937,14 +27976,14 @@ def load_stored_agent_groups(owner_id: str):
     if data is None or (isinstance(data, list) and not data and seeded_marker is None):
         seeds = _standard_agent_groups()
         if seeds:
-            seeded = json.loads(json.dumps(seeds, ensure_ascii=False))
+            seeded = _sync_internal_mcp_agent_tools(json.loads(json.dumps(seeds, ensure_ascii=False)))
             try:
                 save_stored_agent_groups(seeded, owner_id)
             except Exception:
                 pass
             return seeded
         return data if isinstance(data, list) else []
-    return data if isinstance(data, list) else []
+    return _sync_internal_mcp_agent_tools(data) if isinstance(data, list) else []
 
 def save_stored_agent_groups(groups, owner_id: str):
     _save_owned_list(owner_id, "agents", groups)

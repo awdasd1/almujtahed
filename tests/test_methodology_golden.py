@@ -2153,6 +2153,43 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             ls.index_status = orig_status
 
+    def test_internal_mcp_saved_agent_auto_syncs_with_curated_surface(self):
+        # حادثة 2026-12-01 (20:41): بقي وكيل MCP الداخلي المحفوظ سابقًا يعرض
+        # 41 أداة قديمة (ويحرم النموذج من read_pages_batch الجديدة) حتى بعد ترشيق /mcp.
+        import library_search as ls
+        orig_status = ls.index_status
+        try:
+            ls.index_status = lambda: {"available": True, "backend": "shamela_lucene", "shards": 0}
+            groups = [{
+                "id": "g1", "name": "فريق",
+                "agents": [
+                    {
+                        "id": "mcp_internal_old", "kind": "mcp",
+                        "name": "المغني الداخلي",
+                        "url": "http://127.0.0.1:8085/mcp",
+                        "tools": [{"name": "search_library"}, {"name": "almoghni_guide"},
+                                  {"name": "dossier_topic"}, {"name": "get_page"}],
+                    },
+                    {
+                        "id": "mcp_internal_custom", "kind": "mcp",
+                        "name": "حديث فقط",
+                        "url": "http://127.0.0.1:8085/mcp",
+                        "tools": [{"name": "hadith_dossier"}, {"name": "read_pages_batch"}],
+                    },
+                ],
+            }]
+            synced = server._sync_internal_mcp_agent_tools(groups)
+            old_names = [t["name"] for t in synced[0]["agents"][0]["tools"]]
+            self.assertEqual(len(old_names), len(server._mcp_protocol_tools()))
+            self.assertLessEqual(len(old_names), 25)
+            self.assertIn("read_pages_batch", old_names)
+            self.assertNotIn("almoghni_guide", old_names)
+            # تخصيص فرعي مقصود من أدوات السطح الحالي يُحترم بلا استبدال
+            custom_names = [t["name"] for t in synced[0]["agents"][1]["tools"]]
+            self.assertEqual(custom_names, ["hadith_dossier", "read_pages_batch"])
+        finally:
+            ls.index_status = orig_status
+
 
 if __name__ == "__main__":
     unittest.main()
