@@ -1373,6 +1373,13 @@ class DirectStoreReadTests(unittest.TestCase):
         for name in ("def direct_page_map", "def direct_read_pages",
                      "def direct_toc"):
             self.assertIn(name, src, f"قارئ المخزن المباشر مفقود: {name}")
+        # totalHits في Lucene الشاملة دالة ترجع كائنًا له value؛ int()
+        # عليها مباشرة كانت تقتل كل بحث داخل كتاب بصمت (قياس حي)
+        seg = src[src.index("def direct_search_book"):]
+        seg = seg[:seg.index("def direct_toc")]
+        self.assertIn("_lucene_total", seg,
+                      "عدّ نتائج Lucene لا يعالج صيغة totalHits الحديثة")
+        self.assertNotIn("int(hits.totalHits)", seg)
 
     def test_read_tools_try_direct_before_extraction(self):
         src = self._read("web_ui/shamela_local_mcp.py")

@@ -696,6 +696,19 @@ def direct_read_pages(their_id, seqs) -> dict:
             return {}
 
 
+def _lucene_total(hits) -> int:
+    """عدد نتائج Lucene عبر إصداراته: totalHits دالة في إصدار الشاملة
+    الحديث ترجع كائنًا له value، لا عددًا مباشرًا — int() عليها كانت
+    ترمي استثناءً يُبتلع فيعود البحث صفرًا دائمًا."""
+    th = hits.totalHits
+    if callable(th):
+        th = th()
+    v = getattr(th, "value", th)
+    if callable(v):
+        v = v()
+    return int(v)
+
+
 def direct_search_book(their_id, query_text, limit=48) -> list:
     """[{seq, score}] صفحات كتاب واحد الحاوية كلمات البحث، من فهرس
     المخزن نفسه (حقل body مفهرس بمصطلحات مطبّعة كما في جسر البحث)."""
@@ -751,9 +764,9 @@ def direct_search_book(their_id, query_text, limit=48) -> list:
                 return searcher.search(b.build(), max(1, int(limit)))
 
             hits = _run("body", True)
-            if int(hits.totalHits) == 0:
+            if _lucene_total(hits) == 0:
                 hits = _run("m_body", True)
-            if int(hits.totalHits) == 0 and len(tokens) > 1:
+            if _lucene_total(hits) == 0 and len(tokens) > 1:
                 hits = _run("body", False)
             sfresh = reader.storedFields()
             out = []
