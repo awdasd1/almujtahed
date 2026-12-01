@@ -510,13 +510,21 @@ function clearCompareAnswers() {
 }
 
 function compareAgentGroups() {
+  // فهرس المجموعات نفسه الذي تقرؤه المحادثة: يُحفظ بمفتاح مخصّص للمالك
+  // الحالي (almojtahed_agent_groups::<owner>)، فقراءة المفتاح العاري هنا
+  // كانت تُرجع فراغًا عند الأعضاء فتبدو مجموعات المقارنة معطّلة ولا تعمل.
+  if (typeof readChatAgentGroups === 'function') {
+    const groups = readChatAgentGroups();
+    if (groups.length) return groups;
+  }
   let groups = [];
   try {
-    const raw = localStorage.getItem('almojtahed_agent_groups');
+    const key = (typeof ownerStorageKey === 'function') ? ownerStorageKey('almojtahed_agent_groups') : 'almojtahed_agent_groups';
+    const raw = localStorage.getItem(key) || localStorage.getItem('almojtahed_agent_groups');
     if (raw) groups = JSON.parse(raw);
   } catch (e) {}
   if ((!groups || !groups.length) && window.agentGroups) groups = window.agentGroups;
-  return groups || [];
+  return (Array.isArray(groups) ? groups : []).filter(g => g && g.id && g.name);
 }
 
 // ===== حالة اختيار مجموعات المقارنة ووكلائها: مستقلة تمامًا عن المحادثة =====
