@@ -1259,6 +1259,71 @@ class ChatConcurrencyContractTests(unittest.TestCase):
                          "جسم البحث المتزامن لا ينتظر شيئًا — كل عمله خيطي")
 
 
+class SoloShamelaMcpRawTests(unittest.TestCase):
+    """اختيار الشاملة وحدها مع تعطيل خيارات البحث الأربعة (المراسي
+    والطباعة والخطة ومدير الأدوات) = MCP خام مباشر: السؤال كما هو إلى
+    النموذج المحدد وهو يقود أدوات المغني بنفسه، بلا وكلاء ولا استرجاع
+    مسبق. حادثة سجود السهو: ذهب الطلب إلى خط الوكلاء فمات استرجاعه
+    بصياغة السؤال الطبيعية، ثم مُنع النموذج من البحث بنفسه فصرّح بخلو
+    أربعين مقطعًا جُلبت بكلمات عامة لا بمسألته."""
+
+    OFF = {"research_anchors": False, "print_format": False,
+           "plan_indexes": False, "tools_manager": False}
+
+    def _req(self, **kw):
+        base = {"messages": [{"role": "user", "content": "سجود السهو"}],
+                "model": "anthropic/claude-sonnet-5"}
+        base.update(self.OFF)
+        base.update(kw)
+        return server.ChatRequest(**base)
+
+    def test_solo_shamela_agent_all_options_off_is_raw(self):
+        req = self._req(agent_group={"name": "الشاملة", "agents": [
+            {"name": "الشاملة", "kind": "", "books": []}]})
+        self.assertTrue(server._is_solo_shamela_mcp_raw_request(req))
+
+    def test_any_option_on_keeps_team_pipeline(self):
+        for opt in self.OFF:
+            req = self._req(agent_group={"name": "الشاملة", "agents": [
+                {"name": "الشاملة", "kind": "", "books": []}]})
+            setattr(req, opt, True)
+            self.assertFalse(server._is_solo_shamela_mcp_raw_request(req),
+                             f"تفعيل {opt} يجب أن يبقي خط الفريق")
+
+    def test_shamela_plus_another_collector_is_not_raw(self):
+        req = self._req(agent_group={"name": "فريق", "agents": [
+            {"name": "الشاملة", "kind": "", "books": []},
+            {"name": "وكيل الفقه", "kind": "", "books": []}]})
+        self.assertFalse(server._is_solo_shamela_mcp_raw_request(req))
+
+    def test_director_does_not_count_as_collector(self):
+        req = self._req(agent_group={"name": "الشاملة", "agents": [
+            {"name": "مدير", "kind": "director", "books": []},
+            {"name": "الشاملة", "kind": "", "books": []}]})
+        self.assertTrue(server._is_solo_shamela_mcp_raw_request(req))
+
+    def test_mcp_server_solo_without_group_is_raw(self):
+        req = self._req(mcp_servers=[
+            {"name": "الشاملة", "url": "http://127.0.0.1:8085/mcp",
+             "tools": ["search_library"]}])
+        self.assertTrue(server._is_solo_shamela_mcp_raw_request(req))
+
+    def test_other_solo_agent_is_not_raw(self):
+        req = self._req(agent_group={"name": "فريق", "agents": [
+            {"name": "وكيل الفقه", "kind": "", "books": []}]})
+        self.assertFalse(server._is_solo_shamela_mcp_raw_request(req))
+
+    def test_special_modes_are_not_hijacked(self):
+        group = {"name": "الشاملة", "agents": [
+            {"name": "الشاملة", "kind": "", "books": []}]}
+        for kw in ({"library_only": True}, {"graph_only": True},
+                   {"table_only": True}, {"free_mode": True},
+                   {"reading_assistant": True}, {"context_only": True}):
+            req = self._req(agent_group=group, **kw)
+            self.assertFalse(server._is_solo_shamela_mcp_raw_request(req),
+                             f"{kw} لا يدخل MCP الخام")
+
+
 class BridgeSpeedContractTests(unittest.TestCase):
     """سرعة البحث على منهج الشاملة: فهرسهم الجاهز بجسر واحد دائم
     الإحماء حيث الكلفة أغلى من التوازي، وصيغة بحث واحدة ذكية،

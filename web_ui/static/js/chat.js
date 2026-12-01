@@ -4151,6 +4151,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   const mcpPayload = buildChatMcpPayload();
   const freeMode = isFreeChatScenario();
   const customMode = chatScenario === 'custom';
+  const soloShamelaRaw = !freeMode && !customMode
+    && isSoloShamelaMcpRawRequest(assignedGroupPayload, mcpPayload);
+  const useRawMcp = !!window.chatRawMcp || soloShamelaRaw;
   let sendWitnessLimit = (typeof currentWitnessCount === 'function') ? currentWitnessCount() : 50;
   let sendDeathMax = (typeof currentDeathMax === 'function') ? currentDeathMax() : null;
   let sendDeathMin = null;
@@ -4198,7 +4201,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     ? describeThinking(executionModel, executionThinking)
     : (executionThinking === 'high' ? 'عالي · أعمق · أعلى تكلفة' : 'متوسط · متزن · متوسط التكلفة');
   let typingMessage = `جارٍ الاستدلال واستدعاء نصوص الشاملة عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» (${escapeHtml(thinkingPhrase)} · ${hybridModeName})...`;
-  if (assignedGroupPayload && activeAgent) {
+  if (soloShamelaRaw) {
+    typingMessage = `🔌 MCP خام مباشر: «<strong>${escapeHtml(modelDisplayName)}</strong>» يقود أدوات الشاملة بنفسه — بلا وكلاء ولا استرجاع مسبق...`;
+  } else if (assignedGroupPayload && activeAgent) {
     typingMessage = `جارٍ تشغيل وكيل «<strong>${escapeHtml(activeAgent.name)}</strong>» عبر نموذج «<strong>${escapeHtml(cleanModelDisplayName(executionModel))}</strong>» والبحث في نطاق كتبه المحدد (${hybridModeName})...`;
   } else if (assignedGroupPayload) {
     typingMessage = `جارٍ إرسال وتوجيه الطلب حصراً إلى وكلاء «<strong>${escapeHtml(assignedGroupPayload.name)}</strong>» لاستخراج البيانات التراثية ومعالجتها (${hybridModeName})...`;
@@ -4270,9 +4275,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         risk_control: (options && options.riskControl && options.riskControl.length) ? { items: options.riskControl } : null,
         semantic_enhanced: isSemanticEnhancedEnabled,
         providers: readProviderKeys(),
-        agent_group: (freeMode || customMode) ? null : (window.chatRawMcp ? null : assignedGroupPayload),
-        mcp_servers: (freeMode || customMode) ? [] : (window.chatRawMcp ? [] : mcpPayload),
-        raw_mcp: !!window.chatRawMcp,
+        agent_group: (freeMode || customMode) ? null : (useRawMcp ? null : assignedGroupPayload),
+        mcp_servers: (freeMode || customMode) ? [] : (useRawMcp ? [] : mcpPayload),
+        raw_mcp: useRawMcp,
         media_kind: mediaKind === 'image' || mediaKind === 'video' ? mediaKind : null,
         mcp_for_agents: localStorage.getItem('almojtahed_mcp_for_agents') === '1',
         research_anchors: chatResearchOption('anchors'),
@@ -5950,6 +5955,32 @@ function syncChatResearchOptions() {
   });
 }
 window.syncChatResearchOptions = syncChatResearchOptions;
+
+// عقد «الشاملة وحدها»: الشاملة وحدها مع تعطيل خيارات البحث الأربعة
+// (المراسي والطباعة والخطة ومدير الأدوات) = MCP خام مباشر — السؤال كما
+// هو إلى النموذج المحدد وهو يقود أدوات المغني بنفسه، بلا وكلاء ولا
+// استرجاع مسبق. مرآة واجهة لقرار الخادم حتى يظهر المسار ويُرسل نظيفًا.
+function isSoloShamelaMcpRawRequest(groupPayload, mcpServers) {
+  if (chatResearchOption('anchors') || chatResearchOption('print')
+      || chatResearchOption('plan') || chatResearchOption('tools')) return false;
+  const isShamelaName = (name) => /شامل|shamela/i.test(String(name || ''));
+  const servers = Array.isArray(mcpServers) ? mcpServers : [];
+  if (!groupPayload) {
+    return servers.length > 0 && servers.some(s => isShamelaName(s.name));
+  }
+  const collectors = (groupPayload.agents || []).filter(a => a
+    && !(a.is_director || a.role === 'director' || a.kind === 'director')
+    && !['advisor', 'consultant', 'tavily', 'web_advisor', 'planner',
+         'research_planner', 'plan_reviewer', 'tools_manager',
+         'tool_manager', 'mcp_manager'].includes(String(a.kind || a.role || '').toLowerCase())
+    && !String(a.name || '').includes('مستشار'));
+  if (collectors.length !== 1) return false;
+  const solo = collectors[0];
+  return String(solo.kind || '').toLowerCase() === 'mcp'
+    || isShamelaName(solo.name) || isShamelaName(groupPayload.name)
+    || servers.some(s => isShamelaName(s.name));
+}
+window.isSoloShamelaMcpRawRequest = isSoloShamelaMcpRawRequest;
 
 function toggleChatMcpTool(el) {
   const mcpId = el.getAttribute('data-mcp-id');

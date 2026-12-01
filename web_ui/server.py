@@ -22709,6 +22709,51 @@ def _free_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     return {**base, "reply": text or "⚠️ أرجع النموذج ردًا فارغًا.", "usage": usage}
 
 
+def _is_solo_shamela_mcp_raw_request(req: "ChatRequest") -> bool:
+    """عقد «الشاملة وحدها»: اختيار وكيل/خادم الشاملة وحده مع تعطيل خيارات
+    البحث الأربعة (مراسي البحث، الطباعة المنسقة، خطة البحث، مدير الأدوات)
+    يعني بطلب الباحث الصريح أن سؤاله يذهب كما هو إلى النموذج المحدد وحده
+    وهو يقود أدوات المغني بنفسه (MCP خام) — لا خط وكلاء ولا استرجاع مسبق.
+    أي خيار مفعّل، أو جامع آخر مع الشاملة، يبقي خط الفريق كما هو."""
+    if (req.free_mode or req.library_only or req.reading_assistant
+            or req.graph_only or req.table_only or req.context_only):
+        return False
+    if (req.research_anchors or req.print_format or req.plan_indexes
+            or req.tools_manager):
+        return False
+
+    def _is_shamela_name(name: Any) -> bool:
+        return "شامل" in str(name or "") or "shamela" in str(name or "").lower()
+
+    def _non_collecting(agent: Dict[str, Any]) -> bool:
+        kind = str(agent.get("kind") or agent.get("role") or "").strip().lower()
+        return bool(
+            agent.get("is_director") or agent.get("role") == "director"
+            or kind == "director"
+            or _is_advisor_agent(agent) or _is_planner_agent(agent)
+            or _is_tools_manager_agent(agent)
+        )
+
+    group = req.agent_group or {}
+    agents = [
+        a for a in (group.get("agents") or [])
+        if isinstance(a, dict)
+        and a.get("enabled") is not False and a.get("active") is not False
+        and not _non_collecting(a)
+    ]
+    servers = [s for s in (req.mcp_servers or []) if isinstance(s, dict)]
+    if agents:
+        if len(agents) != 1:
+            return False
+        solo = agents[0]
+        return (str(solo.get("kind") or "").strip().lower() == "mcp"
+                or _is_shamela_name(solo.get("name"))
+                or _is_shamela_name(group.get("name")))
+    if servers:
+        return any(_is_shamela_name(s.get("name")) for s in servers)
+    return False
+
+
 def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """وضع MCP الخام المباشر: النموذج المختار يقود أدوات خادم المغني بنفسه
     كما يفعل أي عميل MCP خارجي — بلا وكلاء، وبلا خط استرجاع، وبلا قواعد
@@ -23076,6 +23121,12 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
         # مساعدو القراءة لا يدخلون خط البحث البحثي (لجنة المراسي، الوكلاء، التوليف الإضافي، مكتب المخاطر).
         req.agent_group = None
     if req.raw_mcp:
+        return _raw_mcp_chat_sync(req, request)
+    if _is_solo_shamela_mcp_raw_request(req):
+        # «الشاملة وحدها» بلا أي خيار من الأربعة: النموذج المحدد وحده
+        # مسؤول، يقود أدوات المغني بنفسه كما في أي عميل MCP خارجي.
+        print("🔌 [Solo Shamela MCP] الشاملة وحدها والأدوات الأربعة معطلة — "
+              "MCP خام مباشر بلا وكلاء ولا استرجاع مسبق", flush=True)
         return _raw_mcp_chat_sync(req, request)
     last_user_msg = ""
     for m in reversed(req.messages):
