@@ -2377,6 +2377,105 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertTrue(server._MCP_SERVER_INSTRUCTIONS.get(clean),
                         "لم يُحفظ ALMOGHNI_MCP_GUIDE في _MCP_SERVER_INSTRUCTIONS عند فتح الجلسة")
 
+    def test_citation_conjunction_and_takhrij_edition_priority_and_parallel_calls(self):
+        """حادثة 2026-12-01 (22:47 — البحث الثالث):
+        1) عطف صفحتين «بدائع الصنائع (1-172) و(1-173)» لا يجوز أن يختم «و» على كتاب «الأغاني والسيف اليماني»،
+           بل يختم (1-173) على نفس الكتاب السابق (بدائع الصنائع)، ويزيل واو العطف من «والمغني...».
+        2) hadith_takhrij._search_tier_batch يفضّل الطبعة الأولى المحسومة (editions[0]) على الطبعات الثانوية.
+        3) _mcp_model_loop ينفذ tool_calls المتعددة في نفس الجولة بالتوازي مع حفظ الترتيب."""
+        import time
+        import hadith_takhrij as ht
+        import shamela_local_mcp as slm
+        import server
+
+        # 1) منع ختم «و» على كتاب مختلف وإسناد «و(1-173)» للكتاب السابق
+        orig_resolve_book = slm.resolve_book
+        orig_bi = server._book_identity_resolve
+        try:
+            def fake_resolve(q):
+                qs = (q or "").strip()
+                if qs in ("#2874", "بدائع الصنائع في ترتيب الشرائع", "بدائع الصنائع في ترتيب الشرائع للكاساني"):
+                    return {"status": "ok", "book_id": 2874, "title": "بدائع الصنائع في ترتيب الشرائع",
+                            "author": "الكاساني", "rel_path": "14/2874", "parts_count": 7}
+                if qs in ("#2437", "المغني لابن قدامة", "المغني لابن قدامة - ت التركي", "المغني"):
+                    return {"status": "ok", "book_id": 2437, "title": "المغني لابن قدامة - ت التركي",
+                            "author": "ابن قدامة", "rel_path": "17/2437", "parts_count": 15}
+                if qs == "و":
+                    return {"status": "ok", "book_id": 3707, "title": "جولة في كتابي (الأغاني) و (السيف اليماني)",
+                            "author": "محمد المجذوب", "rel_path": "32/3707", "parts_count": 1}
+                return {"status": "not_found"}
+
+            slm.resolve_book = fake_resolve
+            server._book_identity_resolve = lambda name: {}
+            sample = "انظر: بدائع الصنائع في ترتيب الشرائع للكاساني (1-172) و(1-173)، والمغني لابن قدامة - ت التركي (2-403)."
+            stamped, unres = server.enrich_unstamped_citations(sample)
+            self.assertNotIn("3707", stamped,
+                             f"ختم حرف العطف «و» خطأً على كتاب المجذوب: {stamped}")
+            self.assertNotIn("الأغاني", stamped)
+            self.assertEqual(stamped.count('data-book-id="2874"'), 2,
+                             f"لم يُختم الموضع المعطوف و(1-173) على بدائع الصنائع: {stamped}")
+            self.assertIn('data-book-id="2437"', stamped,
+                          f"لم يُحلّ «والمغني لابن قدامة - ت التركي (2-403)» بعد نزع واو العطف: {stamped}")
+        finally:
+            slm.resolve_book = orig_resolve_book
+            server._book_identity_resolve = orig_bi
+
+        # 2) _search_tier_batch يفضل الطبعة الأولى المحسومة (1458) على الطبعة الثانوية (1228)
+        orig_eds, orig_search, orig_pb = ht.editions_for_work, ht._search, ht._page_body
+        try:
+            ht.editions_for_work = lambda w, db: [
+                {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية"},
+                {"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم"},
+            ] if w == "صحيح البخاري" else []
+            class _FakeSearch:
+                def search(self, q, mode="phrase", book_ids=None, limit=12):
+                    return {"status": "ok", "results": [
+                        {"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم",
+                         "part": "1", "page_num": 240, "page_id": 1228000240, "snippet": "فليتحر الصواب"},
+                        {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية",
+                         "part": "1", "page_num": 90, "page_id": 1458000090, "snippet": "فليتحر الصواب"},
+                    ]}
+            ht._search = lambda: _FakeSearch()
+            ht._page_body = lambda bid, p, pt: "401 - إذا شك أحدكم في صلاته فليتحر الصواب فليتم عليه"
+            hits = ht._search_tier_batch([("صحيح البخاري", "البخاري")], "فليتحر الصواب", "dummy.db")
+            self.assertEqual(len(hits), 1)
+            self.assertEqual(hits[0]["book_id"], 1458,
+                             f"فضّل طبعة ثانوية ({hits[0]['book_id']}) على الطبعة الأولى المحسومة 1458")
+        finally:
+            ht.editions_for_work, ht._search, ht._page_body = orig_eds, orig_search, orig_pb
+
+        # 3) _mcp_model_loop ينفّذ tool_calls المتعددة بالتوازي ويحفظ الترتيب
+        orig_disp = server._mcp_dispatch
+        try:
+            def slow_disp(name, args, req):
+                time.sleep(0.12)
+                return {"n": args.get("i")}
+            server._mcp_dispatch = slow_disp
+            turn = [0]
+            tool_order = []
+            def fake_read(payload):
+                turn[0] += 1
+                if turn[0] == 1:
+                    return {"choices": [{"message": {"content": "", "tool_calls": [
+                        {"id": f"c{i}", "function": {"name": "m0_t", "arguments": f'{{"i": {i}}}'}}
+                        for i in range(4)
+                    ]}}]}
+                tool_order.extend([m["tool_call_id"] for m in payload["messages"] if m.get("role") == "tool"])
+                return {"choices": [{"message": {"content": "done"}}]}
+            t0 = time.time()
+            res = server._mcp_model_loop(
+                key="k", model="m", request=None,
+                messages=[{"role": "user", "content": "q"}],
+                tools=[{"type": "function", "function": {"name": "m0_t"}}],
+                mapping={"m0_t": {"name": "t", "url": "http://127.0.0.1:8085/mcp", "session": "internal"}},
+                read_fn=fake_read,
+            )
+            dt = time.time() - t0
+            self.assertEqual(tool_order, ["c0", "c1", "c2", "c3"])
+            self.assertLess(dt, 0.35, f"تنفيذ 4 أدوات استغرق {dt:.2f}s (تسلسلي بدل متوازٍ)")
+        finally:
+            server._mcp_dispatch = orig_disp
+
 
 if __name__ == "__main__":
     unittest.main()

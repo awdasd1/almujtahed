@@ -417,39 +417,53 @@ def locate_in_book(book_id: int, quote: str, limit: int = 6) -> List[Dict[str, A
 
 def _search_tier_batch(works: List[tuple], quote: str, db_path: str) -> List[Dict[str, Any]]:
     """بحث مجمّع فوري لطبقة كاملة (مثل الصحيحين معًا أو السنن الأربع معًا)
-    في استعلام Lucene واحد بدل استعلام لكل طبعة على حدة."""
+    في استعلام Lucene واحد بدل استعلام لكل طبعة على حدة، مع تفضيل
+    الطبعة الأولى المحسومة لكل عمل لتطابق طبعة التوثيق والطباعة."""
     words = _distinctive_words(quote)
     if len(words) < 2:
         return []
     bid_to_work: Dict[int, tuple] = {}
+    ed_rank: Dict[int, int] = {}
+    primary_bids: List[int] = []
     all_bids: List[int] = []
     for work_name, famous in works:
-        for ed in editions_for_work(work_name, db_path):
+        eds = editions_for_work(work_name, db_path)
+        for idx_ed, ed in enumerate(eds):
             bid = int(ed["book_id"])
             if bid not in bid_to_work:
                 bid_to_work[bid] = (work_name, famous, ed.get("title") or work_name)
+                ed_rank[bid] = idx_ed
                 all_bids.append(bid)
+                if idx_ed < 2:
+                    primary_bids.append(bid)
     if not all_bids:
         return []
     search = _search()
     hits = []
     probe_phrase = " ".join(words[:7])
     distinct = sorted(set(words), key=len, reverse=True)[:6]
-    for q_try, q_mode in (
-        (probe_phrase, "phrase"),
-        (" ".join(distinct), "words"),
-        (" ".join(distinct[:5]), "root"),
-    ):
-        r = search.search(q_try, mode=q_mode, book_ids=all_bids, limit=max(12, len(works) * 4))
-        hits = r.get("results") or []
+    # نبدأ بالطبعتين المعتمدتين لكل عمل للسرعة وتوحيد الطبعة، فإن خلتا توسعنا لبقية الطبعات
+    bid_pools = [primary_bids] + ([all_bids] if len(all_bids) > len(primary_bids) else [])
+    for pool in bid_pools:
+        for q_try, q_mode in (
+            (probe_phrase, "phrase"),
+            (" ".join(distinct), "words"),
+            (" ".join(distinct[:5]), "root"),
+        ):
+            r = search.search(q_try, mode=q_mode, book_ids=pool, limit=max(16, len(works) * 6))
+            hits = r.get("results") or []
+            if hits:
+                break
         if hits:
             break
     if not hits:
         return []
-    # تجميع النتائج حسب العمل بترتيب أعمال الطبقة (البخاري قبل مسلم، إلخ)
+    # تجميع النتائج حسب العمل مع تفضيل الطبعة الأولى المحسومة (ed_rank الأصغر)
     work_order = {w: idx for idx, (w, _) in enumerate(works)}
+    # فرز النتائج المبدئي بحيث تأتي الطبعة الأعلى أولوية لكل عمل أولًا
+    hits_sorted = sorted(hits, key=lambda h: ed_rank.get(int(h.get("book_id") or 0), 99))
     by_work: Dict[str, Dict[str, Any]] = {}
-    for h in hits:
+    for h in hits_sorted:
         bid = int(h.get("book_id") or 0)
         info = bid_to_work.get(bid)
         if not info:

@@ -3526,6 +3526,10 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         key = (candidate or "").strip()
         if key in _cache:
             return _cache[key]
+        # حارس الطول الفيزيائي: حرف عطف أو أداة قصيرة («و»، «في»، «أو») ليست اسم كتاب أبدًا.
+        if len(_stamp_title_key(key)) < 3:
+            _cache[key] = None
+            return None
         # بوابة هوية قبل أي ختم: الاسم المشترك بين مؤلفين («فتح الباري»)
         # لا يُختم صامتًا أبدًا — يبقى ⚠. المؤلف المصرّح به أو اسم لا
         # منافس له يمضي إلى الحلّ العادي. فشل الهوية لا يعيق شيئًا.
@@ -3547,10 +3551,20 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
             pass
         # المرشح يصل ملصوقًا به المؤلف غالبًا («الموافقات، الشاطبي»): والمؤلف
         # يضلّل المطابقة الضبابية فتُرجع كتابًا آخر يضم اللفظين في عنوانه.
-        # تُجرَّب الصورة الكاملة أولًا، ثم بفصل آخر مقطع (المؤلف) تباعًا.
+        # تُجرَّب الصورة الكاملة أولًا، ثم بفصل آخر مقطع (المؤلف) تباعًا،
+        # وبنزع واو العطف البادئة («والمغني...» ← «المغني...») ولاحقة الطبعة («- ت ...»).
         attempts = [key]
+        _no_waw = re.sub(r"^[،,\s]*و(?=(?:ال|مجموع|مختصر|كشاف|صحيح|سنن|مسند|فتح|شرح|حاشية|بداية|نهاية|بدائع|مواهب|الأم|البيان|الفروع|مطالب|الجوهر|روضة|تحفة|نصب|إرواء|تلخيص|عون|معالم|بذل|مغني|موطأ|مصنف))", "", key).strip(" ،,")
+        if _no_waw and _no_waw != key and _no_waw not in attempts:
+            attempts.append(_no_waw)
+        elif key.startswith("و") and len(key) >= 5 and key[1:].strip() not in attempts:
+            attempts.append(key[1:].strip())
+        for _a in list(attempts):
+            _no_ed = re.sub(r"\s*[-–—]\s*(?:ت|ط|ن)\s+[^،,؛(]+", "", _a).strip(" ،,-–—")
+            if _no_ed and _no_ed != _a and _no_ed not in attempts:
+                attempts.append(_no_ed)
         trimmed = key
-        while re.search(r"[،,]", trimmed) and len(attempts) < 4:
+        while re.search(r"[،,]", trimmed) and len(attempts) < 8:
             trimmed = re.sub(r"[،,][^،,]*$", "", trimmed).strip(" ،,")
             if trimmed and trimmed not in attempts:
                 attempts.append(trimmed)
@@ -3561,11 +3575,12 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         # صيغة الإحالة القياسية نفسها «الكتاب للمؤلف» («فتح الباري لابن
         # حجر»): رأس العنوان قبل لام النسبة مرشح قائم بنفسه، وإلا سقطت
         # أشهر صيغة توثيق عند الباحثين في ⚠ بلا ختم.
-        _pm = re.search(r"\s+ل(?=[\u0600-\u06FF])", key)
-        if _pm:
-            _head = key[:_pm.start()].strip(" ،,")
-            if _head and _head not in attempts:
-                attempts.append(_head)
+        for _a in list(attempts)[:4]:
+            _pm = re.search(r"\s+ل(?=[\u0600-\u06FF])", _a)
+            if _pm:
+                _head = _a[:_pm.start()].strip(" ،,")
+                if _head and _head not in attempts:
+                    attempts.append(_head)
         # صيغة «قال ابن حزم في المحلى»: العنوان بعد آخر «في» مرشح قائم
         # بنفسه، وإلا غلبت رموز المؤلف فحلّت كتابًا آخر له («الإحكام»).
         if " في " in key:
@@ -3634,8 +3649,34 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
             id_match = _SHAMELA_ID_TOKEN.search(segment)
             _tk_hit = _pick_takhrij_hit(segment) if _is_takhrij_context(segment) else None
             _prior_src = None
-            for _sm in re.finditer(r'<span class="cit-src"[^>]*>', "".join(out) + chunk[pos:match.start()]):
+            _emitted_so_far = "".join(out) + chunk[pos:match.start()]
+            for _sm in re.finditer(r'<span class="cit-src"[^>]*>', _emitted_so_far):
                 _prior_src = _sm
+            # عطف موضع ثانٍ على نفس الكتاب السابق مباشرة («بدائع الصنائع (1-172) و(1-173)»
+            # أو «المغني (2-407) و(2-418)»): لا يُبحث «و» كاسم كتاب، بل يُختم على الكتاب السابق نفسه.
+            _raw_stripped = raw_title.strip(" ،,؛:.-")
+            if (_prior_src and not id_match
+                    and _raw_stripped in ("", "و", "أو", "ثم")
+                    and "\n" not in _emitted_so_far[_prior_src.end():]
+                    and "</li>" not in _emitted_so_far[_prior_src.end():].lower()):
+                _pattr = {mm.group(1).lower(): html.unescape(mm.group(2))
+                          for mm in re.finditer(r'data-([a-z-]+)="([^"]*)"', _prior_src.group(0), re.I)}
+                if _pattr.get("book-id"):
+                    _trow = _resolve(f"#{_pattr['book-id']}")
+                    if _trow and _part_plausible(_trow, part):
+                        _attrs = (
+                            f'data-book="{html.escape(str(_trow.get("title") or ""), quote=True)}" '
+                            f'data-rel-path="{html.escape(str(_trow.get("rel_path") or ""), quote=True)}" '
+                            f'data-book-id="{html.escape(str(_trow.get("book_id") or ""), quote=True)}" '
+                            f'data-part="{html.escape(part, quote=True)}" '
+                            f'data-page="{html.escape(str(page or ""), quote=True)}" '
+                            f'data-quote="{html.escape(_page_quote(_trow, part, page), quote=True)}"'
+                        )
+                        _sep = "، " if match.group(0).startswith("،") else ""
+                        out.append(chunk[pos:match.start()])
+                        out.append(f'<span class="cit-src" {_attrs}>{html.escape(_sep + canonical_locator(part, page))}</span>')
+                        pos = match.end()
+                        continue
             if _prior_src:
                 _pattr = {mm.group(1).lower(): html.unescape(mm.group(2))
                           for mm in re.finditer(r'data-([a-z-]+)="([^"]*)"', _prior_src.group(0), re.I)}
@@ -3659,13 +3700,14 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
                             out.append(f'<span class="cit-src" {_attrs}>{html.escape(_sep + canonical_locator(part, page))}</span>')
                             pos = match.end()
                             continue
+            _tk_context = segment + " " + chunk[match.end():match.end() + 35]
             if not id_match and _is_takhrij_context(segment):
                 # قالب التخريج سطحُه هو: يُحلّ المخرِّج الأقرب للموضع إلى
                 # كتابه، ويُختم الموضع وحده فيبقى القالب كما كُتب وعلى ذيله
                 # أيقونة التصفح في الأصل.
                 _trow = None
                 if _tk_hit:
-                    _trow = _resolve_takhrij(_tk_hit[1], segment, part, page)
+                    _trow = _resolve_takhrij(_tk_hit[1], _tk_context, part, page)
                 if _trow:
                     _attrs = (
                         f'data-book="{html.escape(str(_trow.get("title") or ""), quote=True)}" '
@@ -22911,8 +22953,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             return {"text": text, "rounds": rnd, "trace": trace}
         dialog.append({"role": "assistant", "content": msg.get("content") or "",
                        "tool_calls": calls})
-        names = []
-        for call in calls:
+        def _exec_one_call(call: dict) -> Tuple[str, str, Optional[str]]:
             fn = call.get("function") or {}
             mapped = mapping.get(fn.get("name") or "")
             try:
@@ -22921,26 +22962,35 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                 args = {}
             if not isinstance(args, dict):
                 args = {}
+            call_id = call.get("id") or fn.get("name") or "tool"
             if mapped:
-                trace.append(mapped["name"])
-                names.append(mapped["name"])
+                mname = mapped["name"]
                 try:
                     if mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
                         content = mcp_call_tool(mapped["url"], mapped.get("session"),
-                                                mapped["name"], args)
+                                                mname, args)
                     else:
                         content = json.dumps(
-                            _mcp_dispatch(mapped["name"], args, request),
+                            _mcp_dispatch(mname, args, request),
                             ensure_ascii=False)
                 except Exception as exc:
                     content = f"تعذر تنفيذ الأداة: {exc}"
                 if len(content) > 200000:
                     content = content[:200000] + "…[قُصّت نتيجة الأداة عند 200 ألف حرف]"
-            else:
-                content = "الأداة غير متاحة في هذا الخادم"
-            dialog.append({"role": "tool",
-                           "tool_call_id": call.get("id") or fn.get("name") or "tool",
-                           "content": content})
+                return call_id, content, mname
+            return call_id, "الأداة غير متاحة في هذا الخادم", None
+
+        if len(calls) > 1:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(calls))) as tex:
+                call_results = list(tex.map(_exec_one_call, calls))
+        else:
+            call_results = [_exec_one_call(c) for c in calls]
+        names = []
+        for call_id, content, mname in call_results:
+            if mname:
+                trace.append(mname)
+                names.append(mname)
+            dialog.append({"role": "tool", "tool_call_id": call_id, "content": content})
         print(f"🔁 [MCP Loop] {model} جولة {rnd}: {names} "
               f"({time.time() - t0:.0f}ث تراكمي)", flush=True)
         payload["messages"] = dialog
