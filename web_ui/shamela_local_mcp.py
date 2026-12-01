@@ -482,6 +482,37 @@ def _readable_title(rb: Dict[str, Any], book: Any) -> str:
     return title or str(book)
 
 
+def _norm_index_word(w: str) -> str:
+    w = w.strip("،؛:.-–—()[]{}\u00ab\u00bb“”\"'!؟?/\\|")
+    return w.replace("ئ", "ي").replace("ؤ", "و").replace("ى", "ي")
+
+
+def _index_hit(entry, body, clean_q, q_words):
+    """قبول مرشح آتٍ من فهرس المخزن: الفهرس ضمن حضور مصطلحاته بتطبيعه
+    هو، فإعادة اختباره بحرفية أضيق من ذلك التطبيع ترمي مرشحين صحاحًا
+    (مومن في المتن ومؤمن في الاستعلام). عتبة 0.6 من كلمات الاستعلام
+    المطبّعة حاضرة في الصفحة، والمقتطف من متنها نفسه."""
+    clean_b = clean_arabic_text(body)
+    if clean_q in clean_b or (len(q_words) > 1 and all(w in clean_b for w in q_words)):
+        matched = True
+    else:
+        qw = {_norm_index_word(w) for w in q_words
+              if len(w) >= 2 and any(c.isalpha() for c in w)}
+        bw = {_norm_index_word(w) for w in clean_b.split()}
+        matched = bool(qw) and len(qw & bw) / len(qw) >= 0.6
+    if not matched:
+        return None
+    clean_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
+    snippet = clean_plain[:350]
+    if q_words:
+        flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
+        m = re.search(flex, clean_plain)
+        if m:
+            snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+    return {"part": entry["part"], "page_num": entry["page_num"],
+            "seq": entry["seq"], "snippet": snippet}
+
+
 def _readable_author(rb: Dict[str, Any], book: Any) -> str:
     author = (rb.get("meta") or {}).get("main_author_name_ar")
     if not author:
@@ -1725,7 +1756,8 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
             cand_entries = rb["search"](query, max(int(limit) * 4, 24)) or []
             _fetched = {p["seq"]: p for p in rb["fetch"](cand_entries)}
             for entry in cand_entries:
-                h = _hit(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""))
+                h = _index_hit(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""),
+                               clean_q, q_words)
                 if h:
                     hits.append(h)
                     if len(hits) >= limit:
@@ -1827,7 +1859,9 @@ def search_in_book_all_parts(book: Any, query: str, limit_per_part: int = 16, li
                 part_key = str(entry.get("part") or "")
                 if per_part.get(part_key, 0) >= cap_part:
                     continue
-                h = _hit_all(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""))
+                _body = (_fetched.get(entry["seq"]) or {}).get("body", "")
+                h = (_index_hit(entry, _body, clean_q, q_words)
+                     if rb.get("direct") else _hit_all(entry, _body))
                 if not h:
                     continue
                 hits.append(h)

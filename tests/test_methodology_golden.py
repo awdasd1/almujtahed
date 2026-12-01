@@ -1410,7 +1410,7 @@ class DirectStoreReadTests(unittest.TestCase):
                  "footnotes": ""},
             12: {"body": "<p>قال إنما الأعمال بالنيات وإنما لكل امرئ</p>",
                  "footnotes": ""},
-            13: {"body": "<p>كلام آخر لا علاقة له</p>", "footnotes": ""},
+            13: {"body": "<p>المومن القوي خير وأحب</p>", "footnotes": ""},
         }
         saved = (mcp.resolve_book_files, mcp._direct_ids,
                  SL.direct_page_map, SL.direct_read_pages,
@@ -1429,7 +1429,8 @@ class DirectStoreReadTests(unittest.TestCase):
                 s: pages[s] for s in seqs if s in pages}
             SL.direct_toc = lambda tid: []
             SL.direct_search_book = lambda tid, q, limit=48: [
-                {"seq": 11, "score": 3.0}, {"seq": 12, "score": 2.0}]
+                {"seq": 11, "score": 3.0}, {"seq": 12, "score": 2.0},
+                {"seq": 13, "score": 1.0}]
             mcp.resolve_book = lambda book: {
                 "status": "ok", "book_id": 777, "title": "كتاب تجريبي",
                 "author": "مؤلف", "volumes": 1, "rel_path": "x/777"}
@@ -1437,6 +1438,13 @@ class DirectStoreReadTests(unittest.TestCase):
             hits = mcp.search_in_book(777, "سجود السهو", limit=5)
             self.assertEqual(hits.get("results_count"), 1)
             self.assertEqual(hits["results"][0]["seq"], 11)
+
+            # مرشح فهرس رسمه يخالف رسم الاستعلام (مومن/مؤمن) لا يُرمى
+            # باختبار حرفي أضيق من تطبيع الفهرس نفسه
+            hits2 = mcp.search_in_book(777, "المؤمن القوي", limit=5)
+            self.assertEqual(hits2.get("results_count"), 1,
+                             f"مرشح الفهرس رُفض باختبار حرفي: {hits2}")
+            self.assertEqual(hits2["results"][0]["seq"], 13)
 
             ver = mcp.verify_quote(777, "إنما الأعمال بالنيات")
             self.assertTrue(ver.get("verified"),

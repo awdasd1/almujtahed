@@ -709,7 +709,9 @@ def direct_search_book(their_id, query_text, limit=48) -> list:
     except Exception:
         q = str(query_text or "")
     tokens = [re.sub(r"[^\w]", "", t) for t in q.split()]
-    tokens = [t for t in tokens if t]
+    # مصطلحات رمزية محضة (ﷺ ونحوها) ليست مصطلحات فهرس؛ إلزامها يقتل
+    # كل مطابقة فيُرمى المرشح الصحيح قبل فحصه
+    tokens = [t for t in tokens if t and any(c.isalpha() for c in t)]
     if not tokens:
         return []
     with _STORE_LOCK:
