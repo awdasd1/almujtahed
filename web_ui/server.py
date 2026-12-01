@@ -10824,7 +10824,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.911"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.912"},
         },
     })
     if opened.get("error"):
@@ -14928,13 +14928,16 @@ def _format_sufficiency_takhrij(matn: str, pack: Dict[str, Any]) -> str:
 _ANCHOR_ARBITER_MODEL = os.getenv("ALMOGHNI_ANCHOR_ARBITER", "anthropic/claude-sonnet-4.5")
 
 
-def generate_anchor_panel(query: str, api_key: str, intent_genres: Optional[List[str]] = None, panel_hint: Optional[str] = None) -> Dict[str, Any]:
+def generate_anchor_panel(query: str, api_key: str, intent_genres: Optional[List[str]] = None, panel_hint: Optional[str] = None, generators: Optional[List[str]] = None, arbiter_model: Optional[str] = None) -> Dict[str, Any]:
     """لجنة المراسي: ثلاثة مولدات (7 مراس لكل منها) بالتوازي، إجماع آلي،
-    ثم حاكم Sonnet يعتمد 5 مراس بدرجات ثقة.
+    ثم حاكم يعتمد 5 مراس بدرجات ثقة. بتجاوز اختياري للمولدات والحاكم
+    (تجهيز المقارنة يجلس فيه نموذج الباحث المختار محل العضو الثابت).
     يعيد {"adopted": [{phrase, support, confidence}], "candidates": [{phrase, support}]}."""
     key = (api_key or "").strip()
     if not key or not (query or "").strip():
         return {"adopted": [], "candidates": []}
+    _generators = [g for g in (generators or _ANCHOR_PANEL_GENERATORS) if g]
+    _arbiter = arbiter_model or _ANCHOR_ARBITER_MODEL
 
     def one_generator(model_id: str) -> List[str]:
         try:
@@ -14952,8 +14955,8 @@ def generate_anchor_panel(query: str, api_key: str, intent_genres: Optional[List
             return []
 
     per_model: Dict[str, List[str]] = {}
-    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(_ANCHOR_PANEL_GENERATORS))) as ex:
-        for model_id, anchors in zip(_ANCHOR_PANEL_GENERATORS, ex.map(one_generator, _ANCHOR_PANEL_GENERATORS)):
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(_generators))) as ex:
+        for model_id, anchors in zip(_generators, ex.map(one_generator, _generators)):
             if anchors:
                 per_model[model_id] = anchors
     if not per_model:
@@ -14980,13 +14983,13 @@ def generate_anchor_panel(query: str, api_key: str, intent_genres: Optional[List
     support_of = {c["phrase"]: len(c["models"]) for c in clusters}
     consensus = [c["phrase"] for c in clusters if len(c["models"]) >= 2]
     singles = [c["phrase"] for c in clusters if len(c["models"]) < 2]
-    print(f"⚓ [Anchor Panel] ولدت {len(per_model)}/{len(_ANCHOR_PANEL_GENERATORS)} نماذج، "
+    print(f"⚓ [Anchor Panel] ولدت {len(per_model)}/{len(_generators)} نماذج، "
           f"إجماع على {len(consensus)}، وفريدة {len(singles)}: {consensus}")
 
     adopted: List[Dict[str, Any]] = []
     try:
         raw = call_openrouter_raw(
-            model_id=_ANCHOR_ARBITER_MODEL,
+            model_id=_arbiter,
             messages=[
                 {"role": "system", "content": (
                     "أنت حاكم مراسي بحث تراثية (Sonnet). أمامك مراس أجمع عليها نموذجان فأكثر بعدد مؤيديها، ومراس فريدة من نموذج واحد.\n"
@@ -17812,6 +17815,8 @@ def expand_query_with_anchor_rounds(
     semantic_terms: Optional[List[str]] = None,
     semantic_channel: bool = True,
     use_panel: bool = True,
+    panel_models: Optional[List[str]] = None,
+    panel_arbiter: Optional[str] = None,
 ) -> Tuple[Dict[str, List[Dict[str, Any]]], List[str]]:
     """بحث مغلق الميزانية: لجنة مراس تعتمد 5، خمس جولات متوازية (مرسى لكل جولة)،
     ثم قرار إغلاق من النموذج الأساسي وجولة سادسة اختيارية لسد فجوة. تحفظ الحزمة
@@ -17903,7 +17908,7 @@ def expand_query_with_anchor_rounds(
     if not key or not use_panel:
         search_scopes(anchors, True, 1)
     else:
-        panel_res = generate_anchor_panel(query, key, intent_genres=intent_genres, panel_hint=panel_hint)
+        panel_res = generate_anchor_panel(query, key, intent_genres=intent_genres, panel_hint=panel_hint, generators=panel_models, arbiter_model=panel_arbiter)
         panel = panel_res.get("adopted") or []
         adopted = [p.get("phrase") for p in panel if p.get("phrase")][:5]
         if adopted:
@@ -21857,7 +21862,7 @@ async def compare_stream_endpoint(req: CompareStreamRequest, request: Request):
                 "model": normalize_model_id(model_id),
                 "messages": messages,
                 "temperature": 0.4,
-                "max_tokens": 4096,
+                "max_tokens": 8192,
                 "stream": True
             }
             attach_reasoning(payload, model_id, req.thinking_level)
@@ -23744,6 +23749,19 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 # ولا جولات توسعة؛ سؤال الباحث كما هو يُبحث حرفيًا في نطاقات
                 # الوكلاء ويصعد بنتيجته إلى مدير المجموعة كما هو.
                 print("⚓ [Research Anchors] معطّلة بقرار الباحث — السؤال كما هو بلا نماذج مراسي", flush=True)
+            _panel_models = None
+            _panel_arbiter = None
+            if req.context_only and (req.model or "").strip():
+                # تجهيز المقارنة: نموذج الباحث المختار يجلس في لجنة المراسي
+                # ويحكّم بينها، فلا يُفرض عليه عضو ثابت لم يختره (كان Sonnet
+                # 4.5 يظهر في حسابه ولو اختار 5.5).
+                _chosen_model = normalize_model_id(req.model)
+                _panel_models = [_chosen_model if m == "anthropic/claude-sonnet-4.5" else m for m in _ANCHOR_PANEL_GENERATORS]
+                if _chosen_model not in _panel_models:
+                    _panel_models = ((_panel_models[:1] + [_chosen_model] + _panel_models[1:])[:3] if _panel_models else [_chosen_model])
+                _panel_models = list(dict.fromkeys(_panel_models))
+                _panel_arbiter = _chosen_model
+                print(f"⚓ [Anchor Panel] تجهيز مقارنة: نموذج الباحث {_chosen_model} في اللجنة والتحكيم", flush=True)
             anchor_prefetch, _used_anchors = expand_query_with_anchor_rounds(
                 query=search_query,
                 scopes=retrieval_scopes,
@@ -23759,6 +23777,8 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                 semantic_terms=_semantic_terms,
                 semantic_channel=_sem_pass,
                 use_panel=req.research_anchors,
+                panel_models=_panel_models,
+                panel_arbiter=_panel_arbiter,
             )
 
     _mark("retrieval")

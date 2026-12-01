@@ -454,7 +454,10 @@ async function submitCompareQuestion(event) {
         }
       }
       if (generation !== compareGeneration) return;
-      answerTurn.answers[slot.id] = { reply: reply || reasoning };
+      // لا يُعرض تفكير النموذج الداخلي جوابًا: إن استهلكت رموز التفكير
+      // المخصص ولم يخرج جواب نهائي، فالتنبيه العربي الصريح أولى من نص
+      // إنجليزي خام يبدو جوابًا أجنبيًا عن السؤال.
+      answerTurn.answers[slot.id] = { reply: reply || '⚠️ استهلك النموذج مخصص التفكير ولم يُخرج جوابًا نهائيًا. أعد الإرسال أو اختر نموذجًا آخر.' };
       finish(Date.now() - (compareTimers[slot.id]?.startedAt || Date.now()));
       paintCompareColumn(slot.id, true);
     } catch (error) {
@@ -1114,7 +1117,8 @@ function buildCompareAgentPayload() {
       name: many ? `فريق الوكلاء المختارين (${agents.length})` : first.name,
       desc: many ? agents.map(agent => `[${agent.name}]: ${agent.desc || ''}`).join(' | ') : (first.desc || ''),
       model: first.model || 'google/gemini-2.5-flash',
-      thinking: first.thinking || 'medium',
+      thinking: 'low',
+      max_tokens: 8192,
       system_prompt: many ? agents.map(agent => `### اختصاص وتوجيه الوكيل المساعد «${agent.name}»:\n${agent.systemPrompt || agent.desc || ''}`).join('\n\n') : (first.systemPrompt || ''),
       books,
       death_max: first.death_max != null ? Number(first.death_max) : null,
@@ -1130,7 +1134,11 @@ function buildCompareAgentPayload() {
         desc: agent.desc || '',
         system_prompt: agent.systemPrompt || '',
         model: agent.model || 'google/gemini-2.5-flash',
-        thinking: agent.thinking || 'medium',
+        // تجهيز المقارنة جمعُ شواهد لا صياغة نهائية: تفكير منخفض وسقف
+        // إخراج محمي، فلا يلتهم عامل واحد دقائق في تقرير مطوّل (362 ثانية
+        // لوكيل وحيد بسقف 65536) قبل أن يبدأ النموذجان المقارَنان.
+        thinking: 'low',
+        max_tokens: 8192,
         books: list,
         death_max: agent.death_max != null ? Number(agent.death_max) : null,
         pool_size: parseInt(agent.poolSize) || 250,
