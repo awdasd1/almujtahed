@@ -10824,7 +10824,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.914"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.915"},
         },
     })
     if opened.get("error"):
@@ -23054,6 +23054,14 @@ def _reading_assistant_search_query(text: str) -> str:
 
 @app.post("/api/chat")
 async def chat_endpoint(req: ChatRequest, request: Request):
+    # خط البحث كله متزامن حاجب (جسور شاملة واستخراج ونداءات نماذج): كان
+    # يعمل داخل حلقة الأحداث نفسها فتتسلسل المحادثتان المتزامنتان واحدة
+    # بعد أخرى ويتجمد باقي التطبيق؛ يُشغَّل الآن في خيط عامل كما في بقية
+    # نقاط النهاية الثقيلة، فتتوازى الطلبات حقًا.
+    return await asyncio.to_thread(_chat_endpoint_sync, req, request)
+
+
+def _chat_endpoint_sync(req: ChatRequest, request: Request):
     _chat_t0 = time.time()
     _stage_marks: List[Tuple[str, int]] = []
 
@@ -23061,14 +23069,14 @@ async def chat_endpoint(req: ChatRequest, request: Request):
         _stage_marks.append((stage, round(time.time() - _chat_t0)))
     media_kind = (req.media_kind or "").strip().lower()
     if media_kind in ("image", "video"):
-        return await asyncio.to_thread(_generate_chat_media_sync, req, request, media_kind)
+        return _generate_chat_media_sync(req, request, media_kind)
     if req.free_mode:
-        return await asyncio.to_thread(_free_chat_sync, req, request)
+        return _free_chat_sync(req, request)
     if req.reading_assistant:
         # مساعدو القراءة لا يدخلون خط البحث البحثي (لجنة المراسي، الوكلاء، التوليف الإضافي، مكتب المخاطر).
         req.agent_group = None
     if req.raw_mcp:
-        return await asyncio.to_thread(_raw_mcp_chat_sync, req, request)
+        return _raw_mcp_chat_sync(req, request)
     last_user_msg = ""
     for m in reversed(req.messages):
         if m.role == "user":
@@ -24792,8 +24800,7 @@ async def chat_endpoint(req: ChatRequest, request: Request):
                     else:
                         _web_block = ""
                         try:
-                            _tav = await asyncio.to_thread(
-                                _tavily_search_sync, (search_query or last_user_msg)[:400], _tav_key, 5)
+                            _tav = _tavily_search_sync((search_query or last_user_msg)[:400], _tav_key, 5)
                             _lines = []
                             if _tav.get("answer"):
                                 _lines.append(f"إجابة مركبة من Tavily: {str(_tav.get('answer'))[:1500]}")

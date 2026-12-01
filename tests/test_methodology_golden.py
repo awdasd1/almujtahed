@@ -1239,6 +1239,26 @@ class CompareChatBoxTests(unittest.TestCase):
         self.assertNotIn("model: 'google/gemini-2.5-flash'", src)
 
 
+class ChatConcurrencyContractTests(unittest.TestCase):
+    """طلبات /api/chat المتزامنة (مسارا المقارنة خصوصًا) يجب أن تتوازى:
+    جسم البحث متزامن حاجب، فتشغيله داخل حلقة الأحداث يُسلسل الطلبات
+    واحدًا بعد آخر ويجمّد التطبيق — يُشغَّل في خيط عبر to_thread."""
+
+    def _read(self, rel):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_chat_endpoint_offloaded_to_thread(self):
+        src = self._read("web_ui/server.py")
+        self.assertIn("async def chat_endpoint(req: ChatRequest, request: Request):", src)
+        self.assertIn("return await asyncio.to_thread(_chat_endpoint_sync, req, request)", src)
+        self.assertIn("def _chat_endpoint_sync(req: ChatRequest, request: Request):", src)
+        body = src[src.index("def _chat_endpoint_sync"):]
+        body = body[:body.index("\n@app.", 100)] if "\n@app." in body[100:] else body
+        self.assertNotIn("await ", body,
+                         "جسم البحث المتزامن لا ينتظر شيئًا — كل عمله خيطي")
+
+
 class BridgeSpeedContractTests(unittest.TestCase):
     """سرعة البحث على منهج الشاملة: فهرسهم الجاهز بجسر واحد دائم
     الإحماء حيث الكلفة أغلى من التوازي، وصيغة بحث واحدة ذكية،

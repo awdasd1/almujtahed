@@ -16,6 +16,7 @@ import os
 import sys
 import json
 import re
+import time
 from pathlib import Path
 from typing import Dict, List, Any, Optional
 
@@ -234,8 +235,10 @@ def _lazy_extract_and_resolve(book_id_or_title) -> Optional[Path]:
     # قفل الكتاب نفسه داخل convert يجعل اللمسات المتزامنة تنتظر الاستخراج
     # الجاري ثم تجد الملفات جاهزة، بدل إقلاع فوري بصفحات ناقصة (1.10.270).
     print(f"📥 [Lazy] استخراج كتاب {our_id} (شاملة {their_id}) عند أول لمس…", flush=True)
+    _lazy_t0 = time.time()
     try:
         _ext = SL.extract_book(int(their_id))
+        print(f"📥 [Lazy] اكتمل استخراج كتاب {our_id} في {time.time() - _lazy_t0:.0f}ث", flush=True)
         if isinstance(_ext, dict) and _ext.get("ok") is False:
             _LAZY_DIAG.update({"error": f"الاستخراج أرجع فشلًا: {_ext.get('message') or _ext}"})
     except Exception as _exc:
