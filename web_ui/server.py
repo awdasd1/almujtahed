@@ -23185,10 +23185,12 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
     if req.reading_assistant:
         # مساعدو القراءة لا يدخلون خط البحث البحثي (لجنة المراسي، الوكلاء، التوليف الإضافي، مكتب المخاطر).
         req.agent_group = None
+    if req.mcp_direct:
+        # اختيار صريح لخوادم MCP بنماذجها المحددة عند إضافتها — يسبق
+        # علم الخام العام حتى لا يبتلعه (حادثة 2026-12-01 16:49).
+        return _mcp_direct_chat_sync(req, request)
     if req.raw_mcp:
         return _raw_mcp_chat_sync(req, request)
-    if req.mcp_direct:
-        return _mcp_direct_chat_sync(req, request)
     if _is_solo_shamela_mcp_raw_request(req):
         # «الشاملة وحدها» بلا أي خيار من الأربعة: النموذج المحدد وحده
         # مسؤول، يقود أدوات المغني بنفسه كما في أي عميل MCP خارجي.

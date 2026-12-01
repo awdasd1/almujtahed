@@ -5649,6 +5649,46 @@ async function downloadChatResearchReport(idx) {
   showMarkdownReport(L.join('\n'), 'تقرير-بحث-' + (activeSessionId || 'chat') + '.md', entry);
 }
 
+// وكلاء MCP الجامعون داخل حمولة الفريق: لا يدخلون bundles (ليسوا
+// وكلاء بحث محليين ولا يصلحون وكيلًا نشطًا)، لكنهم يُحملون في
+// agents بنوعهم ورابطهم وفروعهم المختارة ونموذجهم المحدد عند
+// إضافتهم، فيجمعون عبر خوادمهم ويعيدون تقاريرهم لمدير المشروع.
+function mcpAgentsForPayload(chosenGroups) {
+  const out = [];
+  (chosenGroups || []).forEach(grp => {
+    (grp.agents || []).forEach(agent => {
+      if (!agent || String(agent.kind || '').toLowerCase() !== 'mcp'
+          || !agent.url || agent.enabled === false) return;
+      out.push({
+        id: agent.id,
+        name: agent.name,
+        desc: agent.desc || '',
+        system_prompt: agent.systemPrompt || agent.desc || '',
+        systemPrompt: agent.systemPrompt || agent.desc || '',
+        model: agent.model || '',
+        thinking: agent.thinking || 'medium',
+        books: [],
+        booksScope: [],
+        death_max: null,
+        is_director: false,
+        role: '',
+        kind: 'mcp',
+        url: agent.url,
+        tools: toolsChosenInMcp(agent).map(t => t.name).filter(Boolean),
+        search_mode: 'hybrid',
+        use_hybrid: true,
+        context_tokens: agent.context_tokens || agent.contextTokens || 1048576,
+        extract_count: 80,
+        pool_size: 250,
+        top_k: 40,
+        temp: 0.2,
+        scope_summary: 'خادم MCP'
+      });
+    });
+  });
+  return out;
+}
+
 function buildChatAgentGroupPayload() {
   const useAgentGroup = document.getElementById('chatUseAgentGroupCheckbox')?.checked;
   if (!useAgentGroup) return null;
@@ -5727,7 +5767,7 @@ function buildChatAgentGroupPayload() {
           temp: agent.temp !== undefined ? agent.temp : 0.2,
           scope_summary: booksList.length > 0 ? `${booksList.length} كتاب محدد` : 'شامل المخزن التراثي'
         };
-      })
+      }).concat(mcpAgentsForPayload(chosen))
     }
   };
 }
@@ -6025,8 +6065,11 @@ function buildMcpDirectEntries() {
   const entries = [];
   let hasOthers = false;
   groups.filter(g => selected.has(g.id)).forEach(grp => {
-    agentsChosenInGroup(grp).forEach(agent => {
-      if (String(agent.kind || '').toLowerCase() === 'mcp' && agent.url) {
+    // وكلاء MCP لا يمرّون بـagentsChosenInGroup — تستبعدهم عمدًا لأنهم
+    // ليسوا وكلاء فريق؛ مشاركتهم بعضويتهم في المجموعة المحددة وتمكينهم،
+    // وفروعهم المختارة من toolsChosenInMcp (كـbuildChatMcpPayload).
+    (grp.agents || []).forEach(agent => {
+      if (String(agent.kind || '').toLowerCase() === 'mcp' && agent.url && agent.enabled !== false) {
         entries.push({
           name: agent.name,
           url: agent.url,
@@ -6036,9 +6079,10 @@ function buildMcpDirectEntries() {
           context: agent.context_tokens || agent.contextTokens || 1048576,
           tools: toolsChosenInMcp(agent).map(t => t.name).filter(Boolean)
         });
-      } else if (agent.enabled !== false && agent.active !== false) {
-        hasOthers = true;
       }
+    });
+    agentsChosenInGroup(grp).forEach(agent => {
+      if (agent.enabled !== false && agent.active !== false) hasOthers = true;
     });
   });
   return { entries, hasOthers };

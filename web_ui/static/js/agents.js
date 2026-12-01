@@ -1220,11 +1220,14 @@ function populateMcpModelDropdown(targetModelId = null) {
   const hidden = document.getElementById('mcpSelectedModelId');
   const triggerText = document.getElementById('mcpCustomModelTriggerText');
   if (!listEl) return;
-  const selectedModelId = targetModelId || (hidden ? hidden.value : '') || '';
+  let selectedModelId = targetModelId || (hidden ? hidden.value : '') || '';
   const build = () => {
     const modelsList = (window.openrouterModelsList && window.openrouterModelsList.length)
       ? window.openrouterModelsList : [];
     const suggested = window.SUGGESTED_MODELS || [];
+    // لا خادم يُعتمد بلا نموذج: إن لم يختر المستخدم ثُبّت أول مقترح،
+    // وإلا سقط البحث صامتًا إلى نموذج المحادثة.
+    if (!selectedModelId && suggested.length) selectedModelId = suggested[0].id;
     let html = '';
     let selectedName = '';
     const renderGroup = (title, models) => {

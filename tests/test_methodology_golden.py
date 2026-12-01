@@ -1597,6 +1597,26 @@ class McpModesContractTests(unittest.TestCase):
         self.assertIn("_mcp_collector_report", seg,
                       "وكيل الجامع من نوع MCP لا يستعلم عبر خادمه")
 
+    def test_direct_entries_not_blinded_by_team_filter(self):
+        # حادثة 2026-12-01 (16:49): بحث الباحث بخادم MCP الشاملة فعمل
+        # نموذج المحادثة لا نموذج الخادم — لأن agentsChosenInGroup
+        # تستبعد وكلاء MCP عمدًا (هم ليسوا وكلاء فريق)، فبُنيت إدخالات
+        # المباشر فارغة دائمًا وسقط الطلب إلى الخام.
+        js = self._read("web_ui/static/js/chat.js")
+        seg = js[js.index("function buildMcpDirectEntries"):
+                 js.index("function buildChatMcpPayload")]
+        self.assertIn("(grp.agents || [])", seg,
+                      "إدخالات MCP المباشرة تُبنى من مرشح يستبعد وكلاء MCP")
+        payload = js[js.index("function buildChatAgentGroupPayload"):
+                     js.index("function readChatMcps")]
+        self.assertIn("mcpAgentsForPayload", payload,
+                      "حمولة الفريق لا تحمل وكلاء MCP الجامعين إلى الخادم")
+        srv = self._read("web_ui/server.py")
+        seg2 = srv[srv.index("def _chat_endpoint_sync"):]
+        self.assertLess(seg2.index("req.mcp_direct"),
+                        seg2.index("req.raw_mcp"),
+                        "المباشر بنموذج الخادم يُبتلع خلف علم الخام العام")
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)
