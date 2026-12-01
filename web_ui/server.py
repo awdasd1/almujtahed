@@ -2466,15 +2466,26 @@ def _fold_mukhrij(text: str) -> str:
     return re.sub(r"\bابي\b", "ابو", t)
 
 
+_AMBIGUOUS_SINGLE_MUKHRIJ = frozenset({"أحمد", "مالك", "مسلم"})
+
+
 def _pick_takhrij_hit(segment: str) -> Optional[Tuple[str, str]]:
     """المخرِّج الأقرب للموضع في الجملة: أبو يعلى لا أحمد إن ورد الاسمان،
-    والمعجم الأوسط لا الكبير إن صُرِّح بالأوسط."""
+    والمعجم الأوسط لا الكبير إن صُرِّح بالأوسط.
+    كما لا يُلتقط «أحمد»/«مالك»/«مسلم» إن جاء اسم مؤلف أو محقق (مثل «ت أحمد»
+    أو «أحمد بن حجر» أو «الإمام أحمد» في الفقه) بلا قرينة تخريج."""
     s = segment or ""
     hits: List[Tuple[int, int, str, str]] = []
     for alias, canon in _TAKHRIJ_BOOKS:
         idx = s.rfind(alias)
         if idx < 0:
             continue
+        if alias in _AMBIGUOUS_SINGLE_MUKHRIJ:
+            before = s[max(0, idx - 24):idx]
+            after = s[idx + len(alias):idx + len(alias) + 12]
+            if re.search(r"(?:ت\s+|تحقيق\s+|ل|الإمام\s+|الشيخ\s+|بن\s+)$", before) or re.match(r"^\s+بن\b", after):
+                if not re.search(r"(?:أخرجه|رواه|في\s+مسند|مسند\s+|صحيح\s+|موطأ\s+)$", before):
+                    continue
         hits.append((idx + len(alias), len(alias), alias, canon))
     if not hits:
         return None
@@ -2549,7 +2560,8 @@ def _realign_citation_stamps(text: str) -> str:
                 if meta:
                     new_row = meta
                     new_row["book_id"] = prev_attrs.get("book-id")
-        elif hit and not _citation_fits_named(title, "", hit[1], hit[0]):
+        elif (hit and (_is_takhrij_context(clause) or len(hit[0].split()) >= 2)
+              and not _citation_fits_named(title, "", hit[1], hit[0])):
             try:
                 r = shamela_local_mcp.resolve_book(hit[1])
             except Exception:
@@ -2562,6 +2574,10 @@ def _realign_citation_stamps(text: str) -> str:
             loc_inner = inner
             if _STAMP_LOCATOR.search(inner or "") and len(re.sub(r"\s+", "", _STAMP_LOCATOR.sub("", inner or ""))) <= 4:
                 loc_inner = inner
+            elif (inner or "").strip() and len(re.sub(r"\s+", "", _STAMP_LOCATOR.sub("", inner or ""))) > 4:
+                loc_inner = canonical_citation_label(
+                    new_row.get("title") or title, part, page,
+                    author=new_row.get("author") or "") or inner
             else:
                 loc_inner = canonical_locator(part, page) or inner
             _sep = "، " if (inner or "").lstrip().startswith("،") else ""
@@ -10906,7 +10922,7 @@ def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments
             internal = _mcp_dispatch(tool_name, arguments or {}, None)
         except Exception as exc:
             internal = {"status": "error", "code": "TOOL_FAILED", "error": f"تعذر تنفيذ الأداة: {exc}"}
-        return json.dumps(internal, ensure_ascii=False)[:12000]
+        return json.dumps(internal, ensure_ascii=False)[:60000]
     result, _session = _mcp_post(url, {
         "jsonrpc": "2.0",
         "id": 3,

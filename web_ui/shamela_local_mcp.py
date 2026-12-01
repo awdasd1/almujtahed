@@ -1704,13 +1704,15 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
     idx = library_search.get_index()
     d = idx.dossier_topic(topic, per_cell=int(per_cell or 2), death_max=death_max)
     cap = [12 if brief else 24]
-    _enc_b = 900 if brief else 2000
+    _enc_b = 900 if brief else 2200
     _cell_b = 900 if brief else 1800
-    # أولوية قصوى: إرفاق نص واحد على الأقل من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
+    _auth_b = 2500 if brief else 5000
+    # أولوية قصوى: إرفاق نص كامل (حتى 5000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
+    # حتى لا ينقطع كلام المؤلف بعد حكاية قول المخالف قبل رده وترجيحه.
     key_auth = d.get("key_authorities") or {}
     for mh_rows in key_auth.values():
         if mh_rows:
-            _attach_texts([mh_rows[0]], _cell_b, cap)
+            _attach_texts([mh_rows[0]], _auth_b, cap)
     _attach_texts(d.get("encyclopedia_entries", []), _enc_b, cap)
     # إرفاق موزع على الطبقات: نص مضمون من كل طبقة أولًا حتى لا تنحصر النصوص
     # في المتقدمين وتُهمل الوسطى والمتأخرون، ثم جولات استيفاء على الخلايا

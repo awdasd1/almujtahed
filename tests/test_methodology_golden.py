@@ -2476,6 +2476,40 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             server._mcp_dispatch = orig_disp
 
+    def test_realign_stamps_never_hijacks_author_ahmed_and_fiqh_dossier_5000_auth_budget(self):
+        """حادثة 2026-12-01 (23:52 — fn8 وfn20):
+        1) _realign_citation_stamps لا يجوز أن يلتقط كلمة «أحمد» في اسم مؤلف أو محقق أو كتاب فقهي
+           فيبدّل الختم إلى «مسند أحمد» ويمسح اسم الكتاب فيترك (3-189) عاريًا.
+        2) fiqh_dossier يمنح أمهات المذاهب (key_authorities) ميزانية 5000 حرف لعدم بتر الرد عن حكاية الخلاف."""
+        import shamela_local_mcp as slm
+        import server
+
+        orig_resolve = slm.resolve_book
+        try:
+            slm.resolve_book = lambda q: (
+                {"status": "ok", "book_id": 6193, "title": "مسند أحمد - ط الرسالة",
+                 "author": "أحمد بن حنبل", "rel_path": "06/6193"}
+                if "مسند أحمد" in str(q) else {"status": "not_found"}
+            )
+            html_in = (
+                '<li id="fn20"><sup><small>(٢٠)</small></sup> ينظر: '
+                '<span class="cit-src" data-book="حاشية السندي على البخاري" '
+                'data-rel-path="07/9001" data-book-id="9001" data-part="3" data-page="189" data-quote="">'
+                'حاشية السندي (ت أحمد) على البخاري (3-189)</span>، وفيه احتجاج الحنفية.</li>'
+            )
+            out = server._realign_citation_stamps(html_in)
+            self.assertNotIn('data-book-id="6193"', out,
+                             f"اختطف _realign_citation_stamps حاشية تحتوي «أحمد» وحولها إلى مسند أحمد: {out}")
+            self.assertIn("حاشية السندي", out,
+                          f"مسح _realign_citation_stamps اسم الكتاب وترك الموضع عاريًا: {out}")
+        finally:
+            slm.resolve_book = orig_resolve
+
+        # 2) التأكد من أن fiqh_dossier يعطي key_authorities ميزانية 5000 حرف
+        with open(os.path.join(ROOT, "web_ui/shamela_local_mcp.py"), encoding="utf-8") as fh:
+            src_slm = fh.read()
+        self.assertIn("_auth_b = 2500 if brief else 5000", src_slm)
+
 
 if __name__ == "__main__":
     unittest.main()
