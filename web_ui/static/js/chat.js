@@ -2097,7 +2097,7 @@ function attachFootnoteHover(container) {
   }
 
   function findDef(bubble, n) {
-    const byId = bubble.querySelector(`[id="fn${n}"], [id="paper-fn${n}"]`);
+    const byId = bubble.querySelector(`[id="fn${n}"], [id="paper-fn${n}"], [id$="-fn${n}"]`);
     if (byId) return byId;
     const ar = arabic(n);
     const candidates = bubble.querySelectorAll('.footnote-item, .footnote-line, li, p');
@@ -11972,7 +11972,7 @@ function selectionPublishSources(range, host) {
   const nums = [...new Set((range.toString().match(/\(\s*[٠-٩\d۰-۹]+\s*\)/g) || [])
     .map((m) => western(m)).filter(Boolean))];
   const findDef = (n) => {
-    const byId = root.querySelector(`[id="fn${n}"], [id="paper-fn${n}"]`);
+    const byId = root.querySelector(`[id="fn${n}"], [id="paper-fn${n}"], [id$="-fn${n}"]`);
     if (byId) return byId;
     const ar = arabicDigits(n);
     for (const c of root.querySelectorAll('.footnote-item, .footnote-line, li, p')) {

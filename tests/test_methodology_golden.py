@@ -1778,6 +1778,44 @@ class McpModesContractTests(unittest.TestCase):
         self.assertEqual(changed, 1)
         self.assertIn("انظر: مجموع الفتاوى", out)
 
+    def test_print_rule_and_finalize_emit_scholarly_html_links(self):
+        # حادثة 2026-12-01 (18:33): الطباعة ظهرت بلا نوافذ إحالة في
+        # المتن ولا روابط بين المتن والحواشي — لأن _MCP_PRINT_RULE لم
+        # يأمر بوسوم HTML الأكاديمية القياسية (<sup><small>(١)</small></sup>
+        # و<ol><li id="fn1">...) التي تحوّلها الواجهة (renderScholarlyAnswer)
+        # إلى روابط a.chat-fn-ref / a.chat-fn-back ومشغّلات نافذة الشاهد.
+        self.assertIn("<sup><small>", server._MCP_PRINT_RULE)
+        self.assertIn('id="fn1"', server._MCP_PRINT_RULE)
+        self.assertIn("text-indent:30px", server._MCP_PRINT_RULE)
+        # حتى لو خالف النموذج وكتب أسطر (١) عادية، يحوّلها _mcp_print_finalize
+        # حتميًا إلى HTML الأكاديمي الكامل المرتبط:
+        plain = (
+            "## المحور الأول\n\n"
+            "ذهب الجمهور إلى وجوب السجود قبل السلام في النقص (١) وبعده في الزيادة (٢).\n\n"
+            "(١) انظر: مجموع الفتاوى لابن تيمية (2-368)\n"
+            "(٢) ينظر: الموافقات للشاطبي (2-413)"
+        )
+        out, _, _ = server._mcp_print_finalize(plain, "")
+        self.assertIn("<sup><small>(١)</small></sup>", out,
+                      "المتن بلا وسم <sup><small> فلا روابط ولا نوافذ إحالة")
+        self.assertIn('<li id="fn1"><sup><small>(١)</small></sup>', out,
+                      "الحاشية بلا <li id=fn1><sup><small> فلا رابط رجوع للمتن")
+        self.assertIn('<li id="fn2"><sup><small>(٢)</small></sup>', out)
+        self.assertIn("<ol>", out)
+        self.assertIn("cit-src", out)
+        # تطبيع <sup>(١)</sup> الناقص <small> داخل HTML أيضًا:
+        partial_html = (
+            '<p style="text-indent:30px">قول محقق<sup>(١)</sup>.</p>\n'
+            '<hr>\n<ol>\n<li id="fn1"><sup>(١)</sup> انظر: مجموع الفتاوى لابن تيمية (2-368)</li>\n</ol>'
+        )
+        out_p, _, _ = server._mcp_print_finalize(partial_html, "")
+        self.assertIn("<sup><small>(١)</small></sup>", out_p)
+        self.assertIn('<li id="fn1"><sup><small>(١)</small></sup>', out_p)
+        # في chat.js: findDef يطابق المعرّف المسبوق بنطاق الرسالة (c0-fn1):
+        js = self._read("web_ui/static/js/chat.js")
+        self.assertIn('[id$="-fn${n}"]', js,
+                      "findDef لا يطابق معرّف الحاشية المسبوق بنطاق الرسالة")
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)

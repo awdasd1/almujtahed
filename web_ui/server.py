@@ -22944,17 +22944,168 @@ def _mcp_tools_brief(*, key: str, model: str, question: str,
 
 
 _MCP_PRINT_RULE = (
-    "══ ضبط الطباعة المنسقة مع الحواشي (ملزم في جوابك النهائي) ══\n"
-    "اكتب الجواب بحثًا أكاديميًا شرعيًا: عنوان ومحاور مرقمة، وفي "
-    "المتن أرقام حواشٍ مرتفعة (١)(٢)… بعد كل نقل أو تقرير منقول، "
-    "وفي ذيل الجواب تعريفات الحواشي أسطرًا مرقمة بصيغة: (١) انظر: "
-    "اسم الكتاب للمؤلف (جزء-صفحة) للنقل الحرفي بلفظه، و(١) ينظر: "
-    "للنقل بالمعنى، والموضع بأرقام لاتينية بين قوسين إنجليزيين، "
-    "ولكتاب الجزء الواحد: اسم الكتاب للمؤلف ص (صفحة). اسم الكتاب "
-    "وجزؤه وصفحته كما أعادتها أدوات MCP حرفيًا — لا تخترع موضعًا "
-    "ولا كتابًا. لا تذكر اسم كتاب ولا موضعًا في المتن نفسه، ولا "
-    "قائمة مصادر منفصلة عن الحواشي."
+    "══ ضبط الطباعة المنسقة مع الحواشي (ملزم بحروفه في جوابك النهائي) ══\n"
+    "أخرج الجواب بحثًا شرعيًا أكاديميًا جاهزًا للطباعة بوسوم HTML "
+    "(لا تستخدم ماركداون ولا # ولا **):\n"
+    "١- الفقرات في المتن بإزاحة بادئة: "
+    '<p style="text-indent:30px">نص الفقرة هنا.</p> '
+    "والعناوين الفرعية والآيات والأحاديث بخط عريض: <b>العنوان</b> داخل <p>.\n"
+    "٢- أرقام الإحالات في المتن مرتفعة بين قوسين بوسم HTML الدقيق: "
+    "<sup><small>(١)</small></sup>، <sup><small>(٢)</small></sup>… "
+    "بعد كل نقل أو دليل أو قول أو تخريج، والانتقال الآلي بين المتن "
+    "والحواشي وظهور نافذة الإحالة في المتن قائمان على هذا الوسم تمامًا.\n"
+    "٣- لا تذكر اسم كتاب ولا جزءًا ولا صفحة في المتن نفسه، ولا تكتب "
+    "قائمة مصادر منفصلة عن الحواشي.\n"
+    "٤- الحواشي في ذيل الجواب بهذا القالب الملزم حرفيًا (لا إزاحة في "
+    "سطر الحاشية، ويبدأ id من fn1 ثم fn2 بالتطابق التام مع المتن):\n"
+    "<hr>\n<ol>\n"
+    '<li id="fn1"><sup><small>(١)</small></sup> انظر: اسم الكتاب للمؤلف (2-368).</li>\n'
+    "</ol>\n"
+    "٥- صدّر النقل الحرفي بـ«انظر:» والنقل بالمعنى بـ«ينظر:»، والموضع "
+    "بأرقام لاتينية بين قوسين إنجليزيين (جزء-صفحة)، ولذي الجزء الواحد "
+    "ص (صفحة)، باسم الكتاب وجزئه وصفحته كما أعادتها أدوات MCP حرفيًا."
 )
+
+
+def _to_arabic_indic(num: int) -> str:
+    return str(num).translate(str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩"))
+
+
+def _md_inline_to_html(s: str) -> str:
+    s = re.sub(r"\*\*([^*\n]+?)\*\*", r"<b>\1</b>", s)
+    s = re.sub(r"(?<!\*)\*([^*\n]+?)\*(?!\*)", r"<i>\1</i>", s)
+    return s
+
+
+def _mcp_plan_to_html(plan_text: str) -> str:
+    """يحوّل خطة البحث إلى HTML نظيف عند إلصاقها في صدر جواب مطبوع
+    بوسوم HTML، حتى لا تظهر رموز ## و** خامًا داخل العرض الأكاديمي."""
+    parts = ['<div class="mcp-plan-box">', "<p><b>📋 خطة البحث</b></p>"]
+    for raw_line in (plan_text or "").splitlines():
+        line = raw_line.strip()
+        if not line:
+            continue
+        if re.match(r"^[-*_]{3,}$", line):
+            continue
+        hm = re.match(r"^#{1,6}\s+(.*)$", line)
+        if hm:
+            parts.append(f"<p><b>{_md_inline_to_html(hm.group(1).strip())}</b></p>")
+            continue
+        parts.append(f"<p>{_md_inline_to_html(line)}</p>")
+    parts.append("</div><hr>")
+    return "\n".join(parts)
+
+
+def _normalize_scholarly_footnotes_html(text: str) -> str:
+    """حارس حتمي لبنية الطباعة الأكاديمية (حادثة 2026-12-01 18:33):
+    يضمن وجود <sup><small>(١)</small></sup> في المتن وقائمة
+    <hr><ol><li id="fn1"><sup><small>(١)</small></sup> ...</li></ol>
+    في الذيل — وهي البنية التي تحوّلها الواجهة (renderScholarlyAnswer
+    وattachFootnoteHover) إلى روابط انتقال متبادل ونوافذ إحالات في المتن."""
+    if not text:
+        return text
+    # 1) تطبيع أي <sup>(١)</sup> ناقص <small> إلى <sup><small>(١)</small></sup>
+    text = re.sub(
+        r"<sup>\s*\(\s*([٠-٩۰-۹0-9]{1,3})\s*\)\s*</sup>",
+        lambda m: f"<sup><small>({m.group(1)})</small></sup>",
+        text,
+        flags=re.I,
+    )
+    # 2) إن وُجدت قائمة <li id="fnN"> بالفعل: اضمن وجود <sup><small>(ن)</small></sup>
+    # في صدر كل بند حتى يُولَّد رابط الرجوع a.chat-fn-back
+    if re.search(r'<li\b[^>]*\bid=["\']fn\d+["\']', text, re.I):
+        def _fix_li(m):
+            open_tag, num_str, rest = m.group(1), m.group(2), m.group(3)
+            if re.match(r"\s*<sup>\s*<small>\s*\(", rest, re.I):
+                return m.group(0)
+            ar_n = _to_arabic_indic(int(num_str))
+            rest_clean = re.sub(
+                r"^\s*(?:<sup>\s*)?(?:\(\s*[٠-٩۰-۹0-9]{1,3}\s*\)|\[\s*[٠-٩۰-۹0-9]{1,3}\s*\])(?:\s*</sup>)?\s*",
+                "", rest, flags=re.I)
+            return f"{open_tag}<sup><small>({ar_n})</small></sup> {rest_clean}"
+        text = re.sub(
+            r'(<li\b[^>]*\bid=["\']fn(\d+)["\'][^>]*>)([\s\S]*?)(?=</li>)',
+            _fix_li, text, flags=re.I)
+        return text
+
+    # 3) لم يُخرج النموذج <ol><li id="fnN"> بل كتب الحواشي أسطرًا (١) انظر:...
+    defs = _footnote_defs(text)
+    if not defs:
+        return text
+    first_start = min(d["start"] for d in defs)
+    body_part = text[:first_start]
+    # أزل فاصل أو عنوان «الحواشي» الختامي قبل كتلة الحواشي
+    body_part = re.sub(
+        r"(?:\n\s*(?:---+|___+|\*\*\*+|<hr\s*/?>)\s*|\n\s*(?:#{1,6}\s*|<p[^>]*>\s*<b>\s*|\*\*)?(?:ثبت\s+)?(?:الحواشي|الهوامش|الحواشي والإحالات|المصادر والمراجع)(?:\s*</b>\s*</p>|\*\*)?\s*:?\s*)+\s*$",
+        "", body_part, flags=re.I).rstrip()
+
+    # أرقام الحواشي المعرّفة فعلًا فقط — لا نمسّ غيرها في المتن
+    defined_nums = {int(d["num"]) for d in defs if d.get("num")}
+    if defined_nums:
+        def _lift_ref(m):
+            raw_d = m.group(1)
+            n = _footnote_number(raw_d)
+            if n in defined_nums:
+                return f"<sup><small>({_to_arabic_indic(n)})</small></sup>"
+            return m.group(0)
+        # استبدل (١) أو [١] غير المغلّفة مسبقًا بـ<sup>
+        tokens = re.split(r"(<sup\b[^>]*>[\s\S]*?</sup>|<[^>]+>)", body_part, flags=re.I)
+        out_tokens = []
+        for tok in tokens:
+            if tok.startswith("<"):
+                out_tokens.append(tok)
+            else:
+                tok = re.sub(r"(?:\(|\[)\s*([٠-٩۰-۹0-9]{1,3})\s*(?:\)|\])", _lift_ref, tok)
+                out_tokens.append(tok)
+        body_part = "".join(out_tokens)
+
+    # إن كان المتن ماركداون بلا وسوم <p>، حوّله إلى HTML طباعي متوافق مع renderScholarlyAnswer
+    if not re.search(r"<p[\s>]", body_part, re.I):
+        html_blocks = []
+        for para in re.split(r"\n{2,}", body_part):
+            p = para.strip()
+            if not p:
+                continue
+            if re.match(r"^[-*_]{3,}$", p):
+                html_blocks.append("<hr>")
+                continue
+            # قد تتجاور عناوين وفقرات في كتلة واحدة مفصولة بسطر مفرد
+            lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
+            buf = []
+            for ln in lines:
+                hm = re.match(r"^#{1,6}\s+(.*)$", ln)
+                if hm:
+                    if buf:
+                        html_blocks.append(
+                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+                        buf = []
+                    html_blocks.append(f"<p><b>{_md_inline_to_html(hm.group(1).strip())}</b></p>")
+                elif re.match(r"^[-*•]\s+", ln):
+                    if buf:
+                        html_blocks.append(
+                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+                        buf = []
+                    html_blocks.append(f"<p>{_md_inline_to_html(ln)}</p>")
+                else:
+                    buf.append(ln)
+            if buf:
+                html_blocks.append(
+                    f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+        body_part = "\n".join(html_blocks)
+
+    fn_items = []
+    for d in sorted(defs, key=lambda x: x["start"]):
+        n = int(d.get("num") or (len(fn_items) + 1))
+        ar_n = _to_arabic_indic(n)
+        fn_body = (d.get("body") or "").strip()
+        fn_body = re.sub(
+            r"^(?:<sup>\s*(?:<small>\s*)?)?(?:\(\s*[٠-٩۰-۹0-9]{1,3}\s*\)|\[\s*[٠-٩۰-۹0-9]{1,3}\s*\])(?:\s*(?:</small>\s*)?</sup>)?\s*",
+            "", fn_body, flags=re.I)
+        fn_body = re.sub(r"</?p[^>]*>", "", fn_body, flags=re.I).strip()
+        fn_items.append(
+            f'<li id="fn{n}"><sup><small>({ar_n})</small></sup> {_md_inline_to_html(fn_body)}</li>')
+
+    return body_part + "\n<hr>\n<ol>\n" + "\n".join(fn_items) + "\n</ol>"
 
 
 def _mcp_print_leads_adjust(text: str, key: str) -> Tuple[str, int]:
@@ -22983,8 +23134,9 @@ def _mcp_print_leads_adjust(text: str, key: str) -> Tuple[str, int]:
         if not want:
             continue
         body = d["body"] or ""
-        m = re.match(r"(\s*(?:\(\s*[٠-٩0-9]+\s*\)\s*)?)(انظر|ينظر)(\s*:)",
-                     body)
+        m = re.match(
+            r"(\s*(?:<sup[^>]*>\s*(?:<small[^>]*>\s*)?)?(?:\(\s*[٠-٩0-9]+\s*\))?(?:\s*(?:</small>\s*)?</sup>)?\s*)(انظر|ينظر)(\s*:)",
+            body, flags=re.I)
         if m and m.group(2) != want:
             new_body = body[:m.start(2)] + want + body[m.end(2):]
             seg = text[d["start"]:d["end"]]
@@ -23011,12 +23163,13 @@ def _mcp_drop_warning_marks(text: str) -> str:
 
 
 def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
-    """ختم طباعة المغني لجواب MCP: ضبط الصدور بوكيل الطباعة، توحيد
-    الإحالات، ختمها من قاعدة الشاملة أختام cit-src (تُعرض حواشٍ
-    مرتبطة بالمتن ونوافذ إحالات في الواجهة)، كنسة الحواشي، والتحقق
-    الأخير من سلامة الأختام — ثم إسقاط كل وسم تحذير: بحوث MCP بلا
-    تقرير بحث ولا تحذيرات في المتن."""
-    adjusted, leads = _mcp_print_leads_adjust(text, key)
+    """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
+    (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
+    بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
+    cit-src (تُعرض حواشيَ مرتبطة بالمتن ونوافذ إحالات في الواجهة)،
+    كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير."""
+    structured = _normalize_scholarly_footnotes_html(text)
+    adjusted, leads = _mcp_print_leads_adjust(structured, key)
     stamped, unresolved = enrich_unstamped_citations(
         enforce_standard_citations(adjusted))
     swept, stats = _footnote_icon_sweep(stamped)
@@ -23164,10 +23317,14 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                     print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
                           f"({exc}) — أُبقي الأصل", flush=True)
             if plan_text:
-                # الخطة معلنة في صدر الجواب لا توجيهًا خفيًا: يراها
-                # الباحث ويرى تنفيذ محاورها في متن البحث بعدها.
-                reply_text = ("## 📋 خطة البحث\n\n" + plan_text
-                              + "\n\n---\n\n" + reply_text)
+                # الخطة معلنة في صدر الجواب لا توجيهًا خفيًا: عند
+                # تفعيل الطباعة تُصاغ HTML حتى لا تظهر ## خامًا فوق
+                # إخراج renderScholarlyAnswer الأكاديمي.
+                if getattr(req, "print_format", False) and re.search(r"<p[\s>]|<sup[\s>]|<ol[\s>]", reply_text or "", re.I):
+                    reply_text = _mcp_plan_to_html(plan_text) + "\n" + reply_text
+                else:
+                    reply_text = ("## 📋 خطة البحث\n\n" + plan_text
+                                  + "\n\n---\n\n" + reply_text)
             return {"name": name, "model": model, "reply": reply_text,
                     "rounds": out["rounds"]}
         except Exception as exc:
