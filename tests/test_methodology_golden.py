@@ -2767,6 +2767,67 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("scope", guide)
         self.assertIn("OWN VIEW vs REPORTED VIEW", guide)
 
+    def test_dossier_relaxed_query_fallback_1_10_943(self):
+        """
+        حالة ذهبية (1.10.943): عند البحث بعبارة فقهية طويلة تحوي معطوفات طرفية مثل
+        «سجود السهو قبل السلام وبعده»، يجب ألا تسقط 8 من 9 كتب في khilaf_and_shuruh
+        بسبب واو «وبعده»؛ بل يتدرّج البحث تلقائيًا إلى العبارة المحورية مع بقاء المطابقة
+        الأدق في المقدمة.
+        """
+        from web_ui import library_search as ls
+
+        class _FakeLib:
+            _KHILAF_SHURUH_IDS = ls.LibraryIndex._KHILAF_SHURUH_IDS
+            _ENCYCLOPEDIA_IDS = []
+            _DOSSIER_LAYERS = []
+            _MADHHAB_CATS = {"حنبلي": ["الفقه الحنبلي"]}
+            _edition_key = staticmethod(ls.LibraryIndex._edition_key)
+            _authority_ids_for_madhhab = lambda self, m: [5792, 2437, 819] if m == "حنبلي" else []
+
+            def search_headings(self, *a, **kw):
+                return {"results": []}
+
+            def search(self, query, mode="phrase", book_ids=None, **kw):
+                bids = list(book_ids or [])
+                q = query.strip()
+                # الصيغة الكاملة بـ«وبعده» تطابق فتح الباري فقط (مثل الواقع الحي تمامًا)
+                if "وبعده" in q:
+                    if 1455 in bids:
+                        return {"results": [{"book_id": 1455, "title": "فتح الباري", "author": "ابن حجر", "part": "3", "page_num": 94}]}
+                    return {"results": []}
+                # الصيغة المخففة بدون «وبعده» تطابق بقية الشروح وكتب الخلاف العالي والأمهات
+                if "سجود السهو" in q:
+                    catalog = {
+                        1455: ("فتح الباري", "ابن حجر", "3", 94),
+                        1473: ("شرح النووي على مسلم", "النووي", "5", 61),
+                        2437: ("المغني لابن قدامة", "ابن قدامة", "2", 420),
+                        5841: ("بداية المجتهد", "ابن رشد", "1", 190),
+                        1478: ("الاستذكار", "ابن عبد البر", "2", 310),
+                        5792: ("كشاف القناع", "البهوتي", "1", 409),
+                        819: ("الإنصاف", "المرداوي", "2", 145),
+                    }
+                    out = []
+                    for b in bids:
+                        if b in catalog:
+                            t, a, p, pn = catalog[b]
+                            out.append({"book_id": b, "title": t, "author": a, "part": p, "page_num": pn})
+                    return {"results": out}
+                return {"results": []}
+
+        # نربط الدالة الأصلية dossier_topic بالنسخة الوهمية
+        fake = _FakeLib()
+        fake.dossier_topic = ls.LibraryIndex.dossier_topic.__get__(fake, _FakeLib)
+        out = fake.dossier_topic("سجود السهو قبل السلام وبعده")
+        ks = out.get("khilaf_and_shuruh") or []
+        ks_ids = [r["book_id"] for r in ks]
+        self.assertGreaterEqual(len(ks_ids), 5, f"يجب أن تعود 5 كتب خلاف/شروح على الأقل بعد التخفيف التدريجي، العائد: {ks_ids}")
+        self.assertEqual(ks_ids[0], 1455, "المطابقة الأدق (فتح الباري) يجب أن تبقى أولاً")
+        self.assertIn(1473, ks_ids)
+        self.assertIn(2437, ks_ids)
+        self.assertIn(5841, ks_ids)
+        ka_hanbali = (out.get("key_authorities") or {}).get("حنبلي") or []
+        self.assertGreaterEqual(len(ka_hanbali), 2, f"يجب أن تعود أمهات المذهب بعد التخفيف التدريجي، العائد: {ka_hanbali}")
+
 
 if __name__ == "__main__":
     unittest.main()

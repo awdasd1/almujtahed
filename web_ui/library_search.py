@@ -488,46 +488,93 @@ class LibraryIndex:
             return self.search_headings(topic, mode="phrase", categories=fiqh_cats,
                                         death_max=death_max, limit=8)
 
+        def _relaxed_queries(text: str) -> list:
+            """صيغ مخففة تدريجيًا للعبارات الطويلة ذات المعطوفات الطرفية (مثل «سجود السهو قبل السلام وبعده»)
+            تُستعمل احتياطًا فقط عند قلة المطابقات على الصيغة الكاملة."""
+            toks = [w for w in text.split() if w.strip()]
+            if len(toks) <= 2:
+                return []
+            cands = []
+            # 1) إسقاط المعطوفات الطرفية بواو عطف (مثل «وبعده» أو «وشروطه»)
+            no_tail_waw = list(toks)
+            while len(no_tail_waw) > 2 and no_tail_waw[-1].startswith("و") and len(no_tail_waw[-1]) >= 3:
+                no_tail_waw.pop()
+            if len(no_tail_waw) < len(toks):
+                cands.append(" ".join(no_tail_waw))
+            # 2) تقصير تدريجي من الذيل حتى كلمتين محوريتين
+            cur = list(no_tail_waw)
+            while len(cur) > 2:
+                cur = cur[:-1]
+                q_str = " ".join(cur)
+                if q_str not in cands and q_str != text:
+                    cands.append(q_str)
+            return cands
+
+        relaxed_qs = _relaxed_queries(topic)
+
         def _fetch_khilaf_shuruh():
             # شريحة شروح الحديث وكتب الخلاف العالي الجامعة (فتح الباري، شرح النووي،
             # المغني، بداية المجتهد، الاستذكار، الإشراف/الأوسط، نيل الأوطار، طرح التثريب)
+            picked_ks, seen_ks = [], set()
+
+            def _absorb(hits):
+                for h in hits or []:
+                    ek = self._edition_key(h)
+                    if ek in seen_ks:
+                        continue
+                    seen_ks.add(ek)
+                    picked_ks.append(h)
+                    if len(picked_ks) >= 6:
+                        return True
+                return False
+
             r_ks = self.search(topic, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS),
                                death_max=death_max, limit=18)
-            if len(r_ks.get("results") or []) < 4:
-                r_w = self.search(topic, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
-                                  death_max=death_max, limit=18)
-                combined = list(r_ks.get("results") or []) + list(r_w.get("results") or [])
-            else:
-                combined = list(r_ks.get("results") or [])
-            picked_ks, seen_ks = [], set()
-            for h in combined:
-                ek = self._edition_key(h)
-                if ek in seen_ks:
-                    continue
-                seen_ks.add(ek)
-                picked_ks.append(h)
-                if len(picked_ks) >= 6:
-                    break
+            if not _absorb(r_ks.get("results")):
+                if len(picked_ks) < 5:
+                    r_w = self.search(topic, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
+                                      death_max=death_max, limit=18)
+                    _absorb(r_w.get("results"))
+                for rq in relaxed_qs:
+                    if len(picked_ks) >= 5:
+                        break
+                    r_rel = self.search(rq, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
+                                        death_max=death_max, limit=18)
+                    if _absorb(r_rel.get("results")):
+                        break
             return picked_ks
 
         def _fetch_madhhab_auth(madhhab):
             auth_ids = self._authority_ids_for_madhhab(madhhab)
             if not auth_ids:
                 return madhhab, []
+            picked_auth, seen_a = [], set()
+
+            def _absorb_a(hits):
+                for h in hits or []:
+                    ek = self._edition_key(h)
+                    if ek in seen_a:
+                        continue
+                    seen_a.add(ek)
+                    picked_auth.append(h)
+                    if len(picked_auth) >= 4:
+                        return True
+                return False
+
             r_auth = self.search(topic, mode="phrase", book_ids=auth_ids,
                                  death_max=death_max, limit=12)
-            if not r_auth.get("results"):
-                r_auth = self.search(topic, mode="words", book_ids=auth_ids,
-                                     death_max=death_max, limit=12)
-            picked_auth, seen_a = [], set()
-            for h in r_auth.get("results", []):
-                ek = self._edition_key(h)
-                if ek in seen_a:
-                    continue
-                seen_a.add(ek)
-                picked_auth.append(h)
-                if len(picked_auth) >= 4:
-                    break
+            if not _absorb_a(r_auth.get("results")):
+                if len(picked_auth) < 2:
+                    r_w = self.search(topic, mode="words", book_ids=auth_ids,
+                                      death_max=death_max, limit=12)
+                    _absorb_a(r_w.get("results"))
+                for rq in relaxed_qs:
+                    if len(picked_auth) >= 2:
+                        break
+                    r_rel = self.search(rq, mode="words", book_ids=auth_ids,
+                                        death_max=death_max, limit=12)
+                    if _absorb_a(r_rel.get("results")):
+                        break
             return madhhab, picked_auth
 
         def _fetch_cell(lname, dmin, eff_max, madhhab, cats):
