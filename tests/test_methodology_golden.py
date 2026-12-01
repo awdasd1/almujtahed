@@ -1816,6 +1816,47 @@ class McpModesContractTests(unittest.TestCase):
         self.assertIn('[id$="-fn${n}"]', js,
                       "findDef لا يطابق معرّف الحاشية المسبوق بنطاق الرسالة")
 
+    def test_print_mode_forbids_and_strips_tables(self):
+        # قرار الباحث 2026-12-01 (18:47): منع أي جداول عند استخدام
+        # أداة الطباعة لأن للتطبيق أداة خاصة لرسم الجداول متى احتاجها.
+        import types
+        g = server._mcp_guidance_system(types.SimpleNamespace(
+            research_anchors=False, print_format=True,
+            plan_indexes=False, tools_manager=False))
+        self.assertNotIn("وجداول مقارنة", g,
+                         "توجيه الطباعة ما زال يطلب جداول مقارنة")
+        self.assertIn("يُمنع", g)
+        self.assertIn("جداول", server._MCP_PRINT_RULE)
+        self.assertIn("يُمنع", server._MCP_PRINT_RULE)
+        self.assertIn("يُمنع إنشاء أي جداول", server.ACADEMIC_ANSWER_RULE)
+        # حارس حتمي: لو سرّب النموذج جدول HTML أو ماركداون يُحوَّل
+        # إلى فقرات نثرية بلا <table> ولا ضياع محتوى ولا إحالات:
+        with_html_table = (
+            '<p style="text-indent:30px">تمهيد<sup><small>(١)</small></sup>.</p>\n'
+            '<table><thead><tr><th>الحالة</th><th>الموضع</th></tr></thead>'
+            '<tbody><tr><td>النقص</td><td>قبل السلام<sup><small>(١)</small></sup></td></tr>'
+            '<tr><td>الزيادة</td><td>بعد السلام</td></tr></tbody></table>\n'
+            '<hr>\n<ol>\n<li id="fn1"><sup><small>(١)</small></sup> انظر: مجموع الفتاوى لابن تيمية (2-368)</li>\n</ol>'
+        )
+        out1, _, _ = server._mcp_print_finalize(with_html_table, "")
+        self.assertNotIn("<table", out1.lower(), "تسرّب <table> في إخراج الطباعة")
+        self.assertIn("قبل السلام", out1)
+        self.assertIn("بعد السلام", out1)
+        self.assertIn("<sup><small>(١)</small></sup>", out1)
+        with_md_table = (
+            "## مقارنة\n\n"
+            "| الحالة | الموضع |\n"
+            "| --- | --- |\n"
+            "| النقص | قبل السلام (١) |\n"
+            "| الزيادة | بعد السلام |\n\n"
+            "(١) انظر: مجموع الفتاوى لابن تيمية (2-368)"
+        )
+        out2, _, _ = server._mcp_print_finalize(with_md_table, "")
+        self.assertNotIn("<table", out2.lower())
+        self.assertNotIn("| --- |", out2)
+        self.assertIn("قبل السلام", out2)
+        self.assertIn("بعد السلام", out2)
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)

@@ -2333,6 +2333,7 @@ ACADEMIC_ANSWER_RULE = """
 التعداد الكتابي: التعداد (أولًا: / ثانيًا:...) تكون كل فقرة منه في سطر مستقل.
 إزاحة الفقرات: استخدم إزاحة بادئة مقدارها 30px من بداية السطر الأول لكل فقرة مستقلة في المتن باستخدام: <p style="text-indent:30px">النص هنا</p>.
 الفقرات: كل فقرة في سطر مستقل، ولا تجعل سطرًا فارغًا بين الفقرات.
+الجداول: يُمنع إنشاء أي جداول مطلقًا (لا <table> ولا جداول ماركداون بـ |)؛ اعرض الفروق والمقارنات بنثر مرتب وعناوين وفقرات، لأن في التطبيق أداة خاصة مستقلة لرسم الجداول متى احتاجها الباحث.
 شكل الحاشية الملزم:
 <p style="text-indent:30px">متن الفقرة<sup><small>(١)</small></sup>.</p>
 <hr>
@@ -22775,8 +22776,11 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
                      "اعتماده، ولا تُبقِ إلا ما ثبت.")
     if getattr(req, "print_format", False):
         parts.append("الطباعة المنسقة: رتّب جوابك النهائي في قالب طباعي "
-                     "منسق: عناوين للمحاور، وجداول مقارنة عند الاقتضاء، "
-                     "وإحالة كاملة بعد كل نقل (الكتاب، الجزء، الصفحة).")
+                     "منسق بوسوم HTML: عناوين للمحاور، وفقرات بإزاحة "
+                     "بادئة، وحواشٍ مرقمة في الذيل بإحالة كاملة بعد كل "
+                     "نقل (الكتاب، الجزء، الصفحة). ويُمنع إنشاء أي جداول "
+                     "مطلقًا (لا HTML ولا ماركداون) لأن للتطبيق أداة "
+                     "خاصة لرسم الجداول متى احتاجها الباحث.")
     if not parts:
         return ""
     return "توجيهات بحث من تطبيق المغني:\n" + "\n".join(f"- {p}" for p in parts)
@@ -22963,8 +22967,83 @@ _MCP_PRINT_RULE = (
     "</ol>\n"
     "٥- صدّر النقل الحرفي بـ«انظر:» والنقل بالمعنى بـ«ينظر:»، والموضع "
     "بأرقام لاتينية بين قوسين إنجليزيين (جزء-صفحة)، ولذي الجزء الواحد "
-    "ص (صفحة)، باسم الكتاب وجزئه وصفحته كما أعادتها أدوات MCP حرفيًا."
+    "ص (صفحة)، باسم الكتاب وجزئه وصفحته كما أعادتها أدوات MCP حرفيًا.\n"
+    "٦- يُمنع إنشاء أي جداول مطلقًا (لا <table> ولا جداول ماركداون بـ |)؛ "
+    "اعرض الفروق والمقارنات بنثر مرتب وعناوين وفقرات، لأن في التطبيق أداة "
+    "خاصة مستقلة لرسم الجداول متى احتاجها الباحث."
 )
+
+
+def _strip_tables_to_prose(text: str) -> str:
+    """حارس حتمي لمنع الجداول عند تفعيل أداة الطباعة (قرار الباحث
+    2026-12-01 18:47): يحوّل أي <table> أو جدول ماركداون تسرّب رغم
+    التعليمات إلى فقرات نثرية تحفظ محتوى الخلايا وأرقام حواشيها."""
+    if not text:
+        return text
+
+    def _html_table_to_paras(m: "re.Match") -> str:
+        tbl = m.group(0)
+        rows = re.findall(r"<tr\b[^>]*>([\s\S]*?)</tr>", tbl, flags=re.I)
+        if not rows:
+            return ""
+        headers: List[str] = []
+        paras: List[str] = []
+        for idx, row_html in enumerate(rows):
+            ths = re.findall(r"<th\b[^>]*>([\s\S]*?)</th>", row_html, flags=re.I)
+            tds = re.findall(r"<td\b[^>]*>([\s\S]*?)</td>", row_html, flags=re.I)
+            if idx == 0 and ths and not tds:
+                headers = [re.sub(r"<[^>]+>", "", h).strip() for h in ths]
+                continue
+            cells = [c.strip() for c in (tds or ths)]
+            cells = [c for c in cells if re.sub(r"<[^>]+>", "", c).strip()]
+            if not cells:
+                continue
+            if headers and len(headers) == len(cells):
+                parts = []
+                for h, c in zip(headers, cells):
+                    parts.append(f"<b>{h}:</b> {c}" if h else c)
+                line = " — ".join(parts)
+            else:
+                line = " — ".join(cells)
+            paras.append(f'<p style="text-indent:30px">{line}</p>')
+        return "\n".join(paras)
+
+    text = re.sub(r"<table\b[^>]*>[\s\S]*?</table>", _html_table_to_paras, text, flags=re.I)
+
+    # جداول ماركداون: صف رأس بـ|، يليه صف فاصل |---|، ثم صفوف بـ|
+    lines = text.splitlines()
+    out_lines: List[str] = []
+    i = 0
+    sep_re = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
+
+    def _split_md_row(ln: str) -> List[str]:
+        s = ln.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if s.endswith("|"):
+            s = s[:-1]
+        return [c.strip() for c in s.split("|")]
+
+    while i < len(lines):
+        if (i + 1 < len(lines) and "|" in lines[i]
+                and sep_re.match(lines[i + 1])):
+            headers = _split_md_row(lines[i])
+            i += 2
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                cells = _split_md_row(lines[i])
+                if any(cells):
+                    if headers and len(headers) == len(cells):
+                        parts = [f"**{h}:** {c}" if h else c
+                                 for h, c in zip(headers, cells) if c]
+                        out_lines.append(" — ".join(parts))
+                    else:
+                        out_lines.append(" — ".join(c for c in cells if c))
+                i += 1
+            out_lines.append("")
+            continue
+        out_lines.append(lines[i])
+        i += 1
+    return "\n".join(out_lines)
 
 
 def _to_arabic_indic(num: int) -> str:
@@ -22980,6 +23059,7 @@ def _md_inline_to_html(s: str) -> str:
 def _mcp_plan_to_html(plan_text: str) -> str:
     """يحوّل خطة البحث إلى HTML نظيف عند إلصاقها في صدر جواب مطبوع
     بوسوم HTML، حتى لا تظهر رموز ## و** خامًا داخل العرض الأكاديمي."""
+    plan_text = _strip_tables_to_prose(plan_text or "")
     parts = ['<div class="mcp-plan-box">', "<p><b>📋 خطة البحث</b></p>"]
     for raw_line in (plan_text or "").splitlines():
         line = raw_line.strip()
@@ -23004,6 +23084,7 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
     وattachFootnoteHover) إلى روابط انتقال متبادل ونوافذ إحالات في المتن."""
     if not text:
         return text
+    text = _strip_tables_to_prose(text)
     # 1) تطبيع أي <sup>(١)</sup> ناقص <small> إلى <sup><small>(١)</small></sup>
     text = re.sub(
         r"<sup>\s*\(\s*([٠-٩۰-۹0-9]{1,3})\s*\)\s*</sup>",
