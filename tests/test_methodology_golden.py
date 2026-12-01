@@ -1352,6 +1352,93 @@ class BridgeSpeedContractTests(unittest.TestCase):
         self.assertIn('h.get("snippet")', seg)
 
 
+class DirectStoreReadTests(unittest.TestCase):
+    """قراءة الصفحات من مخزن الشاملة مباشرة بلا تحويل الكتاب كله.
+
+    الخطأ الأصلي (مقارنة حية 2026-12-01): كل كتاب جديد لمسه النموذج
+    بأداة قراءة دفَع تحويلًا كاملًا من تطبيق الشاملة (3–166 ثانية
+    للكتاب، 16 كتابًا في جولة واحدة) قبل قراءة أي صفحة، فصارت
+    المقارنة دقائق طويلة بينما الخادم الذي يقرأ صفحات المخزن
+    مباشرة (كما في Claude Desktop) ينتهي في أقل من دقيقة.
+    العقد: أدوات القراءة الصفحية لا تستخرج كتابًا كاملًا أبدًا؛
+    تقرأ الصفحة المطلوبة من مخزن Lucene مباشرة، والاستخراج الكسول
+    يبقى ملاذًا أخيرًا عند تعذر القراءة المباشرة فقط."""
+
+    def _read(self, rel):
+        with open(os.path.join(ROOT, rel), encoding="utf-8") as fh:
+            return fh.read()
+
+    def test_store_level_reader_exists(self):
+        src = self._read("web_ui/shamela_link.py")
+        for name in ("def direct_page_map", "def direct_read_pages",
+                     "def direct_toc"):
+            self.assertIn(name, src, f"قارئ المخزن المباشر مفقود: {name}")
+
+    def test_read_tools_try_direct_before_extraction(self):
+        src = self._read("web_ui/shamela_local_mcp.py")
+        self.assertIn("allow_lazy", src,
+                      "resolve_book_files لا يقبل كبح الاستخراج الكسول")
+        for fn in ("def get_page(", "def get_page_range(",
+                   "def get_book_toc(", "def build_book_map(",
+                   "def get_issue_heading(", "def get_book_coverage("):
+            seg = src[src.index(fn):src.index(fn) + 900]
+            self.assertIn("_readable_book", seg,
+                          f"{fn} لا يمر بطبقة القراءة المباشرة")
+
+    def test_page_read_without_extraction_behavior(self):
+        import shamela_local_mcp as mcp
+        import shamela_link as SL
+
+        entries = [
+            {"seq": 11, "part": "1", "page_num": 5},
+            {"seq": 12, "part": "1", "page_num": 5},
+            {"seq": 13, "part": "1", "page_num": 6},
+        ]
+        pages = {
+            11: {"body": "<p>نص الشاهد الأول</p>", "footnotes": "حاشية"},
+            12: {"body": "<p>تمام الصفحة نفسها</p>", "footnotes": ""},
+            13: {"body": "<p>الصفحة التالية</p>", "footnotes": ""},
+        }
+        saved = (mcp.resolve_book_files, mcp._direct_ids,
+                 SL.direct_page_map, SL.direct_read_pages,
+                 SL.direct_toc, mcp.resolve_book)
+        try:
+            def no_disk(book, allow_lazy=True):
+                if allow_lazy:
+                    raise AssertionError(
+                        "استُدعي الاستخراج الكسول الكامل في مسار قراءة صفحة")
+                return None
+
+            mcp.resolve_book_files = no_disk
+            mcp._direct_ids = lambda book: (777, 4242)
+            SL.direct_page_map = lambda tid: list(entries)
+            SL.direct_read_pages = lambda tid, seqs: {
+                s: pages[s] for s in seqs if s in pages}
+            SL.direct_toc = lambda tid: [
+                {"their_title_id": 3, "parent_their_id": 0, "seq": 11,
+                 "title": "باب سجود السهو"}]
+            mcp.resolve_book = lambda book: {
+                "status": "ok", "book_id": 777, "title": "كتاب تجريبي",
+                "author": "مؤلف", "volumes": 1}
+
+            got = mcp.get_page(777, 5, "1")
+            self.assertEqual(got.get("status"), "ok")
+            self.assertIn("نص الشاهد الأول", got["page"]["body"])
+            self.assertIn("تمام الصفحة نفسها", got["page"]["body"],
+                          "قيود الصفحة المطبوعة الواحدة لم تُدمج")
+
+            rng = mcp.get_page_range(777, 5, 6, "1")
+            self.assertEqual(rng.get("pages_count"), 3)
+
+            toc = mcp.get_book_toc(777)
+            self.assertEqual(toc.get("total_headings"), 1)
+            self.assertEqual(toc["toc"][0]["title"], "باب سجود السهو")
+        finally:
+            (mcp.resolve_book_files, mcp._direct_ids, SL.direct_page_map,
+             SL.direct_read_pages, SL.direct_toc,
+             mcp.resolve_book) = saved
+
+
 class MethodologyContractTests(unittest.TestCase):
     """حراس نصية لعقود المنهجية حتى لا تُسقطها طبقة لاحقة بصمت."""
 

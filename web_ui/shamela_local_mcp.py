@@ -128,8 +128,11 @@ def _dir_for_rel(rel_path: str) -> Optional[Path]:
     return None
 
 
-def resolve_book_files(book_id_or_title: Any) -> Optional[Path]:
-    """العثور على مجلد الكتاب بدقة متناهية عبر SQLite وفهارس الشاملة"""
+def resolve_book_files(book_id_or_title: Any, allow_lazy: bool = True) -> Optional[Path]:
+    """العثور على مجلد الكتاب بدقة متناهية عبر SQLite وفهارس الشاملة.
+
+    allow_lazy=False يكبح الاستخراج الكسول الكامل: مسارات القراءة
+    الصفحية تجرب القراءة المباشرة من مخزن الشاملة قبل أي تحويل."""
     if not SHAMELA_DATA_DIR.exists() and not any(r.exists() for r in _data_roots()):
         return None
 
@@ -184,7 +187,7 @@ def resolve_book_files(book_id_or_title: Any) -> Optional[Path]:
 
     # المسار الكسول: كتاب معروف في الكتالوج ولا ملفات له بعدُ على القرص،
     # والمصدر الحاكم هو الشاملة — يُستخرج من تطبيقها عند أول لمس ثم يُعاد.
-    if _library_source() == "shamela":
+    if allow_lazy and _library_source() == "shamela":
         try:
             return _lazy_extract_and_resolve(book_id_or_title)
         except Exception:
@@ -261,6 +264,211 @@ def _lazy_extract_and_resolve(book_id_or_title) -> Optional[Path]:
         with _LAZY_LOCK:
             _LAZY_FAILED.add(our_id)
     return found
+
+
+# ---------------------------------------------------------------------------
+# القراءة المباشرة من مخزن الشاملة (1.10.917): أدوات القراءة الصفحية كانت
+# تدفع تحويل الكتاب كله عند أول لمس (3–166 ثانية للكتاب) قبل قراءة أي
+# صفحة. هنا تُقرأ الصفحة المطلوبة من مخزن Lucene مباشرة وخريطة الصفحات
+# من قاعدة كتاب الشاملة الصغيرة، ولا يُستخرج الكتاب كاملًا إلا ملاذًا
+# أخيرًا عند تعذر القراءتين (المسح الشامل كالبحث داخل كتاب والتحقق من
+# نقل يبقى على الاستخراج كما كان).
+# ---------------------------------------------------------------------------
+
+def _direct_ids(book: Any):
+    """(our_id, their_id) لكتاب معروف في الكتالوج وله نظير في الشاملة."""
+    if _library_source() != "shamela":
+        return None
+    str_val = str(book).strip()
+    our_id = None
+    their_id = None
+    m = re.fullmatch(r"#?\s*(\d{1,7})", str_val)
+    if m:
+        our_id = int(m.group(1))
+    if DB_PATH.exists():
+        try:
+            conn = sqlite3.connect(str(DB_PATH), timeout=5)
+            row = None
+            if our_id is not None:
+                row = conn.execute(
+                    "SELECT book_id, shamela_id FROM books WHERE book_id = ? LIMIT 1",
+                    (our_id,)).fetchone()
+            else:
+                q_clean = re.sub(r"^(?:كتاب|شرح|مختصر|متن|كتاب\s+شرح)\s+", "", str_val).strip()
+                row = conn.execute(
+                    "SELECT book_id, shamela_id FROM books WHERE title_ar = ? LIMIT 1",
+                    (str_val,)).fetchone()
+                if not row and q_clean != str_val:
+                    row = conn.execute(
+                        "SELECT book_id, shamela_id FROM books WHERE title_ar = ? LIMIT 1",
+                        (q_clean,)).fetchone()
+            conn.close()
+            if row:
+                our_id = int(row[0])
+                if row[1]:
+                    their_id = int(row[1])
+        except Exception:
+            pass
+    if our_id is None:
+        return None
+    if not their_id:
+        try:
+            import shamela_link as SL
+            their_id = SL.ensure_id_map().get(str(our_id))
+        except Exception:
+            their_id = None
+    if not their_id:
+        return None
+    return (our_id, int(their_id))
+
+
+def _direct_ctx(book: Any) -> Optional[Dict[str, Any]]:
+    """سياق قراءة مباشرة لكتاب غير مستخرج، أو None عند تعذرها."""
+    ids = _direct_ids(book)
+    if not ids:
+        return None
+    our_id, their_id = ids
+    try:
+        import shamela_link as SL
+        rows = SL.direct_page_map(their_id)
+    except Exception:
+        return None
+    if not rows:
+        return None
+    entries = [{"seq": r["seq"], "part": r["part"], "page_num": r["page_num"],
+                "page_id": our_id * 1000000 + r["seq"], "offset": None}
+               for r in rows]
+    by_loc: Dict[str, list] = {}
+    for e in entries:
+        if e.get("page_num") is not None:
+            by_loc.setdefault(f"{e.get('part') or ''}|{e['page_num']}", []).append(e)
+
+    def fetch(matched, _tid=their_id):
+        try:
+            import shamela_link as SL
+            got = SL.direct_read_pages(_tid, [e["seq"] for e in matched])
+        except Exception:
+            return []
+        out = []
+        for e in matched:
+            pg = got.get(e["seq"]) or {}
+            out.append({
+                "part": e["part"], "page_num": e["page_num"], "seq": e["seq"],
+                "body": re.sub(r"<[^>]+>", "", pg.get("body") or "").strip(),
+                "footnotes": re.sub(r"<[^>]+>", "", pg.get("footnotes") or "").strip(),
+            })
+        return out
+
+    def toc(_tid=their_id, _our=our_id):
+        try:
+            import shamela_link as SL
+            raw = SL.direct_toc(_tid)
+        except Exception:
+            return None
+        if not raw:
+            return None
+        out = []
+        our_tid: Dict[int, int] = {}
+        for i, r in enumerate(raw, 1):
+            our_tid[r["their_title_id"]] = i
+            out.append({
+                "title_id": i, "book_id": _our,
+                "page_id": _our * 1000000 + r["seq"],
+                "parent_id": our_tid.get(r["parent_their_id"]),
+                "shamela_title_id": r["their_title_id"],
+                "title_text": r["title"],
+            })
+        return out
+
+    return {"entries": entries, "by_loc": by_loc, "fetch": fetch, "toc": toc,
+            "b_dir": None, "meta": {}, "direct": True,
+            "our_id": our_id, "their_id": their_id}
+
+
+def _disk_readable(b_dir: Path) -> Optional[Dict[str, Any]]:
+    """سياق قراءة من ملفات كتاب مستخرجة على القرص."""
+    idx = get_book_index(b_dir)
+    entries = idx["entries"]
+    if not entries:
+        return None
+
+    def fetch(matched, _dir=b_dir):
+        out = []
+        try:
+            with open(_dir / "pages.jsonl", "rb") as f:
+                for e in matched:
+                    f.seek(e["offset"])
+                    line = f.readline()
+                    if not line:
+                        continue
+                    data = json.loads(line.decode("utf-8"))
+                    out.append({
+                        "part": e["part"], "page_num": e["page_num"],
+                        "seq": e["seq"],
+                        "body": re.sub(r"<[^>]+>", "", data.get("body") or "").strip(),
+                        "footnotes": re.sub(r"<[^>]+>", "", data.get("footnotes") or "").strip(),
+                    })
+        except Exception:
+            return []
+        return out
+
+    def toc(_dir=b_dir):
+        toc_file = _dir / "toc.jsonl"
+        if not toc_file.exists():
+            return None
+        rows = []
+        try:
+            with open(toc_file, "r", encoding="utf-8") as f:
+                for line in f:
+                    if line.strip():
+                        rows.append(json.loads(line))
+        except Exception:
+            return None
+        return rows
+
+    return {"entries": entries, "by_loc": idx.get("by_loc") or {},
+            "fetch": fetch, "toc": toc, "b_dir": b_dir,
+            "meta": idx.get("meta") or {}, "direct": False}
+
+
+def _readable_book(book: Any) -> Optional[Dict[str, Any]]:
+    """واجهة قراءة كتاب موحدة لأدوات القراءة الصفحية: ملفاته على القرص
+    إن وُجدت، وإلا قراءة مباشرة من مخزن الشاملة بلا تحويل الكتاب كله،
+    وإلا — ملاذًا أخيرًا — استخراجه الكسول الكامل كما كان قبل 1.10.917."""
+    b_dir = resolve_book_files(book, allow_lazy=False)
+    if b_dir:
+        rb = _disk_readable(b_dir)
+        if rb is not None:
+            return rb
+    ctx = _direct_ctx(book)
+    if ctx is not None:
+        return ctx
+    b_dir = resolve_book_files(book)
+    if b_dir:
+        return _disk_readable(b_dir)
+    return None
+
+
+def _readable_title(rb: Dict[str, Any], book: Any) -> str:
+    title = (rb.get("meta") or {}).get("title_ar")
+    if not title and rb.get("b_dir") is not None:
+        title = rb["b_dir"].name.split("__")[-1].replace("-", " ")
+    if not title:
+        try:
+            title = (resolve_book(book) or {}).get("title")
+        except Exception:
+            title = None
+    return title or str(book)
+
+
+def _readable_author(rb: Dict[str, Any], book: Any) -> str:
+    author = (rb.get("meta") or {}).get("main_author_name_ar")
+    if not author:
+        try:
+            author = (resolve_book(book) or {}).get("author")
+        except Exception:
+            author = None
+    return author or "من أئمة التراث"
 
 
 def get_book_index(book_dir: Path) -> Dict[str, Any]:
@@ -391,12 +599,11 @@ def get_page_range(book: Any, start_page: int, end_page: int, part: Optional[str
     """
     أداة 1: تقليب وقراءة صفحات متسلسلة كاملة بنصها وهوامشها.
     """
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"error": f"تعذر العثور على ملفات الكتاب: {book}"}
 
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     if not entries:
         return {"error": "الكتاب لا يحتوي على صفحات صالحة للقراءة."}
 
@@ -419,31 +626,8 @@ def get_page_range(book: Any, start_page: int, end_page: int, part: Optional[str
         # إذا لم يُعثر عليها برقم الصفحة المطبوعة، نعتمد التسلسل (Seq)
         matched_entries = [e for e in entries if start_page <= e["seq"] <= end_page]
 
-    pages_file = b_dir / "pages.jsonl"
-    pages_data = []
-
-    try:
-        with open(pages_file, "rb") as f:
-            for entry in matched_entries[:50]:  # سقف أقصى 50 صفحة في الطلب الواحد
-                f.seek(entry["offset"])
-                line = f.readline()
-                if line:
-                    data = json.loads(line.decode("utf-8"))
-                    raw_body = data.get("body", "")
-                    clean_b = re.sub(r"<[^>]+>", "", raw_body).strip()
-                    footnotes = data.get("footnotes") or ""
-                    if footnotes:
-                        footnotes = re.sub(r"<[^>]+>", "", footnotes).strip()
-
-                    pages_data.append({
-                        "part": entry["part"],
-                        "page_num": entry["page_num"],
-                        "seq": entry["seq"],
-                        "body": clean_b,
-                        "footnotes": footnotes
-                    })
-    except Exception as e:
-        return {"error": f"خطأ أثناء قراءة صفحات الكتاب: {e}"}
+    # سقف أقصى 50 صفحة في الطلب الواحد
+    pages_data = rb["fetch"](matched_entries[:50])
 
     distinct_parts = []
     for e in matched_entries:
@@ -453,8 +637,8 @@ def get_page_range(book: Any, start_page: int, end_page: int, part: Optional[str
 
     return {
         "status": "ok",
-        "book_title": idx["meta"].get("title_ar") or b_dir.name.split("__")[-1].replace("-", " "),
-        "author": idx["meta"].get("main_author_name_ar") or "من أئمة التراث",
+        "book_title": _readable_title(rb, book),
+        "author": _readable_author(rb, book),
         "start_page": start_page,
         "end_page": end_page,
         "part": p_str or (distinct_parts[0] if distinct_parts else "1"),
@@ -467,41 +651,23 @@ def get_book_toc(book: Any) -> Dict[str, Any]:
     """
     أداة 2: استخراج شجرة الأبواب وفهرس المحتويات للكتاب.
     """
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"error": f"تعذر العثور على ملفات الكتاب: {book}"}
 
-    toc_file = b_dir / "toc.jsonl"
-    if not toc_file.exists():
+    rows = rb["toc"]()
+    if not rows:
         return {"status": "ok", "message": "لا يتوفر ملف فهرس أبواب منفصل لهذا الكتاب.", "toc": []}
 
-    toc_items = []
-    try:
-        with open(toc_file, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    item = json.loads(line)
-                    toc_items.append({
-                        "title": item.get("title_text", ""),
-                        "page_id": item.get("page_id"),
-                        "shamela_title_id": item.get("shamela_title_id")
-                    })
-    except Exception as e:
-        return {"error": f"فشل قراءة فهرس الكتاب: {e}"}
-
-    meta_file = b_dir / "book_metadata.json"
-    title = b_dir.name.split("__")[-1].replace("-", " ")
-    if meta_file.exists():
-        try:
-            with open(meta_file, "r", encoding="utf-8") as f:
-                m = json.load(f)
-                title = m.get("title_ar") or title
-        except Exception:
-            pass
+    toc_items = [{
+        "title": item.get("title_text", ""),
+        "page_id": item.get("page_id"),
+        "shamela_title_id": item.get("shamela_title_id")
+    } for item in rows]
 
     return {
         "status": "ok",
-        "book_title": title,
+        "book_title": _readable_title(rb, book),
         "total_headings": len(toc_items),
         "toc": toc_items[:400]  # إرجاع أول 400 عنوان وباب رئيسي
     }
@@ -517,15 +683,16 @@ _BOOK_MAP_CACHE: Dict[str, Dict[str, Any]] = {}
 
 def build_book_map(book: Any, force: bool = False) -> Dict[str, Any]:
     """بناء (أو تحميل) خريطة مواضع الكتاب: أقسام مرتبة بمديات صفحاتها."""
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"status": "error", "error": f"تعذر العثور على ملفات الكتاب: {book}"}
-    key = str(b_dir)
-    pages_file = b_dir / "pages.jsonl"
-    map_file = b_dir / "book_map.json"
+    b_dir = rb.get("b_dir")
+    key = str(b_dir) if b_dir else f"direct:{rb.get('our_id')}"
+    pages_file = b_dir / "pages.jsonl" if b_dir else None
+    map_file = b_dir / "book_map.json" if b_dir else None
     if not force and key in _BOOK_MAP_CACHE:
         return _BOOK_MAP_CACHE[key]
-    if not force and map_file.exists():
+    if not force and map_file is not None and map_file.exists():
         try:
             if map_file.stat().st_mtime >= pages_file.stat().st_mtime:
                 data = json.loads(map_file.read_text(encoding="utf-8"))
@@ -534,23 +701,14 @@ def build_book_map(book: Any, force: bool = False) -> Dict[str, Any]:
                     return data
         except Exception:
             pass
-    toc_file = b_dir / "toc.jsonl"
-    if not toc_file.exists():
+    raw_toc = rb["toc"]()
+    if not raw_toc:
         out = {"status": "ok", "book_dir": key, "sections": [],
                "message": "لا فهرس أبواب لهذا الكتاب؛ البحث فيه مسحي كامل."}
         _BOOK_MAP_CACHE[key] = out
         return out
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     pos_by_pid = {e.get("page_id"): i for i, e in enumerate(entries)}
-    raw_toc = []
-    try:
-        with open(toc_file, "r", encoding="utf-8") as f:
-            for line in f:
-                if line.strip():
-                    raw_toc.append(json.loads(line))
-    except Exception as e:
-        return {"status": "error", "error": f"فشل قراءة فهرس الكتاب: {e}"}
     parent_of = {it.get("title_id"): it.get("parent_id") for it in raw_toc}
 
     def _depth(tid, seen=0):
@@ -591,16 +749,17 @@ def build_book_map(book: Any, force: bool = False) -> Dict[str, Any]:
         card = {}
     out = {
         "status": "ok",
-        "book_id": card.get("book_id"),
-        "book_title": idx["meta"].get("title_ar") or b_dir.name.split("__")[-1].replace("-", " "),
+        "book_id": card.get("book_id") or rb.get("our_id"),
+        "book_title": _readable_title(rb, book),
         "book_dir": key,
         "total_pages": len(entries),
         "sections": sections,
     }
-    try:
-        map_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
-    except Exception:
-        pass  # مجلد كتاب للقراءة فقط: تبقى الخريطة في ذاكرة العملية
+    if map_file is not None:
+        try:
+            map_file.write_text(json.dumps(out, ensure_ascii=False), encoding="utf-8")
+        except Exception:
+            pass  # مجلد كتاب للقراءة فقط: تبقى الخريطة في ذاكرة العملية
     _BOOK_MAP_CACHE[key] = out
     return out
 
@@ -987,24 +1146,17 @@ def verify_batch(citations: List[Dict[str, Any]]) -> Dict[str, Any]:
 def get_book_coverage(book: Any) -> Dict[str, Any]:
     """بطاقة تغطية: خريطة أجزاء الكتاب وعدد صفحات كل جزء وعدّاد فهرسه، مع
     تحذير بتر إن نقصت الأجزاء المسجلة عن مجلدات الطبعة المعلنة."""
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return {"error": f"تعذر العثور على ملفات الكتاب: {book}"}
-    idx = get_book_index(b_dir)
-    entries = idx["entries"]
+    entries = rb["entries"]
     card = resolve_book(book)
     parts: Dict[str, Dict[str, Any]] = {}
     for e in entries:
         p = parts.setdefault(str(e["part"]), {"pages": 0, "first_page": e["page_num"], "last_page": e["page_num"]})
         p["pages"] += 1
         p["last_page"] = e["page_num"]
-    toc_count = 0
-    toc_file = b_dir / "toc.jsonl"
-    if toc_file.exists():
-        try:
-            toc_count = sum(1 for _ in open(toc_file, encoding="utf-8"))
-        except Exception:
-            pass
+    toc_count = len(rb["toc"]() or [])
     declared_volumes = card.get("volumes")
     warnings = []
     if declared_volumes and len(parts) < int(declared_volumes):
@@ -2591,12 +2743,11 @@ def get_page(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, 
     قيود (لكل حديث/فقرة قيد، ولعناوين الأبواب قيود) تتشارك رقم الصفحة نفسه؛
     فإرجاع أول قيد وحده صفحة ناقصة قد لا تحوي الشاهد المطلوب. تُدمج هنا
     قيود الصفحة كلها بترتيب page_id (ترتيب القراءة الحقيقي) صفحةً واحدة."""
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return _error("BOOK_NOT_FOUND", f"تعذر العثور على ملفات الكتاب: {book}")
-    idx = get_book_index(b_dir)
     p_str = str(part).strip() if part and str(part).strip() != "None" else None
-    by_loc = idx.get("by_loc") or {}
+    by_loc = rb.get("by_loc") or {}
     if p_str:
         matches = list(by_loc.get(f"{p_str}|{page_num}") or [])
     else:
@@ -2621,7 +2772,7 @@ def get_page(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, 
         first_part = matches[0]["part"]
         matches = [e for e in matches if e["part"] == first_part]
     matches.sort(key=lambda e: (e.get("page_id") if e.get("page_id") is not None else 10**18, e["seq"]))
-    pages = [p for p in (_read_entry(b_dir, e) for e in matches) if p]
+    pages = [p for p in rb["fetch"](matches) if p]
     if not pages:
         return _error("PAGE_NOT_FOUND", f"الصفحة {page_num} غير موجودة في هذا الكتاب/الجزء.")
     body = "\n".join((p.get("body") or "") for p in pages if (p.get("body") or "").strip())
@@ -2639,13 +2790,12 @@ def get_page(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, 
 
 def get_issue_heading(book: Any, page_num: int, part: Optional[str] = None) -> Dict[str, Any]:
     """الرجوع من صفحة إلى عنوان الباب أو المسألة الحاكم لها في فهرس الكتاب."""
-    b_dir = resolve_book_files(book)
-    if not b_dir:
+    rb = _readable_book(book)
+    if not rb:
         return _error("BOOK_NOT_FOUND", f"تعذر العثور على ملفات الكتاب: {book}")
-    idx = get_book_index(b_dir)
     p_str = str(part).strip() if part and str(part).strip() != "None" else None
     target = None
-    for entry in idx["entries"]:
+    for entry in rb["entries"]:
         if p_str and entry["part"] != p_str:
             continue
         if entry.get("page_num") is not None and int(entry["page_num"]) == int(page_num):
@@ -2653,22 +2803,14 @@ def get_issue_heading(book: Any, page_num: int, part: Optional[str] = None) -> D
             break
     if not target:
         return _error("PAGE_NOT_FOUND", f"الصفحة {page_num} غير موجودة في هذا الكتاب/الجزء.")
-    toc_file = b_dir / "toc.jsonl"
     heading = None
-    if toc_file.exists() and target.get("page_id") is not None:
-        try:
-            with open(toc_file, "r", encoding="utf-8") as f:
-                for line in f:
-                    if not line.strip():
-                        continue
-                    item = json.loads(line)
-                    pid = item.get("page_id")
-                    if pid is not None and int(pid) <= int(target["page_id"]):
-                        heading = {"title": item.get("title_text", ""), "page_id": pid}
-                    elif pid is not None:
-                        break
-        except Exception:
-            heading = None
+    if target.get("page_id") is not None:
+        for item in (rb["toc"]() or []):
+            pid = item.get("page_id")
+            if pid is not None and int(pid) <= int(target["page_id"]):
+                heading = {"title": item.get("title_text", ""), "page_id": pid}
+            elif pid is not None:
+                break
     return {
         "status": "ok",
         "book": resolve_book(book),

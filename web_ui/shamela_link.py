@@ -581,6 +581,153 @@ def _docs_for_books(reader, jpype, tids):
     return docs
 
 
+# ---------------------------------------------------------- قراءة مباشرة من المخزن
+# مسار القراءة الصفحية لا يحوّل الكتاب كله (كان أول لمس لكتاب جديد يكلّف
+# 3–166 ثانية تحويلًا كاملًا قبل قراءة أي صفحة): الصفحة المطلوبة تُجلب من
+# حقول Lucene المخزنة مباشرة، وخريطة الصفحات من قاعدة كتاب الشاملة
+# الصغيرة. التحويل الكامل (convert) يبقى للمسح الشامل والتصدير فقط.
+
+_STORE_STATE = {"reader": None, "sf": None, "docs": {}, "maps": {}}
+_STORE_LOCK = threading.Lock()
+
+
+def _store_fields():
+    """StoredFields لمخزن صفحات الشاملة، يُفتح مرة واحدة ويُعاد استعماله."""
+    if _STORE_STATE["sf"] is not None:
+        return _STORE_STATE["sf"]
+    with _STORE_LOCK:
+        if _STORE_STATE["sf"] is not None:
+            return _STORE_STATE["sf"]
+        root = find_shamela_root()
+        if not root:
+            return None
+        db_dir = data_database_dir() or (root / "database")
+        store = db_dir / "store" / "page"
+        if not store.exists():
+            return None
+        try:
+            import jpype  # type: ignore
+            if not jpype.isJVMStarted():
+                jvm, jars = _find_jvm_and_jars(root)
+                if not jvm or not jars:
+                    return None
+                jpype.startJVM(jvm, classpath=jars, convertStrings=True)
+            try:
+                jpype.attachThreadToJVM()
+            except Exception:
+                pass
+            Paths = jpype.JClass("java.nio.file.Paths")
+            FSDirectory = jpype.JClass("org.apache.lucene.store.FSDirectory")
+            DirectoryReader = jpype.JClass("org.apache.lucene.index.DirectoryReader")
+            reader = DirectoryReader.open(FSDirectory.open(Paths.get(str(store))))
+            _STORE_STATE["reader"] = reader
+            _STORE_STATE["sf"] = reader.storedFields()
+        except Exception:
+            return None
+        return _STORE_STATE["sf"]
+
+
+def _book_db_path(db_dir, their_id):
+    if not db_dir:
+        return None
+    return next(iter(glob.glob(str(db_dir / "book" / "*" / f"{int(their_id)}.db"))), None)
+
+
+def _direct_db_dir():
+    return data_database_dir() or ((find_shamela_root() or Path(".")) / "database")
+
+
+def direct_page_map(their_id) -> list:
+    """[{seq, part, page_num}] لكل صفحات الكتاب من قاعدته عند الشاملة."""
+    tid = int(their_id)
+    cached = _STORE_STATE["maps"].get(tid)
+    if cached is not None:
+        return cached
+    rows = []
+    book_db = _book_db_path(_direct_db_dir(), tid)
+    if book_db:
+        try:
+            con = sqlite3.connect(f"file:{book_db}?mode=ro", uri=True)
+            rows = [{"seq": int(pid), "part": str(part or ""),
+                     "page_num": int(pnum or 0)}
+                    for pid, part, pnum in
+                    con.execute("SELECT id, part, page FROM page")]
+            con.close()
+        except Exception:
+            rows = []
+    rows.sort(key=lambda r: r["seq"])
+    if rows:
+        _STORE_STATE["maps"][tid] = rows
+    return rows
+
+
+def direct_read_pages(their_id, seqs) -> dict:
+    """{seq: {body, footnotes}} للصفحات المطلوبة من مخزن Lucene مباشرة."""
+    tid = int(their_id)
+    want = [int(s) for s in (seqs or [])]
+    if not want:
+        return {}
+    sf = _store_fields()
+    if sf is None:
+        return {}
+    with _STORE_LOCK:
+        try:
+            import jpype  # type: ignore
+            try:
+                jpype.attachThreadToJVM()
+            except Exception:
+                pass
+            docs = _STORE_STATE["docs"].get(tid)
+            if docs is None:
+                found = _docs_for_books(_STORE_STATE["reader"], jpype, [tid])
+                docs = {int(seq): int(di) for seq, di in found.get(tid, [])}
+                _STORE_STATE["docs"][tid] = docs
+            out = {}
+            for seq in want:
+                di = docs.get(seq)
+                if di is None:
+                    continue
+                doc = sf.document(di)
+                foot = doc.get("foot")
+                out[seq] = {"body": str(doc.get("body") or ""),
+                            "footnotes": (str(foot) if foot else "")}
+            return out
+        except Exception:
+            return {}
+
+
+def direct_toc(their_id) -> list:
+    """[{their_title_id, parent_their_id, seq, title}] من قاعدة الكتاب
+    وعناوينه المزروعة في متن صفحات بداياتها."""
+    tid = int(their_id)
+    rows = []
+    book_db = _book_db_path(_direct_db_dir(), tid)
+    if book_db:
+        try:
+            con = sqlite3.connect(f"file:{book_db}?mode=ro", uri=True)
+            try:
+                rows = [{"their_title_id": int(ttid), "seq": int(tpage or 0),
+                         "parent_their_id": int(parent or 0), "title": ""}
+                        for ttid, tpage, parent in
+                        con.execute("SELECT id, page, parent FROM title")]
+            except sqlite3.Error:
+                rows = []
+            con.close()
+        except Exception:
+            rows = []
+    if not rows:
+        return []
+    bodies = direct_read_pages(tid, sorted({r["seq"] for r in rows}))
+    texts = {}
+    for pg in bodies.values():
+        for m in _TITLE_SPAN.finditer(pg.get("body") or ""):
+            texts[int(m.group(1))] = _clean_title(m.group(2))
+    for r in rows:
+        r["title"] = texts.get(r["their_title_id"], "")
+    rows.sort(key=lambda r: r["seq"])
+    return rows
+
+
 def extract_book(their_id: int, progress=lambda m: None) -> dict:
     """تحويل كتاب واحد عند أول لمس له (المسار الكسول)."""
     return convert(book_ids=[int(their_id)], as_primary=True, progress=progress)
