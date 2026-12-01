@@ -127,8 +127,31 @@ def _mcp():
     return shamela_local_mcp
 
 
+_DERIVATIVE_MARKERS = (
+    "شرح ", "لشرح ", "بشرح ", "في شرح", "حاشية", "الحواشي", "الحواشى",
+    "مختصر", "زوائد", "تخريج", "عمدة القاري", "فتح الباري", "إرشاد الساري",
+    "الكوكب الدراري", "التوضيح", "عون المعبود", "بذل المجهود", "معالم السنن",
+    "تحفة الأحوذي", "عارضة الأحوذي", "العرف الشذي", "البحر المحيط الثجاج",
+    "الكوكب الوهاج", "فتح المنعم", "إكمال المعلم", "المفهم", "مستخرج",
+    "صحيح سنن", "ضعيف سنن", "تهذيب سنن", "ذخيرة العقبى", "دراسة حول",
+    "فضائل سنن", "خصائص مسند", "الفتح الرباني", "عقود الزبرجد", "زيادات",
+    "الإكمال في ذكر", "القول المسدد", "المجرد في أسماء", "مشارق الأنوار",
+    "المنهل العذب", "توفيق الرب",
+)
+
+
+def _is_derivative_for_work(work_name: str, cand_title: str) -> bool:
+    """هل العنوان شرح/حاشية/مختصر/زوائد وليس أصل العمل المطلوب؟"""
+    wn = fold(work_name)
+    ct = fold(cand_title)
+    if not ct or wn.startswith("شرح "):
+        return False
+    return any(fold(m) in ct for m in _DERIVATIVE_MARKERS)
+
+
 def editions_for_work(work_name: str, db_path: str) -> List[Dict[str, Any]]:
-    """كل طبعات العمل المحسومة (لا الطبعة الأولى وحدها): البحث في إحداها يكفي."""
+    """كل طبعات العمل المحسومة (لا الطبعة الأولى وحدها): البحث في إحداها يكفي،
+    مع منع خلط الشروح والحواشي والمختصرات بطبعات الأصل."""
     out: List[Dict[str, Any]] = []
     seen = set()
 
@@ -146,12 +169,31 @@ def editions_for_work(work_name: str, db_path: str) -> List[Dict[str, Any]]:
         import book_identity
         r = book_identity.resolve_book(work_name, db_path, limit=8)
         title = str(r.get("title") or work_name)
-        for bid in r.get("book_ids") or []:
-            _add(bid, title)
+        cand_titles: Dict[int, str] = {}
         for c in r.get("candidates") or []:
-            ctitle = str(c.get("title") or title)
-            for bid in (c.get("book_ids") or [c.get("book_id")]):
-                _add(bid, ctitle)
+            ct = str(c.get("title") or "").strip()
+            for cb in (c.get("book_ids") or [c.get("book_id")]):
+                try:
+                    cand_titles.setdefault(int(cb), ct)
+                except Exception:
+                    pass
+        resolved_ids = [bid for bid in (r.get("book_ids") or []) if bid]
+        if resolved_ids:
+            # حُسمت طبعات العمل الأصلية: لا نضيف بقية candidates لأنها تشمل الشروح والمختصرات
+            for bid in resolved_ids:
+                try:
+                    t = cand_titles.get(int(bid)) or title
+                except Exception:
+                    t = title
+                if not _is_derivative_for_work(work_name, t):
+                    _add(bid, t)
+        else:
+            for c in r.get("candidates") or []:
+                ctitle = str(c.get("title") or title)
+                if _is_derivative_for_work(work_name, ctitle):
+                    continue
+                for bid in (c.get("book_ids") or [c.get("book_id")]):
+                    _add(bid, ctitle)
     except Exception:
         pass
     if not out:
@@ -184,7 +226,7 @@ def _primary_edition(work_name: str, db_path: str) -> Optional[Dict[str, Any]]:
     return None
 
 
-_NUM_BEFORE = re.compile(r"(?:\[\s*(\d{1,5})\s*\]|(\d{1,5})\s*[-–—]|[حح]\s*(\d{1,5}))")
+_NUM_BEFORE = re.compile(r"(?:[\[\(]\s*(\d{1,5})\s*[\]\)]|(?<!\d)(\d{1,5})\s*[-–—]|[حح]\s*(\d{1,5}))")
 
 
 def _prep(body: str) -> str:
@@ -192,7 +234,7 @@ def _prep(body: str) -> str:
     وبهذه الصورة الواحدة تُبحث الأرقام والمتون فلا تنزاح المواضع."""
     t = re.sub(r"<[^>]+>", " ", str(body or ""))
     t = _DIAC.sub("", t).translate(_DIGITS).translate(_FOLD_MAP)
-    t = re.sub(r"[^\w\s\[\]-]", " ", t)
+    t = re.sub(r"[^\w\s\[\]\(\)-]", " ", t)
     return " ".join(t.split())
 
 
@@ -224,6 +266,10 @@ def hadith_number_at(body: str, quote: str) -> Optional[int]:
     found = None
     for m in _NUM_BEFORE.finditer(text[:pos]):
         found = next((g for g in m.groups() if g), None) or found
+    if not found and pos < 140:
+        m0 = _NUM_BEFORE.search(text[:200])
+        if m0:
+            found = next((g for g in m0.groups() if g), None)
     return to_int(found) if found else None
 
 

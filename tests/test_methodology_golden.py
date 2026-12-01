@@ -2303,6 +2303,36 @@ class McpSearchUpgradeTests(unittest.TestCase):
                 ls.FTS_DIR, ls._INDEX, slm._library_source = orig_fts, orig_idx, orig_src
                 ss.search, ss.search_headings, ss.is_available = orig_search, orig_head, orig_avail
 
+    def test_editions_for_work_excludes_commentaries_and_parses_parenthesized_hadith_num(self):
+        """لا يجوز حشر الشروح (عمدة القاري، شرح النووي) ضمن طبعات الأصل عند حسم book_ids،
+        كما يجب استخراج أرقام الأحاديث المكتوبة بين قوسين بأرقام عربية مشرقية مثل (٥٧٢) -."""
+        import hadith_takhrij as ht
+        import book_identity as bi
+
+        orig_resolve = bi.resolve_book
+        try:
+            bi.resolve_book = lambda name, db, limit=8: {
+                "status": "resolved",
+                "title": "صحيح البخاري - ط السلطانية",
+                "book_ids": [1458, 1167],
+                "candidates": [
+                    {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية"},
+                    {"book_id": 1167, "title": "صحيح البخاري - ط طوق النجاة"},
+                    {"book_id": 1946, "title": "عمدة القاري شرح صحيح البخاري"},
+                    {"book_id": 5822, "title": "إرشاد الساري لشرح صحيح البخاري"},
+                ],
+            }
+            eds = ht.editions_for_work("صحيح البخاري", "dummy.db")
+            ids = [e["book_id"] for e in eds]
+            self.assertEqual(ids, [1458, 1167],
+                             f"editions_for_work أدخلت شروحًا ضمن طبعات البخاري: {eds}")
+        finally:
+            bi.resolve_book = orig_resolve
+
+        muslim_body = "(٥٧٢) - وحَدَّثَنَاه عَبْدُ اللَّهِ بْنُ عَبْدِ الرَّحْمَنِ: إِذَا شَكَّ أَحَدُكُمْ فِي صَلَاتِهِ فَلْيَتَحَرَّ الصَّوَابَ ثُمَّ لِيُتِمَّ عَلَيْهِ"
+        self.assertEqual(ht.hadith_number_at(muslim_body, "فليتحر الصواب"), 572,
+                         "hadith_number_at فشل في التقاط رقم الحديث (٥٧٢) من صحيح مسلم")
+
 
 if __name__ == "__main__":
     unittest.main()

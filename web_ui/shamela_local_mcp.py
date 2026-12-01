@@ -1402,9 +1402,11 @@ def _grader_of(sentence: str, book_author: str = "", book_title: str = "") -> Di
     return {"grader": "", "grader_source": "غير مسمّى", "verdict": verdict}
 
 
-def hadith_dossier(text: str, limit: int = 8, brief: bool = False) -> Dict[str, Any]:
+def hadith_dossier(text: str = "", limit: int = 8, brief: bool = False,
+                   query: str = "", hadith: str = "") -> Dict[str, Any]:
     """ملف حديث: مواضع المتن مجمعة (أصول/شروح/تخريج) + أحكام مستخرجة آليًا من
     صفحات كتب التخريج والشروح عندنا، موسومة بأنها آلية تُقرأ في سياقها."""
+    text = (text or query or hadith or "").strip()
     import library_search
     idx = library_search.get_index()
     loci = idx.hadith_loci(text, limit=int(limit or 8))
@@ -1522,8 +1524,22 @@ def hadith_dossier(text: str, limit: int = 8, brief: bool = False) -> Dict[str, 
             if body:
                 h["text"] = _full_text_around(body, clean_arabic_text(text), budget)
                 h["text_from_original"] = True
+                if not h.get("hadith_number"):
+                    try:
+                        import hadith_takhrij as _ht
+                        _hn = _ht.hadith_number_at(body, text)
+                        if _hn:
+                            h["hadith_number"] = _hn
+                    except Exception:
+                        pass
                 attached += 1
-    _res = {"status": "ok", "text": text, "identity": loci.get("identity") or {},
+    _ident = dict(loci.get("identity") or {})
+    if _ident and not _ident.get("number"):
+        for _oh in (groups.get("أصول") or []):
+            if _oh.get("book_id") == _ident.get("book_id") and _oh.get("hadith_number"):
+                _ident["number"] = _oh["hadith_number"]
+                break
+    _res = {"status": "ok", "text": text, "identity": _ident,
             "primary_sources": [h for h in (groups.get("أصول") or []) if h.get("text") or h.get("from_ladder")][:4],
             "loci_groups": groups,
             "original_texts_attached": attached,
@@ -3425,8 +3441,11 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return fiqh_dossier(topic=args.get("topic", ""), per_cell=int(args.get("per_cell") or 2),
                             death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "hadith_dossier":
-        return hadith_dossier(text=args.get("text", ""), limit=int(args.get("limit") or 8),
-                              brief=bool(args.get("brief")))
+        return hadith_dossier(
+            text=args.get("text") or args.get("query") or args.get("hadith") or "",
+            limit=int(args.get("limit") or 8),
+            brief=bool(args.get("brief")),
+        )
     elif name == "get_pack_slice":
         return get_pack_slice(pack_id=args.get("pack_id", ""), field=args.get("field"),
                               offset=int(args.get("offset") or 0), limit=int(args.get("limit") or 5))
