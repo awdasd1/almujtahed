@@ -11220,16 +11220,32 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
     return await asyncio.to_thread(_mcp_dispatch, req.name, req.arguments, request)
 
 
+_MCP_LIBRARY_FIRST_ORDER = (
+    "search_library", "fiqh_dossier", "hadith_dossier", "ayah_dossier",
+    "word_dossier", "dossier_topic", "survey_topic", "search_headings",
+    "madhhab_authorities", "fiqh_topics", "fiqh_topic_locations",
+    "search_books_scoped", "search_batch", "trace_hadith",
+    "qawaid_search", "creed_search", "creed_issue", "lugha_search",
+    "tarikh_search", "authority_books", "anchor_search", "anchor_lookup",
+)
+
+
 def _mcp_protocol_tools() -> List[Dict[str, Any]]:
+    # تقديم أدوات البحث الشامل والملفات الموضوعية إلى صدر القائمة قبل
+    # أدوات الكتاب الواحد (حادثة 2026-12-01 19:46: اقتصر النموذج على
+    # «المغني» وحده لأن search_in_book وlocate_in_book كانتا في الصدارة).
+    rank = {name: i for i, name in enumerate(_MCP_LIBRARY_FIRST_ORDER)}
     tools = []
-    for spec in shamela_local_mcp.SHAMELA_MCP_TOOLS_SPEC + ALMOGHNI_MCP_EXTRA_TOOLS:
+    for idx, spec in enumerate(shamela_local_mcp.SHAMELA_MCP_TOOLS_SPEC + ALMOGHNI_MCP_EXTRA_TOOLS):
         fn = spec.get("function") or {}
-        tools.append({
-            "name": fn.get("name"),
+        name = fn.get("name")
+        tools.append((rank.get(name, len(_MCP_LIBRARY_FIRST_ORDER) + idx), {
+            "name": name,
             "description": fn.get("description") or "",
             "inputSchema": fn.get("parameters") or {"type": "object", "properties": {}},
-        })
-    return tools
+        }))
+    tools.sort(key=lambda item: item[0])
+    return [item[1] for item in tools]
 
 
 @app.post("/mcp")
@@ -23373,7 +23389,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 # صيغة الإحالة القياسية يجب أن يكتبها النموذج نفسه في
                 # جوابه حتى يقرأها ختم الطباعة الحتمي بعد الحلقة.
                 loop_guidance = (loop_guidance or "") + "\n\n" + _MCP_PRINT_RULE
-            print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
+            print(f"🔌 [MCP Direct] {name} بنموذجه {model} — {len(tools)} أداة "
                   f"({('موجّه: ' + '، '.join(stage_names)) if stage_names else 'مجرد'})",
                   flush=True)
             out = _mcp_model_loop(

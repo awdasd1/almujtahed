@@ -1857,6 +1857,21 @@ class McpModesContractTests(unittest.TestCase):
         self.assertIn("قبل السلام", out2)
         self.assertIn("بعد السلام", out2)
 
+    def test_internal_mcp_lists_library_search_tools_first(self):
+        # حادثة 2026-12-01 (19:46): اقتصر نموذج MCP الداخلي على كتاب
+        # واحد («المغني») لأن أول قائمة أدوات /mcp كانت أدوات الكتاب
+        # الواحد (get_page_range/locate_in_book/search_in_book) وأدوات
+        # البحث الشامل في المكتبة مدفونة في ذيل القائمة.
+        names = [t.get("name") for t in server._mcp_protocol_tools()]
+        for wide in ("search_library", "fiqh_dossier", "hadith_dossier",
+                     "search_headings", "madhhab_authorities"):
+            self.assertIn(wide, names)
+            for single in ("search_in_book", "locate_in_book", "get_page_range"):
+                self.assertIn(single, names)
+                self.assertLess(
+                    names.index(wide), names.index(single),
+                    f"أداة البحث الشامل {wide} تأخرت بعد أداة الكتاب الواحد {single}")
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)
