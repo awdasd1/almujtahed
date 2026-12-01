@@ -11163,7 +11163,7 @@ def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments
             internal = _mcp_dispatch(tool_name, arguments or {}, None)
         except Exception as exc:
             internal = {"status": "error", "code": "TOOL_FAILED", "error": f"تعذر تنفيذ الأداة: {exc}"}
-        return json.dumps(internal, ensure_ascii=False)[:60000]
+        return json.dumps(internal, ensure_ascii=False)[:200000]
     result, _session = _mcp_post(url, {
         "jsonrpc": "2.0",
         "id": 3,

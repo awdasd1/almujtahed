@@ -2505,10 +2505,38 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             slm.resolve_book = orig_resolve
 
-        # 2) التأكد من أن fiqh_dossier يعطي key_authorities ميزانية 5000 حرف
+        # 2) التأكد من أن fiqh_dossier يعطي key_authorities ميزانية 10000 حرف،
+        # ويقدّم mandatory_next_steps لأول القاموس، وأن mcp_call_tool يسمح حتى 200,000 حرف
         with open(os.path.join(ROOT, "web_ui/shamela_local_mcp.py"), encoding="utf-8") as fh:
             src_slm = fh.read()
-        self.assertIn("_auth_b = 2500 if brief else 5000", src_slm)
+        self.assertIn("_auth_b = 5000 if brief else 10000", src_slm)
+
+        # اختبار ترتيب المفاتيح في fiqh_dossier (mandatory_next_steps أول مفتاح)
+        import library_search
+        orig_get_idx = library_search.get_index
+        try:
+            class _FakeIdx:
+                def dossier_topic(self, topic, per_cell=2, death_max=None):
+                    return {
+                        "status": "ok", "topic": topic,
+                        "key_authorities": {}, "encyclopedia_entries": [],
+                        "headings": [], "layers": [], "note": "",
+                    }
+            library_search.get_index = lambda: _FakeIdx()
+            d_out = slm.fiqh_dossier("سجود السهو", brief=False)
+            self.assertEqual(list(d_out.keys())[0], "mandatory_next_steps",
+                             f"يجب أن يكون mandatory_next_steps أول مفتاح في fiqh_dossier، الموجود: {list(d_out.keys())[:4]}")
+        finally:
+            library_search.get_index = orig_get_idx
+
+        # اختبار سقف mcp_call_tool الداخلي 200,000 حرف
+        orig_disp = server._mcp_dispatch
+        try:
+            server._mcp_dispatch = lambda n, a, r: {"big": "أ" * 120000}
+            out_tool = server.mcp_call_tool("http://127.0.0.1:8085/mcp", "internal", "fiqh_dossier", {})
+            self.assertGreater(len(out_tool), 100000, f"قُصّت نتيجة mcp_call_tool قبل 200,000 حرف (طولها {len(out_tool)})")
+        finally:
+            server._mcp_dispatch = orig_disp
 
     def test_five_fixes_1_10_940_editions_raqam_majmu_abu_yala_plan_box(self):
         """حادثة 2026-12-02 00:37 (مراجعة الأبحاث الأربعة على 1.10.939):

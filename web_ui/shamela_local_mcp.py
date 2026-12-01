@@ -1706,8 +1706,8 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
     cap = [12 if brief else 24]
     _enc_b = 900 if brief else 2200
     _cell_b = 900 if brief else 1800
-    _auth_b = 2500 if brief else 5000
-    # أولوية قصوى: إرفاق نص كامل (حتى 5000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
+    _auth_b = 5000 if brief else 10000
+    # أولوية قصوى: إرفاق نص كامل (حتى 10000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
     # حتى لا ينقطع كلام المؤلف بعد حكاية قول المخالف قبل رده وترجيحه.
     key_auth = d.get("key_authorities") or {}
     for mh_rows in key_auth.values():
@@ -1742,7 +1742,7 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
             for cell in (layer.get("cells") or {}).values():
                 cell["hits"] = _trim(cell.get("hits"))
     _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
-    d["mandatory_next_steps"] = (
+    mandatory_steps = (
         "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH book texts only, NOT primary hadith takhrij. "
         "Before writing your final answer: "
         "(1) Call hadith_dossier(text=...) IN PARALLEL IN ONE ROUND (all hadiths simultaneously) for EVERY main proof hadith you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith from memory or secondhand from fiqh books, and NEVER cite a contemporary takhrij book before الصحيحان/السنن; "
@@ -1750,7 +1750,7 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
         "(3) Check your verbatim quotes with verify_batch before delivering."
     )
     d["note"] = (d.get("note") or "") + " أُرفقت نصوص أمهات المذاهب (key_authorities) والموسوعات والطبقات الزمنية؛ استدعِ hadith_dossier لكل حديث رئيسي قبل الكتابة ولا تخرّجه بالواسطة من كتب الفقه، واقرأ ما يلزم من الصفحات دفعةً واحدة بـread_pages_batch."
-    return d
+    return {"mandatory_next_steps": mandatory_steps, **d}
 
 
 def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
