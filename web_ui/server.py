@@ -22909,28 +22909,36 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     def _one(entry: Dict[str, Any]) -> Dict[str, Any]:
         name = str(entry.get("name") or entry.get("url") or "MCP")
         model = normalize_model_id(str(entry.get("model") or req.model or ""))
-        server = {"name": name, "tools": entry.get("tools") or []}
-        if entry.get("internal") or _is_internal_mcp_url(str(entry.get("url") or "")):
-            server["url"] = f"http://127.0.0.1:{port}/mcp"
-            tools, mapping = mcp_openai_tools([server], allow_internal=True)
-        else:
-            server["url"] = str(entry.get("url") or "")
-            tools, mapping = mcp_openai_tools([server])
-        if not tools:
+        try:
+            server = {"name": name, "tools": entry.get("tools") or []}
+            if entry.get("internal") or _is_internal_mcp_url(str(entry.get("url") or "")):
+                server["url"] = f"http://127.0.0.1:{port}/mcp"
+                tools, mapping = mcp_openai_tools([server], allow_internal=True)
+            else:
+                server["url"] = str(entry.get("url") or "")
+                tools, mapping = mcp_openai_tools([server])
+            if not tools:
+                return {"name": name, "model": model,
+                        "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
+            print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
+                  f"({'موجّه' if guidance else 'مجرد'})", flush=True)
+            out = _mcp_model_loop(
+                key=key, model=model, request=request, messages=messages,
+                tools=tools, mapping=mapping,
+                thinking_level=entry.get("thinking") or "medium",
+                guidance=guidance,
+                temperature=float(req.temperature if req.temperature is not None else 0.2))
+            return {"name": name, "model": model, "reply": out["text"],
+                    "rounds": out["rounds"]}
+        except Exception as exc:
+            # انهيار خادم واحد نصُّ خطأ في قسمه، لا 500 يُسقط المحادثة
+            # كلها ويعجز الواجهة عن قراءة الرد (حادثة 2026-12-01 16:54).
+            print(f"🔌 [MCP Direct] {name} تعذر: {exc}", flush=True)
             return {"name": name, "model": model,
-                    "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
-        print(f"🔌 [MCP Direct] {name} بنموذجه {model} "
-              f"({'موجّه' if guidance else 'مجرد'})", flush=True)
-        out = _mcp_model_loop(
-            key=key, model=model, request=request, messages=messages,
-            tools=tools, mapping=mapping,
-            thinking_level=entry.get("thinking") or "medium",
-            guidance=guidance,
-            temperature=float(req.temperature if req.temperature is not None else 0.2))
-        return {"name": name, "model": model, "reply": out["text"],
-                "rounds": out["rounds"]}
+                    "reply": f"⚠️ تعذر إكمال بحث هذا الخادم: {exc}"}
 
-    with ThreadPoolExecutor(max_workers=max(1, len(entries_in))) as ex:
+    with concurrent.futures.ThreadPoolExecutor(
+            max_workers=max(1, len(entries_in))) as ex:
         results = list(ex.map(_one, entries_in))
     if len(results) == 1:
         reply = results[0]["reply"]

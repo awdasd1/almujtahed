@@ -1617,6 +1617,61 @@ class McpModesContractTests(unittest.TestCase):
                         seg2.index("req.raw_mcp"),
                         "المباشر بنموذج الخادم يُبتلع خلف علم الخام العام")
 
+    def test_direct_chat_sync_executes(self):
+        # حادثة 2026-12-01 (16:54): اشتغل المسار المباشر أخيرًا فانهار
+        # بـNameError (ThreadPoolExecutor بلا تأهيل) وردّ الخادم 500
+        # نصيًا فعجزت الواجهة عن قراءته. تُشغَّل الدالة هنا فعلًا
+        # بنقل مزيّف حتى لا يفلت انهيار تنفيذي من العقود النصية.
+        import types
+
+        def _req(entries):
+            return types.SimpleNamespace(
+                mcp_direct=entries, model="google/gemini-2.5-flash",
+                provider="openrouter", thinking_level="medium",
+                temperature=0.2, api_key=None,
+                research_anchors=False, print_format=False,
+                plan_indexes=False, tools_manager=False,
+                messages=[types.SimpleNamespace(role="user",
+                                                content="سؤال")])
+
+        saved = (server.owner_openrouter_key, server.mcp_openai_tools,
+                 server._mcp_model_loop)
+        try:
+            server.owner_openrouter_key = lambda *a, **k: "k"
+            server.mcp_openai_tools = lambda servers, allow_internal=False: (
+                [{"type": "function", "function": {"name": "m0_search"}}],
+                {"m0_search": {"name": "search", "url": servers[0].get("url", "")}})
+            seen = {}
+
+            def fake_loop(**kw):
+                seen.update(kw)
+                return {"text": "جواب الخادم", "rounds": 1, "trace": []}
+
+            server._mcp_model_loop = fake_loop
+            out = server._mcp_direct_chat_sync(_req([{
+                "name": "الشاملة", "url": "https://mcp.example.com/mcp",
+                "model": "anthropic/claude-sonnet-4.5", "thinking": "high",
+                "context": 1048576, "tools": ["search"]}]), None)
+            self.assertEqual(out["reply"], "جواب الخادم")
+            self.assertEqual(seen["model"], "anthropic/claude-sonnet-4.5",
+                             "لم يقُد الخادمَ نموذجُه المحدد عند إضافته")
+            self.assertIsNone(seen["guidance"],
+                              "النمط المجرد تسرّب إليه توجيه")
+
+            def boom_loop(**kw):
+                raise RuntimeError("انفجار تجريبي")
+
+            server._mcp_model_loop = boom_loop
+            out2 = server._mcp_direct_chat_sync(_req([{
+                "name": "الشاملة", "url": "https://mcp.example.com/mcp",
+                "model": "anthropic/claude-sonnet-4.5",
+                "tools": ["search"]}]), None)
+            self.assertIn("انفجار تجريبي", out2["reply"],
+                          "انهيار خادم واحد أسقط المحادثة كلها بـ500")
+        finally:
+            (server.owner_openrouter_key, server.mcp_openai_tools,
+             server._mcp_model_loop) = saved
+
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
         self.assertIn("mcp_direct", js)
