@@ -2333,6 +2333,50 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertEqual(ht.hadith_number_at(muslim_body, "فليتحر الصواب"), 572,
                          "hadith_number_at فشل في التقاط رقم الحديث (٥٧٢) من صحيح مسلم")
 
+    def test_mcp_protocol_instructions_forwarding_and_strict_tool_contracts(self):
+        """معيار MCP: يجب نقل result.instructions القادم من initialize إلى حلقة النموذج
+        حتى في النمط المجرد، ويجب أن تحمل أوصاف الأدوات الحرجة إلزام البحث والتخريج
+        قبل الإجابة من الذاكرة، وأن يستبعد hadith_number_at رموز الحواشي (¬١)."""
+        import hadith_takhrij as ht
+        import shamela_local_mcp as slm
+        import server
+
+        # 1) استبعاد إشارات حواشي طبعة عطاءات العلم (¬٤) عند استخراج رقم الحديث
+        bukhari_body = "٤٠٠ - حدَّثنا مُسْلِمٌ (¬١). ٤٠١ - حدَّثنا عُثْمانُ (¬٤) قال: إِذا شَكَّ أَحَدُكُمْ فِي صَلاتِهِ فَلْيَتَحَرَّ الصَّوابَ"
+        self.assertEqual(ht.hadith_number_at(bukhari_body, "فليتحر الصواب"), 401,
+                         "hadith_number_at التقط رقم الحاشية (¬٤) بدل رقم الحديث ٤٠١")
+
+        # 2) أوصاف الأدوات الحرجة تحمل أوامر صريحة بعدم الإجابة من الذاكرة والتخريج المباشر
+        by_name = {t["name"]: t["description"]
+                   for t in server._mcp_protocol_tools() if isinstance(t, dict) and t.get("name")}
+        self.assertIn("before answering from memory", by_name["fiqh_dossier"].lower())
+        self.assertIn("hadith_dossier", by_name["fiqh_dossier"])
+        self.assertIn("start here", by_name["hadith_dossier"].lower())
+        self.assertIn("before answering from memory", by_name["search_library"].lower())
+
+        # 3) _mcp_model_loop يضع server_instructions في رسالة system حتى لو guidance=None
+        captured = {}
+        def fake_read(payload):
+            captured["messages"] = payload.get("messages")
+            return {"choices": [{"message": {"content": "ok"}}]}
+
+        server._mcp_model_loop(
+            key="k", model="m", request=None,
+            messages=[{"role": "user", "content": "سؤال"}],
+            tools=[{"type": "function", "function": {"name": "t"}}],
+            mapping={}, guidance=None,
+            server_instructions="MCP SERVER RULE: search first",
+            read_fn=fake_read,
+        )
+        self.assertEqual(captured["messages"][0]["role"], "system")
+        self.assertIn("MCP SERVER RULE", captured["messages"][0]["content"])
+
+        # 4) mcp_open_session للخادم الداخلي يحفظ ALMOGHNI_MCP_GUIDE في _MCP_SERVER_INSTRUCTIONS
+        clean, sess, _tools = server.mcp_open_session("http://127.0.0.1:8085/mcp")
+        self.assertEqual(sess, "internal")
+        self.assertTrue(server._MCP_SERVER_INSTRUCTIONS.get(clean),
+                        "لم يُحفظ ALMOGHNI_MCP_GUIDE في _MCP_SERVER_INSTRUCTIONS عند فتح الجلسة")
+
 
 if __name__ == "__main__":
     unittest.main()

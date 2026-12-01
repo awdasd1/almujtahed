@@ -1740,7 +1740,14 @@ def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bo
             for cell in (layer.get("cells") or {}).values():
                 cell["hits"] = _trim(cell.get("hits"))
     _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
-    d["note"] = (d.get("note") or "") + " أُرفقت نصوص أمهات المذاهب (key_authorities) والموسوعات والطبقات الزمنية؛ اقرأ ما يلزم من بقية المواضع دفعةً واحدة بـread_pages_batch، وخرّج كل حديث رئيسي مباشرة بـhadith_dossier من الصحيحين والسنن ولا تنقله بالمعنى أو بالواسطة."
+    d["mandatory_next_steps"] = (
+        "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH book texts only, NOT primary hadith takhrij. "
+        "Before writing your final answer: "
+        "(1) Call hadith_dossier(text=...) for EVERY main proof hadith you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith from memory or secondhand from fiqh books; "
+        "(2) Open needed primary madhhab authority pages from key_authorities in one call using read_pages_batch; "
+        "(3) Check your verbatim quotes with verify_batch before delivering."
+    )
+    d["note"] = (d.get("note") or "") + " أُرفقت نصوص أمهات المذاهب (key_authorities) والموسوعات والطبقات الزمنية؛ استدعِ hadith_dossier لكل حديث رئيسي قبل الكتابة ولا تخرّجه بالواسطة من كتب الفقه، واقرأ ما يلزم من الصفحات دفعةً واحدة بـread_pages_batch."
     return d
 
 
@@ -2134,7 +2141,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "search_library",
-            "description": "بحث عبارة من كلمتين فأكثر في المكتبة مع ترتيب طبقي علمي (أمهات التراث قبل المجلات) وفصل المتن عن الحاشية، ويدعم البحث بالجذر الصرفي (mode='root') والذكي (mode='smart') لتفادي الأصفار الكاذبة. كلمة واحدة تُرفض بلا قيد كتاب/تصنيف.",
+            "description": "Search Islamic/Arabic library books — CALL BEFORE ANSWERING FROM MEMORY whenever no specialized dossier (fiqh_dossier/hadith_dossier/ayah_dossier/word_dossier) fits, even for short or well-known questions. بحث عبارة من كلمتين فأكثر مع ترتيب طبقي علمي وفصل المتن عن الحاشية، ويدعم mode='root' (جذر صرفي) وmode='smart'.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2287,7 +2294,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "fiqh_dossier",
-            "description": "ملف موضوع فقهي بالنصوص: طبقات العصر × المذاهب مع نص صفحة مداخل الموسوعات وأول موضع من كل خلية، للقراءة المباشرة ثم الحفر بـget_page والمطابقة بـverify_batch.",
+            "description": "DOSSIER OF A FIQH ISSUE (ملف موضوع فقهي) — START HERE before answering from memory for ANY fiqh/sharia ruling question, even well-known ones or when the user does not mention sources. Returns key_authorities (المغني، الإنصاف، الأم، المجموع، بدائع الصنائع، المدونة، المحلى) + Kuwaiti Encyclopedia + chronological layers across madhhabs. NEVER cite hadiths secondhand from fiqh books: follow up with hadith_dossier for every main proof hadith, read_pages_batch for full pages, and verify_batch before delivering.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2304,7 +2311,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "hadith_dossier",
-            "description": "ملف حديث: يعرّف الحديث (identity) من سلّم الأصول ثم يرفق نصوصه. ابدأ به لكل حديث مسمّى لا ببحث مفتوح.",
+            "description": "DOSSIER OF A HADITH (ملف الحديث والتخريج) — START HERE before citing, grading, or attributing ANY hadith, whether asked directly OR used as evidence inside a fiqh/creed answer. NEVER quote a hadith from memory or secondhand from fiqh books: searches الصحيحان والسنن first and returns identity + verbatim primary_sources texts and numbers + commentaries and gradings.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2337,7 +2344,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "verify_batch",
-            "description": "سجل مطابقة مجمّع: حتى 40 نقلًا دفعة واحدة تُطابَق على صفحات كتبها (MATCH_EXACT/MATCH_NORMALIZED)، وما فشل يُعاد تحديد موضعه في طبعات أخرى للعمل (RELOCATED). استعمله قبل تسليم أي جواب فيه نقول بين «».",
+            "description": "VERIFY YOUR QUOTATIONS BEFORE DELIVERING (التحقق المجمّع) — check up to 40 verbatim quotes against their cited books/pages (MATCH_EXACT/MATCH_NORMALIZED/RELOCATED/NOT_FOUND) before finalizing any answer containing quoted texts.",
             "parameters": {
                 "type": "object",
                 "properties": {

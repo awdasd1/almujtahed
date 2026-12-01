@@ -229,10 +229,14 @@ def _primary_edition(work_name: str, db_path: str) -> Optional[Dict[str, Any]]:
 _NUM_BEFORE = re.compile(r"(?:[\[\(]\s*(\d{1,5})\s*[\]\)]|(?<!\d)(\d{1,5})\s*[-–—]|[حح]\s*(\d{1,5}))")
 
 
+_FN_MARKER = re.compile(r"(?:\(\s*¬\s*[\d٠-٩]+\s*\)|\[\s*¬\s*[\d٠-٩]+\s*\]|¬\s*[\d٠-٩]+)")
+
+
 def _prep(body: str) -> str:
-    """نص موحّد للفحص: لا وسوم ولا تشكيل، أرقامه لاتينية، حروفه مطوية —
+    """نص موحّد للفحص: لا وسوم ولا تشكيل ولا رموز حواشي (¬١)، أرقامه لاتينية، حروفه مطوية —
     وبهذه الصورة الواحدة تُبحث الأرقام والمتون فلا تنزاح المواضع."""
     t = re.sub(r"<[^>]+>", " ", str(body or ""))
+    t = _FN_MARKER.sub(" ", t)
     t = _DIAC.sub("", t).translate(_DIGITS).translate(_FOLD_MAP)
     t = re.sub(r"[^\w\s\[\]\(\)-]", " ", t)
     return " ".join(t.split())

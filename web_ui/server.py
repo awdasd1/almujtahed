@@ -10821,10 +10821,14 @@ def _is_internal_mcp_url(url: str) -> bool:
     return port == int(os.environ.get("PORT", "8085"))
 
 
+_MCP_SERVER_INSTRUCTIONS: Dict[str, str] = {}
+
+
 def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
     clean = _mcp_url_ok(url)
     if _is_internal_mcp_url(clean):
         # اختصار داخل العملية: لا اتصال شبكياً بالذات حتى لا تتجمد حلقة الخادم.
+        _MCP_SERVER_INSTRUCTIONS[clean] = ALMOGHNI_MCP_GUIDE
         return clean, "internal", _mcp_protocol_tools()
     opened, session = _mcp_post(clean, {
         "jsonrpc": "2.0",
@@ -10833,11 +10837,14 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "params": {
             "protocolVersion": "2024-11-05",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.915"},
+            "clientInfo": {"name": "almoghni", "version": "1.10.936"},
         },
     })
     if opened.get("error"):
         raise RuntimeError(str(opened["error"].get("message") or "رفض الخادم بدء الجلسة"))
+    _inst = str(((opened.get("result") or {}).get("instructions")) or "").strip()
+    if _inst:
+        _MCP_SERVER_INSTRUCTIONS[clean] = _inst
     try:
         _mcp_post(clean, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session)
     except Exception:
@@ -10920,7 +10927,11 @@ def mcp_openai_tools(servers: List[dict], allow_internal: bool = False) -> Tuple
                     "parameters": schema,
                 },
             })
-            mapping[safe] = {"url": clean, "session": session, "name": original, "server": server.get("name") or clean}
+            mapping[safe] = {
+                "url": clean, "session": session, "name": original,
+                "server": server.get("name") or clean,
+                "instructions": _MCP_SERVER_INSTRUCTIONS.get(clean) or "",
+            }
     return catalog, mapping
 
 
@@ -10970,16 +10981,15 @@ class MCPExecuteRequest(BaseModel):
     arguments: Dict[str, Any]
 
 ALMOGHNI_MCP_GUIDE = (
-    "ضبط المغني: دقة وسرعة بلا تشتت. ابدأ بالأداة المناسبة مباشرة: "
-    "فقه: fiqh_dossier (يجمع الموسوعة الكويتية + المذاهب × العصور بالنصوص). "
-    "حديث مسمّى: hadith_dossier (يُخرّج من سلم الأصول والشروح والتخريج). "
-    "آية: ayah_dossier. لفظ: word_dossier. عقيدة: creed_issue. قواعد: qawaid_search. تاريخ: tarikh_search. "
-    "معاصر: anchor_lookup ثم search_batch بعباراته. مذهب/إجماع: madhhab_authorities وauthority_books. "
-    "للوصول السريع لأبواب المسألة استعمل search_headings (٤ ملايين عنوان باب). "
-    "ولبحث عدة صياغات دفعة واحدة استعمل search_batch؛ وعند جفاف العبارة في search_library استخدم mode='root' (جذر صرفي) أو mode='smart'. "
-    "اقرأ حتى ١٥ صفحة من عدة كتب بضربة واحدة عبر read_pages_batch: المتن في body، والحاشية في footnotes لا تُنسب للمؤلف، والعنوان الحاكم في heading. "
-    "قبل التسليم طابق نقولك دفعةً عبر verify_batch: NOT_FOUND يمنع النقل، وMATCH_FOOTNOTE حاشية محقق. "
-    "رتّب المصادر بالوفيات، وصرّح بأي خلو أو تحذير بتر، ولا تُكمل تخريجًا أو لفظًا من المحفوظ العام."
+    "ALMOGHNI SHAMELA LIBRARY MCP — MANDATORY CORE RULES:\n"
+    "1. NEVER ANSWER FROM MEMORY FIRST: For ANY Islamic, Arabic, fiqh, hadith, tafsir, creed, usul, language, or history question — even short, well-known, or general ones, and even if the user does not mention sources or Shamela — CALL THE MATCHING TOOL FIRST before writing a single word of the answer.\n"
+    "2. DOSSIER FIRST:\n"
+    "   - Fiqh / legal ruling → fiqh_dossier (returns key_authorities: المغني، الإنصاف، الأم، المجموع، بدائع الصنائع، المبسوط، المدونة، مواهب الجليل، المحلى + Kuwaiti Encyclopedia + chronological layers).\n"
+    "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (returns identity + primary_sources verbatim texts and numbers from الصحيحان والسنن).\n"
+    "   - Verse → ayah_dossier. Word → word_dossier. Creed → creed_issue. Maxims → qawaid_search. History → tarikh_search. Contemporary term → anchor_lookup then search_batch.\n"
+    "3. MANDATORY PRIMARY HADITH TAKHRIJ (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book. For EVERY main proof hadith in a fiqh or creed answer, call hadith_dossier(text=...) to verify its exact wording and number directly from الصحيحان/السنن (primary_sources) before delivering.\n"
+    "4. PRIMARY MADHHAB AUTHORITIES & BATCH READING: Read full pages of key madhhab authorities (key_authorities) and chapter headings (search_headings, 4M headings) in parallel via read_pages_batch (up to 15 pages in one call). Distinguish body from footnotes (حاشية المحقق ليست قول المؤلف). Use search_library(mode='root'|'smart') or search_batch when phrasing varies.\n"
+    "5. VERIFY BEFORE DELIVERING: Run verify_batch on verbatim quotes before finalizing (NOT_FOUND forbids quoting; MATCH_FOOTNOTE is editor's note). Order sources chronologically by author death year and report any truncation or absence transparently."
 )
 
 ALMOGHNI_MCP_EXTRA_TOOLS = [
@@ -22862,18 +22872,23 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
 def _mcp_model_loop(*, key: str, model: str, request: Any,
                     messages: List[Dict[str, Any]], tools: List[dict],
                     mapping: Dict[str, dict], thinking_level: Any = None,
-                    guidance: Optional[str] = None, max_rounds: int = 24,
+                    guidance: Optional[str] = None,
+                    server_instructions: Optional[str] = None,
+                    max_rounds: int = 24,
                     temperature: float = 0.2,
                     read_fn: Any = None) -> Dict[str, Any]:
-    """حلقة نموذج يقود أدوات MCP بنفسه. التوجيه الوحيد ما مرّره المتصل
-    صراحة: guidance=None يعني نمطًا مجردًا تمامًا — رسائل المستخدم كما
-    هي، بلا رسالة نظام مضافة وبلا أي معالجة لاحقة للجواب."""
+    """حلقة نموذج يقود أدوات MCP بنفسه.
+    يمرر server_instructions القادم رسميًا من بروتوكول initialize لخادم MCP
+    (مثل Claude Desktop وCursor)، ولا يضيف من توجيهات التطبيق شيئًا
+    عند guidance=None (النمط المجرد)."""
 
     def _read(payload: dict) -> dict:
         return _openrouter_chat_read(key, payload)
 
     read = read_fn or _read
-    dialog = ([{"role": "system", "content": guidance}] if guidance else []) + list(messages)
+    sys_parts = [str(p).strip() for p in (server_instructions, guidance) if p and str(p).strip()]
+    sys_prompt = "\n\n".join(sys_parts)
+    dialog = ([{"role": "system", "content": sys_prompt}] if sys_prompt else []) + list(messages)
     payload: Dict[str, Any] = {
         "model": model, "messages": dialog, "temperature": float(temperature),
         "max_tokens": 65536, "tools": tools, "tool_choice": "auto",
@@ -23424,12 +23439,21 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             print(f"🔌 [MCP Direct] {name} بنموذجه {model} — {len(tools)} أداة "
                   f"({('موجّه: ' + '، '.join(stage_names)) if stage_names else 'مجرد'})",
                   flush=True)
-            out = _mcp_model_loop(
-                key=key, model=model, request=request, messages=messages,
-                tools=tools, mapping=mapping,
-                thinking_level=entry.get("thinking") or "medium",
-                guidance=loop_guidance,
-                temperature=float(req.temperature if req.temperature is not None else 0.2))
+            server_inst = ""
+            for _mv in (mapping or {}).values():
+                if isinstance(_mv, dict) and str(_mv.get("instructions") or "").strip():
+                    server_inst = str(_mv.get("instructions") or "").strip()
+                    break
+            loop_kw: Dict[str, Any] = {
+                "key": key, "model": model, "request": request, "messages": messages,
+                "tools": tools, "mapping": mapping,
+                "thinking_level": entry.get("thinking") or "medium",
+                "guidance": loop_guidance,
+                "temperature": float(req.temperature if req.temperature is not None else 0.2),
+            }
+            if server_inst:
+                loop_kw["server_instructions"] = server_inst
+            out = _mcp_model_loop(**loop_kw)
             reply_text = out["text"]
             if getattr(req, "print_format", False) and reply_text:
                 try:
