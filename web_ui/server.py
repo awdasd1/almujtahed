@@ -3458,6 +3458,97 @@ def _generic_title_keys() -> frozenset:
     return _GENERIC_TITLE_KEYS
 
 
+def _contextual_page_quote(body: str, ctx_str: str = "", max_len: int = 120) -> str:
+    """تحديد موضع الشاهد الفعلي داخل الصفحة المحال إليها بالاستعانة بسياق الفقرة في المتن
+    (1.10.949): يمنع تظليل حديث مختلف في أعلى الصفحة (مثل حديث الاختصار ١٢٢٠ في ص 2-67
+    من البخاري بدل حديث ابن بحينة ١٢٢٥ في أسفل الصفحة نفسها).
+    عند غياب سياق مطابق يعود ببداية الصفحة كما كان."""
+    body = " ".join(str(body or "").split())
+    if not body or len(body) <= max_len:
+        return body[:max_len]
+    if not ctx_str:
+        return body[:max_len]
+
+    def _ar_fold(s: str) -> str:
+        s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", s or "")
+        s = re.sub(r"[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي")
+        return re.sub(r"[^\w\u0600-\u06ff\s]+", " ", s)
+
+    # بناء فهرس ربط بين كل حرف في النص المطبَّع وموضعه في النص الأصلي
+    orig_idx: List[int] = []
+    norm_chars: List[str] = []
+    for i, ch in enumerate(body):
+        if re.match(r"[\u064b-\u065f\u0670\u0640]", ch):
+            continue
+        if ch in "أإآٱ":
+            nc = "ا"
+        elif ch == "ة":
+            nc = "ه"
+        elif ch == "ى":
+            nc = "ي"
+        elif re.match(r"[\w\u0600-\u06ff\s]", ch):
+            nc = ch
+        else:
+            nc = " "
+        norm_chars.append(nc)
+        orig_idx.append(i)
+    norm_body = "".join(norm_chars)
+
+    # 1) الأولوية للاقتباس الحرفي داخل «...» إن وُجد في السياق
+    quotes = re.findall(r"«([^»]{8,260})»", ctx_str)
+    _stop = {
+        "انظر", "ينظر", "صحيح", "مسلم", "البخاري", "رواه", "روي", "روى", "قال",
+        "قوله", "رسول", "الله", "صلي", "عليه", "وسلم", "رضي", "عنه", "عنها",
+        "الذي", "التي", "علي", "الي", "في", "من", "عن", "ان", "انه", "انها",
+        "كان", "كانت", "قبل", "بعد", "وهو", "وهي", "وفي", "عند", "هذا", "هذه",
+    }
+    target_toks: List[str] = []
+    for q in reversed(quotes):
+        for w in _ar_fold(q).split():
+            if len(w) >= 3 and w not in _stop and w not in target_toks:
+                target_toks.append(w)
+        if len(target_toks) >= 6:
+            break
+    # 2) استكمال من كلمات الجملة المميزة (خصوصًا اسم الصحابي/الراوي أو مصطلح المسألة)
+    if len(target_toks) < 6:
+        for w in reversed(_ar_fold(ctx_str).split()):
+            if len(w) >= 4 and w not in _stop and w not in target_toks:
+                target_toks.append(w)
+            if len(target_toks) >= 8:
+                break
+    if not target_toks:
+        return body[:max_len]
+
+    # 3) مسح نوافذ بطول ~200 حرف في norm_body لاختيار أعلى نافذة مطابقة لكلمات الشاهد
+    win = 220
+    step = 60
+    best_pos = -1
+    best_hits = 0
+    for st in range(0, max(1, len(norm_body) - 40), step):
+        seg = norm_body[st:st + win]
+        hits = sum(1 for tok in target_toks if tok in seg)
+        if hits > best_hits:
+            best_hits = hits
+            best_pos = st
+    if best_hits < 2 or best_pos < 0:
+        return body[:max_len]
+
+    # إرجاع المؤشر إلى أول كلمة مطابقة داخل النافذة الفائزة (مع تراجع يسير لبداية الكلمة/الحديث)
+    seg_win = norm_body[best_pos:best_pos + win]
+    first_tok_rel = min(
+        (seg_win.find(tok) for tok in target_toks if tok in seg_win),
+        default=0,
+    )
+    anchor_norm = max(0, best_pos + first_tok_rel - 25)
+    orig_start = orig_idx[min(anchor_norm, len(orig_idx) - 1)]
+    # ضبط البداية عند حد كلمة نظيف
+    if orig_start > 0:
+        sp = body.rfind(" ", max(0, orig_start - 18), orig_start + 1)
+        if sp >= 0:
+            orig_start = sp + 1
+    return body[orig_start:orig_start + max_len].strip()
+
+
 def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
     """ختم الإحالات التي لم يطابقها شاهد مستخرج: تُحلّ من قاعدة الشاملة
     بطبعتها المذكورة في النص نفسه (فالموضع المطبوع موضع تلك الطبعة)، ليكون
@@ -3542,13 +3633,14 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         return body
 
     def _page_quote(row: dict, part: str, page: str) -> str:
-        """نصّ الصفحة المُحالة نفسها ليحمله الختم شاهدًا قابلًا للتحقق عند النقر.
-        كتاب غير مستخرج بعد يُترك بلا نصّ؛ فلا استخراج كسولًا في مرحلة الختم
-        خشية إبطائها (يُستخرج عند أول فتح فعلي للصفحة)."""
-        key = (str(row.get("book_id") or ""), str(part or ""), str(page or ""))
+        """نصّ الصفحة المُحالة نفسها متمركزًا حول الشاهد المقصود في فقرة المتن (1.10.949)
+        ليظلّله القارئ مباشرةً عند النقر بدل أول سطر عشوائي في الصفحة."""
+        _ctx = _fn_context.get(_current_fn[0], "") if _current_fn[0] else ""
+        key = (str(row.get("book_id") or ""), str(part or ""), str(page or ""), _current_fn[0])
         if key in _quote_cache:
             return _quote_cache[key]
-        q = _page_body_full(row, part, page)[:120]
+        body_full = _page_body_full(row, part, page)
+        q = _contextual_page_quote(body_full, _ctx, max_len=120) if _ctx else body_full[:120]
         _quote_cache[key] = q
         return q
 
@@ -3626,6 +3718,12 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
         ctx_str = (_fn_context.get(_current_fn[0], "") + " " + (segment or "")).strip()
         ctx_toks = _ctx_tokens(ctx_str)
 
+        try:
+            import shamela_pdf as _spdf_cit
+            _pdf_ids_cit = _spdf_cit.pdf_book_ids()
+        except Exception:
+            _pdf_ids_cit = frozenset()
+
         best_row = ed_rows[0]
         best_score = -1
         for idx_r, er in enumerate(ed_rows):
@@ -3633,6 +3731,11 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
             title_f = _fold_book_text(er.get("title") or "")
             if ed_hint_toks and any(tok in title_f for tok in ed_hint_toks):
                 sc += 200
+            try:
+                if int(er.get("book_id") or 0) in _pdf_ids_cit:
+                    sc += 15  # تفضيل الطبعة ذات النسخة المصوّرة PDF عند تقارب/تساوي الطبعات (1.10.949)
+            except Exception:
+                pass
             body = _page_body_full(er, part, page)
             if body:
                 if hadith_num:
@@ -23327,7 +23430,9 @@ _MCP_PRINT_RULE = (
     "٣- لا تذكر اسم كتاب ولا جزءًا ولا صفحة في المتن نفسه، ولا تكتب "
     "قائمة مصادر منفصلة عن الحواشي.\n"
     "٤- الحواشي في ذيل الجواب بهذا القالب الملزم حرفيًا (لا إزاحة في "
-    "سطر الحاشية، ويبدأ id من fn1 ثم fn2 بالتطابق التام مع المتن):\n"
+    "سطر الحاشية، ويبدأ id من fn1 ثم fn2 بالتطابق التام مع المتن، وتثبّت "
+    "أن كل حاشية تُحيل إلى الكتاب والصفحة الحاوية للنقل أو الحديث الذي "
+    "يسبق رقمها في المتن مباشرة بلا تبديل بين الحواشي):\n"
     "<hr>\n<ol>\n"
     '<li id="fn1"><sup><small>(١)</small></sup> انظر: اسم الكتاب للمؤلف (2-368).</li>\n'
     "</ol>\n"

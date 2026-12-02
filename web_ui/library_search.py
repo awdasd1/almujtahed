@@ -431,6 +431,36 @@ class LibraryIndex:
     _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
     _KHILAF_RANK = {bid: i for i, bid in enumerate(_KHILAF_SHURUH_IDS)}
 
+    @staticmethod
+    def _prefer_pdf_editions(hits: list) -> list:
+        """عند تعدد طبعات العمل الواحد في نتائج البحث، تُقدّم الطبعة ذات النسخة المصوّرة (PDF)
+        على الطبعة النصية المجردة قبل طيّ الطبعات بـ _edition_key (1.10.949)."""
+        if not hits:
+            return []
+        try:
+            import shamela_pdf as _spdf
+            pdf_ids = _spdf.pdf_book_ids()
+        except Exception:
+            pdf_ids = frozenset()
+        if not pdf_ids:
+            return list(hits)
+        # ترتيب مستقر يقدّم داخل كل عمل (edition_key) الطبعة المصورة PDF دون الإخلال بترتيب الأعمال
+        best_for_ek: dict = {}
+        for h in hits:
+            ek = LibraryIndex._edition_key(h)
+            bid = int(h.get("book_id") or 0) if str(h.get("book_id") or "").isdigit() else 0
+            has_p = bid in pdf_ids
+            if ek not in best_for_ek or (has_p and not best_for_ek[ek][0]):
+                best_for_ek[ek] = (has_p, h)
+        out, seen = [], set()
+        for h in hits:
+            ek = LibraryIndex._edition_key(h)
+            if ek in seen:
+                continue
+            seen.add(ek)
+            out.append(best_for_ek[ek][1])
+        return out
+
     @classmethod
     def _sort_khilaf_by_authority(cls, hits: list) -> list:
         """ترتيب حتمي لنتائج شريحة الخلاف والشروح بحسب رتبة الكتاب العلمية في
@@ -586,7 +616,7 @@ class LibraryIndex:
             picked_auth, seen_a = [], set()
 
             def _absorb_a(hits):
-                for h in hits or []:
+                for h in LibraryIndex._prefer_pdf_editions(hits or []):
                     ek = self._edition_key(h)
                     if ek in seen_a:
                         continue
@@ -644,7 +674,8 @@ class LibraryIndex:
                         hits.extend(ra.get("results") or [])
                         break
 
-            # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات
+            # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات (مع تفضيل الطبعة ذات PDF)
+            hits = LibraryIndex._prefer_pdf_editions(hits)
             per_layer = {lname: [] for lname, _dmin, _emax in active_layers}
             seen_ed_layer = {lname: set() for lname, _dmin, _emax in active_layers}
             for h in hits:
@@ -918,13 +949,16 @@ class LibraryIndex:
                 st0 = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+", existing_row.get("title") or "")[0].strip()
                 if st0:
                     seen_works.add(st0)
-            for h in r.get("results", []):
+            for h in LibraryIndex._prefer_pdf_editions(r.get("results", [])):
+                t_h = str(h.get("title") or "")
+                if label == "أصول" and ("بحاشية" in t_h or "حاشية" in t_h):
+                    continue
                 k = (h["book_id"], h["page_id"])
                 if k in seen:
                     continue
                 seen.add(k)
-                # طيّ طبعات العمل الواحد: أول طبعة ملتقطة تكفي، ولا تزاحم أخواتها
-                stem = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+", h.get("title") or "")[0].strip()
+                # طيّ طبعات العمل الواحد: الطبعة المصوّرة PDF أولًا ثم أول طبعة ملتقطة
+                stem = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+", t_h)[0].strip()
                 if stem in seen_works:
                     collapsed += 1
                     continue

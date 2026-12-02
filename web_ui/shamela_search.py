@@ -659,11 +659,20 @@ def _authority_book_ids() -> set:
     return ids
 
 
+def _pdf_book_ids() -> frozenset:
+    """مجموعة أرقام الكتب ذات النسخة المصوّرة PDF في الشاملة لترجيح الطبعة المصوّرة."""
+    try:
+        import shamela_pdf as _spdf
+        return _spdf.pdf_book_ids()
+    except Exception:
+        return frozenset()
+
+
 def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limit=10, book_ids=None):
     """ترتيب علمي طبقي على مرشحي Lucene:
     يرجّح أمهات المذاهب المعتمدة (المغني، الإنصاف، المجموع، البدائع، المدونة...)
-    والمتقدمين (ت ≤ 700 ثم 701–1100)، ويؤخّر التفريغات الصوتية والمجلات والفتاوى
-    المعاصرة ما لم تُطلب صراحةً، مع تنويع أولي للكتب."""
+    والطبعات ذات النسخة المصوّرة PDF (1.10.949) والمتقدمين (ت ≤ 700 ثم 701–1100)،
+    ويؤخّر التفريغات الصوتية والمجلات والفتاوى المعاصرة ما لم تُطلب صراحةً."""
     if not rows:
         return []
     req_cats = set(requested_categories or [])
@@ -671,6 +680,7 @@ def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limi
         any(tok in str(c) for tok in _MODERN_DEMOTE_TOKENS) for c in req_cats
     )
     auth_ids = _authority_book_ids()
+    pdf_ids = _pdf_book_ids()
     strict_few_books = bool(book_ids) and len(book_ids) <= 3
     scored = []
     for idx, r in enumerate(rows):
@@ -686,6 +696,8 @@ def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limi
         mult = 1.0
         if bid_int in auth_ids:
             mult *= 1.45
+        if bid_int in pdf_ids:
+            mult *= 1.16
         if any(tok in title for tok in _AUDIO_TRANSCRIPT_TOKENS):
             mult *= 0.48
         elif not req_allows_modern:

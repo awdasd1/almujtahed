@@ -32,6 +32,54 @@ import shamela_link
 
 _INTRO_TAGS = {"المقدمة", "المقدمه", "تقديم", "مقدمة", "التمهيد"}
 _FILE_INDEX = {"root": None, "by_name": {}}
+_PDF_BOOK_IDS_CACHE: dict = {"loaded": False, "ids": frozenset()}
+
+
+def pdf_book_ids() -> frozenset:
+    """مجموعة book_id في كتالوجنا التي لها نسخة مصوّرة (PDF) منزّلة على القرص في الشاملة.
+    تُقرأ مرة واحدة من master.db + shamela_index.db وتُخبأ في الذاكرة لتقديم الطبعات
+    المصوّرة تلقائيًا في البحث والتخريج واختيار الطبعة (1.10.949)."""
+    if _PDF_BOOK_IDS_CACHE["loaded"]:
+        return _PDF_BOOK_IDS_CACHE["ids"]
+    ids = set()
+    try:
+        db_dir = shamela_link.data_database_dir()
+        master = (db_dir / "master.db") if db_dir else None
+        if master and master.exists():
+            mcon = sqlite3.connect(f"file:{master}?mode=ro", uri=True)
+            ondisk_sids = {
+                int(r[0]) for r in mcon.execute(
+                    "SELECT book_id FROM book WHERE pdf_ondisk IS NOT NULL "
+                    "AND trim(CAST(pdf_ondisk AS TEXT)) NOT IN ('', '0')"
+                ).fetchall()
+                if r and r[0] is not None
+            }
+            mcon.close()
+            if ondisk_sids:
+                cat = shamela_link._catalog_path()
+                if cat.exists():
+                    ccon = sqlite3.connect(f"file:{cat}?mode=ro", uri=True)
+                    for bid, sid in ccon.execute(
+                        "SELECT book_id, shamela_id FROM books WHERE shamela_id IS NOT NULL"
+                    ).fetchall():
+                        try:
+                            if int(sid) in ondisk_sids:
+                                ids.add(int(bid))
+                        except Exception:
+                            pass
+                    ccon.close()
+                for our_s, their_s in (shamela_link.load_id_map() or {}).items():
+                    try:
+                        if int(their_s) in ondisk_sids:
+                            ids.add(int(our_s))
+                    except Exception:
+                        pass
+    except Exception:
+        pass
+    res = frozenset(ids)
+    _PDF_BOOK_IDS_CACHE["ids"] = res
+    _PDF_BOOK_IDS_CACHE["loaded"] = True
+    return res
 
 
 def _pdf_root():

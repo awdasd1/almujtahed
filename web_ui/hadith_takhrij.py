@@ -200,6 +200,14 @@ def editions_for_work(work_name: str, db_path: str) -> List[Dict[str, Any]]:
         ed = _primary_edition(work_name, db_path)
         if ed:
             out.append(ed)
+    # تفضيل الطبعات ذات النسخة المصوّرة PDF في الشاملة بترتيب مستقر (1.10.949)
+    try:
+        import shamela_pdf as _spdf
+        _pids = _spdf.pdf_book_ids()
+        if _pids and len(out) > 1:
+            out.sort(key=lambda e: 0 if int(e.get("book_id") or 0) in _pids else 1)
+    except Exception:
+        pass
     return out
 
 

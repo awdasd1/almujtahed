@@ -3121,6 +3121,67 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertEqual(ordered[-1]["book_id"], 3998,
                          "طرح التثريب يجب أن يأتي أخيرًا لا أولًا")
 
+    def test_prefer_pdf_editions_and_contextual_page_quote_1_10_949(self):
+        """
+        حالة ذهبية (1.10.949) لملاحظة الباحث 2026-12-02 18:02:
+        1) وجود دالة shamela_pdf.pdf_book_ids() المخبأة التي ترجع أرقام الكتب ذات النسخة
+           المصورة (PDF) في الشاملة.
+        2) عند تساوي طبعتين للعمل نفسه في _scholarly_rerank أو _prefer_pdf_editions،
+           تُقدّم الطبعة التي لها كتاب مصور (PDF) على الطبعة النصية المجردة.
+        3) في madhhab_authority.json تُعتمد الطبعة المصورة للتمهيد (#222 ت بشار) بدل #1477.
+        4) دالة _contextual_page_quote(body, ctx) تقتطع data-quote من موضع الشاهد الفعلي
+           داخل الصفحة (مثل حديث ابن بحينة ١٢٢٥ في أسفل ص 2-67 من البخاري) لا من أول سطر
+           عشوائي في الصفحة (حديث ١٢٢٠ نهي الاختصار في الصلاة) الذي أربك الباحث عند الفتح!
+        """
+        import json as _json
+        from web_ui import shamela_pdf as spdf
+        from web_ui import shamela_search as ss
+        from web_ui import server
+
+        # 1) shamela_pdf.pdf_book_ids() موجودة وتعيد frozenset
+        self.assertTrue(hasattr(spdf, "pdf_book_ids"),
+                        "يجب تعريف shamela_pdf.pdf_book_ids() للكتب ذات النسخة المصورة PDF")
+        pids = spdf.pdf_book_ids()
+        self.assertIsInstance(pids, (set, frozenset))
+
+        # 2) _scholarly_rerank يرجح الطبعة ذات PDF عند تساوي الدرجة
+        orig_pdf_fn = getattr(ss, "_pdf_book_ids", None)
+        try:
+            ss._pdf_book_ids = lambda: frozenset({2859})
+            rows = [
+                {"book_id": 1279, "title": "سنن الترمذي - ت شاكر", "score": 10.0, "category": "كتب السنة", "author_death_hijri": 279},
+                {"book_id": 2859, "title": "سنن الترمذي - ت بشار", "score": 10.0, "category": "كتب السنة", "author_death_hijri": 279},
+            ]
+            ranked = ss._scholarly_rerank(rows, limit=2)
+            self.assertEqual(ranked[0]["book_id"], 2859,
+                             f"يجب تقديم الطبعة المصوّرة PDF (2859) على الطبعة بلا PDF (1279): {ranked}")
+        finally:
+            if orig_pdf_fn is not None:
+                ss._pdf_book_ids = orig_pdf_fn
+
+        # 3) madhhab_authority.json يعتمد التمهيد ت بشار (#222) ذي النسخة المصورة بدل #1477
+        with open("web_ui/madhhab_authority.json", encoding="utf-8") as fh:
+            ma_txt = fh.read()
+        self.assertNotIn('"book_id": 1477', ma_txt,
+                         "التمهيد #1477 بلا PDF يجب استبداله بالطبعة المصوّرة #222 (ت بشار)")
+        self.assertIn('"book_id": 222', ma_txt)
+
+        # 4) _contextual_page_quote يقتطع الشاهد الحقيقي من وسط/أسفل الصفحة لا أول سطر فيها
+        self.assertTrue(hasattr(server, "_contextual_page_quote"),
+                        "يجب تعريف _contextual_page_quote(body, ctx) في server.py")
+        bukhari_p67 = (
+            "١٢٢٠ - حَدَّثَنَا عَمْرُو بْنُ عَلِيٍّ: نُهِيَ أَنْ يُصَلِّيَ الرَّجُلُ مُخْتَصِرًا. "
+            "بَابٌ: يُفْكِرُ الرَّجُلُ الشَّيْءَ فِي الصَّلَاةِ... " + ("كلام حشو طويل " * 30) +
+            "١٢٢٥ - حَدَّثَنَا عَبْدُ اللهِ بْنُ يُوسُفَ عَنْ عَبْدِ اللهِ بْنِ بُحَيْنَةَ أَنَّهُ قَالَ: "
+            "إِنَّ رَسُولَ اللهِ ﷺ قَامَ مِنِ اثْنَتَيْنِ مِنَ الظُّهْرِ، لَمْ يَجْلِسْ بَيْنَهُمَا، فَلَمَّا قَضَى صَلَاتَهُ سَجَدَ سَجْدَتَيْنِ ثُمَّ سَلَّمَ."
+        )
+        ctx = 'روى البخاري عن عبد الله بن بحينة أن رسول الله ﷺ «قَامَ مِنِ اثْنَتَيْنِ مِنَ الظُّهْرِ، لَمْ يَجْلِسْ بَيْنَهُمَا».'
+        q = server._contextual_page_quote(bukhari_p67, ctx)
+        self.assertIn("بحينة", q.replace("ُ", "").replace("َ", "").replace("ِ", "").replace("ْ", "").replace("ّ", ""),
+                      f"يجب أن يقتطع _contextual_page_quote موضع حديث ابن بحينة لا أول الصفحة! الفعلي: {q}")
+        self.assertNotIn("مختصرا", q.replace("ُ", "").replace("َ", "").replace("ِ", "").replace("ْ", "").replace("ّ", "").replace("ً", ""),
+                         f"لا يجوز تظليل حديث ١٢٢٠ (الاختصار) عند توثيق حديث ابن بحينة ١٢٢٥! الفعلي: {q}")
+
 
 if __name__ == "__main__":
     unittest.main()
