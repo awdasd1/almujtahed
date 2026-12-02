@@ -24847,6 +24847,117 @@ async def api_chat_audit(payload: Dict[str, Any] = Body(...)):
     )
 
 
+def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
+    """تحليل مخرج نموذج «تحليل ونقد» (1.10.957) إلى بنية مضمونة (مع خط رجعة نصي آمن)."""
+    txt = str(raw_text or "").strip()
+    cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I | re.S).strip()
+    obj = None
+    try:
+        obj = json.loads(cleaned)
+    except Exception:
+        m = re.search(r"\{[\s\S]*\}", cleaned)
+        if m:
+            try:
+                obj = json.loads(m.group(0))
+            except Exception:
+                obj = None
+
+    def _as_list(val: Any) -> List[str]:
+        if isinstance(val, list):
+            return [str(x).strip() for x in val if str(x or "").strip()][:8]
+        if isinstance(val, str) and val.strip():
+            return [s.strip(" -•*") for s in val.splitlines() if s.strip()][:8]
+        return []
+
+    if not isinstance(obj, dict):
+        return {
+            "scientific_score": None,
+            "verdict": txt[:600] or "تعذر استخلاص التقييم.",
+            "gaps": [],
+            "attribution_notes": [],
+            "strengths": [],
+            "actionable_steps": [],
+        }
+    try:
+        sc_raw = obj.get("scientific_score")
+        sc = max(0, min(100, int(round(float(sc_raw))))) if sc_raw is not None else None
+    except Exception:
+        sc = None
+    return {
+        "scientific_score": sc,
+        "verdict": str(obj.get("verdict") or "").strip()[:700],
+        "gaps": _as_list(obj.get("gaps")),
+        "attribution_notes": _as_list(obj.get("attribution_notes")),
+        "strengths": _as_list(obj.get("strengths")),
+        "actionable_steps": _as_list(obj.get("actionable_steps")),
+    }
+
+
+@app.post("/api/chat/audit/critique")
+async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Body(...)):
+    """طبقة «تحليل ونقد» العلمية الاختيارية (1.10.957): مستقلة تمامًا عن المحرك
+    الحتمي ولا تعمل إلا عند طلب الباحث يدويًا، لرصد الفجوات العلمية ودقة النسبة
+    وتحرير محل النزاع وتقديم توصيات عملية لسد النقص."""
+    p = payload or {}
+    key = owner_openrouter_key(request, p.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في حسابك لتشغيل «تحليل ونقد».")
+    question = str(p.get("question") or "").strip()[:1500]
+    raw_answer = str(p.get("answer") or p.get("content") or "").strip()
+    if not raw_answer:
+        raise HTTPException(status_code=400, detail="لا يوجد نص إجابة لتحليله ونقده.")
+    plain_answer = re.sub(r"<[^>]+>", " ", raw_answer)
+    plain_answer = re.sub(r"\s+", " ", plain_answer).strip()[:16000]
+    model_id = normalize_model_id(str(p.get("model") or "anthropic/claude-sonnet-5.5").strip())
+    audit_hint = str(p.get("audit_summary") or "").strip()[:1200]
+
+    sys_prompt = (
+        "أنت ناقد علمي شرعي ومحكّم بحوث في الفقه وأصوله والحديث والعقيدة. "
+        "مهمتك تقديم «تحليل ونقد» علمي موضوعي ومختصر يساعد الباحث على كشف الفجوات "
+        "العلمية في الإجابة المقترحة (دون إعادة كتابة البحث).\n"
+        "أخرج JSON صالحًا فقط بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
+        "{\n"
+        '  "scientific_score": رقم من 0 إلى 100 يقيّم العمق والشمول العلمي فقط,\n'
+        '  "verdict": "حكم علمي موجز في جملتين يلخص مستوى التحرير العلمي للمسألة",\n'
+        '  "gaps": ["فجوة علمية محددة: قول غائب أو مذهب أو دليل أو شق من السؤال لم يُستوفَ", ...],\n'
+        '  "attribution_notes": ["ملاحظة دقيقة حول نسبة قول أو تحرير محل نزاع أو ثمرة خلاف", ...],\n'
+        '  "strengths": ["نقطة قوة علمية أو منهجية بارزة في البحث", ...],\n'
+        '  "actionable_steps": ["صيغة طلب/استدراك مباشر يمكن للباحث إرساله لسد فجوة محددة", ...]\n'
+        "}\n"
+        "كن صادقًا ومحددًا: لا تختلق فجوة غير حقيقية، وإذا كانت المسألة مستوفاة اذكر ذلك بوضوح."
+    )
+    user_prompt = (
+        f"سؤال الباحث:\n{question or '(غير متوفر)'}\n\n"
+        f"ملخص التدقيق الحتمي (للاسترشاد فقط):\n{audit_hint or '—'}\n\n"
+        f"نص الإجابة المراد تحليلها ونقدها:\n{plain_answer}"
+    )
+
+    def _call():
+        t0 = time.monotonic()
+        raw = call_openrouter_raw(
+            model_id=model_id,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            api_key=key,
+            temperature=0.2,
+            max_tokens=2200,
+            timeout=90,
+            thinking_level="none",
+        )
+        parsed = _parse_audit_critique_json(raw or "")
+        parsed["model"] = model_id
+        parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
+        parsed["created_at"] = datetime.now().isoformat(timespec="seconds")
+        return parsed
+
+    try:
+        return await asyncio.to_thread(_call)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:240]}")
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات

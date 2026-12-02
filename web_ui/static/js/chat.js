@@ -12730,6 +12730,10 @@ function _raRenderAuditData(audit, msg) {
   });
   _raRenderFootnotesTable(audit.footnotes_table || [], 'all');
 
+  // تهيئة قسم «تحليل ونقد» المستقل عن المحرك الحتمي (1.10.957)
+  _raPopulateCritiqueModels(msg && msg.model ? msg.model : (m.model || ''));
+  _raRenderCritique(audit.critique || null);
+
   // رسم ECharts بعد إظهار الحاوية
   const th = _raThemeColors();
   _raDisposeCharts();
@@ -12777,6 +12781,10 @@ async function openResearchAuditDashboard(idx, forceRefresh = false) {
     });
     if (!resp.ok) throw new Error('تعذر تدقيق الإجابة');
     const audit = await resp.json();
+    // الحفاظ على «تحليل ونقد» السابق عند إعادة الفحص الحتمي حتى لا يضيع
+    if (msg.research_audit && msg.research_audit.critique && !audit.critique) {
+      audit.critique = msg.research_audit.critique;
+    }
     msg.research_audit = audit;
     saveChatSessions();
     if (loading) loading.style.display = 'none';
@@ -12843,3 +12851,160 @@ window.closeResearchAuditModal = closeResearchAuditModal;
 window.refreshResearchAuditDashboard = refreshResearchAuditDashboard;
 window.filterResearchAuditTable = filterResearchAuditTable;
 window.jumpToAuditFootnote = jumpToAuditFootnote;
+
+// طبقة «تحليل ونقد» العلمية الاختيارية (1.10.957) — مستقلة عن المحرك الحتمي
+function _raPopulateCritiqueModels(currentModel) {
+  const sel = document.getElementById('raCritiqueModelSelect');
+  if (!sel) return;
+  const presets = [
+    currentModel,
+    'anthropic/claude-sonnet-5.5',
+    'anthropic/claude-sonnet-4.5',
+    'google/gemini-2.5-pro',
+    'google/gemini-2.5-flash',
+    'openai/gpt-5',
+  ].filter(Boolean);
+  const seen = new Set();
+  const opts = [];
+  for (const m of presets) {
+    const id = String(m).trim();
+    if (!id || seen.has(id)) continue;
+    seen.add(id);
+    opts.push(id);
+  }
+  const prev = sel.value;
+  sel.innerHTML = opts.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('');
+  if (prev && seen.has(prev)) sel.value = prev;
+  else if (opts.length) sel.value = opts[0];
+}
+
+function _raRenderCritique(crit) {
+  const body = document.getElementById('raCritiqueBody');
+  const btn = document.getElementById('raCritiqueRunBtn');
+  const status = document.getElementById('raCritiqueStatus');
+  if (status) status.style.display = 'none';
+  if (!body) return;
+  if (!crit || typeof crit !== 'object') {
+    if (btn) btn.textContent = '🧠 بدء التحليل والنقد';
+    body.innerHTML = '<div class="ra-critique-empty">اضغط <b>«بدء التحليل والنقد»</b> لاستدعاء مراجعة علمية تكشف الفجوات والأقوال الغائبة وملاحظات النسبة وتقترح خطوات استدراك جاهزة — دون أي مساس بنتائج المحرك الحتمي أعلاه.</div>';
+    return;
+  }
+  if (btn) btn.textContent = '🔄 إعادة التحليل والنقد';
+  const sc = (typeof crit.scientific_score === 'number') ? `${crit.scientific_score}%` : '—';
+  const metaBits = [crit.model, crit.elapsed_sec ? `${crit.elapsed_sec}ث` : ''].filter(Boolean).join(' · ');
+
+  const renderItems = (arr, emptyMsg, withApply) => {
+    const list = Array.isArray(arr) ? arr.filter(Boolean) : [];
+    if (!list.length) return `<li style="opacity:.72">${emptyMsg}</li>`;
+    return list.map((txt, i) => {
+      const btnHtml = withApply
+        ? `<button type="button" class="ra-apply-btn" data-crit-step="${i}" onclick="applyCritiqueFollowup(${i})" title="وضع الاستدراك في مربع المحادثة">↩️ استدراك</button>`
+        : '';
+      return `<li><span>${escapeHtml(String(txt))}</span>${btnHtml}</li>`;
+    }).join('');
+  };
+
+  body.innerHTML = `
+    <div class="ra-critique-summary">
+      <div class="ra-critique-score-box">
+        <b>${sc}</b>
+        <span>العمق العلمي</span>
+      </div>
+      <div class="ra-critique-verdict">
+        <div>${escapeHtml(crit.verdict || '')}</div>
+        ${metaBits ? `<div class="ra-critique-meta">النموذج الناقد: ${escapeHtml(metaBits)}</div>` : ''}
+      </div>
+    </div>
+    <div class="ra-critique-grid">
+      <div class="ra-critique-box is-gaps">
+        <h4>🕳️ الفجوات العلمية والنواقص</h4>
+        <ul>${renderItems(crit.gaps, 'لم يرصد الناقد فجوات علمية جوهرية.', false)}</ul>
+      </div>
+      <div class="ra-critique-box is-attr">
+        <h4>⚖️ دقة النسبة وتحرير محل النزاع</h4>
+        <ul>${renderItems(crit.attribution_notes, 'لم تُرصد ملاحظات على دقة النسبة أو تحرير محل النزاع.', false)}</ul>
+      </div>
+      <div class="ra-critique-box is-str">
+        <h4>🌟 نقاط القوة العلمية</h4>
+        <ul>${renderItems(crit.strengths, '—', false)}</ul>
+      </div>
+      <div class="ra-critique-box is-act">
+        <h4>🛠️ توصيات عملية لسد الفجوات</h4>
+        <ul>${renderItems(crit.actionable_steps, 'المسألة مستوفاة ولا توجد استدراكات عاجلة.', true)}</ul>
+      </div>
+    </div>
+  `;
+}
+
+async function runResearchAuditCritique() {
+  const idx = _raState.msgIdx;
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (idx === null || !session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  const sel = document.getElementById('raCritiqueModelSelect');
+  const btn = document.getElementById('raCritiqueRunBtn');
+  const status = document.getElementById('raCritiqueStatus');
+  const chosenModel = (sel && sel.value) || msg.model || 'anthropic/claude-sonnet-5.5';
+
+  // البحث عن سؤال المستخدم السابق لهذه الإجابة
+  let question = '';
+  for (let i = idx - 1; i >= 0; i--) {
+    if (session.messages[i] && session.messages[i].role === 'user') {
+      question = String(session.messages[i].content || '');
+      break;
+    }
+  }
+  const au = msg.research_audit || _raState.audit || {};
+  const m = au.metrics || {};
+  const auditSummary = `الحواشي: ${m.footnotes || 0}، الأختام: ${m.stamps || 0}، الكتب الفريدة: ${m.unique_books || 0}، المصوّرات PDF: ${m.pdf_pct || 0}%، التنبيهات: ${(au.warnings || []).map(w => w.title).join('؛ ')}`;
+
+  if (btn) btn.disabled = true;
+  if (status) {
+    status.style.display = '';
+    status.textContent = `⏳ جارٍ إجراء «تحليل ونقد» علمي عبر ${chosenModel}… (المحرك الحتمي مستقل ولا يتأثر)`;
+  }
+  try {
+    const resp = await fetch('/api/chat/audit/critique', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        question,
+        answer: msg.content || '',
+        audit_summary: auditSummary,
+        model: chosenModel,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر إتمام التحليل والنقد');
+    if (!msg.research_audit) msg.research_audit = _raState.audit || {};
+    msg.research_audit.critique = data;
+    if (_raState.audit) _raState.audit.critique = data;
+    saveChatSessions();
+    _raRenderCritique(data);
+  } catch (err) {
+    if (status) {
+      status.style.display = '';
+      status.textContent = `⚠️ ${err.message || 'تعذر إتمام التحليل والنقد'}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function applyCritiqueFollowup(stepIndex) {
+  const crit = (_raState.audit && _raState.audit.critique) || null;
+  const steps = (crit && Array.isArray(crit.actionable_steps)) ? crit.actionable_steps : [];
+  const text = steps[stepIndex];
+  if (!text) return;
+  closeResearchAuditModal();
+  const input = document.getElementById('chatInput') || document.querySelector('textarea#chatInput, textarea[name="chatInput"]');
+  if (input) {
+    input.value = String(text);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+  }
+  if (typeof showToast === 'function') showToast('تم إدراج الاستدراك في مربع المحادثة — اضغط إرسال للتنفيذ');
+}
+
+window.runResearchAuditCritique = runResearchAuditCritique;
+window.applyCritiqueFollowup = applyCritiqueFollowup;

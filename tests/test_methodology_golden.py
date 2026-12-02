@@ -3645,6 +3645,36 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("openResearchAuditDashboard", chat_js)
         self.assertIn("researchAuditModal", index_html)
 
+    def test_research_audit_critique_endpoint_and_ui_1_10_957(self):
+        """حالة ذهبية (1.10.957) لقسم «تحليل ونقد» المستقل عن المحرك الحتمي:
+        1) وجود دالة _parse_audit_critique_json ومسار POST /api/chat/audit/critique في server.py.
+        2) المحرك الحتمي (_build_research_audit) لا يتأثر ولا يستدعي أي LLM مطلقًا.
+        3) وجود بطاقة «تحليل ونقد» وزر تشغيلها عند الطلب في index.html و chat.js."""
+        self.assertTrue(hasattr(server, "_parse_audit_critique_json"),
+                        "يجب تعريف server._parse_audit_critique_json لتحليل مخرج النقد العلمي")
+        routes = {getattr(r, "path", "") for r in server.app.routes}
+        self.assertIn("/api/chat/audit/critique", routes,
+                      "يجب تسجيل مسار POST /api/chat/audit/critique")
+
+        parsed = server._parse_audit_critique_json(
+            '```json\n{"scientific_score": 88, "verdict": "تحرير رصين مع فجوة في المذهب المالكي.", '
+            '"gaps": ["لم يُذكر تفصيل القرافي في الفروق"], '
+            '"attribution_notes": ["نسبة القول للحنفية تحتاج تفصيلًا بين المتقدمين والمتأخرين"], '
+            '"strengths": ["تحرير محل النزاع بدقة"], '
+            '"actionable_steps": ["أضف قول المالكية وتفصيل القرافي"]}\n```'
+        )
+        self.assertEqual(parsed["scientific_score"], 88)
+        self.assertEqual(len(parsed["gaps"]), 1)
+        self.assertEqual(len(parsed["actionable_steps"]), 1)
+
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        with open(os.path.join(ROOT, "web_ui", "templates", "index.html"), encoding="utf-8") as fh:
+            index_html = fh.read()
+        self.assertIn("runResearchAuditCritique", chat_js)
+        self.assertIn("تحليل ونقد", index_html)
+        self.assertIn("raCritiqueCard", index_html)
+
 
 if __name__ == "__main__":
     unittest.main()
