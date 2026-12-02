@@ -23866,9 +23866,9 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                           f"بنموذج {model}", flush=True)
                 if plan_text:
                     sections.append(
-                        "[خطة البحث المعتمدة من أداة رسم خطة المغني — "
-                        "نفّذ محاورها بترتيبها، ثم ادخل في صلب الجواب العلمي "
-                        "مباشرةً بلا فقرات تبرير إجرائي ولا قسم «ما تحقق وما تعذر»]:\n" + plan_text)
+                        "[خطة بحث داخلية للترتيب فقط — نفّذ محاورها بترتيبها، "
+                        "ولا تكتب نص الخطة في جوابك النهائي، وادخل في صلب الجواب "
+                        "العلمي مباشرةً بلا فقرات تبرير إجرائي ولا قسم «ما تحقق وما تعذر»]:\n" + plan_text)
                 adopted = (jobs.get("anchors") or {}).get("adopted") or []
                 anchor_lines = "\n".join(
                     f"- {a.get('phrase')} ({a.get('genre') or 'عام'}، "
@@ -23927,15 +23927,8 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 except Exception as exc:
                     print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
                           f"({exc}) — أُبقي الأصل", flush=True)
-            if plan_text:
-                # الخطة معلنة في صدر الجواب لا توجيهًا خفيًا: عند
-                # تفعيل الطباعة تُصاغ HTML حتى لا تظهر ## خامًا فوق
-                # إخراج renderScholarlyAnswer الأكاديمي.
-                if getattr(req, "print_format", False) and re.search(r"<p[\s>]|<sup[\s>]|<ol[\s>]", reply_text or "", re.I):
-                    reply_text = _mcp_plan_to_html(plan_text) + "\n" + reply_text
-                else:
-                    reply_text = ("## 📋 خطة البحث\n\n" + plan_text
-                                  + "\n\n---\n\n" + reply_text)
+            # قرار الباحث (2026-12-02 — 1.10.946): الخطة داخلية للترتيب وتُحقن
+            # في توجيه الحلقة فحسب، ولا تُلصَق في صدر الإجابة النهائية للقارئ.
             return {"name": name, "model": model, "reply": reply_text,
                     "rounds": out["rounds"]}
         except Exception as exc:
