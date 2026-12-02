@@ -3999,6 +3999,49 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("repairResearchAuditCitations", chat_js)
         self.assertIn("/api/chat/audit/repair", chat_js)
 
+    def test_specialized_dossiers_aqeedah_qawaid_tafsir_1_10_965(self):
+        """1.10.965: إكمال الدوسيهات المتخصصة الثلاثة (العقيدة aqeedah_dossier +
+        القواعد الفقهية qawaid_dossier + التفسير الموضوعي tafsir_dossier)
+        بأمهات الكتب المصوّرة PDF ونافذة ±1 صفحة وتوجيه fiqh_dossier(discipline=...)."""
+        import library_search as ls
+        import shamela_local_mcp as slm
+        import shamela_pdf as spdf
+
+        # 1) توفر الدوال في LibraryIndex
+        for fn_name in ("dossier_aqeedah", "dossier_qawaid", "dossier_tafsir"):
+            self.assertTrue(hasattr(ls.LibraryIndex, fn_name), f"ينقص {fn_name} في LibraryIndex")
+
+        # 2) تسجيل الأدوات الثلاث في MCP + دعم discipline في fiqh_dossier
+        tool_names = {t["function"]["name"] for t in slm.SHAMELA_MCP_TOOLS_SPEC}
+        for tname in ("aqeedah_dossier", "qawaid_dossier", "tafsir_dossier"):
+            self.assertIn(tname, tool_names, f"يجب تسجيل الأداة {tname} في SHAMELA_MCP_TOOLS_SPEC")
+            self.assertTrue(hasattr(slm, tname), f"يجب وجود الدالة {tname} في shamela_local_mcp")
+
+        fiqh_schema = next(t["function"]["parameters"]["properties"]["discipline"]
+                           for t in slm.SHAMELA_MCP_TOOLS_SPEC if t["function"]["name"] == "fiqh_dossier")
+        for disc in ("fiqh", "usul", "aqeedah", "qawaid", "tafsir"):
+            self.assertIn(disc, fiqh_schema.get("enum") or [])
+
+        # 3) اختبار حي سريع لكل دوسيه عبر محرك الشاملة الحقيقي (brief=True للسرعة)
+        aq = slm.aqeedah_dossier("رؤية الله يوم القيامة", per_school=2, brief=True)
+        self.assertEqual(aq.get("discipline"), "aqeedah")
+        self.assertGreaterEqual(aq.get("texts_attached", 0), 2)
+        self.assertIn("السلف_وأصول_السنة", aq.get("schools") or {})
+
+        qw = slm.qawaid_dossier("المشقة تجلب التيسير", per_school=2, brief=True)
+        self.assertEqual(qw.get("discipline"), "qawaid")
+        self.assertGreaterEqual(qw.get("texts_attached", 0), 2)
+        self.assertIn("الأشباه_والنظائر_والشافعية_والحنفية", qw.get("schools") or {})
+
+        tf = slm.tafsir_dossier("النسخ في القرآن", per_school=2, brief=True)
+        self.assertEqual(tf.get("discipline"), "tafsir")
+        self.assertGreaterEqual(tf.get("texts_attached", 0), 2)
+        self.assertIn("المأثور_والرواية", tf.get("schools") or {})
+
+        # 4) توحيد الطبعات المصوّرة PDF في shamela_pdf
+        for cid in (2970, 175, 196, 28, 5423, 5606, 2994):
+            self.assertIn(cid, spdf.CANONICAL_EDITION_IDS)
+
 
 if __name__ == "__main__":
     unittest.main()

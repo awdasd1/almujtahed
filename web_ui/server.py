@@ -11507,9 +11507,9 @@ ALMOGHNI_MCP_GUIDE = (
     "ALMOGHNI SHAMELA LIBRARY MCP — MANDATORY CORE RULES:\n"
     "1. NEVER ANSWER FROM MEMORY FIRST: For ANY Islamic, Arabic, fiqh, hadith, tafsir, creed, usul, language, or history question — even short, well-known, or general ones, and even if the user does not mention sources or Shamela — CALL THE MATCHING TOOL FIRST before writing a single word of the answer.\n"
     "2. DOSSIER FIRST:\n"
-    "   - Fiqh / legal ruling → fiqh_dossier (returns khilaf_and_shuruh: فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار + key_authorities: البدائع، المبسوط، المدونة، مواهب الجليل، الأم، المجموع، الإنصاف، المحلى + Kuwaiti Encyclopedia + chronological layers).\n"
+    "   - Fiqh / Usul / Aqeedah / Qawaid / Thematic Tafsir → fiqh_dossier(topic=..., discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir') (direct aliases: usul_dossier, aqeedah_dossier, qawaid_dossier, tafsir_dossier). Specific verse by number → ayah_dossier. Word / semantics → word_dossier.\n"
     "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (pass `text` for one OR `texts: [...]` up to 6 hadiths in ONE parallel batch call; returns identity + primary_sources verbatim texts, numbers, and citation_markdown from الصحيحان والسنن).\n"
-    "   - Verse → ayah_dossier. Word → word_dossier. Creed → creed_issue. General/topical/maxims/history/book-scoped search → search_library or search_batch (supports categories/book_ids).\n"
+    "   - General/topical/history/book-scoped search → search_library or search_batch (supports categories/book_ids).\n"
     "3. MANDATORY PRIMARY HADITH TAKHRIJ IN ONE BATCH CALL (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book, and NEVER prefer a contemporary takhrij book over الصحيحان/السنن when the hadith is in the primary collections. For ALL main proof hadiths in a fiqh or creed answer, pass them together in ONE call `hadith_dossier(texts=[...])` (up to 6 hadiths executed in parallel) to verify exact wording and numbers directly from الصحيحان/السنن (primary_sources) before delivering.\n"
     "4. KHILAF COVERAGE, FULL SECTIONS & MANDATORY MARKDOWN CITATION LINKS: Read both khilaf_and_shuruh and key_authorities to cover ALL positions (including التخيير، الظاهرية، تعقّب الإجماع، واعتراضات الحفاظ). Use read_pages_batch with scope='section' (to read the full chapter/section up to 6 pages) or context=1 when a passage is cut. MANDATORY CITATION FORMAT: End every source-based paragraph or bullet with the exact `citation_markdown` link returned by the tool — e.g. `[فتح الباري بشرح البخاري - ط السلفية (3-94)](#almoghni-book/1455/3/94)`. Every citation MUST be a Markdown link using `#almoghni-book/book_id/part/page` copied verbatim from tool output; NEVER output bare unlinked book/page citations like `(المغني 2/416)` or raw `[#id]` tags, and NEVER guess hadith numbers or page numbers from memory.\n"
     "5. ATTRIBUTION (OWN VIEW vs REPORTED VIEW & MATN vs FOOTNOTE): An author is NOT the speaker of every view in his book. Phrases like «قيل», «حكى», «وذهب قوم», «وقال فلان» report someone else's view; attribute a view to the author ONLY where he adopts it («الصحيح عندنا», «الأظهر», «المذهب», «قلت»), otherwise write «حكاه فلان عن فلان». Footnotes belong to the editor, never the author. Never claim consensus (إجماع) unless explicitly stated in the text AND checked for critiques (e.g. ابن حجر/ابن المنذر).\n"
@@ -11756,6 +11756,8 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
 
 _MCP_CURATED_SURFACE = (
     # 1) الملفات الموضوعية الشاملة Dossiers — بوابة البداية لكل فن (5)
+    # ملاحظة: fiqh_dossier يدعم discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'
+    # مع بقاء الأدوات المباشرة usul_dossier/aqeedah_dossier/qawaid_dossier/tafsir_dossier متاحة عبر _mcp_dispatch
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     # 2) البحث الشامل والدفعي وفهرس العناوين الحقيقي (3)
     "search_library", "search_batch", "search_headings",
@@ -11767,7 +11769,8 @@ _MCP_CURATED_SURFACE = (
 # تُحجب تلقائيًا عن tools/list إذا تعذّر المحركان معًا (قاعدة صفر أدوات ميتة).
 _MCP_INDEX_DEPENDENT_TOOLS = frozenset({
     "search_library", "search_batch", "search_headings", "survey_topic",
-    "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
+    "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "qawaid_search", "tarikh_search", "attestations",
     "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
     "fiqh_topics", "fiqh_topic_locations",
@@ -23766,6 +23769,10 @@ def _md_inline_to_html(s: str) -> str:
 
 _PLAN_TOOL_AR_LABELS = {
     "fiqh_dossier": "ملف المسألة الفقهي وأمهات المذاهب",
+    "usul_dossier": "ملف المسألة الأصولية وأمهات المدارس",
+    "aqeedah_dossier": "ملف المسألة العقدية ومذاهب السلف والفرق",
+    "qawaid_dossier": "ملف القواعد الفقهية والمقاصد",
+    "tafsir_dossier": "ملف التفسير الموضوعي وأقوال المفسرين",
     "hadith_dossier": "تخريج الحديث من أصوله",
     "ayah_dossier": "ملف الآية والتفاسير",
     "word_dossier": "المعاجم وغريب الألفاظ",
@@ -24703,7 +24710,8 @@ def _build_research_audit(
     rounds_count = len(rounds)
     first_round_tools = list((rounds[0].get("tools") or [])) if rounds else []
     started_with_dossier = any(
-        t in ("fiqh_dossier", "usul_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
+        t in ("fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier",
+              "tafsir_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
         for t in first_round_tools
     )
 

@@ -2016,13 +2016,127 @@ def usul_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: 
     return _out
 
 
+def _school_dossier_with_texts(
+    cache_tag: str,
+    idx_method_name: str,
+    topic: str,
+    mandatory_steps: str,
+    per_school: int = 3,
+    death_max: int = None,
+    brief: bool = False,
+) -> Dict[str, Any]:
+    """منفّذ موحّد للدوسيهات المتخصصة (العقيدة / القواعد الفقهية / التفسير الموضوعي)
+    مع إرفاق النصوص الكاملة بالتوازي ونافذة ±1 صفحة لأعلى أم في كل قسم وختم citation_markdown (1.10.965)."""
+    _cache_key = (cache_tag, clean_arabic_text(topic or ""), int(per_school or 3), death_max, bool(brief))
+    with _DOSSIER_CACHE_LOCK:
+        _cached = _DOSSIER_CACHE.get(_cache_key)
+        if _cached is not None:
+            _DOSSIER_CACHE.move_to_end(_cache_key)
+            return _copy.deepcopy(_cached)
+
+    import library_search
+    idx = library_search.get_index()
+    d = getattr(idx, idx_method_name)(topic, death_max=death_max, per_school=int(per_school or 3))
+    cap_start = 10 if brief else 16
+    _lead_b = 3500 if brief else 6500
+    _rest_b = 1400 if brief else 2800
+
+    plan: List[tuple] = []
+    seen_ids: set = set()
+
+    def _enqueue(row: Any, budget: int, win: int = 0) -> None:
+        if len(plan) >= cap_start or not isinstance(row, dict):
+            return
+        if row.get("text") or not (row.get("book_id") and row.get("page_num")):
+            return
+        rid = id(row)
+        if rid in seen_ids:
+            return
+        seen_ids.add(rid)
+        plan.append((row, budget, win) if win > 0 else (row, budget))
+
+    schools = d.get("schools") or {}
+    for sdata in schools.values():
+        hits = (sdata or {}).get("hits") or []
+        if hits:
+            _enqueue(hits[0], _lead_b, 0 if brief else 1)
+    for rnd in range(1, max(2, int(per_school or 3))):
+        for sdata in schools.values():
+            hits = (sdata or {}).get("hits") or []
+            if rnd < len(hits):
+                _enqueue(hits[rnd], _rest_b)
+
+    d["texts_attached"] = _attach_texts_parallel(plan, max_workers=8)
+    if brief:
+        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id",
+                "text", "citation", "citation_markdown", "mode", "heading", "snippet", "has_pdf")
+        def _trim(rows):
+            return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
+        d["headings"] = _trim(d.get("headings"))
+        for sdata in schools.values():
+            if isinstance(sdata, dict):
+                sdata["hits"] = _trim(sdata.get("hits"))
+    _stamp_markdown_citations(d)
+    _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
+    _out = {"mandatory_next_steps": mandatory_steps, "notice": _MCP_TOOL_NOTICE, **d}
+    with _DOSSIER_CACHE_LOCK:
+        _DOSSIER_CACHE[_cache_key] = _copy.deepcopy(_out)
+        while len(_DOSSIER_CACHE) > _DOSSIER_CACHE_CAP:
+            _DOSSIER_CACHE.popitem(last=False)
+    return _out
+
+
+def aqeedah_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه العقيدة والمذاهب والفرق بالنصوص (1.10.965): أمهات السلف، وتحرير العقيدة والردود، والمقالات والفرق."""
+    steps = (
+        "AQEEDAH DOSSIER READY (السلف وأصول السنة، تحرير العقيدة والردود، المقالات والفرق). "
+        "Before writing your final answer: "
+        "(1) Verify ANY cited hadith via hadith_dossier(texts=[...]) in ONE batch call; "
+        "(2) Open continuing theological discussions via read_pages_batch(scope='section') if needed; "
+        "(3) Distinguish accurately between مذهب السلف وأهل السنة and مقالات الفرق المخالفة with unified PDF editions."
+    )
+    return _school_dossier_with_texts("aqeedah", "dossier_aqeedah", topic, steps, per_school, death_max, brief)
+
+
+def qawaid_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه القواعد الفقهية والأشباه والنظائر والفروق والمقاصد بالنصوص (1.10.965)."""
+    steps = (
+        "QAWAID FIQHIYYAH DOSSIER READY (الأشباه والنظائر، قواعد ابن رجب والفروق وإيضاح المسالك، المقاصد). "
+        "Before writing your final answer: "
+        "(1) Cover صياغة القاعدة، أصلها وأدلتها، شروطها، استثناءاتها، وفروعها التطبيقية عبر المذاهب؛ "
+        "(2) Verify any proof hadith via hadith_dossier(texts=[...]) in ONE batch call."
+    )
+    return _school_dossier_with_texts("qawaid", "dossier_qawaid", topic, steps, per_school, death_max, brief)
+
+
+def tafsir_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه التفسير الموضوعي وأقوال المفسرين وآيات الأحكام بالنصوص (1.10.965)."""
+    steps = (
+        "TAFSIR DOSSIER READY (المأثور والرواية، التحليلي واللغوي والبياني، آيات الأحكام والترجيح). "
+        "Before writing your final answer: "
+        "(1) If discussing a specific verse, pair with ayah_dossier(surah, ayah) if needed; "
+        "(2) Verify any cited hadith/athar from الصحيحين والسنن via hadith_dossier(texts=[...]) in ONE batch call."
+    )
+    return _school_dossier_with_texts("tafsir", "dossier_tafsir", topic, steps, per_school, death_max, brief)
+
+
 def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief: bool = False,
                  discipline: str = "fiqh") -> Dict[str, Any]:
-    """ملف موضوع فقهي أو أصولي بالنصوص: ملف الموضوع الطبقي للفقه (`discipline='fiqh'`)
-    أو ملف المدارس الأصولية الأربع (`discipline='usul'`), مع القراءة المباشرة بالتوازي + كاش."""
-    if str(discipline or "fiqh").strip().lower() in ("usul", "usul_al_fiqh", "أصول", "اصول", "أصول الفقه"):
+    """ملف موضوع شرعي بالنصوص: الفقه (`fiqh`)، أصول الفقه (`usul`)، العقيدة (`aqeedah`)،
+    القواعد الفقهية (`qawaid`)، أو التفسير الموضوعي (`tafsir`)."""
+    disc = str(discipline or "fiqh").strip().lower()
+    if disc in ("usul", "usul_al_fiqh", "أصول", "اصول", "أصول الفقه"):
         return usul_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                             death_max=death_max, brief=brief)
+    if disc in ("aqeedah", "creed", "عقيدة", "العقيدة", "الفرق"):
+        return aqeedah_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                               death_max=death_max, brief=brief)
+    if disc in ("qawaid", "قواعد", "القواعد", "القواعد الفقهية", "مقاصد"):
+        return qawaid_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
+    if disc in ("tafsir", "تفسير", "التفسير"):
+        return tafsir_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
     per_cell = int(per_cell or 2)
     _cache_key = (clean_arabic_text(topic or ""), per_cell, death_max, bool(brief))
     with _DOSSIER_CACHE_LOCK:
@@ -2666,10 +2780,61 @@ SHAMELA_MCP_TOOLS_SPEC = [
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
-                    "discipline": {"type": "string", "enum": ["fiqh", "usul"], "description": "'fiqh' (افتراضي) لمسائل الفقه، أو 'usul' لمسائل أصول الفقه عبر أمهات المدارس الأصولية الأربع"},
+                    "discipline": {"type": "string", "enum": ["fiqh", "usul", "aqeedah", "qawaid", "tafsir"], "description": "'fiqh' (فقه)، 'usul' (أصول الفقه)، 'aqeedah' (العقيدة والفرق)، 'qawaid' (القواعد الفقهية والمقاصد)، أو 'tafsir' (التفسير الموضوعي)"},
                     "per_cell": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean", "description": "مخرجات نحيفة للاستكشاف السريع: نصوص مرفقة أقل وأقصر"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "aqeedah_dossier",
+            "description": "DOSSIER OF AN AQEEDAH / CREED / SECTS ISSUE (دوسيه العقيدة والمذاهب والفرق) — START HERE for ANY creed, theology, attributes, qadar, or sects question. Returns verbatim texts (±1 page context) from PDF-prioritized authorities across: السلف وأصول السنة (خلق أفعال العباد، الرد على الجهمية للدارمي، الإبانة، اللالكائي، الشريعة للآجري، التوحيد لابن خزيمة)، تحرير العقيدة والردود (شرح الطحاوية، مجموع الفتاوى، الصواعق المرسلة، شفاء العليل، درء التعارض، منهاج السنة)، والمقالات والفرق (مقالات الإسلاميين، الفصل لابن حزم، الملل والنحل).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "موضوع المسألة العقدية (مثل: رؤية الله يوم القيامة، القدر، الإيمان)"},
+                    "per_school": {"type": "integer", "description": "عدد المصادر لكل مدرسة (افتراضي 3)"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "qawaid_dossier",
+            "description": "DOSSIER OF FIQH MAXIMS & MAQASID (دوسيه القواعد الفقهية والفروق والمقاصد) — START HERE for ANY fiqh maxim, legal principle, or maqasid question. Returns verbatim texts (±1 page context) from PDF-prioritized authorities across: الأشباه والنظائر (السيوطي، ابن نجيم، السبكي، المنثور للزركشي، شرح القواعد للزرقا، قواعد الأحكام للعز)، المالكية والحنابلة (قواعد ابن رجب، إيضاح المسالك للونشريسي، الفروق للقرافي)، والمقاصد (إعلام الموقعين، الموافقات، مقاصد الشريعة لابن عاشور).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "القاعدة الفقهية أو المقصد (مثل: المشقة تجلب التيسير، الأمور بمقاصدها)"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tafsir_dossier",
+            "description": "DOSSIER OF THEMATIC TAFSIR & EXEGETICAL OPINIONS (دوسيه التفسير الموضوعي وأقوال المفسرين) — START HERE for thematic Quranic exegesis or comparing mufassirun opinions across a topic (for a specific verse by number, also use ayah_dossier). Returns verbatim texts (±1 page context) from PDF-prioritized authorities across: المأثور والرواية (ابن كثير، الطبري، البغوي، ابن أبي حاتم، الدر المنثور)، التحليلي والبياني (ابن عطية، القرطبي، ابن عاشور، الألوسي، البحر المحيط، الكشاف، الرازي)، وآيات الأحكام (أضواء البيان، السعدي، فتح القدير، الجصاص، ابن العربي).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "الموضوع التفسيري أو اللفظ القرآني"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
                 },
                 "required": ["topic"]
             }
@@ -2935,7 +3100,8 @@ INTERNAL_SEARCH_TOOL_NAMES = frozenset({
     "search_in_book", "search_books_scoped", "anchor_lookup", "anchor_search",
     "trace_hadith", "search_library", "search_headings", "search_batch",
     "survey_topic", "dossier_topic", "ayah_dossier", "word_dossier",
-    "fiqh_dossier", "hadith_dossier", "ayah_loci", "attestations",
+    "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_dossier", "ayah_loci", "attestations",
     "hadith_loci", "qawaid_search", "creed_search", "fiqh_topics",
     "fiqh_topic_locations", "creed_issue", "lugha_search", "tarikh_search",
     "madhhab_authorities", "authority_books",
@@ -3871,7 +4037,8 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """الموجّه التنفيذي الموحد: نتائج الملفات تُحفَظ حزمًا عند الخادم (pack_id)
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
     result = _execute_mcp_tool_impl(name, args or {})
-    if name in ("ayah_dossier", "word_dossier", "fiqh_dossier", "hadith_dossier") \
+    if name in ("ayah_dossier", "word_dossier", "fiqh_dossier", "usul_dossier",
+                "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier", "hadith_dossier") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -3955,6 +4122,18 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return usul_dossier(topic=args.get("topic", ""),
                             per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                             death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "aqeedah_dossier":
+        return aqeedah_dossier(topic=args.get("topic", ""),
+                               per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                               death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "qawaid_dossier":
+        return qawaid_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "tafsir_dossier":
+        return tafsir_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "hadith_dossier":
         return hadith_dossier(
             text=args.get("text") or args.get("query") or args.get("hadith") or "",

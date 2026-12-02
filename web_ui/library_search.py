@@ -990,6 +990,217 @@ class LibraryIndex:
             "note": "جُمعت أمهات المدارس الأصولية الأربع في ضربة واحدة (الرسالة، البرهان، المستصفى، المحصول، الإحكام للآمدي، البحر المحيط، الإبهاج، الفصول للجصاص، أصول السرخسي، كشف الأسرار، العدة، التمهيد، روضة الناظر، شرح الكوكب المنير، الإحكام لابن حزم، الموافقات، إرشاد الفحول). افتح الفصول الكاملة عند الحاجة بـ read_pages_batch(scope='section') وخرّج الأدلة الحديثية بـ hadith_dossier(texts=[...]).",
         }
 
+    # ── الدوسيهات المتخصصة: العقيدة، القواعد الفقهية، التفسير الموضوعي (1.10.965) ──
+    _AQEEDAH_SCHOOLS = {
+        "السلف_وأصول_السنة": [
+            3483,  # خلق أفعال العباد للبخاري [PDF]
+            4780,  # الرد على الجهمية للدارمي - ت البدر [PDF]
+            847,   # الإبانة عن أصول الديانة - ت العصيمي [PDF]
+            3276,  # شرح أصول اعتقاد أهل السنة والجماعة للالكائي
+            4791,  # الشريعة للآجري
+            305,   # السنة لعبد الله بن أحمد
+            4769,  # التوحيد لابن خزيمة
+        ],
+        "تحرير_العقيدة_والردود": [
+            2970,  # شرح العقيدة الطحاوية - ط الرسالة [PDF]
+            2561,  # مجموع الفتاوى لابن تيمية [PDF]
+            175,   # الصواعق المرسلة - ط عطاءات العلم [PDF]
+            196,   # شفاء العليل - ط عطاءات العلم [PDF]
+            5560,  # اجتماع الجيوش الإسلامية - ط عطاءات العلم [PDF]
+            273,   # جواب الاعتراضات المصرية على الفتيا الحموية [PDF]
+            5684,  # درء تعارض العقل والنقل لابن تيمية
+            863,   # منهاج السنة النبوية لابن تيمية
+            1661,  # بيان تلبيس الجهمية لابن تيمية
+            5613,  # معارج القبول لحافظ حكمي
+            1639,  # فتح المجيد شرح كتاب التوحيد
+        ],
+        "المقالات_والفرق": [
+            1755,  # مقالات الإسلاميين للأشعري
+            2273,  # الفصل في الملل والأهواء والنحل لابن حزم
+            4398,  # الملل والنحل للشهرستاني
+            2272,  # الفرق بين الفرق للبغدادي
+        ],
+    }
+
+    _QAWAID_SCHOOLS = {
+        "الأشباه_والنظائر_والشافعية_والحنفية": [
+            5832,  # الأشباه والنظائر للسيوطي [PDF]
+            1453,  # الأشباه والنظائر لابن نجيم [PDF]
+            3090,  # الأشباه والنظائر للسبكي [PDF]
+            5757,  # المنثور في القواعد الفقهية للزركشي [PDF]
+            2190,  # شرح القواعد الفقهية للزرقا [PDF]
+            3075,  # قواعد الأحكام في مصالح الأنام للعز بن عبد السلام
+            5754,  # غمز عيون البصائر للحموي
+        ],
+        "المالكية_والحنابلة_والفروق": [
+            28,    # قواعد ابن رجب - ط ركائز [PDF]
+            8304,  # إيضاح المسالك إلى قواعد الإمام مالك - ت الغرياني [PDF]
+            1622,  # الفروق للقرافي (أنوار البروق)
+        ],
+        "المقاصد_والموسوعات": [
+            5423,  # إعلام الموقعين عن رب العالمين - ت مشهور [PDF]
+            2984,  # الوجيز في إيضاح قواعد الفقه الكلية [PDF]
+            4281,  # الموافقات للشاطبي
+            5296,  # مقاصد الشريعة الإسلامية لابن عاشور
+            5172,  # موسوعة القواعد الفقهية للبورنو
+        ],
+    }
+
+    _TAFSIR_SCHOOLS = {
+        "المأثور_والرواية": [
+            2994,  # تفسير ابن كثير - ت السلامة [PDF]
+            2839,  # تفسير الطبري جامع البيان - ت التركي
+            36,    # تفسير البغوي - ط طيبة
+            3111,  # تفسير ابن أبي حاتم
+            4724,  # الدر المنثور في التفسير بالمأثور للسيوطي
+        ],
+        "التحليلي_واللغوي_والبياني": [
+            6116,  # المحرر الوجيز لابن عطية [PDF]
+            5614,  # الجامع لأحكام القرآن للقرطبي [PDF]
+            3514,  # التحرير والتنوير لابن عاشور [PDF]
+            5977,  # روح المعاني للألوسي [PDF]
+            6083,  # البحر المحيط في التفسير لأبي حيان
+            6111,  # الكشاف للزمخشري
+            6118,  # مفاتيح الغيب للرازي
+            6104,  # زاد المسير لابن الجوزي
+        ],
+        "آيات_الأحكام_والترجيح": [
+            5606,  # أضواء البيان - ط عطاءات العلم [PDF]
+            37,    # تفسير السعدي = تيسير الكريم الرحمن [PDF]
+            6107,  # فتح القدير للشوكاني
+            2603,  # أحكام القرآن للجصاص
+            1306,  # أحكام القرآن لابن العربي
+        ],
+    }
+
+    def _dossier_by_schools(self, topic, schools_map, heading_cats, discipline, death_max=None, per_school=3):
+        """محرك الدوسيه المتخصص المتوازي للعقيدة والقواعد والتفسير (1.10.965)."""
+        import concurrent.futures as _cf
+
+        cap = max(1, min(int(per_school or 3), 6))
+        eff_topic = (topic or "").strip()
+        _stop = {
+            "في", "من", "على", "عن", "إلى", "الى", "مع", "ما", "هل", "حكم", "مسألة", "مسالة",
+            "فصل", "القول", "بيان", "ذكر", "ثمرة", "الخلاف", "الأقوال", "الاقوال", "الأدلة", "الادلة",
+            "العقيدة", "التفسير", "القواعد", "الفقهية", "بالتفصيل", "شرح", "تحرير", "موقف", "مذهب",
+        }
+        _toks = [w for w in eff_topic.split() if w.strip()]
+        _core = [w for w in _toks if w not in _stop]
+        relaxed_qs = []
+        if 2 <= len(_core) < len(_toks):
+            relaxed_qs.append(" ".join(_core))
+            _toks = _core
+        cur = list(_toks)
+        while len(cur) > 2:
+            cur = cur[:-1]
+            qs = " ".join(cur)
+            if qs not in relaxed_qs and qs != eff_topic:
+                relaxed_qs.append(qs)
+        if len(eff_topic.split()) >= 7 and relaxed_qs:
+            eff_topic = relaxed_qs[0]
+
+        def _fetch_school(school_name, book_ids):
+            order_rank = {bid: i for i, bid in enumerate(book_ids)}
+            picked, seen = [], set()
+            mode_used = "phrase"
+
+            def _absorb(hits):
+                ranked = sorted(
+                    LibraryIndex._prefer_pdf_editions(hits or []),
+                    key=lambda h: (order_rank.get(int(h.get("book_id") or 0), 999), -(float(h.get("score") or 0))),
+                )
+                for h in ranked:
+                    ek = self._edition_key(h)
+                    if ek in seen:
+                        continue
+                    seen.add(ek)
+                    picked.append(h)
+                    if len(picked) >= cap:
+                        return True
+                return False
+
+            r = self.search(eff_topic, mode="phrase", book_ids=book_ids,
+                            death_max=death_max, limit=max(16, cap * 5))
+            if not _absorb(r.get("results")):
+                if len(picked) < cap:
+                    rw = self.search(eff_topic, mode="words", book_ids=book_ids,
+                                     death_max=death_max, limit=max(16, cap * 5))
+                    if not picked and rw.get("results"):
+                        mode_used = "words"
+                    _absorb(rw.get("results"))
+                for rq in relaxed_qs[:2]:
+                    if len(picked) >= cap:
+                        break
+                    rr = self.search(rq, mode="words", book_ids=book_ids,
+                                     death_max=death_max, limit=max(16, cap * 5))
+                    if not picked and rr.get("results"):
+                        mode_used = "words"
+                    if _absorb(rr.get("results")):
+                        break
+            return school_name, mode_used, picked
+
+        def _fetch_headings():
+            h = self.search_headings(eff_topic, categories=heading_cats,
+                                     death_max=death_max, limit=18)
+            if not (h.get("results")) and relaxed_qs:
+                h = self.search_headings(relaxed_qs[0], categories=heading_cats,
+                                         death_max=death_max, limit=18)
+            return h
+
+        with _cf.ThreadPoolExecutor(max_workers=len(schools_map) + 1) as _ex:
+            fut_heads = _ex.submit(_fetch_headings)
+            fut_schools = [
+                _ex.submit(_fetch_school, sname, bids)
+                for sname, bids in schools_map.items()
+            ]
+            heads = fut_heads.result()
+            schools_out = {}
+            filled = 0
+            zeros = []
+            for fs in fut_schools:
+                sname, mode_used, picked = fs.result()
+                schools_out[sname] = {"mode": mode_used if picked else None, "hits": picked}
+                if picked:
+                    filled += 1
+                else:
+                    zeros.append(sname)
+
+        return {
+            "status": "ok",
+            "discipline": discipline,
+            "topic": topic,
+            "death_max": death_max,
+            "schools": schools_out,
+            "headings": heads.get("results", []),
+            "coverage": {
+                "schools_total": len(schools_map),
+                "schools_filled": filled,
+                "zero_schools_documented": zeros,
+                "headings": len(heads.get("results", [])),
+            },
+        }
+
+    def dossier_aqeedah(self, topic, death_max=None, per_school=3):
+        """دوسيه العقيدة والمذاهب والفرق عبر أمهات السلف والتحرير والمقالات (1.10.965)."""
+        return self._dossier_by_schools(
+            topic, self._AQEEDAH_SCHOOLS, ["العقيدة", "الفرق والردود"], "aqeedah",
+            death_max=death_max, per_school=per_school,
+        )
+
+    def dossier_qawaid(self, topic, death_max=None, per_school=3):
+        """دوسيه القواعد الفقهية والفروق والمقاصد عبر المذاهب (1.10.965)."""
+        return self._dossier_by_schools(
+            topic, self._QAWAID_SCHOOLS, ["علوم الفقه والقواعد الفقهية", "أصول الفقه"], "qawaid",
+            death_max=death_max, per_school=per_school,
+        )
+
+    def dossier_tafsir(self, topic, death_max=None, per_school=3):
+        """دوسيه التفسير الموضوعي وأقوال المفسرين وآيات الأحكام (1.10.965)."""
+        return self._dossier_by_schools(
+            topic, self._TAFSIR_SCHOOLS, ["التفسير", "علوم القرآن وأصول التفسير"], "tafsir",
+            death_max=death_max, per_school=per_school,
+        )
+
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
     def ayah_loci(self, surah, ayah, kind="all", limit=40):
         """مواضع آية في التفاسير مرتبة بوفاة المفسر، واستشهاداتها في المكتبة."""
