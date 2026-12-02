@@ -1720,47 +1720,84 @@ def _attach_texts(node: Any, budget: int, cap: List[int]) -> None:
 
 def _attach_texts_parallel(tasks: List[tuple], max_workers: int = 8) -> int:
     """إرفاق نصوص صفحات مرشحي الدوسيه بالتوازي عبر ThreadPoolExecutor مع _PAGE_CACHE.
-    كل عنصر في tasks هو `(node_dict, budget_int)`.
+    كل عنصر في tasks هو `(node_dict, budget_int)` أو `(node_dict, budget_int, window_int)`.
+    عند `window > 0` يضمّن الصفحات المجاورة `[pnum - window .. pnum + window]` مع وسم رقم
+    كل صفحة ليحصل الباحث على سياق المسألة كاملًا من الجولة الأولى (1.10.955).
     يُزيل تكرار نفس الموضع `(book_id, part, page_num)` قبل الجلب ويملأ `text` و`citation`
     و`citation_markdown`، ويعيد عدد الصفحات المرفقة فعليًا."""
     if not tasks:
         return 0
     unique_jobs: List[tuple] = []
-    for node, budget in tasks:
+    for item in tasks:
+        if len(item) >= 3:
+            node, budget, win = item[0], item[1], int(item[2] or 0)
+        else:
+            node, budget, win = item[0], item[1], 0
         if not isinstance(node, dict) or node.get("text"):
             continue
         bid, pnum = node.get("book_id"), node.get("page_num")
         if not (bid and pnum):
             continue
-        unique_jobs.append((node, int(budget), bid, pnum, node.get("part")))
+        unique_jobs.append((node, int(budget), bid, pnum, node.get("part"), max(0, min(win, 2))))
     if not unique_jobs:
         return 0
 
     def _fetch_one(job):
-        node, budget, bid, pnum, part = job
+        node, budget, bid, pnum, part, win = job
         try:
             gp = get_page(bid, pnum, part)
         except Exception:
-            return node, budget, None
-        return node, budget, gp
+            return node, budget, None, []
+        extra_pages = []
+        if win > 0 and gp:
+            try:
+                p_int = int(str(pnum).strip())
+            except Exception:
+                p_int = None
+            if p_int is not None:
+                for delta in range(-win, win + 1):
+                    if delta == 0:
+                        continue
+                    np = p_int + delta
+                    if np < 1:
+                        continue
+                    try:
+                        egp = get_page(bid, np, part)
+                        ebody = ((egp or {}).get("page") or {}).get("body") or ""
+                        if ebody.strip():
+                            extra_pages.append((np, ebody.strip()))
+                    except Exception:
+                        pass
+        return node, budget, gp, extra_pages
 
     from concurrent.futures import ThreadPoolExecutor as _TPE_P
     attached = 0
     workers = max(1, min(int(max_workers or 8), len(unique_jobs)))
     with _TPE_P(max_workers=workers) as ex:
-        for node, budget, gp in ex.map(_fetch_one, unique_jobs):
+        for node, budget, gp, extra_pages in ex.map(_fetch_one, unique_jobs):
             if not gp:
                 continue
             page = gp.get("page") or {}
             body = (page.get("body") or "").strip()
             if not body:
                 continue
-            node["text"] = body[:budget]
             bk = gp.get("book") or {}
             t_eff = bk.get("title") or node.get("title")
             p_eff = page.get("part") or node.get("part")
             pg_eff = page.get("page_num") or node.get("page_num")
             bid_eff = bk.get("book_id") or node.get("book_id")
+            if extra_pages:
+                try:
+                    cur_p = int(str(pg_eff).strip())
+                except Exception:
+                    cur_p = 0
+                chunks = sorted(extra_pages + [(cur_p, body)], key=lambda x: x[0])
+                loc_pfx = f"{p_eff}-" if p_eff else "ص "
+                combined = "\n\n".join(f"[{loc_pfx}{pn}]\n{txt}" for pn, txt in chunks)
+                node["text"] = combined[:budget]
+                node["pages_included"] = [pn for pn, _ in chunks]
+            else:
+                node["text"] = body[:budget]
             node["citation"] = _format_ready_citation(
                 t_eff, bk.get("author") or node.get("author"), p_eff, pg_eff, bid_eff,
             )
@@ -1927,7 +1964,7 @@ def usul_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: 
     plan: List[tuple] = []
     seen_ids: set = set()
 
-    def _enqueue(row: Any, budget: int) -> None:
+    def _enqueue(row: Any, budget: int, win: int = 0) -> None:
         if len(plan) >= cap_start or not isinstance(row, dict):
             return
         if row.get("text") or not (row.get("book_id") and row.get("page_num")):
@@ -1936,14 +1973,15 @@ def usul_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: 
         if rid in seen_ids:
             return
         seen_ids.add(rid)
-        plan.append((row, budget))
+        plan.append((row, budget, win) if win > 0 else (row, budget))
 
     schools = d.get("schools") or {}
-    # جولة أولى: أعلى أم أصولية من كل مدرسة بميزانية كاملة (6500 حرف)
+    # جولة أولى: أعلى أم أصولية من كل مدرسة بميزانية كاملة + نافذة ±1 صفحة مجاورة
+    # (لتغطية سياق المسألة الأصولية دون جولات read_pages_batch إضافية — 1.10.955)
     for sdata in schools.values():
         hits = (sdata or {}).get("hits") or []
         if hits:
-            _enqueue(hits[0], _lead_b)
+            _enqueue(hits[0], _lead_b, 0 if brief else 1)
     # جولات تالية: بقية الأمهات بالتساوي بين المدارس
     for rnd in range(1, max(2, int(per_school or 3))):
         for sdata in schools.values():

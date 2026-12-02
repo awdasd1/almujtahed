@@ -3546,6 +3546,45 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("discipline", props,
                       "يجب إضافة معامل discipline ('fiqh'|'usul') إلى مخطط أداة fiqh_dossier في _mcp_protocol_tools")
 
+    def test_author_possessive_usul_window_and_print_tone_1_10_955(self):
+        """حالة ذهبية (1.10.955) لملاحظات مراجعة بحث الأصول 2026-12-02 21:18:
+        1) إصلاح _short_author و _author_possessive: «لابن تيمية» لا «لتيمية»،
+           و«لأبي حامد الغزالي» / «لأبي الخطاب الكلوذاني» بالجر لا «لأبو ...».
+        2) دعم نافذة الصفحات المجاورة (±1) في _attach_texts_parallel لـ usul_dossier
+           لتزويد النموذج بسياق الأمهات الأصولية من الجولة الأولى.
+        3) منع عبارات النبرة الإجرائية في ثنايا المتن («الأصول المفتوحة») في _MCP_PRINT_RULE."""
+        import shamela_local_mcp as slm
+
+        # 1) صياغة أسماء المؤلفين في الحواشي
+        self.assertEqual(server._author_possessive("مجد الدين بن تيمية"), "لابن تيمية")
+        self.assertEqual(server._author_possessive("أحمد بن عبد الحليم بن تيمية"), "لابن تيمية")
+        self.assertEqual(server._author_possessive("أبو حامد الغزالي"), "لأبي حامد الغزالي")
+        self.assertEqual(server._author_possessive("أبو الخطاب الكلوذاني"), "لأبي الخطاب الكلوذاني")
+        self.assertEqual(server._author_possessive("يحيى بن شرف النووي"), "للنووي")
+        self.assertEqual(server._author_possessive("الشاطبي الأصولي النحوي"), "للشاطبي")
+
+        # 2) نافذة الصفحات المجاورة (±1) في _attach_texts_parallel
+        orig_get_page = slm.get_page
+        try:
+            def _fake_gp(bid, pnum, part=None):
+                return {
+                    "book": {"book_id": int(bid), "title": "البحر المحيط", "author": "الزركشي"},
+                    "page": {"part": str(part or "5"), "page_num": int(pnum),
+                             "body": f"متن الصفحة رقم {pnum} من المسألة الأصولية."},
+                }
+            slm.get_page = _fake_gp
+            node = {"book_id": 5758, "part": "5", "page_num": 229, "title": "البحر المحيط"}
+            n = slm._attach_texts_parallel([(node, 4000, 1)], max_workers=2)
+            self.assertEqual(n, 1)
+            self.assertIn("228", node.get("text") or "", "يجب تضمين الصفحة السابقة عند window=1")
+            self.assertIn("229", node.get("text") or "", "يجب تضمين الصفحة الأساسية عند window=1")
+            self.assertIn("230", node.get("text") or "", "يجب تضمين الصفحة اللاحقة عند window=1")
+        finally:
+            slm.get_page = orig_get_page
+
+        # 3) نهي _MCP_PRINT_RULE عن عبارات «الأصول المفتوحة» في ثنايا المتن
+        self.assertIn("الأصول المفتوحة", server._MCP_PRINT_RULE)
+
 
 if __name__ == "__main__":
     unittest.main()
