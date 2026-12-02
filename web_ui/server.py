@@ -24057,13 +24057,252 @@ def _dedupe_footnote_citations_and_entries(html: str) -> str:
     return new_body + rebuilt_ol + after_ol
 
 
+def _verify_and_repair_footnote_context(
+    text_html: str,
+    page_reader=None,
+) -> Tuple[str, Dict[str, int]]:
+    """المدقّق الآلي السريع لمطابقة كل حاشية بجملة المتن قبل التسليم (1.10.952):
+    يعمل حتميًا بلا استدعاء LLM إضافي (< 0.2ث)، ويتدخل فقط عند وجود اقتباس حرفي
+    صريح داخل «...» قبل رقم الحاشية (صفر إيجابيات كاذبة مع النقول بالمعنى «ينظر:»):
+      1) إن كان التطابق مع الصفحة المحال إليها منخفضًا جدًا، يفحص page±1 في الكتاب نفسه
+         فإن ثبت الشاهد الحرفي يصحّح data-page والنص الظاهر وdata-quote تلقائيًا.
+      2) وإلا يفحص بقية حواشي البحث نفسه (لعلاج تبديل أرقام الحواشي مثل fn15/fn18)،
+         فإن طابقت حاشية أخرى الاقتباس بدرجة عالية يعيد توجيه رقم الإحالة في ذلك الموضع.
+      3) وإلا يوسم الختم بـ data-verify="mismatch" بلا حذف صامت."""
+    stats = {"checked": 0, "shifted_fixed": 0, "reassigned": 0, "mismatches": 0}
+    if not text_html or 'id="fn' not in text_html or "cit-src" not in text_html:
+        return text_html, stats
+
+    _ar_d = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+    _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    _stop = frozenset({
+        "قال", "رسول", "الله", "صلي", "عليه", "وسلم", "رضي", "عنه", "عنها", "عنهم",
+        "النبي", "علي", "الي", "في", "من", "عن", "ان", "انه", "انها", "انهم", "كان",
+        "كانت", "قبل", "بعد", "وهو", "وهي", "وفي", "عند", "هذا", "هذه", "التي", "الذي",
+        "ثم", "او", "اذا", "اما", "فان", "وان", "ولا", "وما", "لما", "حتي", "ليس",
+        "قد", "لقد", "بين", "بها", "فيه", "فيها", "منه", "منها", "لهم", "لكم", "بهم",
+        "قالوا", "قالت", "يقول", "فقال", "فقد", "وقد", "كما", "مثل", "غير",
+    })
+
+    def _fold(s: str) -> str:
+        s = re.sub(r"<[^>]+>", " ", str(s or ""))
+        s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", s)
+        s = re.sub(r"[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي")
+        return re.sub(r"[^\w\u0600-\u06ff\s]+", " ", s)
+
+    def _toks(s: str) -> List[str]:
+        out: List[str] = []
+        for w in _fold(s).split():
+            w_core = w[1:] if len(w) >= 5 and w[0] in ("و", "ف", "ب", "ل", "ك") else w
+            w_core = w_core[2:] if len(w_core) >= 5 and w_core.startswith("ال") else w_core
+            if len(w_core) >= 3 and w_core not in _stop and w not in _stop and w_core not in out:
+                out.append(w_core)
+        return out
+
+    def _score(body_norm: str, q_toks: List[str]) -> Tuple[int, float]:
+        if not body_norm or not q_toks:
+            return 0, 0.0
+        hits = sum(1 for t in q_toks if t in body_norm)
+        return hits, hits / float(len(q_toks))
+
+    _page_mem: Dict[Tuple[int, str, str], str] = {}
+
+    def _read_page(bid: int, part: str, page: str) -> str:
+        key = (int(bid), str(part or ""), str(page or ""))
+        if key in _page_mem:
+            return _page_mem[key]
+        body = ""
+        if page_reader is not None:
+            try:
+                body = str(page_reader(int(bid), str(part or ""), str(page or "")) or "")
+            except Exception:
+                body = ""
+        else:
+            try:
+                import shamela_local_mcp as _slm
+                pg_i = int(str(page).translate(_en_d)) if str(page).translate(_en_d).isdigit() else None
+                if pg_i is not None:
+                    res = _slm.get_page(int(bid), pg_i, part=str(part or "") or None)
+                    pg_d = (res or {}).get("page") or {}
+                    body = str(pg_d.get("body") or pg_d.get("text") or "")
+            except Exception:
+                body = ""
+        _page_mem[key] = body
+        return body
+
+    # تقسيم النص إلى متن + ذيل الحواشي
+    ol_m = re.search(r"(<hr\s*/?>\s*)?<ol[^>]*>[\s\S]*?</ol>\s*$", text_html, re.I)
+    if not ol_m:
+        return text_html, stats
+    body_html = text_html[:ol_m.start()]
+    tail_html = text_html[ol_m.start():]
+
+    # جمع بيانات كل حاشية (book_id, part, page) ونص صفحتها المطبّع
+    fn_info: Dict[int, dict] = {}
+    li_re = re.compile(r'(<li\s+id="fn(\d+)"[^>]*>)([\s\S]*?)(</li>)', re.I)
+    span_re = re.compile(r'<span\s+class="cit-src"([^>]*)>([\s\S]*?)</span>', re.I)
+
+    for m in li_re.finditer(tail_html):
+        fn_n = int(m.group(2))
+        inner = m.group(3)
+        sm = span_re.search(inner)
+        if not sm:
+            continue
+        attrs = sm.group(1)
+        mb = re.search(r'data-book-id="(\d+)"', attrs)
+        mp = re.search(r'data-part="([^"]*)"', attrs)
+        mpg = re.search(r'data-page="([^"]*)"', attrs)
+        if not (mb and mpg and mpg.group(1).strip()):
+            continue
+        bid = int(mb.group(1))
+        part = (mp.group(1) if mp else "").strip()
+        page = mpg.group(1).strip()
+        raw_page = _read_page(bid, part, page)
+        fn_info[fn_n] = {
+            "bid": bid,
+            "part": part,
+            "page": page,
+            "body": raw_page,
+            "body_norm": _fold(raw_page) if raw_page else "",
+        }
+    if not fn_info:
+        return text_html, stats
+
+    # مسح إشارات الحواشي في المتن وفحص كل إشارة تسبقها جملة فيها اقتباس حرفي «...»
+    ref_re = re.compile(r'<sup><small>\(\s*([0-9٠-٩]+)\s*\)</small></sup>')
+    reassignments: List[Tuple[int, int, str]] = []
+    shift_fixes: Dict[int, Tuple[str, str]] = {}
+    mismatch_fns: set = set()
+
+    for rm in ref_re.finditer(body_html):
+        num_s = rm.group(1).translate(_en_d)
+        if not num_s.isdigit():
+            continue
+        fn_n = int(num_s)
+        info = fn_info.get(fn_n)
+        if not info or not info["body_norm"]:
+            continue
+        before_raw = body_html[max(0, rm.start() - 260):rm.start()]
+        before_plain = re.sub(r"<[^>]+>", " ", before_raw)
+        tail_seg = before_plain[-200:]
+        quotes = re.findall(r"«([^»]{10,240})»", tail_seg)
+        if not quotes:
+            continue  # لا اقتباس حرفي صريح: نقل بالمعنى، لا نلمسه (صفر إيجابيات كاذبة)
+        last_q = quotes[-1]
+        q_pos = tail_seg.rfind("«" + last_q + "»")
+        between = tail_seg[q_pos + len(last_q) + 2:]
+        if re.search(r"\([0-9٠-٩]+\)", between):
+            continue
+        q_toks = _toks(last_q)
+        if len(q_toks) < 3:
+            continue
+
+        stats["checked"] += 1
+        hits, ratio = _score(info["body_norm"], q_toks)
+        if hits >= 2 and ratio >= 0.55:
+            continue  # مطابقة قوية سليمة
+
+        # المحاولة 1: فحص الصفحات المجاورة page ± 1 في نفس الكتاب
+        # (عندما يكون التطابق الحالي ضعيفًا < 0.35 أو متواضعًا < 0.55 وتتفوّق الصفحة المجاورة بفارق حاسم)
+        fixed_shift = False
+        pg_en = info["page"].translate(_en_d)
+        if pg_en.isdigit():
+            pg_i = int(pg_en)
+            best_adj = None
+            for delta in (1, -1):
+                cand_pg = pg_i + delta
+                if cand_pg < 1:
+                    continue
+                adj_body = _read_page(info["bid"], info["part"], str(cand_pg))
+                if not adj_body:
+                    continue
+                ah, ar = _score(_fold(adj_body), q_toks)
+                min_ar = 0.55 if (hits < 2 or ratio < 0.35) else max(0.85, ratio + 0.35)
+                min_ah = 3 if (hits < 2 or ratio < 0.35) else max(3, hits + 2)
+                if ah >= min_ah and ar >= min_ar and (best_adj is None or ar > best_adj[0]):
+                    best_adj = (ar, str(cand_pg), adj_body)
+            if best_adj is not None:
+                new_pg, new_body = best_adj[1], best_adj[2]
+                new_q = _contextual_page_quote(new_body, f"«{last_q}»", max_len=120)
+                shift_fixes[fn_n] = (new_pg, new_q)
+                info["page"] = new_pg
+                info["body"] = new_body
+                info["body_norm"] = _fold(new_body)
+                stats["shifted_fixed"] += 1
+                fixed_shift = True
+        if fixed_shift:
+            continue
+
+        # المحاولة 2: فحص سائر حواشي البحث نفسه (إصلاح تبديل أرقام الحواشي مثل fn15/fn18 حتى لو اشتركتا في كلمة عامة كـ«سجدتين»)
+        best_other = None
+        min_or = 0.60 if (hits < 2 or ratio < 0.35) else max(0.85, ratio + 0.35)
+        min_oh = 3 if (hits < 2 or ratio < 0.35) else max(3, hits + 2)
+        for other_n, oinfo in fn_info.items():
+            if other_n == fn_n or not oinfo["body_norm"]:
+                continue
+            oh, orat = _score(oinfo["body_norm"], q_toks)
+            if oh >= min_oh and orat >= min_or and (best_other is None or orat > best_other[0]):
+                best_other = (orat, other_n)
+        if best_other is not None:
+            target_n = best_other[1]
+            ar_num = str(target_n).translate(_ar_d)
+            reassignments.append((rm.start(), rm.end(), f"<sup><small>({ar_num})</small></sup>"))
+            stats["reassigned"] += 1
+            continue
+
+        if hits >= 2 and ratio >= 0.35:
+            continue  # لا بديل يتفوق بفارق ساحق والتطابق معقول: لا نرفع إنذارًا كاذبًا
+
+        # المحاولة 3: تعذر التصحيح الآلي — وسم data-verify="mismatch" بلا حذف صامت
+        mismatch_fns.add(fn_n)
+        stats["mismatches"] += 1
+
+    if reassignments:
+        new_body = body_html
+        for st, en, repl in sorted(reassignments, key=lambda x: x[0], reverse=True):
+            new_body = new_body[:st] + repl + new_body[en:]
+        body_html = new_body
+
+    if shift_fixes or mismatch_fns:
+        def _patch_li(m):
+            op, n_str, inner, cl = m.group(1), m.group(2), m.group(3), m.group(4)
+            fn_n = int(n_str)
+            if fn_n in shift_fixes:
+                new_pg, new_q = shift_fixes[fn_n]
+                old_pg_m = re.search(r'data-page="([^"]*)"', inner)
+                old_pg = old_pg_m.group(1) if old_pg_m else ""
+                inner = re.sub(r'data-page="[^"]*"', f'data-page="{new_pg}"', inner, count=1)
+                if new_q:
+                    esc_q = html.escape(new_q, quote=True)
+                    if 'data-quote="' in inner:
+                        inner = re.sub(r'data-quote="[^"]*"', f'data-quote="{esc_q}"', inner, count=1)
+                if old_pg:
+                    part_m = re.search(r'data-part="([^"]*)"', inner)
+                    pt_s = part_m.group(1) if part_m else ""
+                    if pt_s:
+                        inner = inner.replace(f"({pt_s}-{old_pg})", f"({pt_s}-{new_pg})")
+                        inner = inner.replace(f"({pt_s}/{old_pg})", f"({pt_s}-{new_pg})")
+            if fn_n in mismatch_fns and 'data-verify="mismatch"' not in inner:
+                inner = re.sub(
+                    r'(<span\s+class="cit-src")',
+                    r'\1 data-verify="mismatch"',
+                    inner,
+                    count=1,
+                )
+            return f"{op}{inner}{cl}"
+
+        tail_html = li_re.sub(_patch_li, tail_html)
+
+    return body_html + tail_html, stats
+
+
 def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
     (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
     بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
     cit-src (تُعرض حواشيَ مرتبطة بالمتن ونوافذ إحالات في الواجهة)،
     كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير وإزالة أي
-    تكرار مزدوج في الإحالات أو الحواشي."""
+    تكرار مزدوج في الإحالات أو الحواشي، ثم المدقّق الآلي السريع للسياق."""
     cleaned = _strip_almoghni_md_links_for_print(_strip_procedural_meta_sections(text))
     structured = _normalize_scholarly_footnotes_html(cleaned)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
@@ -24073,8 +24312,19 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     out = _validate_citation_stamps(swept)
     out = _mcp_drop_warning_marks(out)
     out = _dedupe_footnote_citations_and_entries(out)
+    out, v_stats = _verify_and_repair_footnote_context(out)
+    if v_stats.get("reassigned"):
+        out = _dedupe_footnote_citations_and_entries(out)
+    if v_stats.get("shifted_fixed") or v_stats.get("reassigned") or v_stats.get("mismatches"):
+        print(
+            f"🔍 [Citation Verify] فحص {v_stats.get('checked', 0)} اقتباسًا: "
+            f"صُحّح انزياح {v_stats.get('shifted_fixed', 0)}، أُعيد توجيه {v_stats.get('reassigned', 0)}، "
+            f"تنبيهات مراجعة {v_stats.get('mismatches', 0)}",
+            flush=True,
+        )
     stats = dict(stats or {})
     stats["leads_adjusted"] = leads
+    stats["verify"] = v_stats
     return out, unresolved, stats
 
 

@@ -2125,6 +2125,7 @@ function attachFootnoteHover(container) {
           quote: span.getAttribute('data-quote') || '',
           bookId: span.getAttribute('data-book-id') || '',
           rel: span.getAttribute('data-rel-path') || '',
+          verifyMismatch: span.getAttribute('data-verify') === 'mismatch',
         });
       });
       if (!entries.length) {
@@ -2162,6 +2163,7 @@ function attachFootnoteHover(container) {
           <div class="fn-hover-book">📖 ${escapeHtml(e.book)}${loc ? ` <span class="fn-hover-loc">(${loc})</span>` : ''}</div>
           ${e.quote ? `<blockquote class="fn-hover-quote">${escapeHtml(e.quote)}…</blockquote>` : ''}
           ${e.unverified ? '<div class="fn-hover-warn">⚠ موضع لم يتحقق منه النظام آليًا — على ذمة النموذج</div>' : ''}
+          ${e.verifyMismatch ? '<div class="fn-hover-warn">⚠ لم يثبت لفظ الاقتباس حرفيًا في هذه الصفحة — يُرجى مراجعة الموضع</div>' : ''}
           ${e.bookId ? `<button type="button" class="fn-hover-open" data-book-id="${escapeHtml(e.bookId)}" data-rel-path="${escapeHtml(e.rel)}" data-book="${escapeHtml(e.book)}" data-part="${escapeHtml(e.part)}" data-page="${escapeHtml(e.page)}" data-quote="${escapeHtml(e.quote)}">تصفح الموضع في الكتاب</button>` : ''}
         </div>`;
       }).join('');

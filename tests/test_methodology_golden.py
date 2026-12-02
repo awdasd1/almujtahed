@@ -3329,6 +3329,82 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn('data-book-id="1481"', stamped_m,
                       f"يجب أن تُختم إحالة «صحيح مسلم (1-399)» على #1481 (ت عبد الباقي):\n{stamped_m}")
 
+    def test_verify_and_repair_footnote_context_1_10_952(self):
+        """حالة ذهبية (1.10.952) للمدقّق الآلي السريع لمطابقة كل حاشية بجملة المتن قبل التسليم:
+        1) تصحيح انزياح الصفحة ±1 تلقائيًا في الختم والنص.
+        2) إصلاح تبديل حاشيتين (حالة fn15/fn18 الواقعية) بإعادة التوجيه للحاشية المطابقة.
+        3) وسم عدم التطابق الصريح data-verify='mismatch' بلا حذف صامت.
+        4) عدم المساس بالإحالات السليمة أو النقول بالمعنى (ينظر:)."""
+        self.assertTrue(hasattr(server, "_verify_and_repair_footnote_context"),
+                        "يجب تعريف server._verify_and_repair_footnote_context")
+
+        # محاكاة صفحات كتب لاختبار حتمي سريع بلا اعتماد على قرص
+        fake_pages = {
+            (1228, "1", "616"): "باب التشهد الأول وما جاء في الجلوس بين السجدتين في الصلاة",
+            (1228, "1", "617"): "١٢٢٥ - عن عبد الله بن بحينة قال إن رسول الله ﷺ قام من اثنتين من الظهر لم يجلس بينهما فلما قضى صلاته سجد سجدتين",
+            (4276, "2", "168"): "عن عبد الله بن جعفر قال من شك في صلاته فليسجد سجدتين بعد ما يسلم",
+            (1455, "3", "94"): "عن ابن مسعود أن النبي ﷺ صلى الظهر خمسا فقيل له أزيد في الصلاة فثنى رجليه فسجد سجدتين بعدما سلم",
+            (2437, "2", "416"): "فصل في سجود السهو ومذاهب العلماء في محله قبل السلام وبعده عند الشك والزيادة والنقص",
+        }
+
+        def _fake_reader(bid, part, page):
+            return fake_pages.get((int(bid), str(part or ""), str(page or "")), "")
+
+        # 1) تصحيح انزياح صفحة ±1: الحاشية ذكرت (1-616) والنص الحرفي في (1-617)
+        html_shift = (
+            '<p>روى البخاري عن ابن بحينة أنه «قام من اثنتين من الظهر لم يجلس بينهما».<sup><small>(١)</small></sup></p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="صحيح البخاري - ن عطاءات العلم" data-book-id="1228" data-part="1" data-page="616" data-quote="باب التشهد">صحيح البخاري - ن عطاءات العلم (1-616)</span>.</li>'
+            '</ol>'
+        )
+        out1, st1 = server._verify_and_repair_footnote_context(html_shift, page_reader=_fake_reader)
+        self.assertIn('data-page="617"', out1, f"يجب تصحيح انزياح الصفحة من 616 إلى 617:\n{out1}")
+        self.assertIn("(1-617)", out1, f"يجب تحديث النص الظاهر للصفحة إلى (1-617):\n{out1}")
+        self.assertGreaterEqual(st1.get("shifted_fixed", 0), 1)
+
+        # 2) إصلاح تبديل حاشيتين: جملة «صلى الظهر خمسا... فسجد سجدتين بعدما سلم» رُقّمت (١) خطأً لنصب الراية 2-168، بينما (٢) فتح الباري 3-94 تحويها حرفيًا
+        html_swap = (
+            '<p>حديث ابن جعفر في الشك.<sup><small>(١)</small></sup> '
+            'وحديث ابن مسعود أنه «صلى الظهر خمسا فسجد سجدتين بعدما سلم».<sup><small>(١)</small></sup> '
+            'كما قرره ابن حجر في الشرح.<sup><small>(٢)</small></sup></p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="نصب الراية" data-book-id="4276" data-part="2" data-page="168" data-quote="من شك في صلاته">نصب الراية (2-168)</span>.</li>'
+            '<li id="fn2"><sup><small>(٢)</small></sup> انظر: '
+            '<span class="cit-src" data-book="فتح الباري" data-book-id="1455" data-part="3" data-page="94" data-quote="صلى الظهر خمسا">فتح الباري (3-94)</span>.</li>'
+            '</ol>'
+        )
+        out2, st2 = server._verify_and_repair_footnote_context(html_swap, page_reader=_fake_reader)
+        self.assertIn('فسجد سجدتين بعدما سلم».<sup><small>(٢)</small></sup>', out2,
+                      f"يجب إعادة توجيه الإحالة المبدّلة إلى الحاشية (٢) المطابقة:\n{out2}")
+        self.assertGreaterEqual(st2.get("reassigned", 0), 1)
+
+        # 3) عدم تطابق صريح بلا بديل -> data-verify="mismatch" بلا حذف صامت
+        html_bad = (
+            '<p>قال ﷺ: «إنما الأعمال بالنيات وإنما لكل امرئ ما نوى».<sup><small>(١)</small></sup></p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="نصب الراية" data-book-id="4276" data-part="2" data-page="168" data-quote="من شك في صلاته">نصب الراية (2-168)</span>.</li>'
+            '</ol>'
+        )
+        out3, st3 = server._verify_and_repair_footnote_context(html_bad, page_reader=_fake_reader)
+        self.assertIn('data-verify="mismatch"', out3, f"يجب وسم عدم التطابق الصريح بـ data-verify='mismatch':\n{out3}")
+        self.assertIn('id="fn1"', out3, "لا يجوز حذف الحاشية صمتًا عند تعذر التصحيح")
+        self.assertGreaterEqual(st3.get("mismatches", 0), 1)
+
+        # 4) عدم المساس بالإحالات السليمة والنقول بالمعنى (ينظر:)
+        html_ok = (
+            '<p>اختلف الفقهاء في محل سجود السهو قبل السلام وبعده.<sup><small>(١)</small></sup></p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="المغني" data-book-id="2437" data-part="2" data-page="416" data-quote="فصل في سجود السهو">المغني (2-416)</span>.</li>'
+            '</ol>'
+        )
+        out4, st4 = server._verify_and_repair_footnote_context(html_ok, page_reader=_fake_reader)
+        self.assertNotIn('data-verify="mismatch"', out4)
+        self.assertEqual(st4.get("mismatches", 0), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
