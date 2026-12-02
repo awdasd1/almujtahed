@@ -12852,30 +12852,31 @@ window.refreshResearchAuditDashboard = refreshResearchAuditDashboard;
 window.filterResearchAuditTable = filterResearchAuditTable;
 window.jumpToAuditFootnote = jumpToAuditFootnote;
 
-// طبقة «تحليل ونقد» العلمية الاختيارية (1.10.957) — مستقلة عن المحرك الحتمي
+// طبقة «تحليل ونقد» العلمية الاختيارية (1.10.959) — مستقلة عن المحرك الحتمي
 function _raPopulateCritiqueModels(currentModel) {
   const sel = document.getElementById('raCritiqueModelSelect');
   if (!sel) return;
-  const presets = [
-    currentModel,
-    'anthropic/claude-sonnet-5.5',
-    'anthropic/claude-sonnet-4.5',
-    'google/gemini-2.5-pro',
-    'google/gemini-2.5-flash',
-    'openai/gpt-5',
-  ].filter(Boolean);
+  const labeled = [
+    ['google/gemini-4-neon', 'Gemini 4 Neon (google/gemini-4-neon)'],
+    ['meta/muse-wonder', 'Muse Wonder (meta/muse-wonder)'],
+    ['anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5 (anthropic/claude-sonnet-5.5)'],
+    ['openai/gpt-5', 'GPT-5 (openai/gpt-5)'],
+  ];
   const seen = new Set();
   const opts = [];
-  for (const m of presets) {
-    const id = String(m).trim();
-    if (!id || seen.has(id)) continue;
+  for (const [id, label] of labeled) {
     seen.add(id);
-    opts.push(id);
+    opts.push([id, label]);
+  }
+  const cur = String(currentModel || '').trim();
+  if (cur && !seen.has(cur)) {
+    seen.add(cur);
+    opts.push([cur, cur]);
   }
   const prev = sel.value;
-  sel.innerHTML = opts.map(id => `<option value="${escapeHtml(id)}">${escapeHtml(id)}</option>`).join('');
+  sel.innerHTML = opts.map(([id, label]) => `<option value="${escapeHtml(id)}">${escapeHtml(label)}</option>`).join('');
   if (prev && seen.has(prev)) sel.value = prev;
-  else if (opts.length) sel.value = opts[0];
+  else if (opts.length) sel.value = opts[0][0];
 }
 
 function _raRenderCritique(crit) {
@@ -12949,7 +12950,7 @@ async function runResearchAuditCritique() {
   const sel = document.getElementById('raCritiqueModelSelect');
   const btn = document.getElementById('raCritiqueRunBtn');
   const status = document.getElementById('raCritiqueStatus');
-  const chosenModel = (sel && sel.value) || msg.model || 'anthropic/claude-sonnet-5.5';
+  const chosenModel = (sel && sel.value) || 'google/gemini-4-neon';
 
   // البحث عن سؤال المستخدم السابق لهذه الإجابة
   let question = '';
@@ -13002,13 +13003,20 @@ function applyCritiqueFollowup(stepIndex) {
   const text = steps[stepIndex];
   if (!text) return;
   closeResearchAuditModal();
-  const input = document.getElementById('chatInput') || document.querySelector('textarea#chatInput, textarea[name="chatInput"]');
+  const input = document.getElementById('chatInputText')
+    || document.getElementById('chatInput')
+    || document.querySelector('textarea.chat-textarea');
   if (input) {
-    input.value = String(text);
+    const cur = String(input.value || '').trim();
+    const cleanStep = String(text).trim();
+    input.value = cur ? `${cur}\n- ${cleanStep}` : cleanStep;
+    input.style.height = 'auto';
+    input.style.height = Math.min(220, Math.max(44, input.scrollHeight)) + 'px';
     input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
     input.focus();
   }
-  if (typeof showToast === 'function') showToast('تم إدراج الاستدراك في مربع المحادثة — اضغط إرسال للتنفيذ');
+  if (typeof showToast === 'function') showToast('تم إدراج الاستدراك في مربع الحوار — يمكنك التعديل أو الضغط على إرسال');
 }
 
 window.runResearchAuditCritique = runResearchAuditCritique;

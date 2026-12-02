@@ -24929,7 +24929,7 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
         raise HTTPException(status_code=400, detail="لا يوجد نص إجابة لتحليله ونقده.")
     plain_answer = re.sub(r"<[^>]+>", " ", raw_answer)
     plain_answer = re.sub(r"\s+", " ", plain_answer).strip()[:16000]
-    model_id = normalize_model_id(str(p.get("model") or "anthropic/claude-sonnet-5.5").strip())
+    model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
     audit_hint = str(p.get("audit_summary") or "").strip()[:1200]
 
     sys_prompt = (

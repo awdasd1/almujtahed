@@ -3697,6 +3697,25 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertEqual(good_p["scientific_score"], 91)
         self.assertEqual(good_p["gaps"], ["غياب قول المالكية"])
 
+    def test_audit_critique_models_order_and_followup_input_1_10_959(self):
+        """حالة ذهبية (1.10.959) لضبط «تحليل ونقد»:
+        1) ترتيب نماذج النقد: الأول google/gemini-4-neon، والثاني meta/muse-wonder،
+           والثالث anthropic/claude-sonnet-5.5.
+        2) زر «↩️ استدراك» يدرج النص في مربع الحوار الحقيقي #chatInputText."""
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        i1 = chat_js.find("'google/gemini-4-neon'")
+        i2 = chat_js.find("'meta/muse-wonder'")
+        i3 = chat_js.find("'anthropic/claude-sonnet-5.5'", i1 if i1 >= 0 else 0)
+        self.assertGreater(i1, 0, "يجب وجود google/gemini-4-neon كأول نموذج نقد في chat.js")
+        self.assertGreater(i2, i1, "يجب أن يلي meta/muse-wonder نموذج google/gemini-4-neon")
+        self.assertGreater(i3, i2, "يجب أن يلي anthropic/claude-sonnet-5.5 نموذج meta/muse-wonder")
+
+        m_fn = re.search(r"function applyCritiqueFollowup[\s\S]*?\n\}", chat_js)
+        self.assertIsNotNone(m_fn)
+        self.assertIn("chatInputText", m_fn.group(0),
+                      "يجب أن يدرج applyCritiqueFollowup نص الاستدراك في مربع الحوار #chatInputText")
+
 
 if __name__ == "__main__":
     unittest.main()
