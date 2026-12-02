@@ -791,6 +791,157 @@ class LibraryIndex:
                              "scope": "مذاهب أهل السنة: الأربعة + الظاهرية/الفقه العام + شروح الحديث وكتب الخلاف العالي؛ بلا سقف معاصر إلا بسقف الباحث"},
                 "note": "ابدأ بشريحة khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار) وأمهات كل مذهب في key_authorities، واقرأ بقية المواضع دفعةً واحدة بـread_pages_batch (ويدعم scope='section' لفتح الفصل كاملًا)، وخرّج كل حديث رئيسي بـhadith_dossier بالتوازي في جولة واحدة، وطابق نقولك بـverify_batch."}
 
+    # ---------- ملف موضوع أصولي (دوسيه أصول الفقه عبر المدارس الأربع) ----------
+    # أمهات أصول الفقه الموثقة من الكتالوج (بتفضيل الطبعات ذات المصور الكامل pdf_ondisk=1)
+    _USUL_SCHOOLS = {
+        "المتكلمون_والشافعية": [
+            2872,  # الرسالة للشافعي [PDF]
+            2617,  # البرهان في أصول الفقه للجويني
+            1866,  # المستصفى للغزالي
+            1573,  # المحصول للرازي
+            3942,  # الإحكام في أصول الأحكام للآمدي [PDF]
+            5758,  # البحر المحيط في أصول الفقه للزركشي
+            4351,  # الإبهاج في شرح المنهاج للسبكي [PDF]
+            2194,  # رفع الحاجب عن مختصر ابن الحاجب للسبكي [PDF]
+            5213,  # نهاية الوصول في دراية الأصول للصفي الهندي [PDF]
+            2582,  # نهاية السول للإسنوي
+        ],
+        "الفقهاء_والحنفية": [
+            652,   # الفصول في الأصول للجصاص
+            2179,  # أصول السرخسي - ت الأفغاني [PDF]
+            3229,  # كشف الأسرار لعبد العزيز البخاري
+            2189,  # تيسير التحرير لأمير بادشاه [PDF]
+            5769,  # التقرير والتحبير لابن أمير حاج
+        ],
+        "الحنابلة": [
+            5965,  # العدة في أصول الفقه لأبي يعلى [PDF]
+            5046,  # التمهيد في أصول الفقه لأبي الخطاب [PDF]
+            8178,  # الواضح في أصول الفقه لابن عقيل [PDF]
+            4425,  # روضة الناظر وجنة المناظر لابن قدامة
+            4400,  # المسودة في أصول الفقه لآل تيمية
+            3935,  # شرح مختصر الروضة للطوفي
+            4431,  # شرح الكوكب المنير لابن النجار
+            267,   # مذكرة أصول الفقه للشنقيطي - ط عطاءات العلم [PDF]
+        ],
+        "المالكية_والظاهرية_والمقاصد": [
+            3794,  # الإحكام في أصول الأحكام لابن حزم [PDF]
+            5884,  # شرح تنقيح الفصول للقرافي
+            4281,  # الموافقات للشاطبي
+            4283,  # إرشاد الفحول للشوكاني
+            5630,  # نشر البنود على مراقي السعود للشنقيطي
+        ],
+    }
+
+    def dossier_usul(self, topic, death_max=None, per_school=3):
+        """ملف موضوع في أصول الفقه عبر المدارس الأصولية الأربع (1.10.954):
+        يجمع في 5 استعلامات Lucene متوازية فقط أمهات المتكلمين والشافعية، والحنفية (الفقهاء)،
+        والحنابلة، والمالكية والظاهرية والمقاصد، مع فهرس عناوين أبواب قسم أصول الفقه."""
+        import concurrent.futures as _cf
+
+        cap = max(1, min(int(per_school or 3), 6))
+        eff_topic = (topic or "").strip()
+        _stop_u = {
+            "في", "من", "على", "عن", "إلى", "الى", "مع", "ما", "هل", "حكم", "مسألة", "مسالة",
+            "فصل", "القول", "بيان", "ذكر", "ثمرة", "الخلاف", "الأقوال", "الاقوال", "الأدلة", "الادلة",
+            "أصول", "اصول", "الفقه", "عند", "الأصوليين", "الاصوليين", "بالتفصيل", "شرح", "تحرير",
+        }
+        _toks_u = [w for w in eff_topic.split() if w.strip()]
+        _core_u = [w for w in _toks_u if w not in _stop_u]
+        relaxed_qs = []
+        if 2 <= len(_core_u) < len(_toks_u):
+            relaxed_qs.append(" ".join(_core_u))
+            _toks_u = _core_u
+        cur_u = list(_toks_u)
+        while len(cur_u) > 2:
+            cur_u = cur_u[:-1]
+            qs = " ".join(cur_u)
+            if qs not in relaxed_qs and qs != eff_topic:
+                relaxed_qs.append(qs)
+        if len(eff_topic.split()) >= 7 and relaxed_qs:
+            eff_topic = relaxed_qs[0]
+
+        def _fetch_school(school_name, book_ids):
+            order_rank = {bid: i for i, bid in enumerate(book_ids)}
+            picked, seen = [], set()
+            mode_used = "phrase"
+
+            def _absorb(hits):
+                ranked = sorted(
+                    LibraryIndex._prefer_pdf_editions(hits or []),
+                    key=lambda h: (order_rank.get(int(h.get("book_id") or 0), 999), -(float(h.get("score") or 0))),
+                )
+                for h in ranked:
+                    ek = self._edition_key(h)
+                    if ek in seen:
+                        continue
+                    seen.add(ek)
+                    picked.append(h)
+                    if len(picked) >= cap:
+                        return True
+                return False
+
+            r = self.search(eff_topic, mode="phrase", book_ids=book_ids,
+                            death_max=death_max, limit=max(16, cap * 5))
+            if not _absorb(r.get("results")):
+                if len(picked) < cap:
+                    rw = self.search(eff_topic, mode="words", book_ids=book_ids,
+                                     death_max=death_max, limit=max(16, cap * 5))
+                    if not picked and rw.get("results"):
+                        mode_used = "words"
+                    _absorb(rw.get("results"))
+                for rq in relaxed_qs[:2]:
+                    if len(picked) >= cap:
+                        break
+                    rr = self.search(rq, mode="words", book_ids=book_ids,
+                                     death_max=death_max, limit=max(16, cap * 5))
+                    if not picked and rr.get("results"):
+                        mode_used = "words"
+                    if _absorb(rr.get("results")):
+                        break
+            return school_name, mode_used, picked
+
+        def _fetch_usul_headings():
+            h = self.search_headings(eff_topic, categories=["أصول الفقه"],
+                                     death_max=death_max, limit=18)
+            if not (h.get("results")) and relaxed_qs:
+                h = self.search_headings(relaxed_qs[0], categories=["أصول الفقه"],
+                                         death_max=death_max, limit=18)
+            return h
+
+        with _cf.ThreadPoolExecutor(max_workers=5) as _ex:
+            fut_heads = _ex.submit(_fetch_usul_headings)
+            fut_schools = [
+                _ex.submit(_fetch_school, sname, bids)
+                for sname, bids in self._USUL_SCHOOLS.items()
+            ]
+            heads = fut_heads.result()
+            schools_out = {}
+            filled = 0
+            zeros = []
+            for fs in fut_schools:
+                sname, mode_used, picked = fs.result()
+                schools_out[sname] = {"mode": mode_used if picked else None, "hits": picked}
+                if picked:
+                    filled += 1
+                else:
+                    zeros.append(sname)
+
+        return {
+            "status": "ok",
+            "discipline": "usul",
+            "topic": topic,
+            "death_max": death_max,
+            "schools": schools_out,
+            "headings": heads.get("results", []),
+            "coverage": {
+                "schools_total": len(self._USUL_SCHOOLS),
+                "schools_filled": filled,
+                "zero_schools_documented": zeros,
+                "scope": "أمهات أصول الفقه عبر المدارس الأربع: المتكلمون والشافعية، الفقهاء والحنفية، الحنابلة، والمالكية والظاهرية والمقاصد",
+            },
+            "note": "جُمعت أمهات المدارس الأصولية الأربع في ضربة واحدة (الرسالة، البرهان، المستصفى، المحصول، الإحكام للآمدي، البحر المحيط، الإبهاج، الفصول للجصاص، أصول السرخسي، كشف الأسرار، العدة، التمهيد، روضة الناظر، شرح الكوكب المنير، الإحكام لابن حزم، الموافقات، إرشاد الفحول). افتح الفصول الكاملة عند الحاجة بـ read_pages_batch(scope='section') وخرّج الأدلة الحديثية بـ hadith_dossier(texts=[...]).",
+        }
+
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
     def ayah_loci(self, surah, ayah, kind="all", limit=40):
         """مواضع آية في التفاسير مرتبة بوفاة المفسر، واستشهاداتها في المكتبة."""

@@ -3497,31 +3497,52 @@ def _contextual_page_quote(body: str, ctx_str: str = "", max_len: int = 120) -> 
     # 1) الأولوية للاقتباس الحرفي داخل «...» إن وُجد في السياق
     quotes = re.findall(r"«([^»]{8,260})»", ctx_str)
     _stop = {
-        "انظر", "ينظر", "صحيح", "مسلم", "البخاري", "رواه", "روي", "روى", "قال",
-        "قوله", "رسول", "الله", "صلي", "عليه", "وسلم", "رضي", "عنه", "عنها",
-        "الذي", "التي", "علي", "الي", "في", "من", "عن", "ان", "انه", "انها",
-        "كان", "كانت", "قبل", "بعد", "وهو", "وهي", "وفي", "عند", "هذا", "هذه",
+        "انظر", "ينظر", "صحيح", "مسلم", "البخاري", "رواه", "روي", "روى", "مروي", "قال",
+        "قوله", "رسول", "الله", "صلي", "عليه", "وسلم", "رضي", "عنه", "عنها", "عنهم",
+        "الذي", "التي", "الذين", "علي", "الي", "في", "من", "عن", "ان", "انه", "انها",
+        "كان", "كانت", "قبل", "بعد", "وهو", "وهي", "وفي", "عند", "هذا", "هذه", "ذلك",
+        "تلك", "بين", "حتي", "فيه", "فيها", "منه", "منها", "بها", "لها", "اليها",
+        "النبي", "نبي", "حديث", "الحديث", "السلام", "سلام", "تعالي", "ايضا", "صارت",
+        "يكون", "تكون", "ليس", "ليست", "انما", "لكن", "وقد", "فقد", "وهذا", "وهذه",
     }
+
+    def _stem_ar(tok: str) -> str:
+        t = tok
+        if len(t) >= 5 and t.startswith(("وال", "فال", "بال", "كال")):
+            t = t[3:]
+        elif len(t) >= 4 and t.startswith(("ال", "لل")):
+            t = t[2:]
+        elif len(t) >= 4 and t[0] in "وفبلك" and t[1:] not in _stop:
+            t = t[1:]
+        if len(t) >= 4 and t.endswith("ا") and not t.endswith("وا"):
+            # تنوين النصب بعد إزالة التشكيل مثل «خمسا» -> «خمس»
+            t_no_tanwin = t[:-1]
+            if len(t_no_tanwin) >= 3:
+                return t_no_tanwin
+        return t
+
     target_toks: List[str] = []
     for q in reversed(quotes):
         for w in _ar_fold(q).split():
-            if len(w) >= 3 and w not in _stop and w not in target_toks:
-                target_toks.append(w)
-        if len(target_toks) >= 6:
+            st_w = _stem_ar(w)
+            if len(st_w) >= 3 and w not in _stop and st_w not in _stop and st_w not in target_toks:
+                target_toks.append(st_w)
+        if len(target_toks) >= 8:
             break
-    # 2) استكمال من كلمات الجملة المميزة (خصوصًا اسم الصحابي/الراوي أو مصطلح المسألة)
-    if len(target_toks) < 6:
+    # 2) استكمال من كلمات الجملة المميزة (بما فيها أسماء الأعلام والألفاظ الثلاثية المميزة مثل موسى وخمس ونسخ)
+    if len(target_toks) < 8:
         for w in reversed(_ar_fold(ctx_str).split()):
-            if len(w) >= 4 and w not in _stop and w not in target_toks:
-                target_toks.append(w)
-            if len(target_toks) >= 8:
+            st_w = _stem_ar(w)
+            if len(st_w) >= 3 and w not in _stop and st_w not in _stop and st_w not in target_toks:
+                target_toks.append(st_w)
+            if len(target_toks) >= 12:
                 break
     if not target_toks:
         return body[:max_len]
 
-    # 3) مسح نوافذ بطول ~200 حرف في norm_body لاختيار أعلى نافذة مطابقة لكلمات الشاهد
-    win = 220
-    step = 60
+    # 3) مسح نوافذ بطول ~260 حرفًا في norm_body لاختيار أعلى نافذة مطابقة لكلمات الشاهد
+    win = 260
+    step = 50
     best_pos = -1
     best_hits = 0
     for st in range(0, max(1, len(norm_body) - 40), step):
@@ -23438,7 +23459,7 @@ def _mcp_plan_and_tools_brief(*, key: str, model: str, question: str,
                 "٥ إلى ٦ نقاط قصيرة: محاور المسألة مرتبة وألفاظها التراثية وأهم الأحاديث والأمهات.\n"
                 "[الأدوات]\n"
                 "٣ نقاط قصيرة لإنجاز البحث في جولتين كحد أقصى: "
-                "الجولة ١: fiqh_dossier + hadith_dossier(texts=[...]) دفعة واحدة؛ "
+                "الجولة ١: fiqh_dossier (ومع discipline='usul' لمسائل أصول الفقه) + hadith_dossier(texts=[...]) دفعة واحدة؛ "
                 "الجولة ٢ (إن لزمت): read_pages_batch فقط ثم الكتابة فورًا.")},
             {"role": "user", "content": (
                 f"المسألة:\n{question[:1200]}\n\nالأدوات المتاحة:\n"
@@ -23962,7 +23983,8 @@ def _dedupe_footnote_citations_and_entries(html: str) -> str:
         seen_keys = set()
 
         def _keep_first_span(m: "re.Match") -> str:
-            tag = m.group(0)
+            prefix = m.group(1) or ""
+            tag = m.group(2)
             bm = re.search(r'data-book-id="([^"]*)"', tag)
             pm = re.search(r'data-part="([^"]*)"', tag)
             pgm = re.search(r'data-page="([^"]*)"', tag)
@@ -23976,7 +23998,7 @@ def _dedupe_footnote_citations_and_entries(html: str) -> str:
                 return ""
             if key[0]:
                 seen_keys.add(key)
-            return tag
+            return prefix + tag
 
         # إزالة أي بقايا رابط ماركداون حول الختم المكرر مثل [<span ...>(3-22)</span>](#almoghni-book/...)
         cleaned = re.sub(
@@ -23985,13 +24007,16 @@ def _dedupe_footnote_citations_and_entries(html: str) -> str:
             li_html,
             flags=re.I,
         )
+        # التقاط حرف العطف أو الفاصلة الملاصقة قبل الختم المكرر مثل « و<span ...>(2-236)</span>»
+        # لحذفهما معًا فلا تبقى « و.» يتيمة بعد تصحيح انزياح الصفحة (1.10.954)
         cleaned = re.sub(
-            r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>',
+            r'(\s*(?:[،؛,]\s*)?(?:و\s*)?)?(<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>)',
             _keep_first_span,
             cleaned,
             flags=re.I,
         )
         # تنظيف الفراغات وعلامات الترقيم الزائدة بعد حذف الختم المكرر
+        cleaned = re.sub(r"\s+[،؛,]\s*\.", ".", cleaned)
         cleaned = re.sub(r"\s+\.", ".", cleaned)
         cleaned = re.sub(r" {2,}", " ", cleaned)
         return cleaned
@@ -24349,7 +24374,7 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     out = _mcp_drop_warning_marks(out)
     out = _dedupe_footnote_citations_and_entries(out)
     out, v_stats = _verify_and_repair_footnote_context(out)
-    if v_stats.get("reassigned"):
+    if v_stats.get("reassigned") or v_stats.get("shifted_fixed"):
         out = _dedupe_footnote_citations_and_entries(out)
     if v_stats.get("shifted_fixed") or v_stats.get("reassigned") or v_stats.get("mismatches"):
         print(

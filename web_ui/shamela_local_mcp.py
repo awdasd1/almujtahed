@@ -1906,11 +1906,87 @@ _DOSSIER_CACHE_LOCK = _threading.Lock()
 _DOSSIER_CACHE_CAP = 64
 
 
-def fiqh_dossier(topic: str, per_cell: int = 2, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
-    """ملف موضوع فقهي بالنصوص: ملف الموضوع الطبقي مع نص صفحة مداخل الموسوعات
-    وأول موضع من كل خلية ممتلئة، للقراءة المباشرة بالتوازي + كاش موضوعي (1.10.947).
-    brief: مخرجات نحيفة (نصوص أقل وأقصر) للاستكشاف السريع."""
-    _cache_key = (clean_arabic_text(topic or ""), int(per_cell or 2), death_max, bool(brief))
+def usul_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """ملف موضوع في أصول الفقه بالنصوص (1.10.954): يجلب في ضربة واحدة أمهات
+    المدارس الأصولية الأربع (المتكلمون والشافعية، الحنفية، الحنابلة، والمالكية
+    والظاهرية والمقاصد) مع إرفاق النصوص الكاملة بالتوازي وختم citation_markdown."""
+    _cache_key = ("usul", clean_arabic_text(topic or ""), int(per_school or 3), death_max, bool(brief))
+    with _DOSSIER_CACHE_LOCK:
+        _cached = _DOSSIER_CACHE.get(_cache_key)
+        if _cached is not None:
+            _DOSSIER_CACHE.move_to_end(_cache_key)
+            return _copy.deepcopy(_cached)
+
+    import library_search
+    idx = library_search.get_index()
+    d = idx.dossier_usul(topic, death_max=death_max, per_school=int(per_school or 3))
+    cap_start = 10 if brief else 16
+    _lead_b = 3500 if brief else 6500
+    _rest_b = 1400 if brief else 2800
+
+    plan: List[tuple] = []
+    seen_ids: set = set()
+
+    def _enqueue(row: Any, budget: int) -> None:
+        if len(plan) >= cap_start or not isinstance(row, dict):
+            return
+        if row.get("text") or not (row.get("book_id") and row.get("page_num")):
+            return
+        rid = id(row)
+        if rid in seen_ids:
+            return
+        seen_ids.add(rid)
+        plan.append((row, budget))
+
+    schools = d.get("schools") or {}
+    # جولة أولى: أعلى أم أصولية من كل مدرسة بميزانية كاملة (6500 حرف)
+    for sdata in schools.values():
+        hits = (sdata or {}).get("hits") or []
+        if hits:
+            _enqueue(hits[0], _lead_b)
+    # جولات تالية: بقية الأمهات بالتساوي بين المدارس
+    for rnd in range(1, max(2, int(per_school or 3))):
+        for sdata in schools.values():
+            hits = (sdata or {}).get("hits") or []
+            if rnd < len(hits):
+                _enqueue(hits[rnd], _rest_b)
+
+    d["texts_attached"] = _attach_texts_parallel(plan, max_workers=8)
+    if brief:
+        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id",
+                "text", "citation", "citation_markdown", "mode", "heading", "snippet")
+        def _trim(rows):
+            return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
+        d["headings"] = _trim(d.get("headings"))
+        for sdata in schools.values():
+            if isinstance(sdata, dict):
+                sdata["hits"] = _trim(sdata.get("hits"))
+    _stamp_markdown_citations(d)
+    _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
+    mandatory_steps = (
+        "USUL AL-FIQH DOSSIER READY (schools: المتكلمون والشافعية، الحنفية، الحنابلة، المالكية والظاهرية والمقاصد). "
+        "Before writing your final answer: "
+        "(1) If you cite ANY proof hadith (e.g. حديث الإسراء/فرض الصلاة)، call hadith_dossier(texts=[...]) IN ONE BATCH CALL — NEVER cite a hadith from memory or secondhand from usul books; "
+        "(2) If a key authority's discussion continues across pages (e.g. تحرير محل النزاع أو ثمرة الخلاف)، open it with read_pages_batch(scope='section') in ONE batch call; "
+        "(3) Attribute every opinion accurately across schools and keep one unified edition per book."
+    )
+    _out = {"mandatory_next_steps": mandatory_steps, "notice": _MCP_TOOL_NOTICE, **d}
+    with _DOSSIER_CACHE_LOCK:
+        _DOSSIER_CACHE[_cache_key] = _copy.deepcopy(_out)
+        while len(_DOSSIER_CACHE) > _DOSSIER_CACHE_CAP:
+            _DOSSIER_CACHE.popitem(last=False)
+    return _out
+
+
+def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief: bool = False,
+                 discipline: str = "fiqh") -> Dict[str, Any]:
+    """ملف موضوع فقهي أو أصولي بالنصوص: ملف الموضوع الطبقي للفقه (`discipline='fiqh'`)
+    أو ملف المدارس الأصولية الأربع (`discipline='usul'`), مع القراءة المباشرة بالتوازي + كاش."""
+    if str(discipline or "fiqh").strip().lower() in ("usul", "usul_al_fiqh", "أصول", "اصول", "أصول الفقه"):
+        return usul_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                            death_max=death_max, brief=brief)
+    per_cell = int(per_cell or 2)
+    _cache_key = (clean_arabic_text(topic or ""), per_cell, death_max, bool(brief))
     with _DOSSIER_CACHE_LOCK:
         _cached = _DOSSIER_CACHE.get(_cache_key)
         if _cached is not None:
@@ -2547,11 +2623,12 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "fiqh_dossier",
-            "description": "DOSSIER OF A FIQH ISSUE (ملف موضوع فقهي) — START HERE before answering from memory for ANY fiqh/sharia ruling question, even well-known ones or when the user does not mention sources. Returns key_authorities (المغني، الإنصاف، الأم، المجموع، بدائع الصنائع، المدونة، المحلى) + Kuwaiti Encyclopedia + chronological layers across madhhabs. NEVER cite hadiths secondhand from fiqh books: follow up with hadith_dossier for every main proof hadith, read_pages_batch for full pages, and verify_batch before delivering.",
+            "description": "DOSSIER OF A FIQH OR USUL AL-FIQH ISSUE (ملف موضوع فقهي أو أصولي) — START HERE before answering from memory for ANY fiqh or usul al-fiqh question. Use discipline='fiqh' (default) for fiqh rulings (returns khilaf_and_shuruh + key_authorities across madhhabs + Kuwaiti Encyclopedia), OR discipline='usul' for Usul al-Fiqh issues (returns primary Usul authorities across the 4 schools: المتكلمون والشافعية [الرسالة، البرهان، المستصفى، المحصول، الإحكام للآمدي، البحر المحيط، الإبهاج]، الحنفية [الفصول، أصول السرخسي، كشف الأسرار]، الحنابلة [العدة، التمهيد، روضة الناظر، شرح الكوكب المنير]، المالكية والظاهرية والمقاصد [الإحكام لابن حزم، الموافقات، إرشاد الفحول]). NEVER cite hadiths secondhand: follow up with hadith_dossier(texts=[...]) in ONE batch call and read_pages_batch if needed.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
+                    "discipline": {"type": "string", "enum": ["fiqh", "usul"], "description": "'fiqh' (افتراضي) لمسائل الفقه، أو 'usul' لمسائل أصول الفقه عبر أمهات المدارس الأصولية الأربع"},
                     "per_cell": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean", "description": "مخرجات نحيفة للاستكشاف السريع: نصوص مرفقة أقل وأقصر"}
@@ -3833,7 +3910,12 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return word_dossier(word=args.get("word", ""), limit=int(args.get("limit") or 12),
                             brief=bool(args.get("brief")))
     elif name == "fiqh_dossier":
-        return fiqh_dossier(topic=args.get("topic", ""), per_cell=int(args.get("per_cell") or 2),
+        return fiqh_dossier(topic=args.get("topic", ""), per_cell=args.get("per_cell"),
+                            death_max=args.get("death_max"), brief=bool(args.get("brief")),
+                            discipline=str(args.get("discipline") or "fiqh"))
+    elif name == "usul_dossier":
+        return usul_dossier(topic=args.get("topic", ""),
+                            per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                             death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "hadith_dossier":
         return hadith_dossier(

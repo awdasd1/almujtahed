@@ -3497,6 +3497,55 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertTrue(hasattr(server, "_mcp_plan_and_tools_brief"),
                         "يجب تعريف server._mcp_plan_and_tools_brief لدمج الخطة والاستراتيجية في استدعاء LLM واحد")
 
+    def test_usul_dossier_shift_dedupe_and_long_page_quote_1_10_954(self):
+        """حالة ذهبية (1.10.954) لملاحظات مراجعة البحث الأصولي 2026-12-02 20:48:
+        1) تنظيف تكرار «و(2-236)» بعد تصحيح انزياح الصفحة في _dedupe_footnote_citations_and_entries.
+        2) تظليل الشاهد الدقيق في الصفحات الطويلة بلا علامتي اقتباس (حديث الإسراء وموسى في مسلم 1-145).
+        3) إضافة دوسيه أصول الفقه (dossier_usul + fiqh_dossier(discipline='usul') + usul_dossier)
+           مع المدارس الأصولية الأربع والأمهات الكبرى."""
+        import library_search as ls
+        import shamela_local_mcp as slm
+
+        # 1) تنظيف «(2-236) و(2-236)» بعد تصحيح انزياح الصفحة داخل الحاشية نفسها
+        dup_li = (
+            '<p>نص المسألة.<sup><small>(١)</small></sup></p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="الإبهاج" data-book-id="4351" data-part="2" data-page="236" data-quote="أ">الإبهاج (2-236)</span>'
+            ' و<span class="cit-src" data-book="الإبهاج" data-book-id="4351" data-part="2" data-page="236" data-quote="ب">(2-236)</span>.</li>'
+            '</ol>'
+        )
+        deduped = server._dedupe_footnote_citations_and_entries(dup_li)
+        self.assertEqual(deduped.count('class="cit-src"'), 1,
+                         f"يجب حذف الختم المكرر لنفس الصفحة داخل الحاشية:\n{deduped}")
+        self.assertNotIn("و.", deduped, f"يجب تنظيف حرف العطف اليتيم بعد حذف الختم المكرر:\n{deduped}")
+
+        # 2) _contextual_page_quote يلتقط حديث الإسراء وموسى في صفحة طويلة بلا علامتي اقتباس
+        long_muslim_page = (
+            "٢٥٨ - (١٦١) حدثنا محمد بن المثنى عن يحيى بن أبي كثير قال فإذا هو جالس على عرش بين السماء والأرض. "
+            + ("حشو طويل من أحاديث الإيمان والأسانيد المتعددة " * 40)
+            + "ثم فرضت علي الصلاة خمسين صلاة كل يوم فرجعت فمررت على موسى فقال بما أمرت قلت أمرت بخمسين صلاة كل يوم فقال ارجع إلى ربك فاسأله التخفيف فلم أزل أرجع بين ربي وموسى حتى قال هي خمس وهي خمسون."
+        )
+        ctx_no_quotes = "وحديث فرض الصلاة مروي في صحيح مسلم، وفيه المراجعة بين النبي صلى الله عليه وسلم وموسى عليه السلام حتى صارت الصلوات خمسًا."
+        q = server._contextual_page_quote(long_muslim_page, ctx_no_quotes)
+        self.assertIn("موسى", q, f"يجب أن يظلّل _contextual_page_quote موضع حديث موسى والخمس صلوات لا أول الصفحة! الفعلي: {q}")
+        self.assertNotIn("المثنى", q, f"لا يجوز تظليل حديث ٢٥٨ في أعلى الصفحة عند الإحالة لحديث موسى! الفعلي: {q}")
+
+        # 3) وجود dossier_usul في LibraryIndex و usul_dossier / discipline='usul' في shamela_local_mcp
+        self.assertTrue(hasattr(ls.LibraryIndex, "dossier_usul"),
+                        "يجب تعريف LibraryIndex.dossier_usul لدوسيه أصول الفقه")
+        self.assertTrue(hasattr(ls.LibraryIndex, "_USUL_SCHOOLS"),
+                        "يجب تعريف LibraryIndex._USUL_SCHOOLS للمدارس الأصولية الأربع")
+        self.assertGreaterEqual(len(ls.LibraryIndex._USUL_SCHOOLS), 4)
+        self.assertTrue(hasattr(slm, "usul_dossier"),
+                        "يجب تعريف shamela_local_mcp.usul_dossier")
+        # التأكد أن fiqh_dossier يقبل معامل discipline='usul' في مخطط MCP
+        fiqh_tool = next((t for t in server._mcp_protocol_tools() if t.get("name") == "fiqh_dossier"), None)
+        self.assertIsNotNone(fiqh_tool)
+        props = ((fiqh_tool.get("inputSchema") or {}).get("properties") or {})
+        self.assertIn("discipline", props,
+                      "يجب إضافة معامل discipline ('fiqh'|'usul') إلى مخطط أداة fiqh_dossier في _mcp_protocol_tools")
+
 
 if __name__ == "__main__":
     unittest.main()
