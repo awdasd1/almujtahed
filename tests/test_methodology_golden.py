@@ -3752,6 +3752,64 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("إغلاق البحث", chat_js)
         self.assertIn("/api/chat/consolidate", chat_js)
 
+    def test_consolidate_no_empty_footnotes_and_academic_print_1_10_961(self):
+        """1.10.961: منع الحواشي الفارغة (ينظر:.) عند انقطاع </ol>، وتجريد وسوم
+        cit-src من مدخلات الدمج لتقليص التوكنات وتمكين إعادة الختم الطازج،
+        ورفع max_tokens والاستكمال الآلي عند انقطاع الحواشي والالتزام بصياغة الطباعة الأكاديمية."""
+        import inspect
+        import web_ui.server as srv
+
+        # 1) _dedupe_footnote_citations_and_entries لا يجوز أبدًا أن تحذف cit-src من حاشية أخرى
+        # وتتركها «ينظر:.» حتى لو كانت </ol> مفقودة!
+        truncated_html = (
+            '<p style="text-indent:30px">فقرة أولى.<sup><small>(١)</small></sup> '
+            'وفقرة ثانية.<sup><small>(٢)</small></sup></p>\n<hr>\n<ol>\n'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="إرشاد الفحول" data-book-id="4283" data-part="2" data-page="58">'
+            'إرشاد الفحول للشوكاني (2-58)</span>.</li>\n'
+            '<li id="fn2"><sup><small>(٢)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="إرشاد الفحول" data-book-id="4283" data-part="2" data-page="58">'
+            'إرشاد الفحول للشوكاني (2-58)</span>.</li>\n'
+            '<li id="fn3"><sup><small'
+        )
+        deduped = srv._dedupe_footnote_citations_and_entries(truncated_html)
+        self.assertNotIn("ينظر:.", deduped, "يجب ألا تتحول أي حاشية إلى «ينظر:.» فارغة!")
+        self.assertNotIn("انظر:.", deduped, "يجب ألا تتحول أي حاشية إلى «انظر:.» فارغة!")
+
+        # 2) _build_consolidate_messages يجرّد وسوم <span class="cit-src"> من الدخل
+        # مع حفظ اسم الكتاب وطبعته والصفحة كنص صافٍ حتى يعيد _mcp_print_finalize ختمها بالكامل
+        base_with_spans = (
+            '<p style="text-indent:30px">نص أصلي.<sup><small>(١)</small></sup></p>\n<hr>\n<ol>\n'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="البحر المحيط في أصول الفقه - ط الكتبي" '
+            'data-rel-path="11/5758" data-book-id="5758" data-part="5" data-page="229" data-quote="نص طويل">'
+            'البحر المحيط في أصول الفقه لبدر الدين الزركشي (5-229)</span>.</li>\n</ol>'
+        )
+        msgs = srv._build_consolidate_messages(
+            question="النسخ قبل التمكن",
+            base_answer=base_with_spans,
+            amendments=[{"prompt": "موقف المالكية", "answer": "<p>الباجي.</p>"}],
+        )
+        user_msg = msgs[1]["content"]
+        self.assertNotIn("<span class=\"cit-src\"", user_msg, "يجب تجريد وسوم cit-src من مدخلات الدمج لتقليص التوكنات ومنع أختام معطوبة")
+        self.assertIn("ط الكتبي", user_msg, "يجب حفظ اسم الطبعة من data-book عند تجريد cit-src")
+        self.assertIn("(5-229)", user_msg)
+        self.assertIn("لا تذكر أسماء الكتب", msgs[0]["content"])
+
+        # 3) api_chat_consolidate يستخدم max_tokens >= 32768 ويدعم استكمال الحواشي المنقطعة بلا MCP
+        src = inspect.getsource(srv.api_chat_consolidate)
+        self.assertIn("32768", src, "يجب رفع max_tokens إلى 32768 على الأقل لمنع انقطاع الحواشي")
+        self.assertTrue(
+            hasattr(srv, "_consolidate_check_completeness"),
+            "يجب وجود فاحص حتمي لاكتمال الحواشي وخلوها من الحواشي الفارغة بعد الدمج",
+        )
+        chk = srv._consolidate_check_completeness(
+            '<p style="text-indent:30px">نص.<sup><small>(١)</small></sup> و<sup><small>(٢)</small></sup></p>'
+            '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> ينظر: كتاب (1-2).</li></ol>'
+        )
+        self.assertFalse(chk["complete"], "يجب اكتشاف نقص الحاشية (٢)")
+        self.assertIn(2, chk["missing_fn_nums"])
+
 
 if __name__ == "__main__":
     unittest.main()

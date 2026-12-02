@@ -24077,9 +24077,16 @@ def _dedupe_footnote_citations_and_entries(html: str) -> str:
         cleaned = re.sub(r" {2,}", " ", cleaned)
         return cleaned
 
-    m_sep = re.search(r"<hr\b[^>]*>\s*<ol\b[^>]*>([\s\S]*?)</ol>", html, flags=re.I)
+    m_sep = re.search(r"<hr\b[^>]*>\s*<ol\b[^>]*>([\s\S]*?)(?:</ol>|\Z)", html, flags=re.I)
     if not m_sep:
-        return _clean_li_dupes(html)
+        # لا يُشغّل _clean_li_dupes أبدًا على كامل النص ككتلة واحدة (لئلا يمسح أختامًا مكررة عبر حواشٍ مختلفة
+        # ويترك حواشي فارغة مثل «ينظر:.» — 1.10.961)؛ بل فقط داخل كل <li> مستقل على حدة.
+        return re.sub(
+            r"(<li\b[^>]*>)([\s\S]*?)(</li>)",
+            lambda lm: lm.group(1) + _clean_li_dupes(lm.group(2)) + lm.group(3),
+            html,
+            flags=re.I,
+        )
 
     body = html[:m_sep.start()]
     ol_inner = m_sep.group(1)
@@ -24753,6 +24760,22 @@ def _build_research_audit(
             "title": f"طول مسار البحث ({rounds_count} جولات)",
             "detail": "تجاوز البحث 4 جولات أدوات؛ استدعاء الدوسيه والقراءة الدفعية يقلّص الزمن إلى جولتين.",
         })
+    try:
+        _comp = _consolidate_check_completeness(txt)
+        if _comp.get("empty_fn_nums"):
+            warnings.append({
+                "level": "error",
+                "title": f"حواشٍ فارغة ({len(_comp['empty_fn_nums'])} حاشية بلا مصدر)",
+                "detail": "الحواشي رقم: " + "، ".join(str(n) for n in _comp["empty_fn_nums"][:12]),
+            })
+        if _comp.get("missing_fn_nums"):
+            warnings.append({
+                "level": "error",
+                "title": f"إشارات متن بلا حواشٍ مقابلة ({len(_comp['missing_fn_nums'])} إشارة)",
+                "detail": "الأرقام الناقصة في الذيل: " + "، ".join(str(n) for n in _comp["missing_fn_nums"][:15]),
+            })
+    except Exception:
+        pass
     if tool_errors > 0:
         warnings.append({
             "level": "error",
@@ -24997,39 +25020,138 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
         raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:260]}")
 
 
+def _strip_cit_src_to_plain_citation(raw_html: str) -> str:
+    """تجريد وسوم <span class="cit-src"> قبل إرسال النص لنموذج الدمج (1.10.961):
+    يوفّر أكثر من 55% من توكنات الدخل والخرج فيمنع انقطاع الحواشي،
+    ويُبقي اسم الكتاب وطبعته والجزء والصفحة كنص صافٍ دقيق ليعيد
+    _mcp_print_finalize ختمها ختمًا طازجًا كاملًا (data-book-id + data-rel-path + data-quote)."""
+    s = str(raw_html or "").strip()
+
+    def _repl_span(m: "re.Match") -> str:
+        attrs = m.group(1) or ""
+        inner = re.sub(r"<[^>]+>", "", m.group(2) or "").strip()
+        bm = re.search(r'data-book="([^"]*)"', attrs)
+        pm = re.search(r'data-part="([^"]*)"', attrs)
+        pgm = re.search(r'data-page="([^"]*)"', attrs)
+        book_full = (bm.group(1) or "").strip() if bm else ""
+        part = (pm.group(1) or "").strip() if pm else ""
+        page = (pgm.group(1) or "").strip() if pgm else ""
+        # حفظ الطبعة (مثل - ط الكتبي / - ت عبد الباقي / - ن عطاءات العلم) إن لم تكن ظاهرة في inner
+        if book_full and inner:
+            ed_m = re.search(r"\s-\s+(?:ط|ت|ن)\s+[^(\-–—]+$", book_full)
+            if ed_m and ed_m.group(0).strip() not in inner:
+                loc_m = re.search(r"(\s*(?:ص\s*)?\(\s*\d+(?:\s*[-–—]\s*\d+)?\s*\)\s*)$", inner)
+                if loc_m:
+                    head = inner[:loc_m.start()].rstrip()
+                    tail = loc_m.group(1)
+                    return f"{head}{ed_m.group(0)}{tail}"
+                return f"{inner}{ed_m.group(0)}"
+            return inner
+        if book_full:
+            if part and page:
+                return f"{book_full} ({part}-{page})"
+            if page:
+                return f"{book_full} ص ({page})"
+            return book_full
+        return inner
+
+    s = re.sub(
+        r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>',
+        _repl_span,
+        s,
+        flags=re.I,
+    )
+    return s
+
+
+def _consolidate_check_completeness(html_text: str) -> Dict[str, Any]:
+    """فاحص حتمي لاكتمال الحواشي وخلوها من الحواشي الفارغة أو انقطاع الإخراج (1.10.961)."""
+    _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    txt = str(html_text or "")
+    m_hr = re.search(r"<hr\b[^>]*>", txt, flags=re.I)
+    body = txt[:m_hr.start()] if m_hr else txt
+    tail = txt[m_hr.start():] if m_hr else ""
+
+    body_nums: List[int] = []
+    for m in re.finditer(r"<sup>\s*<small>\s*\(([٠-٩0-9]+)\)\s*</small>\s*</sup>", body, flags=re.I):
+        try:
+            n = int(m.group(1).translate(_en_d))
+            if n > 0 and n not in body_nums:
+                body_nums.append(n)
+        except Exception:
+            pass
+
+    fn_map: Dict[int, str] = {}
+    empty_fn_nums: List[int] = []
+    for lm in re.finditer(r'<li\b[^>]*\bid=["\']fn(\d+)["\'][^>]*>([\s\S]*?)</li>', tail, flags=re.I):
+        num = int(lm.group(1))
+        inner = lm.group(2)
+        fn_map[num] = inner
+        plain = re.sub(r"<sup>\s*<small>\s*\([٠-٩0-9]+\)\s*</small>\s*</sup>", "", inner, flags=re.I)
+        plain = re.sub(r"<[^>]+>", " ", plain)
+        plain = re.sub(r"[\s\.:،؛\-–—()\[\]]+", " ", plain).strip()
+        if plain in ("", "انظر", "ينظر", "انظر أيضا", "ينظر أيضا", "راجع", "المصدر السابق"):
+            empty_fn_nums.append(num)
+
+    unclosed_ol = bool(re.search(r"<ol\b", tail, flags=re.I) and not re.search(r"</ol>", tail, flags=re.I))
+    truncated_tail = bool(re.search(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", tail, flags=re.I)) if tail else False
+    missing_fn_nums = [n for n in sorted(body_nums) if n not in fn_map]
+    complete = (not missing_fn_nums) and (not empty_fn_nums) and (not unclosed_ol) and (not truncated_tail)
+    return {
+        "complete": complete,
+        "body_ref_count": len(body_nums),
+        "max_body_ref": max(body_nums) if body_nums else 0,
+        "footnote_count": len(fn_map),
+        "missing_fn_nums": missing_fn_nums,
+        "empty_fn_nums": empty_fn_nums,
+        "unclosed_ol": unclosed_ol,
+        "truncated_tail": truncated_tail,
+    }
+
+
 def _build_consolidate_messages(
     question: str,
     base_answer: str,
     amendments: List[Dict[str, Any]],
 ) -> List[Dict[str, str]]:
-    """بناء رسائل دمج الاستدراكات وإعادة تنسيق البحث النهائي بالنموذج الأساسي بلا MCP (1.10.960)."""
-    def _clean_for_merge(raw_html: str) -> str:
-        # إبقاء البنية والنص والحواشي المطبوعة كما هي وتقليص سمات data-quote الطويلة جدًا لتوفير السياق
-        s = str(raw_html or "").strip()
-        s = re.sub(r'\s+data-quote="[^"]*"', "", s)
-        s = re.sub(r'\s+data-rel-path="[^"]*"', "", s)
-        return s
-
+    """بناء رسائل دمج الاستدراكات وإعادة تنسيق البحث النهائي بالنموذج الأساسي بلا MCP (1.10.961)."""
     sys_prompt = (
-        "أنت محرر أبحاث شرعية محترف. مهمتك الآن **إغلاق البحث** بدمج الاستدراكات المعتمدة "
-        "داخل البحث الأصلي وإعادة تنسيقه في نسخة نهائية موحّدة متماسكة جاهزة للطباعة.\n"
+        "أنت محرر أبحاث شرعية أكاديمية محترف. مهمتك الآن **إغلاق البحث** بدمج الاستدراكات المعتمدة "
+        "داخل البحث الأصلي وإعادة صياغته وتنسيقه في نسخة نهائية موحّدة متماسكة جاهزة للطباعة الأكاديمية.\n"
         "قواعد ملزمة بحروفها:\n"
         "١- ادمج كل استدراك وفائدة علمية جديدة في موضعها العلمي الطبيعي داخل هيكل البحث الأصلي "
         "(لا تُلصق الاستدراكات كملحق منفصل في الذيل إلا ما لا يندمج إلا في قسم مستقل متسق).\n"
         "٢- حافظ على كامل مادة البحث الأصلي الموثّقة وأقواله وحواشيه دون حذف أي فائدة علمية ثابتة.\n"
-        "٣- أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع التطابق التام بين "
-        "إشارات المتن وذيل الحواشي <hr><ol><li id=\"fn1\">...</li></ol>.\n"
-        "٤- أمانة التوثيق المطلقة: يُمنع اختلاق أي كتاب أو جزء أو صفحة أو رقم حديث لم يرد في "
+        "٣- **صياغة الطباعة الأكاديمية الصارمة:**\n"
+        "   - **لا تذكر أسماء الكتب أو الطبعات أو الأجزاء أو الصفحات داخل المتن إطلاقًا** "
+        "(مثل: «في شرح المستصفى»، «في الوجيز»، «في المختصر»، «في نفائس الأصول»، «في شرح المحصول»)؛ "
+        "بل انسب القول لصاحبه في المتن فقط (مثل: «ونقل الزركشي عن العبدري...»، «وصرّح ابن برهان...»، "
+        "«ونصّ ابن الحاجب...») وضع اسم الكتاب وطبعته وموضعه في الحاشية فقط.\n"
+        "   - **اصهر كل عبارة إجرائية** وردت في الاستدراك (مثل: «لم يتبيّن فيه نص من النص المنقول عنه» "
+        "أو «وهذا ما نُقل مسندًا إليه») في نثر علمي مطبوع رصين.\n"
+        "   - استخدم عناوين رئيسية مستقلة في سطرها `<p><b>أولًا: ...</b></p>` وفقرات متن بإزاحة بادئة "
+        "`<p style=\"text-indent:30px\">...</p>` دون ماركداون ولا جداول.\n"
+        "٤- **ضبط الحواشي ومنع التفتيت والانقطاع:**\n"
+        "   - لا تُكثر من تفتيت الحواشي بوضع رقم مستقل لكل جملة قصيرة ترجع إلى المصدر والصفحة نفسهما؛ "
+        "بل اجعل لكل فقرة أو نقل موثّق حاشية جامعة محكمة (حافظ على كثافة متزنة قريبة من عدد حواشي "
+        "البحث الأصلي مضافًا إليها المراجع الجديدة من الاستدراكات فقط).\n"
+        "   - أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع **التطابق التام ١٠٠٪** "
+        "بين كل إشارة `<sup><small>(ن)</small></sup>` في المتن وذيل الحواشي "
+        "`<hr><ol><li id=\"fn1\">...</li>...</ol>`، وتأكّد من إتمام كل الحواشي وإغلاق `</ol>` بالكامل.\n"
+        "   - اكتب الإحالات في الحواشي كنص عادي نظيف بالصيغة الأكاديمية (بلا أي وسوم `<span class=\"cit-src\">`، "
+        "فنظام الطباعة سيختمها تلقائيًا بعدك): "
+        "`<li id=\"fn1\"><sup><small>(١)</small></sup> ينظر: اسم الكتاب - الطبعة للمؤلف (جزء-صفحة).</li>`.\n"
+        "٥- **أمانة التوثيق المطلقة:** يُمنع اختلاق أي كتاب أو جزء أو صفحة أو رقم حديث لم يرد في "
         "البحث الأصلي أو في الاستدراكات المزوّدة لك؛ انقل أسماء الكتب وطبعاتها وأجزاءها وصفحاتها "
-        "حرفيًا كما وردت فيها دون تغيير.\n"
-        "٥- لا تُشِر إلى وجود «استدراكات» أو «تعديلات» أو «دمج» في المتن؛ أخرج البحث كأنما صيغ دفعةً واحدة.\n\n"
+        "حرفيًا كما وردت فيها دون تغيير، ويُمنع ترك أي حاشية فارغة.\n"
+        "٦- لا تُشِر إلى وجود «استدراكات» أو «تعديلات» أو «دمج» في المتن؛ أخرج البحث كأنما صيغ دفعةً واحدة.\n\n"
         + _MCP_PRINT_RULE
     )
 
     amend_blocks = []
     for i, item in enumerate(amendments or [], start=1):
         pr = str((item or {}).get("prompt") or "").strip()
-        an = _clean_for_merge(str((item or {}).get("answer") or ""))[:22000]
+        an = _strip_cit_src_to_plain_citation(str((item or {}).get("answer") or ""))[:22000]
         if an:
             amend_blocks.append(
                 f"=== استدراك رقم ({i}) ===\n"
@@ -25040,10 +25162,11 @@ def _build_consolidate_messages(
     user_prompt = (
         f"السؤال الأصلي للبحث:\n{str(question or '').strip()[:1500]}\n\n"
         f"=== البحث الأصلي الكامل (بمتنه وحواشيه) ===\n"
-        f"{_clean_for_merge(base_answer)[:36000]}\n\n"
+        f"{_strip_cit_src_to_plain_citation(base_answer)[:36000]}\n\n"
         f"{chr(10).join(amend_blocks)}\n\n"
-        "أخرج الآن **النسخة النهائية الكاملة المدمجة والمنسّقة للطباعة** بوسوم HTML القياسية "
-        "وترقيم حواشٍ موحّد متسلسل (١)، (٢)... مع حفظ كل توثيقات البحث الأصلي والاستدراكات بدقة."
+        "أخرج الآن **النسخة النهائية الكاملة المدمجة والمنسّقة للطباعة الأكاديمية** بوسوم HTML القياسية "
+        "(بنص إحالات عادي بلا وسوم cit-src وبلا ذكر أسماء الكتب في المتن) مع ترقيم حواشٍ موحّد متسلسل (١)، (٢)... "
+        "وإتمام جميع الحواشي حتى آخر رقم في المتن وإغلاق `</ol>`."
     )
     return [
         {"role": "system", "content": sys_prompt},
@@ -25054,7 +25177,7 @@ def _build_consolidate_messages(
 @app.post("/api/chat/consolidate")
 async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(...)):
     """إغلاق البحث ودمج الاستدراكات وإعادة التنسيق عبر النموذج الأساسي مباشرةً
-    دون إرسال أي طلبات للـ MCP (1.10.960)."""
+    دون إرسال أي طلبات للـ MCP، مع فحص اكتمال الحواشي واستكمالها آليًا عند الانقطاع (1.10.961)."""
     p = payload or {}
     key = owner_openrouter_key(request, p.get("api_key"))
     if not key:
@@ -25079,12 +25202,65 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             messages=msgs,
             api_key=key,
             temperature=0.2,
-            max_tokens=16384,
-            timeout=180,
+            max_tokens=32768,
+            timeout=240,
             thinking_level="low",
         )
         if not (merged or "").strip():
             raise RuntimeError(f"لم يُخرج النموذج الأساسي ({model_id}) نصًا عند إغلاق البحث.")
+
+        # حارس اكتمال الحواشي: إذا انقطع الخرج قبل إغلاق </ol> أو نقصت حواشٍ في الذيل،
+        # نُجري جولة استكمال واحدة بلا MCP لاستكمال الحواشي الناقصة فقط ثم إغلاق </ol>.
+        pre_chk = _consolidate_check_completeness(merged)
+        cont_used = False
+        if not pre_chk["complete"] and (pre_chk["missing_fn_nums"] or pre_chk["unclosed_ol"] or pre_chk["truncated_tail"]):
+            try:
+                # قطع أي <li ناقص في الذيل قبل الاستكمال
+                clean_prefix = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip()
+                clean_prefix = re.sub(r"</ol>\s*$", "", clean_prefix, flags=re.I).rstrip()
+                missing_str = "، ".join(str(n) for n in pre_chk["missing_fn_nums"])
+                cont_msgs = list(msgs) + [
+                    {"role": "assistant", "content": clean_prefix},
+                    {
+                        "role": "user",
+                        "content": (
+                            "انقطع إخراجك قبل إتمام قائمة الحواشي في الذيل. "
+                            f"أكمل الآن **الحواشي الناقصة فقط** للأرقام ({missing_str or 'المتبقية'}) "
+                            "ابتداءً مباشرةً من `<li id=\"fn...\">` بالصيغة نفسها (من مصادر البحث الأصلي "
+                            "والاستدراكات فقط وبلا وسوم cit-src وبلا تكرار المتن) ثم أغلق بـ `</ol>`."
+                        ),
+                    },
+                ]
+                cont_part = call_openrouter_raw(
+                    model_id=model_id,
+                    messages=cont_msgs,
+                    api_key=key,
+                    temperature=0.1,
+                    max_tokens=16384,
+                    timeout=180,
+                    thinking_level="low",
+                )
+                if cont_part and "<li" in cont_part.lower():
+                    li_start = re.search(r"<li\b", cont_part, flags=re.I)
+                    tail_add = cont_part[li_start.start():] if li_start else cont_part
+                    if not re.search(r"<hr\b[^>]*>\s*<ol\b", clean_prefix, flags=re.I):
+                        merged = clean_prefix + "\n<hr>\n<ol>\n" + tail_add
+                    else:
+                        merged = clean_prefix + "\n" + tail_add
+                    if not re.search(r"</ol>", merged, flags=re.I):
+                        merged = merged.rstrip() + "\n</ol>"
+                    cont_used = True
+                    print(
+                        f"🔧 [Consolidate] استُكملت الحواشي الناقصة آليًا ({len(pre_chk['missing_fn_nums'])} حاشية) بلا MCP",
+                        flush=True,
+                    )
+            except Exception as cont_exc:
+                print(f"⚠️ [Consolidate] تعذر استكمال الحواشي تلقائيًا: {cont_exc}", flush=True)
+
+        # ضمان إغلاق <ol> إن بقيت مفتوحة مع إزالة أي <li> مبتور
+        if re.search(r"<ol\b", merged, flags=re.I) and not re.search(r"</ol>", merged, flags=re.I):
+            merged = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip() + "\n</ol>"
+
         reply_text = _strip_procedural_meta_sections(merged)
         unres, pstats = 0, {}
         if do_print and reply_text:
@@ -25092,12 +25268,13 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
                 reply_text, unres, pstats = _mcp_print_finalize(reply_text, key)
             except Exception as exc:
                 print(f"🖨 [Consolidate] تعذر الختم الطباعي ({exc}) — أُبقي النص المدمج", flush=True)
+        final_chk = _consolidate_check_completeness(reply_text)
         elapsed = round(time.monotonic() - t0, 1)
         audit_obj = _build_research_audit(
             reply_text,
             round_log=[{
                 "round": 1,
-                "tools": ["دمج وإغلاق البحث (بلا MCP)"],
+                "tools": ["دمج وإغلاق البحث (بلا MCP)"] + (["استكمال الحواشي"] if cont_used else []),
                 "tool_errors": 0,
                 "round_sec": elapsed,
                 "elapsed_sec": elapsed,
@@ -25110,7 +25287,8 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         )
         print(
             f"🔒 [Consolidate] أُغلق البحث ودُمج {len(amendments)} استدراك بالنموذج الأساسي "
-            f"{model_id} في {elapsed}ث (بلا MCP) — {pstats.get('defs', 0)} حاشية",
+            f"{model_id} في {elapsed}ث (بلا MCP) — {pstats.get('defs', 0)} حاشية "
+            f"(اكتمال={final_chk['complete']}، فارغة={len(final_chk['empty_fn_nums'])}، ناقصة={len(final_chk['missing_fn_nums'])})",
             flush=True,
         )
         return {
@@ -25119,6 +25297,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             "elapsed_sec": elapsed,
             "unresolved": unres,
             "print_stats": pstats,
+            "completeness": final_chk,
             "research_audit": audit_obj,
             "mcp_called": False,
         }
