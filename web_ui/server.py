@@ -23328,7 +23328,9 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     }
     attach_reasoning(payload, model, thinking_level)
     trace: List[str] = []
+    round_log: List[Dict[str, Any]] = []
     t0 = time.time()
+    t_rnd = t0
     data = read(payload)
     for rnd in range(1, max_rounds + 1):
         if isinstance(data, dict) and data.get("error"):
@@ -23339,12 +23341,26 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             text = (msg.get("content") or "").strip()
             if not text and msg.get("reasoning"):
                 text = str(msg.get("reasoning") or "").strip()
+            now_t = time.time()
+            round_log.append({
+                "round": rnd,
+                "tools": ["كتابة الجواب"],
+                "tool_errors": 0,
+                "round_sec": round(max(0.0, now_t - t_rnd), 1),
+                "elapsed_sec": round(max(0.0, now_t - t0), 1),
+            })
             print(f"🔁 [MCP Loop] {model} أُغلق في الجولة {rnd} "
-                  f"بعد {time.time() - t0:.0f}ث", flush=True)
-            return {"text": text, "rounds": rnd, "trace": trace}
+                  f"بعد {now_t - t0:.0f}ث", flush=True)
+            return {
+                "text": text,
+                "rounds": rnd,
+                "trace": trace,
+                "round_log": round_log,
+                "elapsed_sec": round(max(0.0, now_t - t0), 1),
+            }
         dialog.append({"role": "assistant", "content": msg.get("content") or "",
                        "tool_calls": calls})
-        def _exec_one_call(call: dict) -> Tuple[str, str, Optional[str]]:
+        def _exec_one_call(call: dict) -> Tuple[str, str, Optional[str], bool]:
             fn = call.get("function") or {}
             mapped = mapping.get(fn.get("name") or "")
             try:
@@ -23356,6 +23372,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             call_id = call.get("id") or fn.get("name") or "tool"
             if mapped:
                 mname = mapped["name"]
+                is_err = False
                 try:
                     if mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
                         content = mcp_call_tool(mapped["url"], mapped.get("session"),
@@ -23365,11 +23382,12 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             _mcp_dispatch(mname, args, request),
                             ensure_ascii=False)
                 except Exception as exc:
+                    is_err = True
                     content = f"تعذر تنفيذ الأداة: {exc}"
                 if len(content) > 200000:
                     content = content[:200000] + "…[قُصّت نتيجة الأداة عند 200 ألف حرف]"
-                return call_id, content, mname
-            return call_id, "الأداة غير متاحة في هذا الخادم", None
+                return call_id, content, mname, is_err
+            return call_id, "الأداة غير متاحة في هذا الخادم", None, True
 
         if len(calls) > 1:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(calls))) as tex:
@@ -23377,22 +23395,48 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         else:
             call_results = [_exec_one_call(c) for c in calls]
         names = []
-        for call_id, content, mname in call_results:
+        rnd_errs = 0
+        for call_id, content, mname, is_err in call_results:
             if mname:
                 trace.append(mname)
                 names.append(mname)
+            if is_err:
+                rnd_errs += 1
             dialog.append({"role": "tool", "tool_call_id": call_id, "content": content})
+        now_t = time.time()
+        round_log.append({
+            "round": rnd,
+            "tools": names,
+            "tool_errors": rnd_errs,
+            "round_sec": round(max(0.0, now_t - t_rnd), 1),
+            "elapsed_sec": round(max(0.0, now_t - t0), 1),
+        })
+        t_rnd = now_t
         print(f"🔁 [MCP Loop] {model} جولة {rnd}: {names} "
-              f"({time.time() - t0:.0f}ث تراكمي)", flush=True)
+              f"({now_t - t0:.0f}ث تراكمي)", flush=True)
         payload["messages"] = dialog
         data = read(payload)
     payload["tool_choice"] = "none"
     payload["messages"] = dialog
     data = read(payload)
     text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    now_t = time.time()
+    round_log.append({
+        "round": max_rounds + 1,
+        "tools": ["إغلاق اضطراري"],
+        "tool_errors": 0,
+        "round_sec": round(max(0.0, now_t - t_rnd), 1),
+        "elapsed_sec": round(max(0.0, now_t - t0), 1),
+    })
     print(f"🔁 [MCP Loop] {model} استنفد {max_rounds} جولة "
-          f"بعد {time.time() - t0:.0f}ث", flush=True)
-    return {"text": text, "rounds": max_rounds, "trace": trace}
+          f"بعد {now_t - t0:.0f}ث", flush=True)
+    return {
+        "text": text,
+        "rounds": max_rounds,
+        "trace": trace,
+        "round_log": round_log,
+        "elapsed_sec": round(max(0.0, now_t - t0), 1),
+    }
 
 
 def _mcp_tools_catalog_text(tools: List[dict]) -> str:
@@ -24401,6 +24445,408 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     return out, unresolved, stats
 
 
+def _build_research_audit(
+    html_text: str,
+    *,
+    round_log: Optional[List[Dict[str, Any]]] = None,
+    print_stats: Optional[Dict[str, Any]] = None,
+    unresolved: int = 0,
+    duration_sec: Optional[float] = None,
+    model: Optional[str] = None,
+    stages: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """لوحة تدقيق البحث الحتمية (1.10.956): تحلّل في <15ms خط سير الجولات والحواشي
+    والأختام والمصوّرات PDF والطبعات وتنوّع الأمهات وتنتج مؤشرات القيجات والرسوم
+    والنجاحات والإخفاقات وجدول الحواشي التفصيلي لعرضها في داشبورد ECharts التفاعلي."""
+    txt = str(html_text or "")
+    pstats = dict(print_stats or {})
+    vstats = dict(pstats.get("verify") or {})
+    rounds = list(round_log or [])
+
+    try:
+        import shamela_pdf as _spdf
+        pdf_ids = _spdf.pdf_book_ids()
+        canon_ids = _spdf.CANONICAL_EDITION_IDS
+        sec_ids = _spdf.SECONDARY_EDITION_IDS
+    except Exception:
+        pdf_ids, canon_ids, sec_ids = frozenset(), frozenset(), frozenset()
+
+    try:
+        import library_search as _ls
+        idx_meta = (_ls.get_index().meta or {})
+    except Exception:
+        idx_meta = {}
+
+    m_ol = re.search(r"<hr\b[^>]*>\s*<ol\b[^>]*>([\s\S]*?)</ol>", txt, re.I)
+    body_html = txt[:m_ol.start()] if m_ol else txt
+    ol_html = m_ol.group(1) if m_ol else txt
+
+    lis = re.findall(r'<li\b[^>]*id=["\']fn(\d+)["\'][^>]*>([\s\S]*?)</li>', ol_html, re.I)
+    unresolved_dom = len(re.findall(r'class="[^"]*cit-unresolved[^"]*"', txt, re.I))
+    unresolved_eff = max(int(unresolved or 0), unresolved_dom)
+    md_links_left = len(re.findall(r'#almoghni-book/', txt))
+    has_table = bool(re.search(r'<table\b', body_html, re.I))
+    proc_phrases = re.findall(
+        r"(?:الأصول المفتوحة|الكتب المفتوحة|لم أستوفِ في هذا الجواب|لم أفتح أبواب الأمهات|خلاصة ما تحقق وما تعذر)",
+        re.sub(r"<[^>]+>", " ", body_html),
+    )
+
+    footnotes_table: List[Dict[str, Any]] = []
+    book_counts: Dict[int, int] = {}
+    book_titles: Dict[int, str] = {}
+    cat_counts: Dict[str, int] = {}
+    stem_editions: Dict[str, set] = {}
+
+    total_stamps = 0
+    pdf_stamps = 0
+    mismatch_stamps = 0
+    secondary_ed_stamps = 0
+    dup_in_fn = 0
+
+    def _scan_spans(fn_num: int, inner_html: str) -> None:
+        nonlocal total_stamps, pdf_stamps, mismatch_stamps, secondary_ed_stamps, dup_in_fn
+        tags = re.findall(r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>', inner_html, re.I)
+        seen_in_li = set()
+        for tg in tags:
+            total_stamps += 1
+            attrs = _cit_src_attr_map(tg)
+            bid_s = str(attrs.get("book-id") or "").strip()
+            bid = int(bid_s) if bid_s.isdigit() else 0
+            part = str(attrs.get("part") or "").strip()
+            page = str(attrs.get("page") or "").strip()
+            book_t = html.unescape(str(attrs.get("book") or "")).strip()
+            quote = html.unescape(str(attrs.get("quote") or "")).strip()
+            is_mismatch = (str(attrs.get("verify") or "").strip().lower() == "mismatch")
+            has_pdf = (bid in pdf_ids) if bid else False
+            if has_pdf:
+                pdf_stamps += 1
+            if is_mismatch:
+                mismatch_stamps += 1
+            if bid and bid in sec_ids:
+                secondary_ed_stamps += 1
+            lk = (bid, part, page)
+            if bid and lk in seen_in_li:
+                dup_in_fn += 1
+            elif bid:
+                seen_in_li.add(lk)
+
+            if bid:
+                book_counts[bid] = book_counts.get(bid, 0) + 1
+                meta_b = idx_meta.get(bid) or idx_meta.get(str(bid)) or {}
+                b_title = book_t or str(meta_b.get("title") or f"كتاب #{bid}")
+                book_titles[bid] = b_title
+                cat = str(meta_b.get("category") or "مصادر أخرى").strip() or "مصادر أخرى"
+                cat_counts[cat] = cat_counts.get(cat, 0) + 1
+                stem = re.split(r"\s*[-–—]\s*(?:ط|ت|ن)\s+|،\s*ت\s+", b_title)[0].strip()
+                if len(stem) >= 6:
+                    stem_editions.setdefault(stem, set()).add(bid)
+
+            footnotes_table.append({
+                "fn": fn_num,
+                "book_id": bid,
+                "book": book_t or book_titles.get(bid, ""),
+                "part": part,
+                "page": page,
+                "pdf": has_pdf,
+                "canonical": bool(bid and bid in canon_ids),
+                "status": "mismatch" if is_mismatch else "ok",
+                "quote": quote[:140],
+            })
+
+        # التقاط أي إحالة غير محلولة داخل نفس الحاشية
+        for um in re.finditer(r'<span\b[^>]*class="[^"]*cit-unresolved[^"]*"[^>]*>([\s\S]*?)</span>', inner_html, re.I):
+            vis = re.sub(r"<[^>]+>", "", um.group(1)).strip()
+            footnotes_table.append({
+                "fn": fn_num,
+                "book_id": 0,
+                "book": vis[:90],
+                "part": "",
+                "page": "",
+                "pdf": False,
+                "canonical": False,
+                "status": "unresolved",
+                "quote": "",
+            })
+
+    if lis:
+        for fn_s, inner in lis:
+            _scan_spans(int(fn_s), inner)
+    else:
+        _scan_spans(0, txt)
+
+    split_edition_works = [st for st, bids in stem_editions.items() if len(bids) > 1]
+    unique_books = len(book_counts)
+    mismatches_eff = max(int(vstats.get("mismatches") or 0), mismatch_stamps)
+    shifted_fixed = int(vstats.get("shifted_fixed") or 0)
+    reassigned = int(vstats.get("reassigned") or 0)
+    leads_adjusted = int(pstats.get("leads_adjusted") or 0)
+
+    pdf_pct = round((pdf_stamps / total_stamps) * 100) if total_stamps else 0
+    tool_calls_count = sum(
+        len([t for t in (r.get("tools") or []) if t not in ("كتابة الجواب", "إغلاق اضطراري")])
+        for r in rounds
+    )
+    tool_errors = sum(int(r.get("tool_errors") or 0) for r in rounds)
+    rounds_count = len(rounds)
+    first_round_tools = list((rounds[0].get("tools") or [])) if rounds else []
+    started_with_dossier = any(
+        t in ("fiqh_dossier", "usul_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
+        for t in first_round_tools
+    )
+
+    # حساب الدرجات الخمس (0..100) بشفافية حتمية
+    denom = max(1, total_stamps + unresolved_eff)
+    if total_stamps == 0 and unresolved_eff == 0:
+        doc_score = 50
+    else:
+        doc_score = round(100 * (total_stamps / denom))
+        doc_score -= min(25, md_links_left * 5 + (10 if has_table else 0) + dup_in_fn * 6)
+        doc_score = max(0, min(100, doc_score))
+
+    ver_score = 100
+    if total_stamps == 0:
+        ver_score = 50
+    else:
+        ver_score -= min(60, mismatches_eff * 18)
+        ver_score -= min(20, unresolved_eff * 10)
+        ver_score -= min(10, len(proc_phrases) * 5)
+        ver_score = max(0, min(100, ver_score))
+
+    # تنوّع المصادر وتوحيد الطبعات
+    if unique_books == 0:
+        div_score = 40
+    else:
+        top_share = (max(book_counts.values()) / max(1, total_stamps))
+        div_score = min(100, 45 + unique_books * 9)
+        if top_share > 0.55 and total_stamps >= 5:
+            div_score -= 18
+        elif top_share > 0.45 and total_stamps >= 6:
+            div_score -= 10
+        div_score -= min(20, len(split_edition_works) * 10 + secondary_ed_stamps * 8)
+        div_score = max(0, min(100, round(div_score)))
+
+    pdf_score = pdf_pct if total_stamps else 0
+
+    eff_score = 92
+    if rounds_count > 0:
+        if started_with_dossier:
+            eff_score = 98
+        else:
+            eff_score = 80
+        if rounds_count > 3:
+            eff_score -= min(30, (rounds_count - 3) * 8)
+        eff_score -= min(25, tool_errors * 12)
+        if duration_sec and duration_sec > 150:
+            eff_score -= 8
+        eff_score = max(10, min(100, round(eff_score)))
+    else:
+        eff_score = 85
+
+    overall = round(
+        doc_score * 0.35
+        + ver_score * 0.25
+        + div_score * 0.20
+        + pdf_score * 0.10
+        + eff_score * 0.10
+    )
+    grade = (
+        "ممتاز" if overall >= 90 else
+        "جيد جدًا" if overall >= 80 else
+        "جيد" if overall >= 68 else
+        "يحتاج مراجعة"
+    )
+
+    # بناء قائمتَي النجاحات والإخفاقات/الملحوظات
+    successes: List[Dict[str, Any]] = []
+    warnings: List[Dict[str, Any]] = []
+
+    if total_stamps > 0 and unresolved_eff == 0:
+        successes.append({
+            "title": f"سلامة التوثيق والأختام 100% ({total_stamps}/{total_stamps})",
+            "detail": "جميع الإحالات في الحواشي مختومة بأزرار تصفح موثّقة من قاعدة الشاملة بلا أي مرجع غير محلول.",
+        })
+    elif total_stamps > 0:
+        warnings.append({
+            "level": "error",
+            "title": f"توجد {unresolved_eff} إحالة غير محلولة في المكتبة",
+            "detail": "إحالات لم يثبت تطابقها في فهرس الشاملة؛ يُنصح بمراجعتها أو التحقق من طبعاتها.",
+        })
+
+    if mismatches_eff == 0 and total_stamps > 0:
+        successes.append({
+            "title": "تطابق تام بين المتن والحواشي (0 تنبيهات)",
+            "detail": "لم يرصد المدقّق الآلي أي تعارض بين النقول الحرفية في المتن وصفحاتها المحال إليها.",
+        })
+    else:
+        for row in footnotes_table:
+            if row["status"] == "mismatch":
+                warnings.append({
+                    "level": "error",
+                    "fn_num": row["fn"],
+                    "title": f"تعارض محتمل في الحاشية ({row['fn']}): {row['book']}",
+                    "detail": f"الموضع ({row['part']}-{row['page']}) لم يطابق الاقتباس الحرفي في المتن؛ اضغط للانتقال والمراجعة.",
+                })
+
+    if shifted_fixed > 0:
+        successes.append({
+            "title": f"تصحيح انزياح {shifted_fixed} صفحة تلقائيًا بـ Citation Verify",
+            "detail": "رصد المدقّق انزياحًا بمقدار صفحة واحدة وأصلح رقم الصفحة والتظليل تلقائيًا قبل التسليم.",
+        })
+    if reassigned > 0:
+        successes.append({
+            "title": f"إصلاح تبديل {reassigned} حاشية تلقائيًا",
+            "detail": "أعاد المدقّق ربط إشارة المتن بالحاشية الحاوية للشاهد الحرفي.",
+        })
+    if started_with_dossier:
+        successes.append({
+            "title": f"بدء ذكي بالدوسيه في الجولة الأولى ({', '.join(first_round_tools)})",
+            "detail": "استثمر النموذج أداة الدوسيه الشاملة مباشرة من الجولة الأولى بدل البحث المتشتّت.",
+        })
+    elif rounds_count >= 2:
+        warnings.append({
+            "level": "info",
+            "title": "لم يبدأ البحث بدوسيه شامل في الجولة الأولى",
+            "detail": f"بدأت الجولة الأولى بـ ({', '.join(first_round_tools) or 'بحث عام'}) مما قد يزيد عدد الجولات.",
+        })
+
+    if pdf_stamps > 0:
+        if pdf_pct >= 70:
+            successes.append({
+                "title": f"تغطية عالية للمصوّرات الكاملة PDF ({pdf_stamps}/{total_stamps} — {pdf_pct}%)",
+                "detail": "معظم إحالات البحث مرتبطة بنسخ PDF مصوّرة كاملة للمطابقة البصرية الفورية.",
+            })
+        elif pdf_pct < 40 and total_stamps >= 4:
+            warnings.append({
+                "level": "info",
+                "title": f"انخفاض نسبة المصوّرات الكاملة PDF ({pdf_stamps}/{total_stamps} — {pdf_pct}%)",
+                "detail": "عدد من المصادر المحال إليها متوفر نصيًا فقط في الشاملة بلا ملف PDF كامل.",
+            })
+
+    if unique_books >= 5 and not split_edition_works:
+        successes.append({
+            "title": f"تنوع مصدري ممتاز وتوحيد تام للطبعات ({unique_books} كتابًا مختلفًا)",
+            "detail": "لم يُرصد تشتّت لأي كتاب واحد على أكثر من طبعة خلال البحث.",
+        })
+    if split_edition_works:
+        warnings.append({
+            "level": "warn",
+            "title": f"تشتّت طبعات في {len(split_edition_works)} عمل",
+            "detail": "ذُكر العمل الواحد بأكثر من طبعة: " + "، ".join(split_edition_works[:3]),
+        })
+    if secondary_ed_stamps > 0:
+        warnings.append({
+            "level": "warn",
+            "title": f"استخدام طبعة بديلة في {secondary_ed_stamps} إحالة",
+            "detail": "استُعملت طبعة ثانوية مع توفر طبعة معتمدة مصوّرة كاملة للعمل نفسه.",
+        })
+    if book_counts and total_stamps >= 6:
+        top_bid, top_cnt = max(book_counts.items(), key=lambda kv: kv[1])
+        if (top_cnt / total_stamps) > 0.45:
+            warnings.append({
+                "level": "warn",
+                "title": f"هيمنة مصدر واحد ({round(top_cnt * 100 / total_stamps)}% من الإحالات)",
+                "detail": f"تركّزت {top_cnt} من أصل {total_stamps} إحالة على «{book_titles.get(top_bid, '')}»؛ يُستحب توسيع الأمهات.",
+            })
+    if rounds_count >= 5:
+        warnings.append({
+            "level": "warn",
+            "title": f"طول مسار البحث ({rounds_count} جولات)",
+            "detail": "تجاوز البحث 4 جولات أدوات؛ استدعاء الدوسيه والقراءة الدفعية يقلّص الزمن إلى جولتين.",
+        })
+    if tool_errors > 0:
+        warnings.append({
+            "level": "error",
+            "title": f"تعذر تنفيذ {tool_errors} استدعاء أداة أثناء البحث",
+            "detail": "حدث خطأ في إحدى أدوات MCP خلال الحلقات؛ راجع الخط الزمني للجولات أدناه.",
+        })
+    if not has_table and md_links_left == 0 and dup_in_fn == 0 and total_stamps > 0:
+        successes.append({
+            "title": "انضباط تام لقواعد الطباعة الأكاديمية",
+            "detail": "خلوّ كامل من الجداول غير المطلوبة، وروابط ماركداون المتبقية، وتكرار المرجع داخل الحاشية.",
+        })
+    if has_table:
+        warnings.append({
+            "level": "warn",
+            "title": "وجود جدول <table> داخل المتن المطبوع",
+            "detail": "القاعدة المعتمدة فصل الجداول في أداتها المستقلة وإبقاء المتن نثرًا مرتبًا.",
+        })
+    if proc_phrases:
+        warnings.append({
+            "level": "info",
+            "title": "عبارة ذات نبرة إجرائية داخل المتن",
+            "detail": f"ظهرت عبارة «{proc_phrases[0]}» في المتن؛ يُفضَّل الصياغة العلمية المطبوعة.",
+        })
+
+    top_books = [
+        {
+            "book_id": bid,
+            "title": book_titles.get(bid, f"#{bid}"),
+            "count": cnt,
+            "pdf": bid in pdf_ids,
+        }
+        for bid, cnt in sorted(book_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+    ]
+    categories = [
+        {"name": cname, "count": cnt}
+        for cname, cnt in sorted(cat_counts.items(), key=lambda kv: -kv[1])[:8]
+    ]
+
+    return {
+        "version": 1,
+        "scores": {
+            "overall": overall,
+            "grade": grade,
+            "documentation": doc_score,
+            "verification": ver_score,
+            "diversity": div_score,
+            "pdf_coverage": pdf_score,
+            "efficiency": eff_score,
+        },
+        "metrics": {
+            "footnotes": len(lis),
+            "stamps": total_stamps,
+            "unique_books": unique_books,
+            "pdf_stamps": pdf_stamps,
+            "pdf_pct": pdf_pct,
+            "unresolved": unresolved_eff,
+            "mismatches": mismatches_eff,
+            "shifted_fixed": shifted_fixed,
+            "reassigned": reassigned,
+            "leads_adjusted": leads_adjusted,
+            "rounds_count": rounds_count,
+            "duration_sec": round(float(duration_sec), 1) if duration_sec else None,
+            "tool_calls_count": tool_calls_count,
+            "tool_errors": tool_errors,
+            "has_table": has_table,
+            "md_links_left": md_links_left,
+            "model": str(model or ""),
+            "stages": list(stages or []),
+        },
+        "rounds": rounds,
+        "categories": categories,
+        "top_books": top_books,
+        "successes": successes,
+        "warnings": warnings,
+        "footnotes_table": footnotes_table,
+    }
+
+
+@app.post("/api/chat/audit")
+async def api_chat_audit(payload: Dict[str, Any] = Body(...)):
+    """تدقيق فوري بأثر رجعي لأي إجابة (جديدة أو قديمة) لعرض لوحة تدقيق البحث."""
+    content = str((payload or {}).get("content") or "")
+    duration_ms = (payload or {}).get("duration_ms")
+    dur_sec = (float(duration_ms) / 1000.0) if duration_ms else None
+    model = str((payload or {}).get("model") or "")
+    round_log = (payload or {}).get("round_log") if isinstance((payload or {}).get("round_log"), list) else None
+    return _build_research_audit(
+        content,
+        round_log=round_log,
+        duration_sec=dur_sec,
+        model=model,
+    )
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
@@ -24547,6 +24993,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 loop_kw["server_instructions"] = server_inst
             out = _mcp_model_loop(**loop_kw)
             reply_text = _strip_procedural_meta_sections(out["text"])
+            _unres, _pstats = 0, {}
             if getattr(req, "print_format", False) and reply_text:
                 try:
                     reply_text, _unres, _pstats = _mcp_print_finalize(
@@ -24561,10 +25008,20 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 except Exception as exc:
                     print(f"🖨 [MCP Guided] {name}: تعذرت الطباعة "
                           f"({exc}) — أُبقي الأصل", flush=True)
+            audit_obj = _build_research_audit(
+                reply_text,
+                round_log=out.get("round_log"),
+                print_stats=_pstats,
+                unresolved=_unres,
+                duration_sec=out.get("elapsed_sec"),
+                model=model,
+                stages=stage_names,
+            )
             # قرار الباحث (2026-12-02 — 1.10.946): الخطة داخلية للترتيب وتُحقن
             # في توجيه الحلقة فحسب، ولا تُلصَق في صدر الإجابة النهائية للقارئ.
             return {"name": name, "model": model, "reply": reply_text,
-                    "rounds": out["rounds"]}
+                    "rounds": out["rounds"], "round_log": out.get("round_log") or [],
+                    "research_audit": audit_obj}
         except Exception as exc:
             # انهيار خادم واحد نصُّ خطأ في قسمه، لا 500 يُسقط المحادثة
             # كلها ويعجز الواجهة عن قراءة الرد (حادثة 2026-12-01 16:54).
@@ -24580,9 +25037,11 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     else:
         reply = "\n\n".join(f"## {r['name']} — {r['model']}\n\n{r['reply']}"
                             for r in results)
+    primary_audit = (results[0].get("research_audit") if results else None)
     return {**base,
             "model": results[0]["model"] if results else base["model"],
             "reply": reply, "mcp_replies": results,
+            "research_audit": primary_audit,
             "tool_trace": [r["name"] for r in results]}
 
 
@@ -24614,7 +25073,15 @@ def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
             tools=tools, mapping=mapping, thinking_level=req.thinking_level,
             guidance=None,
             temperature=float(req.temperature if req.temperature is not None else 0.2))
-        return {**base, "reply": out["text"], "tool_trace": out["trace"]}
+        audit_obj = _build_research_audit(
+            out["text"],
+            round_log=out.get("round_log"),
+            duration_sec=out.get("elapsed_sec"),
+            model=model,
+            stages=["MCP خام"],
+        )
+        return {**base, "reply": out["text"], "tool_trace": out["trace"],
+                "research_audit": audit_obj}
     except Exception as exc:
         return {**base, "reply": f"⚠️ فشل وضع MCP الخام: {exc}"}
 

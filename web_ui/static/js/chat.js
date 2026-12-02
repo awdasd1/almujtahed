@@ -2410,6 +2410,14 @@ function renderSessionMessages(sessionId, options) {
         <button type="button" class="btn-msg-export" onclick="downloadChatResearchReport(${idx})" title="تقرير هذا البحث كاملًا في ملف منفصل: مؤشراته وملحوظاته وبدائله وسجل تدقيقه الآلي">
           📏 تقرير البحث
         </button>
+        ${(() => {
+          const _au = msg.research_audit;
+          const _sc = (_au && _au.scores && typeof _au.scores.overall === 'number') ? _au.scores.overall : null;
+          const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
+          const _cls = _sc === null ? '' : (_mism > 0 || _sc < 70 ? 'is-low' : (_sc >= 88 ? 'is-high' : 'is-mid'));
+          const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
+          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="لوحة تدقيق البحث التفاعلية: قيجات الجودة، خط سير الجولات، توزيع المصادر، النجاحات والتنبيهات">🧭 تدقيق البحث ${_pill}</button>`;
+        })()}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
         </button>
@@ -4323,6 +4331,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       thinking_effort: data.thinking_effort || '',
       thinking_label: (typeof thinkingEffortLabel === 'function') ? thinkingEffortLabel(data.thinking_effort) : '',
       witnesses: Array.isArray(data.witnesses) ? data.witnesses : [],
+      research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,
       regenerated: !!options.regenerated,
       stage: (options && options.discussionMode === 'finalize') ? 'final'
@@ -12323,3 +12332,514 @@ window.startNewChatWithPrompt = startNewChatWithPrompt;
 window.renderChatAssistantTools = renderChatAssistantTools;
 window.useToolInChatPrompt = useToolInChatPrompt;
 window.buildToolPromptTemplate = buildToolPromptTemplate;
+
+// ═══════════════════════════════════════════════════════════════════════
+// لوحة تدقيق البحث التفاعلية (1.10.956 — Research Audit Dashboard بـ ECharts)
+// ═══════════════════════════════════════════════════════════════════════
+const _raState = {
+  msgIdx: null,
+  audit: null,
+  filter: 'all',
+  charts: [],
+};
+
+function _raDisposeCharts() {
+  for (const ch of _raState.charts) {
+    try { ch && ch.dispose(); } catch (_) {}
+  }
+  _raState.charts = [];
+}
+
+function _raThemeColors() {
+  const cs = getComputedStyle(document.documentElement);
+  const text = (cs.getPropertyValue('--text-primary') || '').trim() || '#2b2110';
+  const muted = (cs.getPropertyValue('--text-secondary') || '').trim() || '#6b5b3e';
+  const border = (cs.getPropertyValue('--border-subtle') || '').trim() || 'rgba(150,130,90,0.35)';
+  const isDark = document.documentElement.classList.contains('dark-theme')
+    || document.body.classList.contains('dark-theme')
+    || (document.documentElement.getAttribute('data-theme') || '').toLowerCase().includes('dark');
+  return { text, muted, border, isDark };
+}
+
+function _raInitChart(elId) {
+  const el = document.getElementById(elId);
+  if (!el || !window.echarts) return null;
+  const existing = window.echarts.getInstanceByDom(el);
+  if (existing) existing.dispose();
+  const inst = window.echarts.init(el);
+  _raState.charts.push(inst);
+  return inst;
+}
+
+function _raRenderGaugeOverall(score, grade, th) {
+  const chart = _raInitChart('raGaugeOverall');
+  if (!chart) return;
+  const val = Math.max(0, Math.min(100, Number(score || 0)));
+  chart.setOption({
+    backgroundColor: 'transparent',
+    series: [{
+      type: 'gauge',
+      startAngle: 205,
+      endAngle: -25,
+      min: 0,
+      max: 100,
+      splitNumber: 5,
+      radius: '92%',
+      center: ['50%', '58%'],
+      axisLine: {
+        lineStyle: {
+          width: 16,
+          color: [
+            [0.65, '#dc2626'],
+            [0.85, '#d97706'],
+            [1, '#16a34a'],
+          ],
+        },
+      },
+      pointer: {
+        icon: 'path://M12.8,0.7l12,40.1H0.7L12.8,0.7z',
+        length: '56%',
+        width: 9,
+        offsetCenter: [0, '-18%'],
+        itemStyle: { color: 'auto' },
+      },
+      axisTick: { length: 7, lineStyle: { color: 'auto', width: 1.5 } },
+      splitLine: { length: 14, lineStyle: { color: 'auto', width: 2.5 } },
+      axisLabel: { color: th.muted, fontSize: 10.5, distance: -40 },
+      title: {
+        offsetCenter: [0, '32%'],
+        fontSize: 13,
+        fontWeight: 700,
+        color: th.text,
+      },
+      detail: {
+        fontSize: 28,
+        fontWeight: 800,
+        offsetCenter: [0, '10%'],
+        valueAnimation: true,
+        formatter: '{value}%',
+        color: 'inherit',
+      },
+      data: [{ value: val, name: grade || '' }],
+    }],
+  });
+}
+
+function _raRenderRingGauge(elId, value, colorHex, label, th) {
+  const chart = _raInitChart(elId);
+  if (!chart) return;
+  const val = Math.max(0, Math.min(100, Number(value || 0)));
+  const activeColor = colorHex || (val >= 85 ? '#16a34a' : (val >= 65 ? '#d97706' : '#dc2626'));
+  chart.setOption({
+    backgroundColor: 'transparent',
+    series: [{
+      type: 'gauge',
+      startAngle: 215,
+      endAngle: -35,
+      min: 0,
+      max: 100,
+      radius: '88%',
+      center: ['50%', '56%'],
+      progress: {
+        show: true,
+        roundCap: true,
+        width: 14,
+        itemStyle: { color: activeColor },
+      },
+      pointer: { show: false },
+      axisLine: {
+        roundCap: true,
+        lineStyle: { width: 14, color: [[1, th.isDark ? 'rgba(255,255,255,0.12)' : 'rgba(150,130,90,0.18)']] },
+      },
+      axisTick: { show: false },
+      splitLine: { show: false },
+      axisLabel: { show: false },
+      title: {
+        show: true,
+        offsetCenter: [0, '34%'],
+        fontSize: 12,
+        color: th.muted,
+      },
+      detail: {
+        valueAnimation: true,
+        fontSize: 26,
+        fontWeight: 800,
+        color: activeColor,
+        offsetCenter: [0, '2%'],
+        formatter: '{value}%',
+      },
+      data: [{ value: val, name: label }],
+    }],
+  });
+}
+
+function _raRenderRadar(scores, th) {
+  const chart = _raInitChart('raChartRadar');
+  if (!chart) return;
+  chart.setOption({
+    backgroundColor: 'transparent',
+    tooltip: { trigger: 'item' },
+    radar: {
+      radius: '64%',
+      center: ['50%', '52%'],
+      indicator: [
+        { name: 'التوثيق', max: 100 },
+        { name: 'المطابقة', max: 100 },
+        { name: 'تنوع الأمهات', max: 100 },
+        { name: 'مصوّرات PDF', max: 100 },
+        { name: 'كفاءة الجولات', max: 100 },
+      ],
+      axisName: { color: th.text, fontSize: 11.5, fontWeight: 700 },
+      splitArea: { areaStyle: { color: ['rgba(184,150,60,0.04)', 'rgba(184,150,60,0.09)'] } },
+      axisLine: { lineStyle: { color: th.border } },
+      splitLine: { lineStyle: { color: th.border } },
+    },
+    series: [{
+      type: 'radar',
+      data: [{
+        value: [
+          scores.documentation || 0,
+          scores.verification || 0,
+          scores.diversity || 0,
+          scores.pdf_coverage || 0,
+          scores.efficiency || 0,
+        ],
+        name: 'أبعاد جودة البحث',
+        symbol: 'circle',
+        symbolSize: 6,
+        lineStyle: { color: '#b8953c', width: 2.5 },
+        itemStyle: { color: '#b4552d' },
+        areaStyle: { color: 'rgba(184, 150, 60, 0.28)' },
+      }],
+    }],
+  });
+}
+
+function _raRenderRounds(rounds, th) {
+  const chart = _raInitChart('raChartRounds');
+  if (!chart) return;
+  if (!Array.isArray(rounds) || rounds.length === 0) {
+    chart.setOption({
+      backgroundColor: 'transparent',
+      title: {
+        text: 'سجل الجولات غير متوفر لهذه الإجابة القديمة\n(يُسجَّل تلقائيًا لكل بحث جديد من 1.10.956)',
+        left: 'center',
+        top: 'middle',
+        textStyle: { color: th.muted, fontSize: 12, lineHeight: 20, fontWeight: 500 },
+      },
+    });
+    return;
+  }
+  const labels = rounds.map(r => `جولة ${r.round}`);
+  const vals = rounds.map(r => Number(r.round_sec || 0));
+  chart.setOption({
+    backgroundColor: 'transparent',
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params) => {
+        const p = params && params[0];
+        if (!p) return '';
+        const r = rounds[p.dataIndex] || {};
+        const tls = (r.tools || []).join(' ، ') || '—';
+        const errTxt = r.tool_errors ? `<br><span style="color:#dc2626">أخطاء أدوات: ${r.tool_errors}</span>` : '';
+        return `<b>جولة ${r.round}</b><br>المدة: <b>${r.round_sec || 0}ث</b> (تراكمي ${r.elapsed_sec || 0}ث)<br>الأدوات: ${escapeHtml(tls)}${errTxt}`;
+      },
+    },
+    grid: { left: 38, right: 16, top: 20, bottom: 34 },
+    xAxis: {
+      type: 'category',
+      data: labels,
+      axisLabel: { color: th.text, fontSize: 11 },
+      axisLine: { lineStyle: { color: th.border } },
+    },
+    yAxis: {
+      type: 'value',
+      name: 'ث',
+      nameTextStyle: { color: th.muted, fontSize: 11 },
+      axisLabel: { color: th.muted, fontSize: 11 },
+      splitLine: { lineStyle: { color: th.border, type: 'dashed' } },
+    },
+    series: [{
+      type: 'bar',
+      barMaxWidth: 34,
+      data: vals.map((v, i) => ({
+        value: v,
+        itemStyle: {
+          borderRadius: [6, 6, 0, 0],
+          color: (rounds[i] && rounds[i].tool_errors > 0)
+            ? '#dc2626'
+            : ((rounds[i] && (rounds[i].tools || []).includes('كتابة الجواب')) ? '#16a34a' : '#b8953c'),
+        },
+      })),
+      label: { show: true, position: 'top', formatter: '{c}ث', color: th.text, fontSize: 11 },
+    }],
+  });
+}
+
+function _raRenderCategories(categories, topBooks, th) {
+  const chart = _raInitChart('raChartCategories');
+  if (!chart) return;
+  const rows = (Array.isArray(categories) && categories.length)
+    ? categories
+    : (Array.isArray(topBooks) ? topBooks.slice(0, 6).map(b => ({ name: (b.title || '').slice(0, 22), count: b.count })) : []);
+  if (!rows.length) {
+    chart.setOption({
+      backgroundColor: 'transparent',
+      title: { text: 'لا توجد أختام مصادر لتحليل توزيعها', left: 'center', top: 'middle', textStyle: { color: th.muted, fontSize: 12 } },
+    });
+    return;
+  }
+  const palette = ['#b8953c', '#16a34a', '#b4552d', '#2563eb', '#7c3aed', '#0d9488', '#d97706', '#db2777'];
+  chart.setOption({
+    backgroundColor: 'transparent',
+    color: palette,
+    tooltip: { trigger: 'item', formatter: '{b}: <b>{c}</b> ({d}%)' },
+    legend: {
+      bottom: 0,
+      type: 'scroll',
+      textStyle: { color: th.text, fontSize: 11 },
+    },
+    series: [{
+      type: 'pie',
+      radius: ['38%', '68%'],
+      center: ['50%', '44%'],
+      itemStyle: { borderRadius: 6, borderColor: th.isDark ? '#1e1b16' : '#fdf8ec', borderWidth: 2 },
+      label: { show: false },
+      emphasis: { label: { show: true, fontSize: 12, fontWeight: 700 } },
+      data: rows.map(r => ({ name: r.name, value: r.count })),
+    }],
+  });
+}
+
+function _raRenderFootnotesTable(rows, filterKey) {
+  const tbody = document.getElementById('raFootnotesBody');
+  if (!tbody) return;
+  const list = Array.isArray(rows) ? rows : [];
+  const filtered = list.filter(r => {
+    if (filterKey === 'ok') return r.status === 'ok';
+    if (filterKey === 'issues') return r.status !== 'ok';
+    if (filterKey === 'pdf') return !!r.pdf;
+    if (filterKey === 'nopdf') return !r.pdf;
+    return true;
+  });
+  if (!filtered.length) {
+    tbody.innerHTML = '<tr><td colspan="6" style="text-align:center;opacity:.7;padding:16px;">لا توجد حواشٍ مطابقة لهذا الفلتر.</td></tr>';
+    return;
+  }
+  tbody.innerHTML = filtered.map(r => {
+    const loc = r.part ? `(${escapeHtml(r.part)}-${escapeHtml(r.page)})` : (r.page ? `ص (${escapeHtml(r.page)})` : '—');
+    const pdfTag = r.pdf
+      ? '<span class="ra-tag-pdf">PDF كامل</span>'
+      : '<span class="ra-tag-nopdf">نص فقط</span>';
+    const stTag = r.status === 'ok'
+      ? '<span class="ra-tag-ok">✓ سليم</span>'
+      : (r.status === 'mismatch'
+        ? '<span class="ra-tag-err">⚠ يحتاج مراجعة</span>'
+        : '<span class="ra-tag-err">⚠ غير محلول</span>');
+    const fnCell = r.fn
+      ? `<button type="button" class="ra-jump-btn" onclick="jumpToAuditFootnote(${r.fn})" title="الانتقال إلى الحاشية في المتن">(${r.fn})</button>`
+      : '—';
+    const q = escapeHtml((r.quote || '').slice(0, 95));
+    return `<tr>
+      <td>${fnCell}</td>
+      <td><b>${escapeHtml(r.book || '—')}</b></td>
+      <td style="white-space:nowrap">${loc}</td>
+      <td>${pdfTag}</td>
+      <td style="white-space:nowrap">${stTag}</td>
+      <td style="opacity:.85;max-width:300px">${q || '—'}</td>
+    </tr>`;
+  }).join('');
+}
+
+function _raRenderAuditData(audit, msg) {
+  _raState.audit = audit;
+  _raState.filter = 'all';
+  const scores = audit.scores || {};
+  const m = audit.metrics || {};
+
+  // الترويسة وشارة التقدير
+  const badge = document.getElementById('raGradeBadge');
+  if (badge) {
+    const ov = Number(scores.overall || 0);
+    badge.textContent = `${ov}% · ${scores.grade || ''}`;
+    badge.className = 'ra-grade-badge ' + ((m.mismatches > 0 || m.unresolved > 0 || ov < 70) ? 'is-low' : (ov >= 88 ? 'is-high' : 'is-mid'));
+  }
+  const metaLine = document.getElementById('raMetaLine');
+  if (metaLine) {
+    const parts = [];
+    if (m.model || (msg && msg.model)) parts.push(`النموذج: ${m.model || msg.model}`);
+    const dur = m.duration_sec || (msg && msg.duration_ms ? Math.round(msg.duration_ms / 100) / 10 : null);
+    if (dur) parts.push(`الزمن: ${dur}ث`);
+    if (m.rounds_count) parts.push(`الجولات: ${m.rounds_count}`);
+    if (Array.isArray(m.stages) && m.stages.length) parts.push(`المراحل: ${m.stages.join('، ')}`);
+    metaLine.textContent = parts.join('  •  ') || 'تدقيق حتمي فوري للحواشي والأختام والمصادر';
+  }
+
+  // القيجات الفرعية والرسوم
+  const subOv = document.getElementById('raGaugeOverallSub');
+  if (subOv) subOv.textContent = `توثيق ${scores.documentation || 0}% · مطابقة ${scores.verification || 0}% · تنوّع ${scores.diversity || 0}%`;
+  const subDoc = document.getElementById('raGaugeDocSub');
+  if (subDoc) subDoc.textContent = `${m.stamps || 0} ختم موثّق · ${m.unresolved || 0} غير محلول · ${m.mismatches || 0} تنبيه`;
+  const subPdf = document.getElementById('raGaugePdfSub');
+  if (subPdf) subPdf.textContent = `${m.pdf_stamps || 0} من أصل ${m.stamps || 0} ختم بمصوّر PDF كامل`;
+
+  // شريط KPI
+  const kpiHost = document.getElementById('raKpiStrip');
+  if (kpiHost) {
+    const kpis = [
+      { v: m.footnotes || 0, l: 'إجمالي الحواشي', c: '' },
+      { v: m.stamps || 0, l: 'أختام التوثيق', c: 'is-ok' },
+      { v: m.unique_books || 0, l: 'كتب فريدة', c: '' },
+      { v: m.rounds_count || '—', l: 'جولات البحث', c: '' },
+      { v: (m.shifted_fixed || 0) + (m.reassigned || 0), l: 'تصحيحات آلية', c: 'is-ok' },
+      { v: (m.mismatches || 0) + (m.unresolved || 0), l: 'تنبيهات مراجعة', c: ((m.mismatches || 0) + (m.unresolved || 0)) > 0 ? 'is-err' : 'is-ok' },
+    ];
+    kpiHost.innerHTML = kpis.map(k => `<div class="ra-kpi-card ${k.c}"><b>${k.v}</b><span>${k.l}</span></div>`).join('');
+  }
+
+  // قائمتا النجاحات والتنبيهات
+  const succs = Array.isArray(audit.successes) ? audit.successes : [];
+  const warns = Array.isArray(audit.warnings) ? audit.warnings : [];
+  const scEl = document.getElementById('raSuccessCount');
+  const wcEl = document.getElementById('raWarnCount');
+  if (scEl) scEl.textContent = String(succs.length);
+  if (wcEl) wcEl.textContent = String(warns.length);
+
+  const succList = document.getElementById('raSuccessList');
+  if (succList) {
+    succList.innerHTML = succs.length
+      ? succs.map(s => `<li class="ra-item"><div class="ra-item-title"><span>✅ ${escapeHtml(s.title || '')}</span></div><div class="ra-item-detail">${escapeHtml(s.detail || '')}</div></li>`).join('')
+      : '<li class="ra-item" style="opacity:.7">لم تُسجَّل نقاط قوة بعد.</li>';
+  }
+  const warnList = document.getElementById('raWarnList');
+  if (warnList) {
+    warnList.innerHTML = warns.length
+      ? warns.map(w => {
+          const ic = w.level === 'error' ? '🔴' : (w.level === 'warn' ? '🟡' : 'ℹ️');
+          const cls = w.level === 'error' ? 'is-error' : (w.level === 'warn' ? 'is-warn' : '');
+          const jmp = w.fn_num ? `<button type="button" class="ra-jump-btn" onclick="jumpToAuditFootnote(${w.fn_num})">انتقال للحاشية (${w.fn_num})</button>` : '';
+          return `<li class="ra-item ${cls}"><div class="ra-item-title"><span>${ic} ${escapeHtml(w.title || '')}</span>${jmp}</div><div class="ra-item-detail">${escapeHtml(w.detail || '')}</div></li>`;
+        }).join('')
+      : '<li class="ra-item" style="color:#15803d;font-weight:700;">✨ لا توجد أي إخفاقات أو تنبيهات مرصودة على هذا البحث!</li>';
+  }
+
+  // الفلاتر وجدول الحواشي
+  document.querySelectorAll('#raFilterPills .ra-pill').forEach(p => {
+    p.classList.toggle('is-active', p.getAttribute('data-filter') === 'all');
+  });
+  _raRenderFootnotesTable(audit.footnotes_table || [], 'all');
+
+  // رسم ECharts بعد إظهار الحاوية
+  const th = _raThemeColors();
+  _raDisposeCharts();
+  setTimeout(() => {
+    _raRenderGaugeOverall(scores.overall, scores.grade, th);
+    _raRenderRingGauge('raGaugeDoc', scores.documentation, null, 'سلامة الأختام', th);
+    _raRenderRingGauge('raGaugePdf', scores.pdf_coverage, '#2563eb', 'مصوّرات PDF', th);
+    _raRenderRadar(scores, th);
+    _raRenderRounds(audit.rounds || [], th);
+    _raRenderCategories(audit.categories || [], audit.top_books || [], th);
+  }, 40);
+}
+
+async function openResearchAuditDashboard(idx, forceRefresh = false) {
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (!session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  _raState.msgIdx = idx;
+
+  const modal = document.getElementById('researchAuditModal');
+  const loading = document.getElementById('raLoadingBox');
+  const wrap = document.getElementById('raContentWrap');
+  if (!modal) return;
+  modal.style.display = 'flex';
+
+  if (msg.research_audit && !forceRefresh) {
+    if (loading) loading.style.display = 'none';
+    if (wrap) wrap.style.display = '';
+    _raRenderAuditData(msg.research_audit, msg);
+    return;
+  }
+
+  if (loading) loading.style.display = '';
+  if (wrap) wrap.style.display = 'none';
+  try {
+    const resp = await fetch('/api/chat/audit', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: msg.content || '',
+        duration_ms: msg.duration_ms || null,
+        model: msg.model || '',
+        round_log: (msg.research_audit && msg.research_audit.rounds) ? msg.research_audit.rounds : null,
+      }),
+    });
+    if (!resp.ok) throw new Error('تعذر تدقيق الإجابة');
+    const audit = await resp.json();
+    msg.research_audit = audit;
+    saveChatSessions();
+    if (loading) loading.style.display = 'none';
+    if (wrap) wrap.style.display = '';
+    _raRenderAuditData(audit, msg);
+    // تحديث شارة الزر بهدوء في الخلفية
+    try { renderSessionMessages(activeSessionId); } catch (_) {}
+  } catch (err) {
+    if (loading) loading.textContent = `⚠️ ${err.message || 'تعذر فتح لوحة التدقيق'}`;
+  }
+}
+
+function refreshResearchAuditDashboard() {
+  if (_raState.msgIdx !== null) {
+    openResearchAuditDashboard(_raState.msgIdx, true);
+  }
+}
+
+function closeResearchAuditModal() {
+  const modal = document.getElementById('researchAuditModal');
+  if (modal) modal.style.display = 'none';
+  _raDisposeCharts();
+}
+
+function filterResearchAuditTable(filterKey) {
+  _raState.filter = filterKey || 'all';
+  document.querySelectorAll('#raFilterPills .ra-pill').forEach(p => {
+    p.classList.toggle('is-active', p.getAttribute('data-filter') === _raState.filter);
+  });
+  _raRenderFootnotesTable((_raState.audit && _raState.audit.footnotes_table) || [], _raState.filter);
+}
+
+function jumpToAuditFootnote(fnNum) {
+  const idx = _raState.msgIdx;
+  closeResearchAuditModal();
+  if (idx === null || !fnNum) return;
+  const bubbles = document.querySelectorAll('#chatMessages .message-row, #chatMessages .chat-msg-bubble');
+  const target = document.getElementById(`fn${fnNum}`)
+    || Array.from(document.querySelectorAll(`[id="fn${fnNum}"]`)).pop();
+  if (target) {
+    target.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    const prevBg = target.style.backgroundColor;
+    target.style.transition = 'background-color 0.35s ease';
+    target.style.backgroundColor = 'rgba(217, 119, 6, 0.28)';
+    setTimeout(() => { target.style.backgroundColor = prevBg || ''; }, 2000);
+  }
+}
+
+window.addEventListener('resize', () => {
+  for (const ch of _raState.charts) {
+    try { ch && ch.resize(); } catch (_) {}
+  }
+});
+
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    const modal = document.getElementById('researchAuditModal');
+    if (modal && modal.style.display !== 'none') closeResearchAuditModal();
+  }
+});
+
+window.openResearchAuditDashboard = openResearchAuditDashboard;
+window.closeResearchAuditModal = closeResearchAuditModal;
+window.refreshResearchAuditDashboard = refreshResearchAuditDashboard;
+window.filterResearchAuditTable = filterResearchAuditTable;
+window.jumpToAuditFootnote = jumpToAuditFootnote;

@@ -3585,6 +3585,66 @@ class McpSearchUpgradeTests(unittest.TestCase):
         # 3) نهي _MCP_PRINT_RULE عن عبارات «الأصول المفتوحة» في ثنايا المتن
         self.assertIn("الأصول المفتوحة", server._MCP_PRINT_RULE)
 
+    def test_research_audit_dashboard_and_endpoint_1_10_956(self):
+        """حالة ذهبية (1.10.956) للوحة تدقيق البحث التفاعلية (Research Audit Dashboard):
+        1) _build_research_audit يحسب الدرجات والقيجات (overall/documentation/verification/diversity/pdf_coverage/efficiency)
+           ويستخرج النجاحات والتنبيهات (بما فيها mismatch وتشتت الطبعات) وجدول الحواشي وتوزيع الأقسام.
+        2) _mcp_model_loop يُعيد round_log منظّمًا بزمن وأدوات كل جولة.
+        3) وجود نقطة نهاية POST /api/chat/audit في التطبيق لتحليل أي إجابة بأثر رجعي.
+        4) وجود زر ونافذة لوحة تدقيق البحث بالـ ECharts في الواجهة (chat.js + index.html)."""
+        self.assertTrue(hasattr(server, "_build_research_audit"),
+                        "يجب تعريف server._build_research_audit لحساب بيانات داشبورد تدقيق البحث")
+
+        sample_html = (
+            '<p style="text-indent:30px">قرّر ابن قدامة المسألة في المغني<sup><small>(١)</small></sup> '
+            'وروى البخاري الحديث<sup><small>(٢)</small></sup>.</p>'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="المغني لابن قدامة - ت التركي" data-book-id="2437" '
+            'data-part="2" data-page="100" data-quote="شاهد المغني">المغني (2-100)</span>.</li>'
+            '<li id="fn2"><sup><small>(٢)</small></sup> انظر: '
+            '<span class="cit-src" data-verify="mismatch" data-book="صحيح البخاري - ن عطاءات العلم" data-book-id="1228" '
+            'data-part="1" data-page="213" data-quote="شاهد البخاري">صحيح البخاري (1-213)</span>.</li>'
+            '</ol>'
+        )
+        round_log = [
+            {"round": 1, "tools": ["fiqh_dossier", "hadith_dossier"], "tool_errors": 0, "round_sec": 12.4, "elapsed_sec": 12.4},
+            {"round": 2, "tools": ["كتابة الجواب"], "tool_errors": 0, "round_sec": 18.2, "elapsed_sec": 30.6},
+        ]
+        audit = server._build_research_audit(
+            sample_html,
+            round_log=round_log,
+            print_stats={"defs": 2, "with_icon": 2, "leads_adjusted": 0,
+                         "verify": {"checked": 2, "shifted_fixed": 1, "reassigned": 0, "mismatches": 1}},
+            unresolved=0,
+            duration_sec=30.6,
+            model="anthropic/claude-sonnet-5.5",
+            stages=["مراسٍ", "خطة", "طباعة"],
+        )
+        self.assertIn("scores", audit)
+        for k in ("overall", "documentation", "verification", "diversity", "pdf_coverage", "efficiency"):
+            self.assertIn(k, audit["scores"])
+            self.assertGreaterEqual(audit["scores"][k], 0)
+            self.assertLessEqual(audit["scores"][k], 100)
+        self.assertEqual(audit["metrics"]["stamps"], 2)
+        self.assertEqual(audit["metrics"]["pdf_stamps"], 2)
+        self.assertEqual(audit["metrics"]["mismatches"], 1)
+        self.assertEqual(audit["metrics"]["shifted_fixed"], 1)
+        self.assertTrue(any(w.get("fn_num") == 2 for w in (audit.get("warnings") or [])),
+                        "يجب رصد تنبيه للحاشية رقم 2 ذات data-verify='mismatch'")
+        self.assertTrue(len(audit.get("successes") or []) >= 2)
+        self.assertEqual(len(audit.get("footnotes_table") or []), 2)
+
+        # التحقق من وجود نقطة النهاية /api/chat/audit في مسارات FastAPI
+        routes = {getattr(r, "path", "") for r in server.app.routes}
+        self.assertIn("/api/chat/audit", routes, "يجب تسجيل مسار POST /api/chat/audit")
+
+        # التحقق من وجود الزر والداشبورد في الواجهة
+        chat_js = open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8").read()
+        index_html = open(os.path.join(ROOT, "web_ui", "templates", "index.html"), encoding="utf-8").read()
+        self.assertIn("openResearchAuditDashboard", chat_js)
+        self.assertIn("researchAuditModal", index_html)
+
 
 if __name__ == "__main__":
     unittest.main()
