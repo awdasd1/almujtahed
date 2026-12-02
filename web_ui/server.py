@@ -1692,7 +1692,84 @@ def normalize_model_id(m: str) -> str:
     return MODEL_ALIAS_MAP.get(m_clean, m_clean)
 
 OPENROUTER_REASONING: Dict[str, Optional[dict]] = {}
+OPENROUTER_MAX_OUTPUT: Dict[str, int] = {}
 _EFFORT_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def remember_model_max_output(model_id: str, top_provider: Any = None, fallback: int = 0) -> Optional[int]:
+    """تخزين أعلى سقف توكنات إخراج متاح للنموذج من كتالوج OpenRouter (top_provider.max_completion_tokens) (1.10.962)."""
+    if not model_id:
+        return None
+    val = 0
+    if isinstance(top_provider, dict):
+        try:
+            val = int(top_provider.get("max_completion_tokens") or 0)
+        except Exception:
+            val = 0
+    if val <= 0 and fallback:
+        try:
+            val = int(fallback)
+        except Exception:
+            val = 0
+    if val > 0:
+        capped = max(1024, min(val, 200000))
+        OPENROUTER_MAX_OUTPUT[str(model_id).strip()] = capped
+        OPENROUTER_MAX_OUTPUT[normalize_model_id(model_id)] = capped
+        return capped
+    return None
+
+
+def resolve_model_max_output_tokens(model_id: str, min_floor: int = 4096) -> int:
+    """إرجاع أعلى سقف توكنات إخراج يتيحه النموذج لئلا تنقطع الأبحاث العلمية المطوّلة (1.10.962):
+    ١- يستخدم السقف الفعلي المحفوظ من OpenRouter (top_provider.max_completion_tokens) إن توفر.
+    ٢- وإلا يعيد أعلى حد معتمد لعائلة النموذج الحديثة (64K–128K).
+    ٣- محميّ آليًا ضد خطأ 400 في call_openrouter_raw و_openrouter_chat_read بتراجع تلقائي عند اللزوم."""
+    raw = str(model_id or "").strip()
+    norm = normalize_model_id(raw) if raw else ""
+    for cand in (raw, norm):
+        if cand and cand in OPENROUTER_MAX_OUTPUT and OPENROUTER_MAX_OUTPUT[cand] > 0:
+            return max(min_floor, int(OPENROUTER_MAX_OUTPUT[cand]))
+    m = (norm or raw).lower()
+    if any(k in m for k in ("gpt-5", "openai/o3", "openai/o4", "/o3", "/o4", "openai/o1", "grok-4", "grok-3")):
+        return max(min_floor, 128000)
+    if any(k in m for k in ("claude-sonnet-5", "claude-opus-5", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-3.7", "claude-3-7", "claude-4", "claude-5")):
+        return max(min_floor, 64000)
+    if any(k in m for k in ("gemini-4", "gemini-3", "gemini-2.5", "gemini-2.0", "gemini")):
+        return max(min_floor, 65536)
+    if any(k in m for k in ("deepseek", "qwen3", "qwq", "muse-wonder", "muse", "llama-4", "kimi", "glm-4.5", "minimax")):
+        return max(min_floor, 65536)
+    if any(k in m for k in ("gpt-4.1", "gpt-4o")):
+        return max(min_floor, 16384 if "mini" in m else 32768)
+    if "claude-3.5" in m or "claude-3-5" in m:
+        return max(min_floor, 8192)
+    if "claude-3-" in m or "gpt-4-" in m or m.endswith("/gpt-4"):
+        return max(min_floor, 4096)
+    return max(min_floor, 65536)
+
+
+def _extract_allowed_max_tokens_from_error(detail: str, current_max: int) -> Optional[int]:
+    """استخلاص الحد الأقصى المسموح للتوكنات من رسالة خطأ 400 للمزوّد للتراجع الآلي الذكي (1.10.962)."""
+    txt = str(detail or "")
+    low = txt.lower()
+    if not any(k in low for k in ("max_tokens", "max_completion_tokens", "max output", "output tokens", "maximum context", "token limit")):
+        return None
+    for pat in (
+        r"(?:maximum(?:\s+allowed)?(?:\s+is|\s+of)?|at\s+most|<=?|limit(?:\s+of|\s+is)?|max_tokens(?:\s+must\s+be\s+<=?)?|supports?\s+at\s+most)\s*[:=]?\s*([0-9][0-9,]{2,6})",
+        r"([0-9][0-9,]{3,6})\s*(?:output\s+)?tokens?\s*(?:max|maximum|allowed|limit)",
+    ):
+        m = re.search(pat, txt, flags=re.I)
+        if m:
+            try:
+                val = int(m.group(1).replace(",", ""))
+                if 1024 <= val < int(current_max or 999999):
+                    return val
+            except Exception:
+                pass
+    # تراجع متدرّج إن لم يذكر المزود الرقم الصريح
+    for step in (65536, 32768, 16384, 8192, 4096):
+        if step < int(current_max or 65536):
+            return step
+    return None
 
 def remember_model_reasoning(model_id: str, reasoning: Any) -> Optional[dict]:
     if not model_id:
@@ -2023,7 +2100,7 @@ def call_openrouter_raw(
     messages: list,
     api_key: str,
     temperature: float = 0.2,
-    max_tokens: int = 3500,
+    max_tokens: Optional[int] = None,
     top_p: Optional[float] = None,
     top_k: Optional[int] = None,
     frequency_penalty: Optional[float] = None,
@@ -2032,14 +2109,15 @@ def call_openrouter_raw(
     timeout: int = 90,
     thinking_level: Optional[str] = None
 ) -> str:
-    if str(model_id or "").startswith("local:"):
-        return _complete_local_text(model_id, messages, temperature, max_tokens)
     resolved_model = normalize_model_id(model_id)
+    effective_max_tokens = int(max_tokens) if (max_tokens is not None and int(max_tokens) > 0) else resolve_model_max_output_tokens(resolved_model)
+    if str(model_id or "").startswith("local:"):
+        return _complete_local_text(model_id, messages, temperature, effective_max_tokens)
     payload = {
         "model": resolved_model,
         "messages": messages,
         "temperature": temperature,
-        "max_tokens": max_tokens
+        "max_tokens": effective_max_tokens
     }
     attach_reasoning(payload, resolved_model, thinking_level)
     if top_p is not None:
@@ -2069,14 +2147,21 @@ def call_openrouter_raw(
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
-    try:
-        resp_data = _read(payload)
-    except urllib.error.HTTPError as error:
-        detail = error.read().decode("utf-8", errors="ignore")
-        if payload.get("reasoning") and "reasoning" in detail.lower():
-            payload.pop("reasoning", None)
+    resp_data = None
+    for _attempt in range(3):
+        try:
             resp_data = _read(payload)
-        else:
+            break
+        except urllib.error.HTTPError as error:
+            detail = error.read().decode("utf-8", errors="ignore")
+            if payload.get("reasoning") and "reasoning" in detail.lower():
+                payload.pop("reasoning", None)
+                continue
+            new_cap = _extract_allowed_max_tokens_from_error(detail, int(payload.get("max_tokens") or 0))
+            if error.code == 400 and new_cap and new_cap < int(payload.get("max_tokens") or 0):
+                OPENROUTER_MAX_OUTPUT[resolved_model] = new_cap
+                payload["max_tokens"] = new_cap
+                continue
             raise
     choice = resp_data.get("choices", [{}])[0]
     msg_obj = choice.get("message", {})
@@ -2099,7 +2184,7 @@ class ChatRequest(BaseModel):
     system_prompt: Optional[str] = None
     temperature: Optional[float] = 0.2
     top_k: Optional[int] = 40
-    max_tokens: Optional[int] = 65536
+    max_tokens: Optional[int] = None
     context_tokens: Optional[int] = 1048576
     witness_limit: Optional[int] = None
     death_max: Optional[int] = None  # سقف وفاة المؤلف (هـ) يحدده الباحث؛ بلا تحديد = بحث مفتوح بلا سقف زمني
@@ -2142,6 +2227,7 @@ class ChatRequest(BaseModel):
     plan_indexes: bool = True  # خيار «رسم خطة البحث وفهارسها»: معطّلًا لا يرسم وكيل الخطة خطة ولا فهارس
     tools_manager: bool = True  # خيار «مدير الأدوات»: معطّلًا لا يعمل مدير أدوات ولو كان في المجموعة؛ ومفعّلًا بلا مدير في المجموعة يُضاف الافتراضي
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
+    is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
 
 
 class BookResolveRequest(BaseModel):
@@ -16210,7 +16296,7 @@ def _consult_research_advisors(
                 model_id=normalize_model_id(ag.get("model") or "google/gemini-2.5-pro"),
                 messages=[{"role": "system", "content": _sys},
                           {"role": "user", "content": f"المسألة المعروضة على الفريق: {query}"}],
-                api_key=api_key, temperature=0.2, max_tokens=20000, timeout=300,
+                api_key=api_key, temperature=0.2, max_tokens=None, timeout=300,
                 # مخرَج المستشار قائمة JSON قصيرة: تفكير max كان يحرق دقائق
                 # في توليد مخفي لا يظهر في الترشيحات؛ high يكفي ويُسرّع المجلس.
                 thinking_level={"max": "high"}.get(str(ag.get("thinking") or "").lower(),
@@ -16257,7 +16343,7 @@ def _consult_research_advisors(
                     {"role": "system", "content": _sys + "\nمصدر تفكيرك نتائج بحث ويب (Tavily). استخرج منها أسماء الكتب التراثية الأصلية فقط، لا مقالات معاصرة سندًا."},
                     {"role": "user", "content": f"المسألة: {query}\n\nنتائج الشبكة:\n{blob[:8000]}"},
                 ],
-                api_key=api_key, temperature=0.2, max_tokens=64000, timeout=300,
+                api_key=api_key, temperature=0.2, max_tokens=None, timeout=300,
                 thinking_level=str(tav_ag.get("thinking") or "medium"),
             ) or ""
             parsed = _parse_advisor_json(raw)
@@ -16445,7 +16531,7 @@ def _consult_research_advisors(
                 model_id=normalize_model_id(director_model),
                 messages=[{"role": "system", "content": _dsys},
                           {"role": "user", "content": f"المسألة: {query}\n\nفريقك وكتبهم:\n" + "\n".join(spec_lines) + "\n\nالترشيحات ومرشحوها من الشاملة:\n" + "\n".join(prop_lines)}],
-                api_key=api_key, temperature=0.1, max_tokens=20000, timeout=300,
+                api_key=api_key, temperature=0.1, max_tokens=None, timeout=300,
                 thinking_level="high",
             ) or ""
             print(f"🧭 [Advisors] مطابقة المدير وإسناده ({director_model}) في "
@@ -16626,7 +16712,7 @@ def _build_core_agents(
                 model_id=normalize_model_id(director_model),
                 messages=[{"role": "system", "content": _csys},
                           {"role": "user", "content": _cuser}],
-                api_key=api_key, temperature=0.2, max_tokens=64000, timeout=300,
+                api_key=api_key, temperature=0.2, max_tokens=None, timeout=300,
                 thinking_level="high",
             ) or ""
             for obj in reversed(_extract_json_objects(raw)):
@@ -16856,7 +16942,7 @@ def _build_evidence_ledger(
             model_id=normalize_model_id(model),
             messages=[{"role": "system", "content": _lsys},
                       {"role": "user", "content": f"المسألة: {query}\n\nبطاقات الفريق:\n\n" + "\n\n---\n\n".join(blocks)}],
-            api_key=api_key, temperature=0.1, max_tokens=64000, timeout=300,
+            api_key=api_key, temperature=0.1, max_tokens=None, timeout=300,
             thinking_level="high",
         ) or ""
     except Exception as _lerr:
@@ -16905,7 +16991,7 @@ def _build_research_plan(
             model_id=normalize_model_id(model),
             messages=[{"role": "system", "content": _sys},
                       {"role": "user", "content": f"المسألة: {query}\n\nسجل الأدلة:\n{material[:130000]}"}],
-            api_key=api_key, temperature=0.2, max_tokens=24000, timeout=300,
+            api_key=api_key, temperature=0.2, max_tokens=None, timeout=300,
             thinking_level="high",
         ) or ""
     except Exception as _perr:
@@ -20378,7 +20464,7 @@ def _ms_plan_sync(payload: dict, key: str) -> Dict[str, Any]:
     plan = {}
     for _attempt in range(2):
         raw = call_openrouter_raw(planner_model, [{"role": "user", "content": _prompt}],
-                                  key, temperature=0.2, max_tokens=16000, timeout=420)
+                                  key, temperature=0.2, max_tokens=None, timeout=420)
         plan = _ms_parse_json(raw) or {}
         if plan.get("items"):
             break
@@ -20407,7 +20493,7 @@ def _ms_plan_sync(payload: dict, key: str) -> Dict[str, Any]:
         mraw = call_openrouter_raw(manager_model, [{"role": "user", "content": MS_MANAGER_PLAN_PROMPT.format(
             title=title, author=author or "غير معروف", n_chars=len(text), cap=cap,
             plan=json.dumps({"overview": plan.get("overview") or "", "items": items}, ensure_ascii=False))}],
-            key, temperature=0.1, max_tokens=16000, timeout=420)
+            key, temperature=0.1, max_tokens=None, timeout=420)
         mp = _ms_parse_json(mraw) or {}
         approved = []
         for it in (mp.get("items") or [])[:cap]:
@@ -23098,17 +23184,11 @@ def _free_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
             "أجب من ذاكرتك إن أسعفتك؛ فإن لم تسعفك بجواب موثوق فاعتذر صراحة وبيّن أن ذاكرتك لا تسعفك هنا، واطلب منه تفعيل أداة بحث الويب (أيقونة الكرة الأرضية بجانب أيقونة المرفقات) لتبحث له في الويب عن سؤاله. لا تختلق معلومة ولا تدّع بحثًا لم يجرِ.")}] + dialog
 
     def _read(payload: dict) -> dict:
-        http_req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                     "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni Free Chat"},
-            data=json.dumps(payload).encode("utf-8"))
-        with urllib.request.urlopen(http_req, timeout=300) as resp:
-            return json.loads(resp.read().decode("utf-8"))
+        return _openrouter_chat_read(key, payload)
 
     payload = {"model": model, "messages": dialog,
                "temperature": float(req.temperature if req.temperature is not None else 0.7),
-               "max_tokens": min(int(req.max_tokens or 65536), 65536)}
+               "max_tokens": resolve_model_max_output_tokens(model)}
     if web_on:
         payload["tools"] = [{
             "type": "function",
@@ -23279,27 +23359,38 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
 
 def _openrouter_chat_read(key: str, payload: dict) -> dict:
     """نداء OpenRouter واحد؛ خطأ المزود يُرفع بنصّه (رسالته ورمزه)
-    لا برقم HTTP مجرد — حتى يعرف الباحث أن نموذجه تقاعد مثلًا
-    (حادثة 2026-12-01: «404» وحده أخفى سبب فشل وضع MCP الخام)."""
-    o_req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                 "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni MCP"},
-        data=json.dumps(payload).encode("utf-8"))
-    try:
-        with urllib.request.urlopen(o_req, timeout=240) as resp:
-            return json.loads(resp.read().decode("utf-8"))
-    except urllib.error.HTTPError as exc:
-        detail = ""
+    لا برقم HTTP مجرد — مع تراجع تلقائي ذكي إذا اعترض المزوّد على max_tokens (1.10.962)."""
+    cur_payload = dict(payload)
+    model_id = str(cur_payload.get("model") or "").strip()
+    for _attempt in range(3):
+        o_req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+                     "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni MCP"},
+            data=json.dumps(cur_payload).encode("utf-8"))
         try:
-            raw_body = exc.read().decode("utf-8", "replace")
-            parsed = json.loads(raw_body)
-            detail = str((parsed.get("error") or {}).get("message")
-                         or raw_body)[:400]
-        except Exception:
+            with urllib.request.urlopen(o_req, timeout=240) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except urllib.error.HTTPError as exc:
             detail = ""
-        raise RuntimeError(
-            f"خطأ المزود ({exc.code}): {detail or exc.reason}") from exc
+            try:
+                raw_body = exc.read().decode("utf-8", "replace")
+                parsed = json.loads(raw_body)
+                detail = str((parsed.get("error") or {}).get("message")
+                             or raw_body)[:400]
+            except Exception:
+                detail = ""
+            if exc.code == 400 and cur_payload.get("max_tokens"):
+                new_cap = _extract_allowed_max_tokens_from_error(detail, int(cur_payload.get("max_tokens") or 0))
+                if new_cap and new_cap < int(cur_payload.get("max_tokens") or 0):
+                    if model_id:
+                        OPENROUTER_MAX_OUTPUT[model_id] = new_cap
+                        OPENROUTER_MAX_OUTPUT[normalize_model_id(model_id)] = new_cap
+                    cur_payload["max_tokens"] = new_cap
+                    continue
+            raise RuntimeError(
+                f"خطأ المزود ({exc.code}): {detail or exc.reason}") from exc
+    raise RuntimeError("تعذر إتمام الطلب إلى OpenRouter بعد محاولات ضبط سقف التوكن.")
 
 
 def _mcp_model_loop(*, key: str, model: str, request: Any,
@@ -23324,7 +23415,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     dialog = ([{"role": "system", "content": sys_prompt}] if sys_prompt else []) + list(messages)
     payload: Dict[str, Any] = {
         "model": model, "messages": dialog, "temperature": float(temperature),
-        "max_tokens": 65536, "tools": tools, "tool_choice": "auto",
+        "max_tokens": resolve_model_max_output_tokens(model), "tools": tools, "tool_choice": "auto",
     }
     attach_reasoning(payload, model, thinking_level)
     trace: List[str] = []
@@ -23528,6 +23619,21 @@ def _mcp_plan_and_tools_brief(*, key: str, model: str, question: str,
         tools_part = txt[m_tools.end():].strip()
         return plan_part, tools_part
     return txt, ""
+
+
+_AMENDMENT_CRITICAL_VERIFY_RULE = (
+    "══ ضابط التعامل العلمي مع الاستدراك والملاحظات النقدية (ملزم) ══\n"
+    "١- هذا الطلب استدراكٌ مقترح بناءً على ملاحظة نموذج التدقيق/النقد؛ "
+    "لا يلزمك الالتزام به ولا التسليم بصحته إن لم يكن له وجه علمي صحيح معتبر "
+    "أو خالف ما ثبت في الأصول أو خرج عن محل النزاع.\n"
+    "٢- قبل القبول أو الرد: تحقّق من النقطة المستدرَكة عبر إرسال استعلام محدد "
+    "لأدوات الشاملة (MCP) حول هذه النقطة بالذات لتمحيص صحة دعوى المستدرِك في الأصول.\n"
+    "٣- إن تبيّن أن للملاحظة وجهًا علميًا معتبرًا وموثقًا في المصادر: استدركها "
+    "وحرّرها بدقة مع التوثيق الكامل.\n"
+    "٤- وإن تبيّن ضعف الملاحظة أو خطؤها أو عدم مناسبتها أو أن المسألة مستوفاة "
+    "بما يغني عنها: فلك كامل الحق في الاعتراض العلمي الصريح مع بيان وجه الاعتراض "
+    "ودليله الموثّق من الأصول."
+)
 
 
 _MCP_PRINT_RULE = (
@@ -24982,26 +25088,27 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_prompt},
         ]
-        # ميزانية 8192 + thinking_level="low" حتى لا تبتلع نماذج التفكير (مثل openai/gpt-5)
-        # كامل الميزانية قبل كتابة نص الـ JSON (حادثة 2026-12-02 22:15 — 1.10.958)
+        # رفع سقف الإخراج لأعلى حد يتيحه النموذج كي لا تبتلع نماذج التفكير (مثل openai/gpt-5)
+        # كامل الميزانية قبل كتابة نص الـ JSON (1.10.962)
+        crit_max_tok = resolve_model_max_output_tokens(model_id)
         raw = call_openrouter_raw(
             model_id=model_id,
             messages=msgs,
             api_key=key,
             temperature=0.2,
-            max_tokens=8192,
-            timeout=110,
+            max_tokens=crit_max_tok,
+            timeout=150,
             thinking_level="low",
         )
         if not (raw or "").strip():
-            # إعادة محاولة ثانية بميزانية أوسع وتفكير أدنى إذا استنفد النموذج التوكنات
+            # إعادة محاولة ثانية بتفكير أدنى مع الحفاظ على السقف الأعلى للنموذج
             raw = call_openrouter_raw(
                 model_id=model_id,
                 messages=msgs,
                 api_key=key,
                 temperature=0.2,
-                max_tokens=16384,
-                timeout=120,
+                max_tokens=crit_max_tok,
+                timeout=150,
                 thinking_level="minimal",
             )
         parsed = _parse_audit_critique_json(raw or "")
@@ -25144,7 +25251,10 @@ def _build_consolidate_messages(
         "٥- **أمانة التوثيق المطلقة:** يُمنع اختلاق أي كتاب أو جزء أو صفحة أو رقم حديث لم يرد في "
         "البحث الأصلي أو في الاستدراكات المزوّدة لك؛ انقل أسماء الكتب وطبعاتها وأجزاءها وصفحاتها "
         "حرفيًا كما وردت فيها دون تغيير، ويُمنع ترك أي حاشية فارغة.\n"
-        "٦- لا تُشِر إلى وجود «استدراكات» أو «تعديلات» أو «دمج» في المتن؛ أخرج البحث كأنما صيغ دفعةً واحدة.\n\n"
+        "٦- **احترام اعتراض النموذج الأصلي في الاستدراك:** إذا اعترض النموذج الأصلي في جولة الاستدراك "
+        "على ملاحظة من ملاحظات المدقّق وبيّن وجه الاعتراض ودليله الموثّق من الأصول، فلا تُدمج الملاحظة "
+        "المردودة كأنها صواب مسلّم، بل اعتمد ما حرّره النموذج الأصلي بعد التحقق والتمحيص.\n"
+        "٧- لا تُشِر إلى وجود «استدراكات» أو «تعديلات» أو «دمج» في المتن؛ أخرج البحث كأنما صيغ دفعةً واحدة.\n\n"
         + _MCP_PRINT_RULE
     )
 
@@ -25196,13 +25306,14 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
 
     def _run():
         t0 = time.monotonic()
-        # استدعاء مباشر للنموذج الأساسي عبر call_openrouter_raw — صفر أدوات MCP!
+        # استدعاء مباشر للنموذج الأساسي عبر call_openrouter_raw بأعلى سقف توكنات يتيحه النموذج — صفر أدوات MCP!
+        model_max_tok = resolve_model_max_output_tokens(model_id, min_floor=32768)
         merged = call_openrouter_raw(
             model_id=model_id,
             messages=msgs,
             api_key=key,
             temperature=0.2,
-            max_tokens=32768,
+            max_tokens=model_max_tok,
             timeout=240,
             thinking_level="low",
         )
@@ -25236,7 +25347,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
                     messages=cont_msgs,
                     api_key=key,
                     temperature=0.1,
-                    max_tokens=16384,
+                    max_tokens=model_max_tok,
                     timeout=180,
                     thinking_level="low",
                 )
@@ -25435,6 +25546,10 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 # صيغة الإحالة القياسية يجب أن يكتبها النموذج نفسه في
                 # جوابه حتى يقرأها ختم الطباعة الحتمي بعد الحلقة.
                 loop_guidance = (loop_guidance or "") + "\n\n" + _MCP_PRINT_RULE
+            if getattr(req, "is_amendment", False):
+                # توجيه الاستدراك النقدي: لا يُلزم النموذج بملاحظة المدقق إن لم يثبت وجهها،
+                # وله حق الاعتراض الموثق والتحقق باستعلام MCP محدد (1.10.962)
+                loop_guidance = ((loop_guidance or "") + "\n\n" + _AMENDMENT_CRITICAL_VERIFY_RULE).strip()
             print(f"🔌 [MCP Direct] {name} بنموذجه {model} — {len(tools)} أداة "
                   f"({('موجّه: ' + '، '.join(stage_names)) if stage_names else 'مجرد'})",
                   flush=True)
@@ -25532,7 +25647,7 @@ def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
         out = _mcp_model_loop(
             key=key, model=model, request=request, messages=messages,
             tools=tools, mapping=mapping, thinking_level=req.thinking_level,
-            guidance=None,
+            guidance=(_AMENDMENT_CRITICAL_VERIFY_RULE if getattr(req, "is_amendment", False) else None),
             temperature=float(req.temperature if req.temperature is not None else 0.2))
         audit_obj = _build_research_audit(
             out["text"],
@@ -26880,8 +26995,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
             ag_freq_pen = float(ag.get("frequency_penalty")) if (ag.get("frequency_penalty") is not None and str(ag.get("frequency_penalty")).strip() != "") else None
             ag_pres_pen = float(ag.get("presence_penalty")) if (ag.get("presence_penalty") is not None and str(ag.get("presence_penalty")).strip() != "") else None
             ag_rep_pen = float(ag.get("repetition_penalty")) if (ag.get("repetition_penalty") is not None and str(ag.get("repetition_penalty")).strip() != "") else None
-            raw_output_tokens = int(ag.get("max_tokens") or 65536)
-            ag_max_tokens = 65536 if raw_output_tokens > 131072 else max(1024, raw_output_tokens)
+            ag_max_tokens = resolve_model_max_output_tokens(ag_model)
 
             if _is_manager and manager_tools:
                 sub_sys += "\nأنت مدير الأدوات في فريقك: لديك أدوات المغني الداخلية المركّبة والتوثيقية وحدك. مهمتك جلب حزم شواهد موثقة للمسألة (research_evidence أولًا بنطاق كتب مغلق، واستشارة locate_in_book لتحديد مدى باب المسألة في الكتب الضخمة قبل القراءة، وقراءة الصفحات ومطابقتها عند الحاجة) وإعادتها إلى مدير المشروع بعزوها وحالة مطابقتها كما هي. لا تكتب التحليل النهائي ولا الترجيح، ولا تنقل في تقريرك إلا ما حالته MATCH_EXACT أو MATCH_NORMALIZED، وصرّح بما تعذر توثيقه. واختم تقريرك بقسم عنوانه حرفيًا «ما تعذر» تذكر فيه بنطاقات صريحة ما بحثت عنه ولم تجده أو لم يثبت."
@@ -27715,21 +27829,10 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
 
             call_model = normalize_model_id(req.model or "")
             def _get_safe_max_tokens_for_model(m_name: str, req_tokens: Optional[int] = None) -> int:
-                m_lower = (m_name or "").lower()
-                if "claude-3.7" in m_lower or "claude-3-7" in m_lower:
-                    max_allowed = 64000
-                elif "claude" in m_lower or "deepseek" in m_lower or "qwen" in m_lower or "llama" in m_lower or "mistral" in m_lower:
-                    max_allowed = 8192
-                elif "gpt-4o-mini" in m_lower or "o3" in m_lower or "o1" in m_lower:
-                    max_allowed = 16384
-                elif "gpt-4" in m_lower:
-                    max_allowed = 4096
-                elif "gemini" in m_lower:
-                    max_allowed = 65536
-                else:
-                    max_allowed = 8192
-                if req_tokens and 512 <= req_tokens <= max_allowed:
-                    return req_tokens
+                # 1.10.962: رفع سقف الإخراج تلقائيًا إلى أعلى حد يتيحه النموذج لئلا تنقطع الأبحاث المطوّلة
+                max_allowed = resolve_model_max_output_tokens(m_name)
+                if req.custom_generation and req_tokens and 512 <= int(req_tokens) <= max_allowed:
+                    return int(req_tokens)
                 return max_allowed
 
             def _custom_output_limit(req_tokens: Optional[int]) -> int:
@@ -27759,6 +27862,11 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                     tok_limit = _get_safe_max_tokens_for_model(target_model, req.max_tokens)
                 mcp_tools, mcp_map = mcp_openai_tools(req.mcp_servers or []) if allow_tools else ([], {})
                 dialog = list(messages_payload)
+                if getattr(req, "is_amendment", False):
+                    dialog = [{
+                        "role": "system",
+                        "content": _AMENDMENT_CRITICAL_VERIFY_RULE
+                    }] + dialog
                 if mcp_tools:
                     dialog = [{
                         "role": "system",
@@ -27808,11 +27916,17 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                 except urllib.error.HTTPError as error:
                     detail = error.read().decode("utf-8", errors="ignore")
                     print(f"Provider HTTP {error.code} for {target_model}: {detail[:300]}", flush=True)
-                    # سلّم تجريد: أسقط المعاملات الاختيارية واحداً تلو الآخر قبل الاستسلام،
-                    # واحفظ نص الرفض الحقيقي بدل ابتلاعه.
-                    for _strip in ("reasoning", "tools", "sampling"):
+                    # سلّم تجريد: أسقط المعاملات الاختيارية أو خفّض max_tokens عند رفض المزوّد (1.10.962)
+                    for _strip in ("max_tokens", "reasoning", "tools", "sampling"):
                         try:
-                            if _strip == "reasoning" and payload.get("reasoning"):
+                            if _strip == "max_tokens" and error.code == 400:
+                                _new_cap = _extract_allowed_max_tokens_from_error(detail, int(payload.get("max_tokens") or 0))
+                                if _new_cap and _new_cap < int(payload.get("max_tokens") or 0):
+                                    OPENROUTER_MAX_OUTPUT[target_model] = _new_cap
+                                    payload["max_tokens"] = _new_cap
+                                else:
+                                    continue
+                            elif _strip == "reasoning" and payload.get("reasoning"):
                                 payload.pop("reasoning", None)
                                 applied_effort = None
                             elif _strip == "tools" and payload.get("tools"):
@@ -27873,7 +27987,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         # رد فارغ: غالباً استهلك التفكير الداخلي حد الإخراج كله.
                         # أعد مرة بسقف أعلى وبلا معلمة تفكير قبل إعلان الفشل.
                         _empty_retried = True
-                        payload["max_tokens"] = min(65536, max(int(payload.get("max_tokens") or 0) * 2, 16384))
+                        payload["max_tokens"] = resolve_model_max_output_tokens(target_model)
                         if payload.pop("reasoning", None):
                             applied_effort = None
                         print(f"Empty reply from {target_model} (finish_reason={choice.get('finish_reason')}); retrying with max_tokens={payload['max_tokens']}", flush=True)
@@ -28029,7 +28143,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                             {"role": "system", "content": "أنت النموذج الأساسي المحقق. قبل الكتابة رتّب بطاقات أدلة من الشواهد المرفقة (الدعوى، الكتاب والجزء والصفحة، النص، نوع الدليل ومذهب كتابه)، ثم اكتب الجواب البحثي الكامل مبنيًا عليها بلا أدوات وبلا بحث جديد. لا تنسب مذهبًا إلا ببطاقة كتابه أو بطاقة خلاف تنص على النسبة، وانقل الشواهد الوثيقة بلفظها، وأحل في حواش مستقلة باسم الكتاب والجزء والصفحة، ولا تفت من الذاكرة. ولا ترفع درجة حديث فوق حكم بطاقته، وانسب أحكام التواتر والتصحيح لقائلها لا تطلقها من عندك."},
                             {"role": "user", "content": f"السؤال: {last_user_msg}\n\nشواهد حزمة البحث الموثقة بجولاتها:\n" + "\n".join(_digest[:40])},
                         ],
-                        temperature=0.2, max_tokens=24576, timeout=150, thinking_level="low",
+                        temperature=0.2, max_tokens=None, timeout=150, thinking_level="low",
                     )
         except Exception as _resume_err:
             print(f"📦 [Research Resume] تعذر الاستئناف من الحزمة: {_resume_err}", flush=True)
@@ -28122,7 +28236,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                                 f"استدعى مدير المشروع كتاب «{_btitle2}» وأضافه إلى بطاقتك لأنه منقول عنه بالواسطة في بحث منجز وهو أصله المباشر. نفّذ مهمة التحقق الآتية من هذا الكتاب نفسه حصرًا، وابدأ ببطاقات الأدلة ثم التحرير. إن لم تجد المطلوب فيه فصرّح بذلك ولا تُكمل من غيره.")},
                             {"role": "user", "content": f"مهمة التحقق من المدير: {_btask}\n\nالنصوص المسترجعة من الكتاب المستدعى «{_btitle2}» ({len(_cits2)} مقطعًا):\n{_snips2 or 'لم يُرجع الكتاب شاهدًا في هذه المهمة.'}"},
                         ],
-                        api_key=_dkey, temperature=0.2, max_tokens=24576, timeout=150,
+                        api_key=_dkey, temperature=0.2, max_tokens=None, timeout=150,
                         thinking_level=str(_ag2.get("thinking") or "").strip() or None) or ""
                     subagents_dossiers.append({"name": _ag2.get("name"), "desc": _ag2.get("desc") or "",
                                                "model": _ag2.get("model"), "books": [_entry2],
@@ -28202,7 +28316,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                                 f"النصوص المسترجعة من نطاق أصول الواسطة ({len(_tcits)} مقطعًا):\n"
                                 f"{_tsnips or 'لم يُرجع النطاق شاهدًا في هذه المهمة.'}")},
                         ],
-                        api_key=_dkey, temperature=0.2, max_tokens=24576, timeout=150,
+                        api_key=_dkey, temperature=0.2, max_tokens=None, timeout=150,
                         thinking_level="high") or ""
                     print(f"🪪 [Temp Agent] أنشأ المدير وكيلًا مؤقتًا لنطاق {len(_entries)} كتابًا من أصول الواسطة ({len(_tcits)} شاهدًا)", flush=True)
                     subagents_dossiers.append({
@@ -28306,7 +28420,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                                 "طلبك مدير المشروع أثناء جلسة مناقشة استكمالية حول بحث منجز. نفّذ المهمة الآتية من المقاطع المرفقة حصرًا، وابدأ ببطاقات الأدلة (الدعوى، الإحالة منسوخة حرفيًا، النص، نوع الدليل ومذهب كتابه) ثم التحرير المبني عليها. لا تُكمل من الذاكرة، وإن لم تجد فصرّح بذلك. قاعدة طبقات صارمة: الشروح المعاصرة وتفريغات الدروس ليست سندًا لمتن حديث أو حكم مذهب أو إجماع؛ لا تنقل عنها بالواسطة، وإن أشارت إلى أصل تراثي فاذكره للاستدلال على موضعه وابنِ على الأصل وحده إن وجدته.")},
                             {"role": "user", "content": f"المهمة المطلوبة من المدير: {_otask}\n\nالنصوص المسترجعة من نطاق كتبك ({len(_cits)} مقطعًا):\n{_snips or 'لم يُرجع النطاق شاهدًا.'}"},
                         ],
-                        api_key=_dkey, temperature=0.2, max_tokens=24576, timeout=150,
+                        api_key=_dkey, temperature=0.2, max_tokens=None, timeout=150,
                         thinking_level=str(_ag.get("thinking") or "").strip() or None) or ""
                     print(f"🗣️ [Discussion Dispatch] نفّذ المدير طلبًا للوكيل '{_ag.get('name')}' ({len(_cits)} شاهدًا، تقرير {len(_rep)} حرفًا)", flush=True)
                     subagents_dossiers.append({"name": _ag.get("name"), "desc": _ag.get("desc") or "",
@@ -28327,7 +28441,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                             + (" ولأن هذه جولة ضبط مخاطر، اختم سطرًا لكل بند عالجته: «البند: [رقم] العنوان | ما فُعل: ... | نسبة المعالجة: NN٪ | يحتاج قرار الباحث: نعم/لا»." if _risk_control_selected else ""))},
                         {"role": "user", "content": f"سؤال الباحث/موضوع الجولة: {last_user_msg}\n\nنتائج طلباتك المنفذة (تقارير وكلاء ونصوص صفحات مجلوبة بتقليب الصفحات):\n" + "\n\n".join(_reports)},
                     ],
-                    api_key=_dkey, temperature=0.2, max_tokens=24576, timeout=200,
+                    api_key=_dkey, temperature=0.2, max_tokens=None, timeout=200,
                     thinking_level=req.thinking_level) or ""
                 if _follow.strip():
                     live_reply = _follow
@@ -28431,7 +28545,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         {"role": "user", "content": live_reply},
                     ],
                     api_key=owner_openrouter_key(request, req.api_key),
-                    temperature=0.1, max_tokens=65536, timeout=300,
+                    temperature=0.1, max_tokens=resolve_model_max_output_tokens(call_model), timeout=300,
                     thinking_level="low") or ""
                 if len(_clean.strip()) >= int(len(live_reply) * 0.6):
                     print(f"🔒 [Finalize Purge] نُقّيت الصياغة النهائية من {_meta_hits} عبارة عملية", flush=True)
@@ -28457,7 +28571,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                 model_id=_SYNTHESIS_RESCUE_MODEL,
                 messages=messages_payload,
                 api_key=owner_openrouter_key(request, req.api_key),
-                temperature=0.2, max_tokens=65536, timeout=600,
+                temperature=0.2, max_tokens=resolve_model_max_output_tokens(_SYNTHESIS_RESCUE_MODEL), timeout=600,
                 thinking_level="high") or ""
             if len(_rescued.strip()) >= 10000 and len(_rescued) > _orig_len * 1.5:
                 live_reply = _rescued
@@ -29249,6 +29363,7 @@ def _parse_openrouter_model(m: dict) -> dict:
             "design_arena": benchmarks.get("design_arena") or []
         },
         "top_provider": m.get("top_provider") or {},
+        "max_completion_tokens": remember_model_max_output(m.get("id"), m.get("top_provider")),
         "reasoning": remember_model_reasoning(m.get("id"), m.get("reasoning"))
     }
 
@@ -29276,6 +29391,8 @@ def _fetch_openrouter_models(key: str) -> dict:
             slug = raw.get("canonical_slug")
             if slug and slug != model_id:
                 OPENROUTER_REASONING[slug] = OPENROUTER_REASONING.get(model_id)
+                if model_id in OPENROUTER_MAX_OUTPUT:
+                    OPENROUTER_MAX_OUTPUT[slug] = OPENROUTER_MAX_OUTPUT[model_id]
             current = by_id.get(model_id)
             if current:
                 merged: List[str] = []

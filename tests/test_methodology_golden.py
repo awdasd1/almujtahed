@@ -3810,6 +3810,57 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertFalse(chk["complete"], "يجب اكتشاف نقص الحاشية (٢)")
         self.assertIn(2, chk["missing_fn_nums"])
 
+    def test_model_max_output_tokens_and_amendment_critical_autonomy_1_10_962(self):
+        """1.10.962:
+        1) رفع سقف max_tokens في كامل التطبيق إلى أعلى حد يتيحه النموذج عبر
+           resolve_model_max_output_tokens + OPENROUTER_MAX_OUTPUT + حماية التراجع عند 400.
+        2) توجيه النموذج الأصلي في جولة الاستدراك أنه غير مُلزَم بملاحظة المدقق/الناقد
+           إن لم يكن لها وجه صحيح معتبر، وله حق الاعتراض الموثق والتحقق باستعلام MCP محدد."""
+        import inspect
+        import web_ui.server as srv
+
+        # 1) سقف التوكن الأعلى لكل نموذج
+        self.assertTrue(hasattr(srv, "resolve_model_max_output_tokens"))
+        self.assertTrue(hasattr(srv, "OPENROUTER_MAX_OUTPUT"))
+        self.assertGreaterEqual(srv.resolve_model_max_output_tokens("anthropic/claude-sonnet-5.5"), 64000)
+        self.assertGreaterEqual(srv.resolve_model_max_output_tokens("openai/gpt-5"), 128000)
+        self.assertGreaterEqual(srv.resolve_model_max_output_tokens("google/gemini-4-neon"), 65536)
+        self.assertGreaterEqual(srv.resolve_model_max_output_tokens("meta/muse-wonder"), 65536)
+
+        # التقاط السقف الفعلي من كتالوج OpenRouter (top_provider.max_completion_tokens)
+        srv._parse_openrouter_model({
+            "id": "test-vendor/scholar-max-96k",
+            "top_provider": {"max_completion_tokens": 96000},
+        })
+        self.assertEqual(srv.resolve_model_max_output_tokens("test-vendor/scholar-max-96k"), 96000)
+        srv.OPENROUTER_MAX_OUTPUT.pop("test-vendor/scholar-max-96k", None)
+
+        # حماية التراجع الذكي من رسائل 400 للمزوّد
+        self.assertEqual(srv._extract_allowed_max_tokens_from_error("max_tokens exceeds maximum of 16384", 65536), 16384)
+        self.assertLess(srv._extract_allowed_max_tokens_from_error("max_tokens too large", 65536), 65536)
+
+        # استخدام resolve_model_max_output_tokens في المسارات الرئيسية
+        for fn_obj in (srv._mcp_model_loop, srv.api_chat_consolidate, srv.api_chat_audit_critique):
+            self.assertIn("resolve_model_max_output_tokens", inspect.getsource(fn_obj))
+
+        # 2) استقلالية النموذج الأصلي في الاستدراك وحق الاعتراض والتحقق عبر MCP
+        self.assertTrue(hasattr(srv, "_AMENDMENT_CRITICAL_VERIFY_RULE"))
+        rule = srv._AMENDMENT_CRITICAL_VERIFY_RULE
+        self.assertIn("لا يلزمك", rule)
+        self.assertIn("الاعتراض", rule)
+        self.assertIn("استعلام", rule)
+
+        req_fields = getattr(srv.ChatRequest, "model_fields", {}) or {}
+        self.assertIn("is_amendment", req_fields, "يجب دعم حقل is_amendment في ChatRequest")
+
+        # التوجيه داخل الدمج يراعي حالة اعتراض النموذج الأصلي في الاستدراك
+        cons_msgs = srv._build_consolidate_messages("سؤال", "<p>أصل</p>", [{"prompt": "استدراك", "answer": "<p>رد</p>"}])
+        self.assertIn("اعترض", cons_msgs[0]["content"])
+
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        self.assertIn("is_amendment:", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

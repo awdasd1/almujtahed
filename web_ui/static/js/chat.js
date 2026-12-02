@@ -4319,6 +4319,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         mcp_servers: (freeMode || customMode) ? [] : ((useRawMcp || useMcpDirect) ? [] : mcpPayload),
         raw_mcp: useRawMcp,
         mcp_direct: useMcpDirect ? mcpDirectInfo.entries : null,
+        is_amendment: !!(options && options.isAmendment),
         media_kind: mediaKind === 'image' || mediaKind === 'video' ? mediaKind : null,
         mcp_for_agents: localStorage.getItem('almojtahed_mcp_for_agents') === '1',
         research_anchors: chatResearchOption('anchors'),
