@@ -437,6 +437,7 @@ def _search_tier_batch(works: List[tuple], quote: str, db_path: str) -> List[Dic
         return []
     bid_to_work: Dict[int, tuple] = {}
     ed_rank: Dict[int, int] = {}
+    primary_bids: List[int] = []
     all_bids: List[int] = []
     for work_name, famous in works:
         eds = editions_for_work(work_name, db_path)
@@ -446,21 +447,29 @@ def _search_tier_batch(works: List[tuple], quote: str, db_path: str) -> List[Dic
                 bid_to_work[bid] = (work_name, famous, ed.get("title") or work_name)
                 ed_rank[bid] = idx_ed
                 all_bids.append(bid)
+                if idx_ed == 0:
+                    primary_bids.append(bid)
     if not all_bids:
         return []
     search = _search()
     hits = []
     probe_phrase = " ".join(words[:7])
     distinct = sorted(set(words), key=len, reverse=True)[:6]
-    # نبحث كل طبعات أعمال الطبقة بضربة Lucene واحدة وبسقف كافٍ لئلا يطغى كتاب واحد
-    # (كصحيح مسلم) على الآخر (كصحيح البخاري)، ثم نفضّل الطبعة الأولى المحسومة لكل عمل.
-    for q_try, q_mode in (
-        (probe_phrase, "phrase"),
-        (" ".join(distinct), "words"),
-        (" ".join(distinct[:5]), "root"),
-    ):
-        r = search.search(q_try, mode=q_mode, book_ids=all_bids, limit=max(36, len(works) * 14))
-        hits = r.get("results") or []
+    # البحث أولًا بالطبعة الموحّدة الأولى لكل عمل (مثل [1228, 1481] للصحيحين بدل 7 طبعات)
+    # لتسريع Lucene وضمان توحيد الطبعة، مع خط رجعة للطبعات البديلة فقط عند فراغ الطبعة الأولى (1.10.953).
+    bid_sets = [primary_bids] if primary_bids else []
+    if len(all_bids) > len(primary_bids):
+        bid_sets.append(all_bids)
+    for target_bids in bid_sets:
+        for q_try, q_mode in (
+            (probe_phrase, "phrase"),
+            (" ".join(distinct), "words"),
+            (" ".join(distinct[:5]), "root"),
+        ):
+            r = search.search(q_try, mode=q_mode, book_ids=target_bids, limit=max(24, len(works) * 12))
+            hits = r.get("results") or []
+            if hits:
+                break
         if hits:
             break
     if not hits:

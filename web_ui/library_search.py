@@ -643,9 +643,10 @@ class LibraryIndex:
                         break
             return madhhab, picked_auth
 
-        def _fetch_madhhab_layers(madhhab, cats, active_layers):
-            """استعلام واحد لكل مذهب (بدل 4 استعلامات للطبقات = خفض 75% من حمل Lucene على ويندوز)
-            ثم توزيع النتائج في الذاكرة على الطبقات الأربع حسب author_death_hijri."""
+        def _fetch_madhhab_unified(madhhab, cats, active_layers):
+            """استعلام موحّد لكل مذهب (1.10.953): يجلب في ضربة Lucene واحدة كلاً من
+            طبقات المذهب الأربع وأمهاته المعتمدة (التي يرجّحها _scholarly_rerank بـ ×1.45)،
+            ولا يطلق استعلام أمهات إضافي إلا إذا عاد أقل من 2 من أمهات ذلك المذهب."""
             alive = (death_max is None)
             lim = max(24, cap * len(active_layers) * 4)
             r = self.search(eff_topic, mode="phrase", categories=cats,
@@ -675,8 +676,40 @@ class LibraryIndex:
                         hits.extend(ra.get("results") or [])
                         break
 
-            # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات (مع تفضيل الطبعة ذات PDF)
             hits = LibraryIndex._prefer_pdf_editions(hits)
+
+            # استخلاص أمهات المذهب من الضربة الموحدة أولًا
+            auth_ids = self._authority_ids_for_madhhab(madhhab)
+            auth_set = set(int(x) for x in (auth_ids or []))
+            picked_auth, seen_a = [], set()
+            if auth_set:
+                for h in hits:
+                    try:
+                        bid_i = int(h.get("book_id") or 0)
+                    except Exception:
+                        bid_i = 0
+                    if bid_i not in auth_set:
+                        continue
+                    ek = self._edition_key(h)
+                    if ek in seen_a:
+                        continue
+                    seen_a.add(ek)
+                    picked_auth.append(h)
+                    if len(picked_auth) >= 4:
+                        break
+                # خط رجعة: إن لم تكفِ الضربة الموحدة لجلب 2 من أمهات المذهب نستكمل باستعلام الأمهات فقط
+                if len(picked_auth) < 2:
+                    _, extra_auth = _fetch_madhhab_auth(madhhab)
+                    for h in extra_auth or []:
+                        ek = self._edition_key(h)
+                        if ek in seen_a:
+                            continue
+                        seen_a.add(ek)
+                        picked_auth.append(h)
+                        if len(picked_auth) >= 4:
+                            break
+
+            # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات
             per_layer = {lname: [] for lname, _dmin, _emax in active_layers}
             seen_ed_layer = {lname: set() for lname, _dmin, _emax in active_layers}
             for h in hits:
@@ -685,7 +718,6 @@ class LibraryIndex:
                     if len(per_layer[lname]) >= cap:
                         continue
                     if d is None:
-                        # المعاصرون والأحياء يدخلون الطبقة المفتوحة الأخيرة
                         if emax is not None:
                             continue
                     else:
@@ -699,10 +731,11 @@ class LibraryIndex:
                     seen_ed_layer[lname].add(ek)
                     per_layer[lname].append(h)
                     break
-            return {
+            cells_out = {
                 (lname, madhhab): (mode_used if per_layer[lname] else None, per_layer[lname])
                 for lname, _dmin, _emax in active_layers
             }
+            return madhhab, picked_auth, cells_out
 
         import concurrent.futures as _cf
         active_layers = []
@@ -714,27 +747,25 @@ class LibraryIndex:
                 eff_max = death_max if dmax is None else min(dmax, death_max)
             active_layers.append((lname, dmin, eff_max))
 
-        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (5 استعلامات مذاهب بدل 20 خلية!)
+        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (5 استعلامات مذاهب موحدة بدل 10-20!)
         with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
             fut_enc = _ex.submit(_fetch_enc)
             fut_heads = _ex.submit(_fetch_heads)
             fut_ks = _ex.submit(_fetch_khilaf_shuruh)
-            fut_auths = [_ex.submit(_fetch_madhhab_auth, m) for m in self._MADHHAB_CATS.keys()]
-            fut_mlayers = [
-                _ex.submit(_fetch_madhhab_layers, madhhab, cats, active_layers)
+            fut_unified = [
+                _ex.submit(_fetch_madhhab_unified, madhhab, cats, active_layers)
                 for madhhab, cats in self._MADHHAB_CATS.items()
             ]
             enc = fut_enc.result()
             heads = fut_heads.result()
             khilaf_and_shuruh = fut_ks.result()
             key_authorities = {}
-            for fa in fut_auths:
-                mh, pa = fa.result()
+            cell_map = {}
+            for fu in fut_unified:
+                mh, pa, cmap = fu.result()
                 if pa:
                     key_authorities[mh] = pa
-            cell_map = {}
-            for fm in fut_mlayers:
-                cell_map.update(fm.result())
+                cell_map.update(cmap)
 
         layers_out, zeros, filled = [], [], 0
         for lname, _dmin, _eff_max in active_layers:

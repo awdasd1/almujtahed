@@ -23420,6 +23420,42 @@ def _mcp_tools_brief(*, key: str, model: str, question: str,
     return (raw or "").strip()
 
 
+_MCP_PLAN_BRIEF_ORIG = _mcp_plan_brief
+_MCP_TOOLS_BRIEF_ORIG = _mcp_tools_brief
+
+
+def _mcp_plan_and_tools_brief(*, key: str, model: str, question: str,
+                              tools: List[dict]) -> Tuple[str, str]:
+    """دمج خطة البحث الداخلية واستراتيجية الأدوات في استدعاء LLM واحد سريع (1.10.953)
+    بدل استدعاءَين منفصلَين قبل حلقة MCP (وفر زمنًا وتكلفة وتجنب انقطاع الخطة)."""
+    raw = call_openrouter_raw(
+        model_id=model,
+        messages=[
+            {"role": "system", "content": (
+                "أنت منسّق خطة البحث والأدوات في تطبيق المغني. أخرج قسمين موجزَين جدًا "
+                "وبلا مقدمات ولا إجابة عن المسألة:\n"
+                "[الخطة]\n"
+                "٥ إلى ٦ نقاط قصيرة: محاور المسألة مرتبة وألفاظها التراثية وأهم الأحاديث والأمهات.\n"
+                "[الأدوات]\n"
+                "٣ نقاط قصيرة لإنجاز البحث في جولتين كحد أقصى: "
+                "الجولة ١: fiqh_dossier + hadith_dossier(texts=[...]) دفعة واحدة؛ "
+                "الجولة ٢ (إن لزمت): read_pages_batch فقط ثم الكتابة فورًا.")},
+            {"role": "user", "content": (
+                f"المسألة:\n{question[:1200]}\n\nالأدوات المتاحة:\n"
+                f"{_mcp_tools_catalog_text(tools)}")}],
+        api_key=key, temperature=0.2, max_tokens=900, timeout=60,
+        thinking_level="none")
+    txt = (raw or "").strip()
+    if not txt:
+        return "", ""
+    m_tools = re.search(r"\[الأدوات\]|الأدوات\s*:", txt)
+    if m_tools:
+        plan_part = re.sub(r"^\s*\[الخطة\]\s*", "", txt[:m_tools.start()]).strip()
+        tools_part = txt[m_tools.end():].strip()
+        return plan_part, tools_part
+    return txt, ""
+
+
 _MCP_PRINT_RULE = (
     "══ ضبط الطباعة المنسقة مع الحواشي (ملزم بحروفه في جوابك النهائي) ══\n"
     "أخرج الجواب بحثًا شرعيًا أكاديميًا جاهزًا للطباعة بوسوم HTML "
@@ -24380,25 +24416,40 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                     ("أدوات", getattr(req, "tools_manager", False)),
                     ("طباعة", getattr(req, "print_format", False))) if on]
                 jobs: Dict[str, Any] = {}
+                _want_plan = bool(getattr(req, "plan_indexes", False))
+                _want_tools = bool(getattr(req, "tools_manager", False))
+                # إذا كانت كلتا الدالتين الأصلية ولم تُبدّل في الاختبار ندمجهما في استدعاء LLM واحد سريع (1.10.953)
+                _use_combined = (
+                    _want_plan and _want_tools
+                    and globals().get("_mcp_plan_brief") is _MCP_PLAN_BRIEF_ORIG
+                    and globals().get("_mcp_tools_brief") is _MCP_TOOLS_BRIEF_ORIG
+                )
                 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as gx:
                     futs = {}
                     if getattr(req, "research_anchors", False):
                         futs["anchors"] = gx.submit(
                             generate_anchor_panel, question, key)
-                    if getattr(req, "plan_indexes", False):
-                        futs["plan"] = gx.submit(
-                            _mcp_plan_brief, key=key, model=model,
+                    if _use_combined:
+                        futs["plan_and_tools"] = gx.submit(
+                            _mcp_plan_and_tools_brief, key=key, model=model,
                             question=question, tools=tools)
-                    if getattr(req, "tools_manager", False):
-                        futs["tools"] = gx.submit(
-                            _mcp_tools_brief, key=key, model=model,
-                            question=question, tools=tools)
+                    else:
+                        if _want_plan:
+                            futs["plan"] = gx.submit(
+                                _mcp_plan_brief, key=key, model=model,
+                                question=question, tools=tools)
+                        if _want_tools:
+                            futs["tools"] = gx.submit(
+                                _mcp_tools_brief, key=key, model=model,
+                                question=question, tools=tools)
                     for stage_key, fut in futs.items():
                         try:
                             jobs[stage_key] = fut.result()
                         except Exception as exc:
                             print(f"🧭 [MCP Guided] {name}: تعذرت مرحلة "
                                   f"{stage_key}: {exc}", flush=True)
+                if "plan_and_tools" in jobs and isinstance(jobs["plan_and_tools"], tuple):
+                    jobs["plan"], jobs["tools"] = jobs["plan_and_tools"]
                 sections = []
                 plan_text = str(jobs.get("plan") or "").strip()
                 if plan_text:

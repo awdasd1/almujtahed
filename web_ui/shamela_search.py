@@ -74,7 +74,13 @@ _T2O = {"sig": None, "inv": {}}
 from collections import OrderedDict as _OD
 _RESULT_CACHE: "_OD" = _OD()     # مفتاح البحث -> النتيجة
 _CACHE_LOCK = threading.Lock()
-_CACHE_MAX = 256
+_CACHE_MAX = 1024
+
+
+def _cache_query_key(query: str) -> str:
+    """تطبيع مفتاح كاش Lucene (إزالة التشكيل والمسافات الزائدة) لتعظيم إصابات الكاش (1.10.953)."""
+    s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(query or ""))
+    return re.sub(r"\s+", " ", s).strip()
 
 
 def _title_page_table(tid: int) -> dict:
@@ -1141,7 +1147,7 @@ def search(query, mode="phrase", death_max=None, death_min=None, categories=None
            book_ids=None, include_alive=False, limit=10):
     """بحث الجسر: ذاكرة نتائج أولًا، ثم توزيع على جسور العمال المتوازية إن
     قامت، وإلا تنفيذ محلي. أي سقوط من عامل يُبتلع وينفَّذ محليًا."""
-    _ckey = (str(query or ""), mode, death_max, death_min,
+    _ckey = (_cache_query_key(query), mode, death_max, death_min,
              tuple(categories or ()), tuple(sorted(int(b) for b in book_ids or [])),
              bool(include_alive), int(limit))
     with _CACHE_LOCK:
@@ -1201,7 +1207,7 @@ def search_headings(query, mode="phrase", death_max=None, death_min=None,
                     categories=None, book_ids=None, include_alive=False,
                     limit=10, demote_lexica=True):
     """بحث حقيقي في فهرس عناوين الأبواب (store/title) مع التخزين المؤقت وتوزيع حوض الجسور."""
-    _ckey = ("H", str(query or ""), mode, death_max, death_min,
+    _ckey = ("H", _cache_query_key(query), mode, death_max, death_min,
              tuple(categories or ()), tuple(sorted(int(b) for b in book_ids or [])),
              bool(include_alive), int(limit), bool(demote_lexica))
     with _CACHE_LOCK:

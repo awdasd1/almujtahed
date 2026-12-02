@@ -3405,6 +3405,98 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertNotIn('data-verify="mismatch"', out4)
         self.assertEqual(st4.get("mismatches", 0), 0)
 
+    def test_speed_cache_unified_dossier_and_primary_tier_1_10_953(self):
+        """حالة ذهبية (1.10.953) لتسريع البحث على ويندوز:
+        1) _RESULT_CACHE بسعة >= 1024 ومفتاح مطبّع (إزالة التشكيل والمسافات الزائدة).
+        2) dossier_topic يدمج استعلام الأمهات مع استعلام طبقات المذهب في ضربة واحدة عند الكفاية.
+        3) _search_tier_batch يبحث بالطبعة الموحّدة الأولى لكل عمل أولًا (بدل كل الطبعات المكررة).
+        4) _mcp_plan_and_tools_brief يدمج الخطة واستراتيجية الأدوات في استدعاء LLM واحد."""
+        import shamela_search as ss
+        import library_search as ls
+        import hadith_takhrij as ht
+
+        # 1) سعة الكاش >= 1024 وتطبيع المفتاح
+        self.assertGreaterEqual(getattr(ss, "_CACHE_MAX", 0), 1024,
+                                "يجب رفع سعة _RESULT_CACHE إلى >= 1024")
+        self.assertTrue(hasattr(ss, "_cache_query_key"),
+                        "يجب تعريف shamela_search._cache_query_key لتطبيع مفتاح الكاش")
+        self.assertEqual(
+            ss._cache_query_key("سُجُودُ   السَّهْوِ"),
+            ss._cache_query_key("سجود السهو"),
+            "يجب أن يتطابق مفتاح الكاش رغم اختلاف التشكيل والمسافات",
+        )
+
+        # 2) dossier_topic لا يطلق استعلام أمهات إضافي للمذهب إذا جُلبت >= 2 من أمهاته في استعلام المذهب الواحد
+        calls_log = []
+        class _FakeSpeedIdx:
+            _DOSSIER_LAYERS = ls.LibraryIndex._DOSSIER_LAYERS
+            _MADHHAB_CATS = {"حنبلي": ["الفقه الحنبلي"]}
+            _ENCYCLOPEDIA_IDS = []
+            _KHILAF_SHURUH_IDS = ls.LibraryIndex._KHILAF_SHURUH_IDS
+            _KHILAF_RANK = ls.LibraryIndex._KHILAF_RANK
+            _edition_key = staticmethod(ls.LibraryIndex._edition_key)
+            _prefer_pdf_editions = staticmethod(ls.LibraryIndex._prefer_pdf_editions)
+            _sort_khilaf_by_authority = classmethod(ls.LibraryIndex._sort_khilaf_by_authority.__func__)
+            def _authority_ids_for_madhhab(self, m):
+                return [2437, 5772, 5792]
+            def _topic_aliases(self, topic):
+                return []
+            def search_headings(self, *a, **kw):
+                return {"results": []}
+            def search(self, query, mode="phrase", categories=None, book_ids=None, **kw):
+                calls_log.append((categories, book_ids))
+                if categories == ["الفقه الحنبلي"]:
+                    return {"results": [
+                        {"book_id": 2437, "title": "المغني - ت التركي", "author": "ابن قدامة", "author_death_hijri": 620, "part": "2", "page_num": 416},
+                        {"book_id": 5772, "title": "الإنصاف - ت الفقي", "author": "المرداوي", "author_death_hijri": 885, "part": "2", "page_num": 140},
+                        {"book_id": 5792, "title": "كشاف القناع - ت مصيلحي", "author": "البهوتي", "author_death_hijri": 1051, "part": "1", "page_num": 409},
+                    ]}
+                return {"results": []}
+
+        fake_idx = _FakeSpeedIdx()
+        fake_idx.dossier_topic = ls.LibraryIndex.dossier_topic.__get__(fake_idx, _FakeSpeedIdx)
+        res = fake_idx.dossier_topic("سجود السهو", per_cell=2)
+        self.assertGreaterEqual(len((res.get("key_authorities") or {}).get("حنبلي") or []), 2,
+                                "يجب استخلاص أمهات الحنابلة من ضربة المذهب الموحدة")
+        auth_specific_calls = [c for c in calls_log if c[1] == [2437, 5772, 5792]]
+        self.assertEqual(len(auth_specific_calls), 0,
+                         f"لا يجوز إطلاق استعلام أمهات منفصل بعد كفاية ضربة المذهب الموحدة! الاستدعاءات: {auth_specific_calls}")
+
+        # 3) _search_tier_batch يمرّر الطبعة الأولى الموحّدة لكل عمل أولًا
+        seen_bids = []
+        orig_eds = ht.editions_for_work
+        orig_s = ht._search
+        orig_pb = ht._page_body
+        try:
+            ht.editions_for_work = lambda w, db: (
+                [{"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم"},
+                 {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية"}]
+                if "البخاري" in w else
+                [{"book_id": 1481, "title": "صحيح مسلم - ت عبد الباقي"},
+                 {"book_id": 683, "title": "صحيح مسلم - ط التركية"}]
+            )
+            class _FakeS:
+                def search(self, q, mode="phrase", book_ids=None, limit=30):
+                    seen_bids.append(list(book_ids or []))
+                    return {"results": [{"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم",
+                                         "part": "1", "page_num": 617, "page_id": 12280617,
+                                         "snippet": "قام من اثنتين من الظهر"}]}
+            ht._search = lambda: _FakeS()
+            ht._page_body = lambda bid, pg, pt: "قام من اثنتين من الظهر لم يجلس بينهما"
+            hits = ht._search_tier_batch([("صحيح البخاري", "البخاري"), ("صحيح مسلم", "مسلم")],
+                                         "قام من اثنتين من الظهر لم يجلس بينهما", "x.db")
+        finally:
+            ht.editions_for_work = orig_eds
+            ht._search = orig_s
+            ht._page_body = orig_pb
+        self.assertTrue(hits and seen_bids)
+        self.assertEqual(seen_bids[0], [1228, 1481],
+                         f"يجب أن تقتصر الضربة الأولى لـ _search_tier_batch على الطبعة الموحّدة لكل عمل [1228, 1481]، الفعلي: {seen_bids[0]}")
+
+        # 4) وجود _mcp_plan_and_tools_brief لدمج الخطة والاستراتيجية في استدعاء واحد
+        self.assertTrue(hasattr(server, "_mcp_plan_and_tools_brief"),
+                        "يجب تعريف server._mcp_plan_and_tools_brief لدمج الخطة والاستراتيجية في استدعاء LLM واحد")
+
 
 if __name__ == "__main__":
     unittest.main()
