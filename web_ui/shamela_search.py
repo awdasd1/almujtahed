@@ -698,11 +698,18 @@ def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limi
             mult *= 1.45
         if bid_int in pdf_ids:
             mult *= 1.16
-        # توحيد طبعة صحيح البخاري على «ن عطاءات العلم (#1228)» ما لم تُطلب طبعة أخرى صراحةً (1.10.950)
+        # توحيد طبعات الصحيحين والسنن وأمهات المذاهب على النسخ المصوّرة الكاملة المعتمدة (1.10.951)
         if not strict_few_books:
-            if bid_int == 1228:
+            try:
+                import shamela_pdf as _spdf_rr
+                _canon_rr = _spdf_rr.CANONICAL_EDITION_IDS
+                _sec_rr = _spdf_rr.SECONDARY_EDITION_IDS
+            except Exception:
+                _canon_rr = frozenset({1228, 1481})
+                _sec_rr = frozenset({1458, 683})
+            if bid_int in _canon_rr:
                 mult *= 1.25
-            elif bid_int in (1458, 1167, 706, 842):
+            elif bid_int in _sec_rr:
                 mult *= 0.80
         if any(tok in title for tok in _AUDIO_TRANSCRIPT_TOKENS):
             mult *= 0.48

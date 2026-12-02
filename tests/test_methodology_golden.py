@@ -2326,8 +2326,10 @@ class McpSearchUpgradeTests(unittest.TestCase):
             }
             eds = ht.editions_for_work("صحيح البخاري", "dummy.db")
             ids = [e["book_id"] for e in eds]
-            self.assertEqual(ids, [1458, 1167],
+            self.assertEqual(set(ids), {1458, 1167},
                              f"editions_for_work أدخلت شروحًا ضمن طبعات البخاري: {eds}")
+            self.assertEqual(ids[0], 1167,
+                             f"يجب تقديم الطبعة الكاملة المصوّر #1167 على الناقصة #1458: {eds}")
         finally:
             bi.resolve_book = orig_resolve
 
@@ -2886,7 +2888,7 @@ class McpSearchUpgradeTests(unittest.TestCase):
             _SAHIHAYN_IDS = getattr(ls.LibraryIndex, "_SAHIHAYN_IDS", [])
             meta = {
                 1228: {"title": "صحيح البخاري - ن عطاءات العلم", "author": "البخاري", "death": 256},
-                683: {"title": "صحيح مسلم - ط التركية", "author": "مسلم", "death": 261},
+                1481: {"title": "صحيح مسلم - ت عبد الباقي", "author": "مسلم", "death": 261},
                 1893: {"title": "مستخرج الطوسي", "author": "الطوسي", "death": 312},
             }
 
@@ -2896,9 +2898,9 @@ class McpSearchUpgradeTests(unittest.TestCase):
                     if 1228 in book_ids:
                         out.append({"book_id": 1228, "page_id": 617, "title": "صحيح البخاري - ن عطاءات العلم",
                                     "author": "البخاري", "author_death_hijri": 256, "part": "1", "page_num": 617})
-                    if 683 in book_ids:
-                        out.append({"book_id": 683, "page_id": 83, "title": "صحيح مسلم - ط التركية",
-                                    "author": "مسلم", "author_death_hijri": 261, "part": "2", "page_num": 83})
+                    if 1481 in book_ids:
+                        out.append({"book_id": 1481, "page_id": 399, "title": "صحيح مسلم - ت عبد الباقي",
+                                    "author": "مسلم", "author_death_hijri": 261, "part": "1", "page_num": 399})
                     return {"results": out}
                 if categories == ["كتب السنة"]:
                     return {"results": [{"book_id": 1893, "page_id": 322, "title": "مستخرج الطوسي",
@@ -2917,7 +2919,7 @@ class McpSearchUpgradeTests(unittest.TestCase):
             _ht.takhrij = orig_tk
         usul_ids = [r["book_id"] for r in (loci.get("groups") or {}).get("أصول") or []]
         self.assertIn(1228, usul_ids, f"يجب أن يدخل صحيح البخاري في أصول hadith_loci، العائد: {usul_ids}")
-        self.assertIn(683, usul_ids, f"يجب أن يدخل صحيح مسلم في أصول hadith_loci، العائد: {usul_ids}")
+        self.assertIn(1481, usul_ids, f"يجب أن يدخل صحيح مسلم في أصول hadith_loci، العائد: {usul_ids}")
         self.assertEqual(usul_ids[0], 1228, "يجب أن يتقدم صحيح البخاري على المستخرجات")
 
         # 4) ALMOGHNI_MCP_GUIDE + chat.js يدعمان روابط #almoghni-book/ الحية
@@ -3239,6 +3241,93 @@ class McpSearchUpgradeTests(unittest.TestCase):
         stamped, _ = server.enrich_unstamped_citations(sample_html)
         self.assertIn('data-book-id="1228"', stamped,
                       f"يجب أن تُختم إحالة «صحيح البخاري (1-617)» على #1228 (ن عطاءات العلم):\n{stamped}")
+
+    def test_unify_core_editions_full_pdf_1_10_951(self):
+        """حالة ذهبية (1.10.951) لتوحيد طبعات الصحيحين والسنن وأمهات المذاهب على طبعة واحدة
+        كاملة المصوّر PDF (pdf_ondisk=1 و size>0) عبر مصدر حقيقة واحد في shamela_pdf."""
+        import shamela_pdf as spdf
+        import book_identity as bi
+        import hadith_takhrij as ht
+        import library_search as ls
+        import shamela_search as ss
+        import shamela_link as sl
+
+        # 1) وجود سجل التوحيد المركزي في shamela_pdf واستبعاد المصوّر الناقص (pdf_ondisk != 1 أو size=0)
+        self.assertTrue(hasattr(spdf, "CANONICAL_EDITION_IDS"),
+                        "يجب تعريف shamela_pdf.CANONICAL_EDITION_IDS كمرجع مركزي موحّد")
+        self.assertTrue(hasattr(spdf, "SECONDARY_EDITION_IDS"),
+                        "يجب تعريف shamela_pdf.SECONDARY_EDITION_IDS للطبعات البديلة")
+        pdf_ids = spdf.pdf_book_ids()
+        for canon_bid in (1228, 1481, 8151, 1220, 1197, 8128, 6193, 6494, 8445, 1482, 1268,
+                          2437, 5772, 5792, 222, 1113, 188, 5822):
+            self.assertIn(canon_bid, spdf.CANONICAL_EDITION_IDS,
+                          f"يجب إدراج الطبعة الموحّدة #{canon_bid} في CANONICAL_EDITION_IDS")
+            self.assertIn(canon_bid, pdf_ids,
+                          f"الطبعة الموحّدة #{canon_bid} يجب أن تكون مصوّرة كاملة (pdf_ondisk=1 و size>0)")
+        # الطبعات الناقصة المصوّر (1458 ondisk=3, 683 ondisk=2, 5570 size=0) لا تُعدّ مصوّرة كاملة
+        for broken_pdf_bid in (1458, 683, 5570):
+            self.assertNotIn(broken_pdf_bid, pdf_ids,
+                             f"الطبعة #{broken_pdf_bid} مصوّرها ناقص/صفري ولا يجوز عدّها في pdf_book_ids()")
+
+        # 2) book_identity يضع الطبعة الموحّدة أولًا لكل من الصحيحين والسنن وأمهات الفقه
+        db = str(sl._catalog_path())
+        expected_heads = {
+            "صحيح البخاري": 1228,
+            "صحيح مسلم": 1481,
+            "سنن أبي داود": 8151,
+            "سنن الترمذي": 1220,
+            "سنن النسائي": 1197,
+            "سنن ابن ماجه": 8128,
+            "مسند أحمد": 6193,
+            "المغني لابن قدامة": 2437,
+            "الإنصاف للمرداوي": 5772,
+            "كشاف القناع للبهوتي": 5792,
+            "نيل الأوطار": 1113,
+            "زاد المعاد في هدي خير العباد": 188,
+        }
+        for q_name, exp_bid in expected_heads.items():
+            r = bi.resolve_book(q_name, db, limit=6)
+            self.assertEqual(r.get("status"), "resolved", f"لم يُحسم {q_name}: {r}")
+            self.assertEqual(r.get("book_ids", [None])[0], exp_bid,
+                             f"رأس طبعات «{q_name}» يجب أن يكون #{exp_bid}، العائد: {r.get('book_ids')}")
+
+        # 3) hadith_takhrij يضع الطبعة الموحّدة أولًا في الكتب الستة
+        for work_name, exp_bid in (
+            ("صحيح البخاري", 1228),
+            ("صحيح مسلم", 1481),
+            ("سنن أبي داود", 8151),
+            ("سنن الترمذي", 1220),
+            ("سنن النسائي", 1197),
+            ("سنن ابن ماجه", 8128),
+        ):
+            eds = ht.editions_for_work(work_name, db)
+            self.assertTrue(eds and int(eds[0]["book_id"]) == exp_bid,
+                            f"editions_for_work('{work_name}') يجب أن يبدأ بـ #{exp_bid}، العائد: {eds[:3]}")
+
+        # 4) _SAHIHAYN_IDS موحّد على طبعتين فقط (البخاري 1228، مسلم 1481) بلا تشتت #683
+        self.assertEqual(list(ls.LibraryIndex._SAHIHAYN_IDS), [1228, 1481],
+                         f"يجب توحيد _SAHIHAYN_IDS على [1228, 1481]، الفعلي: {ls.LibraryIndex._SAHIHAYN_IDS}")
+
+        # 5) _scholarly_rerank يقدّم #1481 على #683 و#5772 على #5570 عند تساوي الدرجة
+        for canon_bid, sec_bid, title_c, title_s in (
+            (1481, 683, "صحيح مسلم - ت عبد الباقي", "صحيح مسلم - ط التركية"),
+            (5772, 5570, "الإنصاف - ت الفقي", "الإنصاف - ت التركي"),
+        ):
+            reranked = ss._scholarly_rerank([
+                {"book_id": sec_bid, "title": title_s, "category": "كتب السنة", "author_death_hijri": 261, "score": 10.0},
+                {"book_id": canon_bid, "title": title_c, "category": "كتب السنة", "author_death_hijri": 261, "score": 10.0},
+            ], limit=2)
+            self.assertEqual(int(reranked[0]["book_id"]), canon_bid,
+                             f"يجب تقديم #{canon_bid} على #{sec_bid} في _scholarly_rerank")
+
+        # 6) enrich_unstamped_citations يختم «صحيح مسلم (1-399)» على #1481 (ت عبد الباقي)
+        sample_m = (
+            '<p style="text-indent:30px">روى مسلم حديث عبد الله بن بحينة أنه قام من اثنتين.<sup><small>(١)</small></sup></p>'
+            '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> انظر: صحيح مسلم (1-399).</li></ol>'
+        )
+        stamped_m, _ = server.enrich_unstamped_citations(sample_m)
+        self.assertIn('data-book-id="1481"', stamped_m,
+                      f"يجب أن تُختم إحالة «صحيح مسلم (1-399)» على #1481 (ت عبد الباقي):\n{stamped_m}")
 
 
 if __name__ == "__main__":

@@ -431,21 +431,20 @@ class LibraryIndex:
     _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
     _KHILAF_RANK = {bid: i for i, bid in enumerate(_KHILAF_SHURUH_IDS)}
 
-    _CANONICAL_EDITION_IDS = frozenset({1228})  # صحيح البخاري - ن عطاءات العلم (الطبعة الموحّدة المعتمدة 1.10.950)
-
     @staticmethod
     def _prefer_pdf_editions(hits: list) -> list:
         """عند تعدد طبعات العمل الواحد في نتائج البحث، تُقدّم الطبعة الموحّدة المعتمدة
-        (مثل #1228 صحيح البخاري - ن عطاءات العلم) ثم الطبعة ذات النسخة المصوّرة (PDF)
-        على الطبعة النصية المجردة قبل طيّ الطبعات بـ _edition_key (1.10.950)."""
+        (CANONICAL_EDITION_IDS من shamela_pdf) ثم الطبعة ذات النسخة المصوّرة الكاملة (PDF)
+        على الطبعة النصية المجردة قبل طيّ الطبعات بـ _edition_key (1.10.951)."""
         if not hits:
             return []
         try:
             import shamela_pdf as _spdf
             pdf_ids = _spdf.pdf_book_ids()
+            canon_ids = _spdf.CANONICAL_EDITION_IDS
         except Exception:
             pdf_ids = frozenset()
-        canon_ids = LibraryIndex._CANONICAL_EDITION_IDS
+            canon_ids = frozenset({1228, 1481})
         # ترتيب مستقر يقدّم داخل كل عمل (edition_key) الطبعة الموحّدة ثم المصورة PDF دون الإخلال بترتيب الأعمال
         best_for_ek: dict = {}
         for h in hits:
@@ -833,7 +832,7 @@ class LibraryIndex:
                              "note": "أقدم ما وُجد فيما أرجعه البحث العباري (٢٤٠ مرشحًا لكل صيغة)؛ ليس حصرًا كليًا، ومقدمات المحققين مستبعدة من الأقدمية."}}
 
     # ---------- مواضع حديث بأصناف كتب الحديث ----------
-    _SAHIHAYN_IDS = [1228, 683, 1481]  # صحيح البخاري ن عطاءات العلم (موحّدة 1.10.950)، صحيح مسلم ط التركية وت عبد الباقي
+    _SAHIHAYN_IDS = [1228, 1481]  # صحيح البخاري ن عطاءات العلم + صحيح مسلم ت عبد الباقي (موحّدة كاملة المصوّر 1.10.951)
 
     def hadith_loci(self, text, limit=20):
         cats = [("أصول", ["كتب السنة"]), ("شروح", ["شروح الحديث"]),
@@ -924,7 +923,7 @@ class LibraryIndex:
                         sn = str(h.get("snippet") or "")
                         ov = sum(1 for rt in _root_hints if rt in sn)
                         is_b = 0 if "صحيح البخاري" in (h.get("title") or "") else 1
-                        pref_ed = 0 if h.get("book_id") in (1228, 683, 1481) else 1
+                        pref_ed = 0 if h.get("book_id") in (1228, 1481) else 1
                         return (is_b, -ov, pref_ed)
                     s_hits.sort(key=_sahih_score)
                     prepended = []

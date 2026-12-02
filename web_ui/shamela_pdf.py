@@ -34,11 +34,56 @@ _INTRO_TAGS = {"المقدمة", "المقدمه", "تقديم", "مقدمة", "
 _FILE_INDEX = {"root": None, "by_name": {}}
 _PDF_BOOK_IDS_CACHE: dict = {"loaded": False, "ids": frozenset()}
 
+# المرجع المركزي الموحّد للطبعات المعتمدة ذات النسخة المصوّرة الكاملة في الشاملة
+# (pdf_ondisk = 1 و size > 0) لمنع تشتّت الطبعات داخل البحث الواحد (1.10.951):
+CANONICAL_EDITION_IDS: frozenset = frozenset({
+    1228,  # صحيح البخاري - ن عطاءات العلم (107MB)
+    1481,  # صحيح مسلم - ت عبد الباقي (80MB)
+    8151,  # سنن أبي داود - ت الأرنؤوط (74MB)
+    1220,  # سنن الترمذي - ط الرسالة (148MB)
+    1197,  # سنن النسائي - ط الرسالة (74MB)
+    8128,  # سنن ابن ماجه - ت الأرنؤوط (49MB)
+    6193,  # مسند أحمد - ط الرسالة (379MB)
+    6494,  # موطأ مالك - رواية يحيى - ت الأعظمي (145MB)
+    8445,  # السنن الكبرى - البيهقي - ت التركي (201MB)
+    1482,  # الإحسان في تقريب صحيح ابن حبان (144MB)
+    1268,  # المستدرك على الصحيحين - ط الرسالة (123MB)
+    2437,  # المغني لابن قدامة - ت التركي (160MB)
+    5772,  # الإنصاف في معرفة الراجح من الخلاف - ت الفقي (96MB)
+    5792,  # كشاف القناع عن متن الإقناع - ت مصيلحي (80MB)
+    222,   # التمهيد - ابن عبد البر - ت بشار (167MB)
+    1113,  # نيل الأوطار شرح منتقى الأخبار - ت حلاق (125MB)
+    188,   # زاد المعاد في هدي خير العباد - ط عطاءات العلم (64MB)
+    5822,  # إرشاد الساري لشرح صحيح البخاري - ط عطاءات العلم
+})
+
+# الطبعات البديلة للأعمال نفسها (تُؤخَّر لصالح الطبعة الموحّدة ما لم تُطلب صراحةً):
+SECONDARY_EDITION_IDS: frozenset = frozenset({
+    1458, 1167, 706, 842,  # بدائل صحيح البخاري (منها السلطانية ondisk=3 والسهارنفوري)
+    683,                   # صحيح مسلم - ط التركية (ondisk=2 جزئي)
+    630, 1480,             # بدائل سنن أبي داود
+    2859, 1279,            # بدائل سنن الترمذي
+    797,                   # بديل سنن النسائي
+    1095, 1092,            # بدائل سنن ابن ماجه
+    8129,                  # بديل مسند أحمد
+    1468, 2864, 5187,      # بدائل موطأ مالك
+    2855,                  # بديل السنن الكبرى للبيهقي
+    518,                   # بديل صحيح ابن حبان
+    1097, 1631,            # بدائل المستدرك
+    2992,                  # بديل المغني
+    5570,                  # بديل الإنصاف (ت التركي — size=0 بلا ملفات PDF)
+    598,                   # بديل كشاف القناع
+    1477,                  # بديل التمهيد (بلا PDF)
+    3297,                  # بديل نيل الأوطار (بلا PDF)
+    5828,                  # بديل زاد المعاد (بلا PDF)
+    5830, 5831,            # بدائل إرشاد الساري
+})
+
 
 def pdf_book_ids() -> frozenset:
-    """مجموعة book_id في كتالوجنا التي لها نسخة مصوّرة (PDF) منزّلة على القرص في الشاملة.
-    تُقرأ مرة واحدة من master.db + shamela_index.db وتُخبأ في الذاكرة لتقديم الطبعات
-    المصوّرة تلقائيًا في البحث والتخريج واختيار الطبعة (1.10.949)."""
+    """مجموعة book_id في كتالوجنا التي لها نسخة مصوّرة (PDF) **كاملة** على القرص في الشاملة
+    (pdf_ondisk = 1 و size > 0 في pdf_links؛ تُستبعد المصورات الناقصة 2/3 أو الصفرية).
+    تُقرأ مرة واحدة من master.db + shamela_index.db وتُخبأ في الذاكرة (1.10.951)."""
     if _PDF_BOOK_IDS_CACHE["loaded"]:
         return _PDF_BOOK_IDS_CACHE["ids"]
     ids = set()
@@ -47,13 +92,22 @@ def pdf_book_ids() -> frozenset:
         master = (db_dir / "master.db") if db_dir else None
         if master and master.exists():
             mcon = sqlite3.connect(f"file:{master}?mode=ro", uri=True)
-            ondisk_sids = {
-                int(r[0]) for r in mcon.execute(
-                    "SELECT book_id FROM book WHERE pdf_ondisk IS NOT NULL "
-                    "AND trim(CAST(pdf_ondisk AS TEXT)) NOT IN ('', '0')"
-                ).fetchall()
-                if r and r[0] is not None
-            }
+            ondisk_sids = set()
+            for r in mcon.execute(
+                "SELECT book_id, pdf_links FROM book WHERE trim(CAST(pdf_ondisk AS TEXT)) = '1'"
+            ).fetchall():
+                if not r or r[0] is None:
+                    continue
+                pl = r[1]
+                if not pl:
+                    continue
+                try:
+                    pd = json.loads(pl) if isinstance(pl, str) else {}
+                    if int((pd or {}).get("size") or 0) <= 0:
+                        continue
+                except Exception:
+                    continue
+                ondisk_sids.add(int(r[0]))
             mcon.close()
             if ondisk_sids:
                 cat = shamela_link._catalog_path()

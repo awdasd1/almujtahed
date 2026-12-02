@@ -366,11 +366,17 @@ def resolve_book(query: str, db_path: str, author_hint: str = "", limit: int = 5
             placed["evidence"] = list(placed["evidence"]) + ["موافقة مؤلف"]
         placed["editions"].append(card)
     ordered = sorted(clusters, key=lambda g: (-g["score"], -len(g["editions"]), -g["card"]["volumes"], g["card"]["book_id"]))
-    # الطبعات الموحّدة المعتمدة (1.10.950): صحيح البخاري - ن عطاءات العلم (#1228)
-    _PREFERRED_CANONICAL_BOOK_IDS = frozenset({1228})
+    # الطبعات الموحّدة المعتمدة (1.10.951) من المرجع المركزي في shamela_pdf
+    try:
+        import shamela_pdf as _spdf_bi
+        _PREFERRED_CANONICAL_BOOK_IDS = _spdf_bi.CANONICAL_EDITION_IDS
+        _FULL_PDF_IDS = _spdf_bi.pdf_book_ids()
+    except Exception:
+        _PREFERRED_CANONICAL_BOOK_IDS = frozenset({1228, 1481})
+        _FULL_PDF_IDS = frozenset()
     for g in ordered:
         # رأس طبعات العمل: الطبعة الموحّدة المعتمدة أولًا، ثم طبعة مؤلفه الأصلي
-        # (بلا «بحاشية»)، لا طبعة بحاشية/تحقيق ولو كثرت أجزاؤها — فهي مرجع الترقيم الأول
+        # (بلا «بحاشية» ويفضّل المصوّر الكامل PDF)، ثم أكثر الأجزاء — فهي مرجع الترقيم الأول
         from collections import Counter
         dominant = Counter(c["author_norm"] for c in g["editions"]).most_common(1)
         dom_author = dominant[0][0] if dominant else ""
@@ -378,6 +384,7 @@ def resolve_book(query: str, db_path: str, author_hint: str = "", limit: int = 5
             0 if int(c["book_id"]) in _PREFERRED_CANONICAL_BOOK_IDS else 1,
             1 if ("بحاشية" in (c.get("title") or "") or "حاشية" in (c.get("title") or "")) else 0,
             c["author_norm"] != dom_author,
+            0 if int(c["book_id"]) in _FULL_PDF_IDS else 1,
             -c["volumes"],
             c["book_id"],
         ))
