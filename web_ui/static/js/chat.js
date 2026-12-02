@@ -2260,8 +2260,29 @@ function renderSessionMessages(sessionId, options) {
   chatAnswerStages(session).forEach((s) => {
     if (s.kind === 'final' || !stageByIdx.has(s.idx)) stageByIdx.set(s.idx, s.kind);
   });
+  // حساب نطاقات المسودات والاستدراكات المطوية للبحوث المغلقة (1.10.963)
+  const collapsedStartBar = new Map(); // startIdx -> { closedIdx, count }
+  const hiddenDraftIdxs = new Set();
+  (session.messages || []).forEach((m, cIdx) => {
+    if (!m || !m.research_closed || !m.drafts_collapsed) return;
+    const rng = (typeof _findClosedDraftRange === 'function') ? _findClosedDraftRange(session.messages, cIdx) : null;
+    if (!rng || rng.count <= 0) return;
+    collapsedStartBar.set(rng.startIdx, { closedIdx: cIdx, count: rng.count });
+    for (let k = rng.startIdx; k <= rng.endIdx; k++) hiddenDraftIdxs.add(k);
+  });
+
   container.innerHTML = session.messages.map((msg, idx) => {
     if (idx === 0 && isStoredOpening(msg)) return '';
+    if (hiddenDraftIdxs.has(idx)) {
+      const barInfo = collapsedStartBar.get(idx);
+      if (!barInfo) return '';
+      return `
+        <div class="chat-collapsed-drafts-bar" onclick="toggleClosedResearchDrafts(${barInfo.closedIdx})" title="اضغط لإظهار المسودة الأصلية وجولات الاستدراك">
+          <span>🗂️ تم طيّ مسودة البحث وجولات الاستدراك (<strong>${barInfo.count}</strong> رسالة وسيطة) — عرض النسخة النهائية المغلقة فقط</span>
+          <button type="button" class="btn-collapsed-expand" onclick="event.stopPropagation(); toggleClosedResearchDrafts(${barInfo.closedIdx})">📂 إظهار المسودات</button>
+        </div>
+      `;
+    }
     const isUser = msg.role === 'user';
     const avatar = isUser ? 'أنت' : 'مج';
     const parsedText = formatMarkdown(msg.content, `c${idx}`, { formattingAgent: _msgHasFormattingAgent(msg), webRefs: true });
@@ -2453,11 +2474,11 @@ function renderSessionMessages(sessionId, options) {
               <span>إجابة معاد توليدها</span>
             </div>
           ` : ''}
-          ${(!isUser && msg.research_closed) ? `
-            <div class="chat-closed-badge" title="نسخة نهائية مدمجة بعد إغلاق البحث وإدراج الاستدراكات وإعادة التنسيق بالنموذج الأساسي بلا MCP">
-              <span>✅ النسخة النهائية المغلقة بعد دمج الاستدراكات</span>
-            </div>
-          ` : ''}
+          ${(!isUser && msg.research_closed) ? (
+            (typeof _renderClosedToolbarHtml === 'function')
+              ? _renderClosedToolbarHtml(session.messages, msg, idx)
+              : `<div class="chat-closed-badge"><span>✅ النسخة النهائية المغلقة بعد دمج الاستدراكات</span></div>`
+          ) : ''}
           ${(!isUser && msg.is_amendment_reply) ? `
             <div class="chat-regenerated-badge" style="background:rgba(124,58,237,0.12);color:#6d28d9;border-color:rgba(124,58,237,0.35);" title="جواب استدراك من قسم تحليل ونقد — يمكنك إغلاق البحث ودمجه بالنموذج الأساسي">
               <span>↩️ جواب استدراك — جاهز لإغلاق البحث ودمجه</span>
@@ -13161,6 +13182,9 @@ async function closeAndConsolidateResearch(amendIdx) {
       duration_ms: durMs,
       stage: 'final',
       research_closed: true,
+      closed_base_idx: baseIdx,
+      drafts_collapsed: false,
+      merge_integrity: (data.merge_integrity && typeof data.merge_integrity === 'object') ? data.merge_integrity : undefined,
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
       witnesses: [],
     });
@@ -13179,6 +13203,192 @@ async function closeAndConsolidateResearch(amendIdx) {
   }
 }
 
+// ═══════════════════════════════════════════════════════════════════════
+// ضمان سلامة الدمج ومقارنة قبل/بعد الإغلاق + طيّ المسودات (1.10.963)
+// ═══════════════════════════════════════════════════════════════════════
+function _findClosedDraftRange(msgs, closedIdx) {
+  if (!Array.isArray(msgs) || closedIdx <= 0) return null;
+  const closedMsg = msgs[closedIdx];
+  if (!closedMsg) return null;
+  // تحديد أول رسالة بعد سؤال الباحث الأصلي (حتى يبقى سؤال الباحث ظاهرًا دائمًا)
+  let baseIdx = (typeof closedMsg.closed_base_idx === 'number' && closedMsg.closed_base_idx >= 0 && closedMsg.closed_base_idx < closedIdx)
+    ? closedMsg.closed_base_idx
+    : -1;
+  if (baseIdx < 0) {
+    // للرسائل المغلقة سابقًا: ابحث عن أول رسالة مساعد بعد أول سؤال مستخدم
+    let firstUser = -1;
+    for (let i = 0; i < closedIdx; i++) {
+      if (msgs[i] && msgs[i].role === 'user') { firstUser = i; break; }
+    }
+    baseIdx = (firstUser >= 0 && firstUser + 1 < closedIdx) ? (firstUser + 1) : -1;
+  } else {
+    // إذا كان قبل baseIdx مسودة أقدم من نفس السؤال (مثل إعادة توليد)، نضمّها أيضًا في الطيّ
+    let prevUser = -1;
+    for (let i = baseIdx - 1; i >= 0; i--) {
+      if (msgs[i] && msgs[i].role === 'user') { prevUser = i; break; }
+    }
+    if (prevUser >= 0 && prevUser + 1 < baseIdx) baseIdx = prevUser + 1;
+  }
+  if (baseIdx < 0 || baseIdx >= closedIdx) return null;
+  return { startIdx: baseIdx, endIdx: closedIdx - 1, count: closedIdx - baseIdx };
+}
+
+function _renderMergeDiffCardHtml(msg, idx) {
+  const mi = msg && msg.merge_integrity;
+  if (!mi || typeof mi !== 'object') {
+    return `<div class="chat-merge-diff-card">⏳ جارٍ حساب مقارنة قبل / بعد الإغلاق…</div>`;
+  }
+  const d = mi.diff || {};
+  const fmtDelta = (obj, suffix = '') => {
+    const val = Number((obj && obj.delta) || 0);
+    const cls = val > 0 ? 'is-pos' : (val < 0 ? 'is-neg' : 'is-flat');
+    const sign = val > 0 ? `+${val}` : `${val}`;
+    return `<span class="chat-merge-delta ${cls}">${sign}${suffix}</span>`;
+  };
+  const kpi = (label, obj, suffix = '') => `
+    <div class="chat-merge-kpi">
+      <div class="chat-merge-kpi-label">${label}</div>
+      <div class="chat-merge-kpi-vals">
+        <span>${Number((obj && obj.before) || 0).toLocaleString()}${suffix}</span>
+        <span>←</span>
+        <span>${Number((obj && obj.after) || 0).toLocaleString()}${suffix}</span>
+        ${fmtDelta(obj, suffix)}
+      </div>
+    </div>
+  `;
+  const added = Array.isArray(mi.added_citations) ? mi.added_citations : [];
+  const dropped = Array.isArray(mi.dropped_citations) ? mi.dropped_citations : [];
+  const hall = Array.isArray(mi.hallucinated_citations) ? mi.hallucinated_citations : [];
+  return `
+    <div class="chat-merge-diff-card" id="mergeDiffCard${idx}">
+      <div class="chat-merge-diff-head">
+        <span>📊 مقارنة «قبل / بعد الإغلاق» وفحص سلامة الدمج الحتمي</span>
+        <button type="button" class="btn-closed-tool" onclick="toggleConsolidationDiff(${idx})">إغلاق البطاقة ✕</button>
+      </div>
+      <div class="chat-merge-kpi-grid">
+        ${kpi('الدرجة الكلية', d.overall, '%')}
+        ${kpi('عدد الحواشي', d.footnotes)}
+        ${kpi('الكتب الفريدة', d.unique_books)}
+        ${kpi('أختام التوثيق', d.stamps)}
+        ${kpi('تغطية PDF', d.pdf_pct, '%')}
+        ${kpi('كلمات المتن', d.words)}
+      </div>
+      <div style="font-size:12px;color:var(--text-secondary);">
+        🛡️ <strong>حفظ إحالات الأصل:</strong> ${mi.base_preserved || 0} من ${mi.base_total || 0} (${mi.base_preserved_pct ?? 100}%)
+        · <strong>إحالات جديدة مدمجة من الاستدراكات:</strong> ${mi.amend_new_included || 0} من ${mi.amend_new_total || 0}
+        · <strong>إحالات خارج المصادر:</strong> ${hall.length}
+      </div>
+      ${added.length ? `
+        <div class="chat-merge-list">
+          <div class="chat-merge-list-title" style="color:#15803d;">✨ إحالات جديدة أُدرجت من الاستدراكات (${added.length})</div>
+          <ul>${added.map(c => `<li>${escapeHtml(c.book || '')} ${escapeHtml(c.loc || '')}</li>`).join('')}</ul>
+        </div>
+      ` : ''}
+      ${dropped.length ? `
+        <div class="chat-merge-list">
+          <div class="chat-merge-list-title" style="color:#b45309;">⚠️ إحالات لم تظهر في النسخة المغلقة (${dropped.length})</div>
+          <ul>${dropped.map(c => `<li><strong>[${escapeHtml(c.source || 'الأصل')}]</strong> ${escapeHtml(c.book || '')} ${escapeHtml(c.loc || '')}</li>`).join('')}</ul>
+        </div>
+      ` : ''}
+      ${hall.length ? `
+        <div class="chat-merge-list">
+          <div class="chat-merge-list-title" style="color:#b91c1c;">🚨 إحالات غير واردة في الأصل ولا في الاستدراكات (${hall.length})</div>
+          <ul>${hall.map(c => `<li>${escapeHtml(c.book || '')} ${escapeHtml(c.loc || '')}</li>`).join('')}</ul>
+        </div>
+      ` : ''}
+    </div>
+  `;
+}
+
+function _renderClosedToolbarHtml(msgs, msg, idx) {
+  const mi = msg && msg.merge_integrity;
+  let pillHtml = '';
+  if (mi && typeof mi === 'object') {
+    const stCls = mi.status === 'error' ? 'is-err' : (mi.status === 'warn' ? 'is-warn' : 'is-ok');
+    const icon = mi.status === 'error' ? '🚨' : (mi.status === 'warn' ? '⚠️' : '🛡️');
+    const addedTxt = mi.amend_new_included ? ` + دُمج ${mi.amend_new_included}` : '';
+    pillHtml = `<span class="chat-integrity-pill ${stCls}" title="نسبة حفظ إحالات الأصل بعد الدمج بلا MCP">${icon} سلامة الدمج: ${mi.base_preserved_pct ?? 100}% (${mi.base_preserved || 0}/${mi.base_total || 0}${addedTxt})</span>`;
+  }
+  const rng = _findClosedDraftRange(msgs, idx);
+  const collapseBtn = (rng && rng.count > 0)
+    ? `<button type="button" class="btn-closed-tool" onclick="toggleClosedResearchDrafts(${idx})" title="طيّ أو إظهار المسودة الأصلية وجولات الاستدراك الوسيطة">${msg.drafts_collapsed ? `📂 إظهار المسودات (${rng.count})` : `🗂️ طيّ المسودات (${rng.count})`}</button>`
+    : '';
+  const diffBtn = `<button type="button" class="btn-closed-tool" onclick="toggleConsolidationDiff(${idx})" title="مقارنة الأرقام والحواشي والكتب قبل وبعد الإغلاق">${msg._showMergeDiff ? '📊 إخفاء المقارنة' : '📊 مقارنة قبل / بعد'}</button>`;
+  return `
+    <div class="chat-closed-toolbar">
+      <div class="chat-closed-badge" title="نسخة نهائية مدمجة بعد إغلاق البحث وإدراج الاستدراكات وإعادة التنسيق بالنموذج الأساسي بلا MCP">
+        <span>✅ النسخة النهائية المغلقة بعد دمج الاستدراكات</span>
+      </div>
+      ${pillHtml}
+      ${diffBtn}
+      ${collapseBtn}
+    </div>
+    ${msg._showMergeDiff ? _renderMergeDiffCardHtml(msg, idx) : ''}
+  `;
+}
+
+async function toggleConsolidationDiff(idx) {
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (!session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  msg._showMergeDiff = !msg._showMergeDiff;
+  // للبحوث المغلقة قبل 1.10.963: احسب فاحص السلامة والمقارنة فوريًا بلا LLM
+  if (msg._showMergeDiff && !msg.merge_integrity) {
+    renderSessionMessages(activeSessionId, { keepPosition: true });
+    try {
+      const msgs = session.messages;
+      let baseIdx = (typeof msg.closed_base_idx === 'number' && msgs[msg.closed_base_idx]) ? msg.closed_base_idx : -1;
+      if (baseIdx < 0) {
+        // اختيار البحث الأصلي الأوثق قبل الإغلاق (الأول/المعاد توليده للسؤال الأول أو الأطول نصيًا)
+        let bestLen = -1;
+        for (let i = 0; i < idx; i++) {
+          const m = msgs[i];
+          if (m && m.role === 'assistant' && !m.is_amendment_reply && !m.research_closed && !m.selection_research) {
+            const ln = String(m.content || '').length;
+            if (ln >= bestLen) { bestLen = ln; baseIdx = i; }
+          }
+        }
+      }
+      if (baseIdx >= 0) {
+        const amends = [];
+        for (let i = baseIdx + 1; i < idx; i++) {
+          if (msgs[i] && msgs[i].role === 'assistant' && !msgs[i].selection_research && (msgs[i].content || '').trim()) {
+            amends.push({ answer: msgs[i].content || '' });
+          }
+        }
+        const resp = await fetch('/api/chat/consolidate/integrity', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            base_answer: msgs[baseIdx].content || '',
+            amendments: amends,
+            merged_html: msg.content || '',
+          }),
+        });
+        if (resp.ok) {
+          msg.merge_integrity = await resp.json();
+          saveChatSessions();
+        }
+      }
+    } catch (_) {}
+  }
+  renderSessionMessages(activeSessionId, { keepPosition: true });
+}
+
+function toggleClosedResearchDrafts(idx) {
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (!session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  msg.drafts_collapsed = !msg.drafts_collapsed;
+  saveChatSessions();
+  renderSessionMessages(activeSessionId, { keepPosition: true });
+  if (typeof showToast === 'function') {
+    showToast(msg.drafts_collapsed ? '🗂️ تم طيّ المسودات وجولات الاستدراك — النسخة المغلقة وحدها ظاهرة' : '📂 تم إظهار المسودات وجولات الاستدراك');
+  }
+}
+
 window.runResearchAuditCritique = runResearchAuditCritique;
 window.applyCritiqueFollowup = applyCritiqueFollowup;
 window.closeAndConsolidateResearch = closeAndConsolidateResearch;
+window.toggleConsolidationDiff = toggleConsolidationDiff;
+window.toggleClosedResearchDrafts = toggleClosedResearchDrafts;

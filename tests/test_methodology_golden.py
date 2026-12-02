@@ -3861,6 +3861,85 @@ class McpSearchUpgradeTests(unittest.TestCase):
             chat_js = fh.read()
         self.assertIn("is_amendment:", chat_js)
 
+    def test_merge_integrity_diff_and_draft_collapse_1_10_963(self):
+        """1.10.963: فاحص سلامة الدمج الحتمي (_audit_consolidation_integrity) ومقارنة
+        قبل/بعد الإغلاق + طيّ المسودات والاستدراكات في الواجهة."""
+        import inspect
+        import web_ui.server as srv
+
+        self.assertTrue(
+            hasattr(srv, "_audit_consolidation_integrity"),
+            "يجب وجود الدالة الحتمية _audit_consolidation_integrity في server.py",
+        )
+        base_html = (
+            '<p style="text-indent:30px">قول الجمهور في المسألة.<sup><small>(١)</small></sup></p>\n'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="البحر المحيط - ط الكتبي" data-book-id="5758" data-part="5" data-page="229">'
+            'البحر المحيط (5-229)</span>؛ '
+            '<span class="cit-src" data-book="شرح مختصر الروضة" data-book-id="3935" data-part="2" data-page="281">'
+            'شرح مختصر الروضة (2-281)</span>.</li></ol>'
+        )
+        amend_html = (
+            '<p style="text-indent:30px">موقف المالكية عند الباجي.<sup><small>(١)</small></sup></p>\n'
+            '<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> انظر: '
+            '<span class="cit-src" data-book="الإشارة للباجي" data-book-id="5457" data-part="" data-page="70">'
+            'الإشارة للباجي ص(70)</span>.</li></ol>'
+        )
+        # حالة 1: دمج سليم 100% حفظ الأصل (2/2) ودمج الاستدراك (1/1) بلا اختلاق
+        merged_clean = (
+            '<p style="text-indent:30px">قول الجمهور وموقف المالكية معًا بتفصيل محرّر.<sup><small>(١)</small></sup> '
+            'ونصّ الباجي.<sup><small>(٢)</small></sup></p>\n<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="البحر المحيط - ط الكتبي" data-book-id="5758" data-part="5" data-page="229">'
+            'البحر المحيط (5-229)</span>؛ '
+            '<span class="cit-src" data-book="شرح مختصر الروضة" data-book-id="3935" data-part="2" data-page="281">'
+            'شرح مختصر الروضة (2-281)</span>.</li>'
+            '<li id="fn2"><sup><small>(٢)</small></sup> انظر: '
+            '<span class="cit-src" data-book="الإشارة للباجي" data-book-id="5457" data-part="" data-page="70">'
+            'الإشارة للباجي ص(70)</span>.</li></ol>'
+        )
+        rep = srv._audit_consolidation_integrity(base_html, [{"prompt": "المالكية", "answer": amend_html}], merged_clean)
+        self.assertEqual(rep["base_total"], 2)
+        self.assertEqual(rep["base_preserved"], 2)
+        self.assertEqual(rep["base_preserved_pct"], 100)
+        self.assertEqual(rep["amend_new_total"], 1)
+        self.assertEqual(rep["amend_new_included"], 1)
+        self.assertEqual(rep["dropped_citations"], [])
+        self.assertEqual(rep["hallucinated_citations"], [])
+        self.assertEqual(rep["diff"]["footnotes"]["before"], 1)
+        self.assertEqual(rep["diff"]["footnotes"]["after"], 2)
+        self.assertEqual(rep["diff"]["footnotes"]["delta"], 1)
+
+        # حالة 2: دمج أسقط مرجعًا من الأصل وأضاف كتابًا غير موجود لا في الأصل ولا في الاستدراك
+        merged_bad = (
+            '<p style="text-indent:30px">نص مدمج.<sup><small>(١)</small></sup></p>\n<hr><ol>'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="البحر المحيط - ط الكتبي" data-book-id="5758" data-part="5" data-page="229">'
+            'البحر المحيط (5-229)</span>؛ '
+            '<span class="cit-src" data-book="كتاب مختلق" data-book-id="99999" data-part="1" data-page="10">'
+            'كتاب مختلق (1-10)</span>.</li></ol>'
+        )
+        rep_bad = srv._audit_consolidation_integrity(base_html, [{"prompt": "المالكية", "answer": amend_html}], merged_bad)
+        self.assertEqual(rep_bad["base_preserved"], 1)
+        self.assertEqual(rep_bad["base_preserved_pct"], 50)
+        self.assertEqual(len(rep_bad["dropped_citations"]), 1)
+        self.assertEqual(len(rep_bad["hallucinated_citations"]), 1)
+
+        # تكامل /api/chat/consolidate مع merge_integrity
+        src = inspect.getsource(srv.api_chat_consolidate)
+        self.assertIn("_audit_consolidation_integrity", src)
+        self.assertIn("merge_integrity", src)
+
+        # الواجهة: مقارنة قبل/بعد + طيّ المسودات
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        self.assertIn("toggleConsolidationDiff", chat_js)
+        self.assertIn("toggleClosedResearchDrafts", chat_js)
+        self.assertIn("merge_integrity", chat_js)
+        self.assertIn("chat-collapsed-drafts-bar", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

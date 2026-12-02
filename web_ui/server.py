@@ -25216,6 +25216,136 @@ def _consolidate_check_completeness(html_text: str) -> Dict[str, Any]:
     }
 
 
+def _audit_consolidation_integrity(
+    base_answer: str,
+    amendments: List[Dict[str, Any]],
+    merged_html: str,
+    base_audit: Optional[Dict[str, Any]] = None,
+    merged_audit: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """فاحص حتمي لسلامة الدمج ومقارنة «قبل / بعد الإغلاق» (<5ms بلا LLM — 1.10.963):
+    يقارن جميع أختام (البحث الأصلي + الاستدراكات) بالنسخة النهائية المغلقة
+    ليتحقق من حفظ التوثيق وعدم إسقاط الإحالات أو اختلاق مراجع غير واردة."""
+    def _extract_stamps_map(html_s: str) -> Dict[Tuple[str, str, str], Dict[str, str]]:
+        out: Dict[Tuple[str, str, str], Dict[str, str]] = {}
+        for m in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>', str(html_s or ""), flags=re.I):
+            attrs = m.group(1) or ""
+            bm = re.search(r'data-book-id="([^"]*)"', attrs)
+            bk = re.search(r'data-book="([^"]*)"', attrs)
+            pm = re.search(r'data-part="([^"]*)"', attrs)
+            pgm = re.search(r'data-page="([^"]*)"', attrs)
+            bid = (bm.group(1) if bm else "").strip()
+            book_name = (bk.group(1) if bk else re.sub(r"<[^>]+>", "", m.group(2) or "")).strip()
+            part = (pm.group(1) if pm else "").strip()
+            page = (pgm.group(1) if pgm else "").strip()
+            key_id = bid or book_name
+            if not key_id:
+                continue
+            key = (key_id, part, page)
+            if key not in out:
+                loc = f"({part}-{page})" if (part and page) else (f"ص({page})" if page else "")
+                out[key] = {"book_id": bid, "book": book_name, "part": part, "page": page, "loc": loc}
+        return out
+
+    def _matches_with_shift(key: Tuple[str, str, str], target_keys: set) -> bool:
+        if key in target_keys:
+            return True
+        bid, part, page = key
+        if page.isdigit():
+            p_int = int(page)
+            for delta in (-1, 1):
+                if (bid, part, str(p_int + delta)) in target_keys:
+                    return True
+        return False
+
+    def _body_word_count(html_s: str) -> int:
+        s = str(html_s or "")
+        hr = re.search(r"<hr\b[^>]*>", s, flags=re.I)
+        body = s[:hr.start()] if hr else s
+        plain = re.sub(r"<[^>]+>", " ", body)
+        return len([w for w in re.split(r"\s+", plain) if w.strip()])
+
+    base_map = _extract_stamps_map(base_answer)
+    amend_map: Dict[Tuple[str, str, str], Dict[str, str]] = {}
+    for item in (amendments or []):
+        ans = str((item or {}).get("answer") or "") if isinstance(item, dict) else str(item or "")
+        for k, v in _extract_stamps_map(ans).items():
+            if k not in amend_map:
+                amend_map[k] = v
+    merged_map = _extract_stamps_map(merged_html)
+
+    base_keys = set(base_map.keys())
+    amend_new_keys = {k for k in amend_map.keys() if not _matches_with_shift(k, base_keys)}
+    merged_keys = set(merged_map.keys())
+    source_all_keys = base_keys | set(amend_map.keys())
+    source_all_bids = {k[0] for k in source_all_keys if k[0]}
+
+    base_preserved = 0
+    dropped_citations: List[Dict[str, str]] = []
+    for k, info in base_map.items():
+        if _matches_with_shift(k, merged_keys):
+            base_preserved += 1
+        else:
+            dropped_citations.append({"source": "البحث الأصلي", "book": info["book"], "loc": info["loc"]})
+
+    amend_new_included = 0
+    added_citations: List[Dict[str, str]] = []
+    for k in amend_new_keys:
+        info = amend_map[k]
+        if _matches_with_shift(k, merged_keys):
+            amend_new_included += 1
+            added_citations.append({"book": info["book"], "loc": info["loc"]})
+
+    # إحالات ظهرت في النسخة المغلقة لكتاب لم يرد أبدًا في الأصل ولا في الاستدراكات
+    hallucinated_citations: List[Dict[str, str]] = []
+    for k, info in merged_map.items():
+        if not _matches_with_shift(k, source_all_keys) and k[0] not in source_all_bids:
+            hallucinated_citations.append({"book": info["book"], "loc": info["loc"]})
+
+    base_total = len(base_map)
+    base_preserved_pct = round((base_preserved / base_total) * 100) if base_total else 100
+
+    b_au = base_audit if isinstance(base_audit, dict) else _build_research_audit(base_answer)
+    m_au = merged_audit if isinstance(merged_audit, dict) else _build_research_audit(merged_html)
+    bm = (b_au.get("metrics") or {}) if isinstance(b_au, dict) else {}
+    mm = (m_au.get("metrics") or {}) if isinstance(m_au, dict) else {}
+    bs = (b_au.get("scores") or {}) if isinstance(b_au, dict) else {}
+    ms = (m_au.get("scores") or {}) if isinstance(m_au, dict) else {}
+
+    def _pair(before_v: Any, after_v: Any) -> Dict[str, int]:
+        b_i = int(before_v or 0)
+        a_i = int(after_v or 0)
+        return {"before": b_i, "after": a_i, "delta": a_i - b_i}
+
+    diff = {
+        "overall": _pair(bs.get("overall"), ms.get("overall")),
+        "footnotes": _pair(bm.get("footnotes"), mm.get("footnotes")),
+        "unique_books": _pair(bm.get("unique_books"), mm.get("unique_books")),
+        "stamps": _pair(bm.get("stamps"), mm.get("stamps")),
+        "pdf_pct": _pair(bm.get("pdf_pct"), mm.get("pdf_pct")),
+        "words": _pair(_body_word_count(base_answer), _body_word_count(merged_html)),
+    }
+
+    status = "ok"
+    if hallucinated_citations or base_preserved_pct < 80:
+        status = "error"
+    elif dropped_citations:
+        status = "warn"
+
+    return {
+        "status": status,
+        "base_total": base_total,
+        "base_preserved": base_preserved,
+        "base_preserved_pct": base_preserved_pct,
+        "amend_new_total": len(amend_new_keys),
+        "amend_new_included": amend_new_included,
+        "dropped_citations": dropped_citations[:15],
+        "added_citations": added_citations[:15],
+        "hallucinated_citations": hallucinated_citations[:10],
+        "diff": diff,
+    }
+
+
 def _build_consolidate_messages(
     question: str,
     base_answer: str,
@@ -25396,10 +25526,38 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             model=model_id,
             stages=["دمج الاستدراكات", "إغلاق البحث", "طباعة"],
         )
+        merge_integrity = _audit_consolidation_integrity(
+            base_answer=base_answer,
+            amendments=amendments,
+            merged_html=reply_text,
+            merged_audit=audit_obj,
+        )
+        # إدراج خلاصة سلامة الدمج مباشرة في لوحة التدقيق الحتمية (1.10.963)
+        if merge_integrity.get("status") == "ok" and merge_integrity.get("base_total", 0) > 0:
+            audit_obj.setdefault("successes", []).insert(0, {
+                "title": (
+                    f"سلامة دمج كاملة ({merge_integrity['base_preserved_pct']}٪): "
+                    f"حُفظت إحالات الأصل ({merge_integrity['base_preserved']}/{merge_integrity['base_total']})"
+                    + (f" ودُمجت {merge_integrity['amend_new_included']} إحالة من الاستدراكات" if merge_integrity.get("amend_new_included") else "")
+                ),
+                "detail": "تطابق حتمي كامل بين مراجع البحث الأصلي والاستدراكات والنسخة النهائية المغلقة دون إسقاط أو اختلاق.",
+            })
+        elif merge_integrity.get("dropped_citations"):
+            audit_obj.setdefault("warnings", []).insert(0, {
+                "level": "warn",
+                "title": f"سقوط {len(merge_integrity['dropped_citations'])} إحالة من البحث الأصلي أثناء الدمج",
+                "detail": "، ".join(f"{c['book']} {c['loc']}".strip() for c in merge_integrity["dropped_citations"][:5]),
+            })
+        if merge_integrity.get("hallucinated_citations"):
+            audit_obj.setdefault("warnings", []).insert(0, {
+                "level": "error",
+                "title": f"إحالة خارج مصادر الأصل والاستدراكات ({len(merge_integrity['hallucinated_citations'])})",
+                "detail": "، ".join(f"{c['book']} {c['loc']}".strip() for c in merge_integrity["hallucinated_citations"][:5]),
+            })
         print(
             f"🔒 [Consolidate] أُغلق البحث ودُمج {len(amendments)} استدراك بالنموذج الأساسي "
             f"{model_id} في {elapsed}ث (بلا MCP) — {pstats.get('defs', 0)} حاشية "
-            f"(اكتمال={final_chk['complete']}، فارغة={len(final_chk['empty_fn_nums'])}، ناقصة={len(final_chk['missing_fn_nums'])})",
+            f"(اكتمال={final_chk['complete']}، سلامة الدمج={merge_integrity['base_preserved']}/{merge_integrity['base_total']})",
             flush=True,
         )
         return {
@@ -25409,6 +25567,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             "unresolved": unres,
             "print_stats": pstats,
             "completeness": final_chk,
+            "merge_integrity": merge_integrity,
             "research_audit": audit_obj,
             "mcp_called": False,
         }
@@ -25417,6 +25576,18 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         return await asyncio.to_thread(_run)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر إغلاق البحث ودمج الاستدراكات: {str(exc)[:260]}")
+
+
+@app.post("/api/chat/consolidate/integrity")
+async def api_chat_consolidate_integrity(payload: Dict[str, Any] = Body(...)):
+    """حساب فاحص سلامة الدمج ومقارنة قبل/بعد الإغلاق حتميًا (<10ms بلا LLM) لأي بحث مغلق (1.10.963)."""
+    p = payload or {}
+    base_answer = str(p.get("base_answer") or "")
+    merged_html = str(p.get("merged_html") or "")
+    amendments = p.get("amendments") if isinstance(p.get("amendments"), list) else []
+    if not base_answer or not merged_html:
+        raise HTTPException(status_code=400, detail="يلزم تمرير البحث الأصلي والنسخة المغلقة لحساب المقارنة.")
+    return _audit_consolidation_integrity(base_answer, amendments, merged_html)
 
 
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
