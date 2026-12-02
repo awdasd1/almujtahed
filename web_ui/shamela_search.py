@@ -58,7 +58,7 @@ _LOW_RAM = 0 < _RAM_GB <= 9.5
 
 
 def _jvm_heap() -> str:
-    return os.environ.get("ALMOGHNI_BRIDGE_XMX") or ("512m" if _LOW_RAM else "768m")
+    return os.environ.get("ALMOGHNI_BRIDGE_XMX") or ("512m" if _LOW_RAM else ("640m" if os.name == "nt" else "768m"))
 
 # --- طبقة التوسيع (1.10.270): الجسر كان ينهار تحت التوازي العالي لثلاث علل:
 # (1) كل نتيجة تفتح اتصال SQLite ومسح مجلد جديدًا في _part_page،
@@ -388,14 +388,13 @@ import tempfile as _tempfile
 _POOL = {"workers": [], "lock": threading.Lock(), "started": False}
 _POOL_FAIL = {"n": 0, "until": 0.0}
 try:
-    # جسر واحد دائم الإحماء حيث الكلفة أغلى من التوازي: ويندوز (إقلاع
-    # JVM وفحص الحماية للملفات) والأجهزة ضعيفة الذاكرة؛ ثلاثة فقط على
-    # ماك/لينكس واسع الذاكرة حيث تتوازى جولات الوكلاء فعلًا. متغير
-    # البيئة ALMOGHNI_BRIDGE_WORKERS يتجاوز الافتراضي متى ضُبط صراحة.
-    _POOL_N = int(os.environ.get("ALMOGHNI_BRIDGE_WORKERS")
-                  or (1 if (os.name == "nt" or _LOW_RAM) else 3))
+    # على الأجهزة ضعيفة الذاكرة (<= 9.5GB) جسر واحد فقط؛ على ويندوز ذي الذاكرة الكافية
+    # (مثل 16GB) عاملان متوازيان (2 × 640m = 1.28GB) حتى لا تصطف fiqh_dossier وhadith_dossier
+    # في طابور واحد؛ وعلى ماك/لينكس واسع الذاكرة 3 عمال.
+    _default_pool = 1 if _LOW_RAM else (2 if os.name == "nt" else 3)
+    _POOL_N = int(os.environ.get("ALMOGHNI_BRIDGE_WORKERS") or _default_pool)
 except Exception:
-    _POOL_N = 1 if (os.name == "nt" or _LOW_RAM) else 3
+    _POOL_N = 1 if _LOW_RAM else (2 if os.name == "nt" else 3)
 
 
 class _BridgeWorker:

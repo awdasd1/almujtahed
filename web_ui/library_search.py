@@ -425,10 +425,20 @@ class LibraryIndex:
                      "شافعي": ["الفقه الشافعي"], "حنبلي": ["الفقه الحنبلي"],
                      "ظاهري/فقه عام": ["الفقه العام"]}
     _ENCYCLOPEDIA_IDS = [4278, 417, 7747, 7560]  # الكويتية، جمال عبد الناصر (المصرية)، الموسوعة الفقهية، التويجري
-    # أمهات شروح الحديث وكتب الخلاف العالي الجامعة للأقوال والاعتراضات وتعقّب الإجماعات:
-    # فتح الباري (1455)، شرح النووي على مسلم (1473)، المغني (2437)، بداية المجتهد (5841)،
-    # الاستذكار (1478)، الإشراف لابن المنذر (8155)، الأوسط لابن المنذر (5653)، نيل الأوطار (1113)، طرح التثريب (3998)
+    # أمهات شروح الحديث وكتب الخلاف العالي الجامعة للأقوال والاعتراضات وتعقّب الإجماعات
+    # مرتّبةً بأولوية الاعتماد العلمي (يتصدرها فتح الباري وشرح النووي والمغني وبداية المجتهد،
+    # ويكون طرح التثريب احتياطيًا أخيرًا لا يتقدّم الأمهات العظمى أبدًا):
     _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
+    _KHILAF_RANK = {bid: i for i, bid in enumerate(_KHILAF_SHURUH_IDS)}
+
+    @classmethod
+    def _sort_khilaf_by_authority(cls, hits: list) -> list:
+        """ترتيب حتمي لنتائج شريحة الخلاف والشروح بحسب رتبة الكتاب العلمية في
+        `_KHILAF_SHURUH_IDS` بدل ترتيب BM25 الخام (منعًا لهيمنة طرح التثريب على فتح الباري والمغني)."""
+        return sorted(
+            list(hits or []),
+            key=lambda h: cls._KHILAF_RANK.get(int(h.get("book_id") or 0), 999),
+        )
 
     @staticmethod
     def _edition_key(hit):
@@ -488,19 +498,41 @@ class LibraryIndex:
             return self.search_headings(topic, mode="phrase", categories=fiqh_cats,
                                         death_max=death_max, limit=8)
 
+        _PROMPT_STOP = {
+            "اذكر", "بالتفصيل", "الحالات", "التي", "الذي", "يكون", "تكون", "فيها",
+            "فيه", "ما", "حكم", "بين", "وضح", "اشرح", "تحدث", "عن", "مع", "الأدلة",
+            "الادلة", "ذكر", "تفصيل", "بيان", "مفصلا", "مفصل", "هل", "كيف", "متى",
+            "أين", "اين", "لماذا", "من", "في", "على", "إلى", "الى", "أقوال", "اقوال",
+            "العلماء", "الفقهاء", "المذاهب", "الراجح", "الخلاصة",
+        }
+
+        def _norm_tok(w: str) -> str:
+            s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", w or "")
+            s = re.sub(r"[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي")
+            return re.sub(r"[^\w\u0600-\u06ff]+", "", s)
+
+        _PROMPT_STOP_NORM = {_norm_tok(x) for x in _PROMPT_STOP}
+
         def _relaxed_queries(text: str) -> list:
-            """صيغ مخففة تدريجيًا للعبارات الطويلة ذات المعطوفات الطرفية (مثل «سجود السهو قبل السلام وبعده»)
-            تُستعمل احتياطًا فقط عند قلة المطابقات على الصيغة الكاملة."""
+            """صيغ مخففة تدريجيًا للعبارات الطويلة: تزيل ألفاظ السؤال الإنشائية
+            أولًا ثم المعطوفات الطرفية ثم تقصّر تدريجيًا حتى كلمتين محوريتين."""
             toks = [w for w in text.split() if w.strip()]
-            if len(toks) <= 2:
-                return []
             cands = []
+            # 0) تجريد كلمات السؤال الإنشائية (مثل «اذكر بالتفصيل الحالات التي يكون فيها ... مع الأدلة»)
+            core = [w for w in toks if w not in _PROMPT_STOP and _norm_tok(w) not in _PROMPT_STOP_NORM]
+            if 2 <= len(core) < len(toks):
+                cands.append(" ".join(core))
+                toks = core
+            if len(toks) <= 2:
+                return cands
             # 1) إسقاط المعطوفات الطرفية بواو عطف (مثل «وبعده» أو «وشروطه»)
             no_tail_waw = list(toks)
             while len(no_tail_waw) > 2 and no_tail_waw[-1].startswith("و") and len(no_tail_waw[-1]) >= 3:
                 no_tail_waw.pop()
             if len(no_tail_waw) < len(toks):
-                cands.append(" ".join(no_tail_waw))
+                q_waw = " ".join(no_tail_waw)
+                if q_waw not in cands and q_waw != text:
+                    cands.append(q_waw)
             # 2) تقصير تدريجي من الذيل حتى كلمتين محوريتين
             cur = list(no_tail_waw)
             while len(cur) > 2:
@@ -511,10 +543,11 @@ class LibraryIndex:
             return cands
 
         relaxed_qs = _relaxed_queries(topic)
+        # استعلام البحث الفعّال: إن كان العنوان جملة سؤال طويلة نستخدم جوهرها في الاستعلامات
+        eff_topic = relaxed_qs[0] if (len(topic.split()) >= 7 and relaxed_qs) else topic
 
         def _fetch_khilaf_shuruh():
-            # شريحة شروح الحديث وكتب الخلاف العالي الجامعة (فتح الباري، شرح النووي،
-            # المغني، بداية المجتهد، الاستذكار، الإشراف/الأوسط، نيل الأوطار، طرح التثريب)
+            # شريحة شروح الحديث وكتب الخلاف العالي الجامعة مرتّبة بأولوية الأمهات العظمى
             picked_ks, seen_ks = [], set()
 
             def _absorb(hits):
@@ -524,25 +557,27 @@ class LibraryIndex:
                         continue
                     seen_ks.add(ek)
                     picked_ks.append(h)
-                    if len(picked_ks) >= 6:
+                    if len(picked_ks) >= 7:
                         return True
                 return False
 
-            r_ks = self.search(topic, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS),
-                               death_max=death_max, limit=18)
+            r_ks = self.search(eff_topic, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS),
+                               death_max=death_max, limit=24)
             if not _absorb(r_ks.get("results")):
                 if len(picked_ks) < 5:
-                    r_w = self.search(topic, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
-                                      death_max=death_max, limit=18)
+                    r_w = self.search(eff_topic, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
+                                      death_max=death_max, limit=24)
                     _absorb(r_w.get("results"))
                 for rq in relaxed_qs:
                     if len(picked_ks) >= 5:
                         break
                     r_rel = self.search(rq, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS),
-                                        death_max=death_max, limit=18)
+                                        death_max=death_max, limit=24)
                     if _absorb(r_rel.get("results")):
                         break
-            return picked_ks
+            # ترتيب حتمي بأولوية الأمهات (فتح الباري، شرح النووي، المغني، بداية المجتهد...)
+            # لمنع هيمنة طرح التثريب أو أي كتاب متأخر بالدرجة اللفظية الخام
+            return LibraryIndex._sort_khilaf_by_authority(picked_ks)[:6]
 
         def _fetch_madhhab_auth(madhhab):
             auth_ids = self._authority_ids_for_madhhab(madhhab)
@@ -561,11 +596,11 @@ class LibraryIndex:
                         return True
                 return False
 
-            r_auth = self.search(topic, mode="phrase", book_ids=auth_ids,
+            r_auth = self.search(eff_topic, mode="phrase", book_ids=auth_ids,
                                  death_max=death_max, limit=12)
             if not _absorb_a(r_auth.get("results")):
                 if len(picked_auth) < 2:
-                    r_w = self.search(topic, mode="words", book_ids=auth_ids,
+                    r_w = self.search(eff_topic, mode="words", book_ids=auth_ids,
                                       death_max=death_max, limit=12)
                     _absorb_a(r_w.get("results"))
                 for rq in relaxed_qs:
@@ -577,41 +612,65 @@ class LibraryIndex:
                         break
             return madhhab, picked_auth
 
-        def _fetch_cell(lname, dmin, eff_max, madhhab, cats):
-            alive = (eff_max is None and death_max is None)
-            r = self.search(topic, mode="phrase", categories=cats, death_min=dmin,
-                            death_max=eff_max, include_alive=alive, limit=cap * 3)
+        def _fetch_madhhab_layers(madhhab, cats, active_layers):
+            """استعلام واحد لكل مذهب (بدل 4 استعلامات للطبقات = خفض 75% من حمل Lucene على ويندوز)
+            ثم توزيع النتائج في الذاكرة على الطبقات الأربع حسب author_death_hijri."""
+            alive = (death_max is None)
+            lim = max(24, cap * len(active_layers) * 4)
+            r = self.search(eff_topic, mode="phrase", categories=cats,
+                            death_max=death_max, include_alive=alive, limit=lim)
             mode_used = "phrase"
-            if not r.get("results"):
-                r = self.search(topic, mode="words", categories=cats, death_min=dmin,
-                                death_max=eff_max, include_alive=alive, limit=cap * 3)
-                mode_used = "words"
-            if not r.get("results") and len(topic.split()) >= 2:
-                r = self.search(topic.split()[-1], mode="words", categories=cats, death_min=dmin,
-                                death_max=eff_max, include_alive=alive, limit=cap * 3)
-                mode_used = "head-word"
-            if not r.get("results"):
+            hits = list(r.get("results") or [])
+            if len(hits) < cap * 2:
+                rw = self.search(eff_topic, mode="words", categories=cats,
+                                 death_max=death_max, include_alive=alive, limit=lim)
+                if not hits:
+                    mode_used = "words"
+                hits.extend(rw.get("results") or [])
+            if not hits and relaxed_qs:
+                for rq in relaxed_qs[:2]:
+                    rr = self.search(rq, mode="words", categories=cats,
+                                     death_max=death_max, include_alive=alive, limit=lim)
+                    if rr.get("results"):
+                        mode_used = "words"
+                        hits.extend(rr.get("results") or [])
+                        break
+            if not hits:
                 for alt in aliases:
-                    r = self.search(alt, mode="phrase", categories=cats, death_min=dmin,
-                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
-                    if r.get("results"):
+                    ra = self.search(alt, mode="words", categories=cats,
+                                     death_max=death_max, include_alive=alive, limit=lim)
+                    if ra.get("results"):
                         mode_used = "alias:" + alt
+                        hits.extend(ra.get("results") or [])
                         break
-                    r = self.search(alt, mode="words", categories=cats, death_min=dmin,
-                                    death_max=eff_max, include_alive=alive, limit=cap * 3)
-                    if r.get("results"):
-                        mode_used = "alias:" + alt
+
+            # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات
+            per_layer = {lname: [] for lname, _dmin, _emax in active_layers}
+            seen_ed_layer = {lname: set() for lname, _dmin, _emax in active_layers}
+            for h in hits:
+                d = h.get("author_death_hijri")
+                for lname, dmin, emax in active_layers:
+                    if len(per_layer[lname]) >= cap:
+                        continue
+                    if d is None:
+                        # المعاصرون والأحياء يدخلون الطبقة المفتوحة الأخيرة
+                        if emax is not None:
+                            continue
+                    else:
+                        if dmin is not None and d < dmin:
+                            continue
+                        if emax is not None and d > emax:
+                            continue
+                    ek = self._edition_key(h)
+                    if ek in seen_ed_layer[lname]:
                         break
-            picked, seen_ed = [], set()
-            for h in r.get("results", []):
-                ek = self._edition_key(h)
-                if ek in seen_ed:
-                    continue
-                seen_ed.add(ek)
-                picked.append(h)
-                if len(picked) >= cap:
+                    seen_ed_layer[lname].add(ek)
+                    per_layer[lname].append(h)
                     break
-            return (lname, madhhab, mode_used if picked else None, picked)
+            return {
+                (lname, madhhab): (mode_used if per_layer[lname] else None, per_layer[lname])
+                for lname, _dmin, _emax in active_layers
+            }
 
         import concurrent.futures as _cf
         active_layers = []
@@ -623,15 +682,14 @@ class LibraryIndex:
                 eff_max = death_max if dmax is None else min(dmax, death_max)
             active_layers.append((lname, dmin, eff_max))
 
-        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (threading.local SQLite) لتسريع الجولة الأولى
+        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (5 استعلامات مذاهب بدل 20 خلية!)
         with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
             fut_enc = _ex.submit(_fetch_enc)
             fut_heads = _ex.submit(_fetch_heads)
             fut_ks = _ex.submit(_fetch_khilaf_shuruh)
             fut_auths = [_ex.submit(_fetch_madhhab_auth, m) for m in self._MADHHAB_CATS.keys()]
-            fut_cells = [
-                _ex.submit(_fetch_cell, lname, dmin, eff_max, madhhab, cats)
-                for lname, dmin, eff_max in active_layers
+            fut_mlayers = [
+                _ex.submit(_fetch_madhhab_layers, madhhab, cats, active_layers)
                 for madhhab, cats in self._MADHHAB_CATS.items()
             ]
             enc = fut_enc.result()
@@ -643,9 +701,8 @@ class LibraryIndex:
                 if pa:
                     key_authorities[mh] = pa
             cell_map = {}
-            for fc in fut_cells:
-                lname, mh, mode_used, picked = fc.result()
-                cell_map[(lname, mh)] = (mode_used, picked)
+            for fm in fut_mlayers:
+                cell_map.update(fm.result())
 
         layers_out, zeros, filled = [], [], 0
         for lname, _dmin, _eff_max in active_layers:

@@ -23271,47 +23271,45 @@ def _mcp_tools_catalog_text(tools: List[dict]) -> str:
 
 def _mcp_plan_brief(*, key: str, model: str, question: str,
                     tools: List[dict]) -> str:
-    """رسم خطة البحث (أداة المغني) قبل حلقة MCP: خطة معلنة بمحاور
-    وترتيب وألفاظ بحث مقترحة لكل محور، يرسمها نموذج الخادم نفسه."""
+    """رسم خطة البحث الداخلية (أداة المغني) قبل حلقة MCP: خطة برقية مركّزة
+    بمحاور المسألة وألفاظ البحث التراثية لترتيب خطوات النموذج سريعًا."""
     raw = call_openrouter_raw(
         model_id=model,
         messages=[
             {"role": "system", "content": (
-                "أنت مرسّم خطط البحث التراثي في تطبيق المغني. سؤال الباحث "
-                "سيُبحث عبر أدوات المكتبة التراثية. ارسم خطة بحث معلنة "
-                "مرتبة ومكتملة: محاور المسألة مرتبة، ولكل محور ألفاظ البحث "
-                "التراثية المقترحة، ومسار الفحص العلمي المناسب بلغة عربية "
-                "واضحة للقارئ (لا تكتب بادئات برمجية مثل m0_ في النص)، "
-                "وما يُتحقق منه قبل الاعتماد. لا تجب عن المسألة ولا تخترع "
-                "نتائج، وأتمم الخطة كاملةً دون بتر.")},
+                "أنت مرسّم خطط بحث تراثي موجزة في تطبيق المغني. ارسم خطة بحث "
+                "داخلية برقية في 5 إلى 7 نقاط قصيرة فقط (بلا إطالة ولا مقدمات): "
+                "محاور المسألة مرتبة، ولكل محور لفظتا بحث تراثيتان وأهم الأمهات "
+                "والأحاديث الواجب تخريجها من الصحيحين والسنن. لا تكتب بادئات "
+                "برمجية ولا تجب عن المسألة.")},
             {"role": "user", "content": (
-                f"المسألة:\n{question[:1200]}\n\nكتالوج أدوات MCP المتاحة:\n"
+                f"المسألة:\n{question[:1200]}\n\nالأدوات المتاحة:\n"
                 f"{_mcp_tools_catalog_text(tools)}")}],
-        api_key=key, temperature=0.2, max_tokens=3200, timeout=120,
-        thinking_level="low")
+        api_key=key, temperature=0.2, max_tokens=650, timeout=60,
+        thinking_level="none")
     return (raw or "").strip()
 
 
 def _mcp_tools_brief(*, key: str, model: str, question: str,
                      tools: List[dict]) -> str:
     """استراتيجية مدير الأدوات (أداة المغني) قبل حلقة MCP: توزيع فروع
-    الخادم على خطوات البحث وقاعدة التحقق من النقول قبل اعتمادها."""
+    الخادم في جولتين كحد أقصى لسرعة ودقة الإنجاز."""
     raw = call_openrouter_raw(
         model_id=model,
         messages=[
             {"role": "system", "content": (
-                "أنت مدير أدوات بحث في تطبيق المغني. أمامك كتالوج فروع "
-                "خادم MCP سيقودها نموذج باحث للإجابة عن مسألة. ضع "
-                "استراتيجية أدوات ملزمة قصيرة: أي فرع للبحث الأولي، وأي "
-                "فرع لفتح النصوص وقراءتها، وكيف يتحقق الباحث من كل نقل "
-                "قبل اعتماده (بفرع المطابقة/التحقق إن وجد في الكتالوج، "
-                "وإلا بإعادة فتح موضعه)، ومتى يتوقف عن التوسع. "
-                "لا تجب عن المسألة.")},
+                "أنت مدير أدوات بحث موجز في تطبيق المغني. ضع استراتيجية "
+                "تنفيذ سريعة في 4 نقاط قصيرة فقط لإتمام البحث في جولتين كحد أقصى: "
+                "(1) في الجولة الأولى استدعِ الدوسيه الموضوعي (مثل fiqh_dossier) "
+                "ومعه hadith_dossier(texts=[...]) لكل الأحاديث الرئيسية دفعةً واحدة؛ "
+                "(2) لا تفتح جولة ثانية إلا لقراءة صفحة مبتورة ضرورية بـ read_pages_batch؛ "
+                "(3) نوّع بين الأمهات ولا تقتصر على كتاب واحد؛ "
+                "(4) اكتب الجواب فورًا بعد الجولة الثانية. لا تجب عن المسألة.")},
             {"role": "user", "content": (
-                f"المسألة:\n{question[:1200]}\n\nكتالوج أدوات MCP المتاحة:\n"
+                f"المسألة:\n{question[:1200]}\n\nالأدوات المتاحة:\n"
                 f"{_mcp_tools_catalog_text(tools)}")}],
-        api_key=key, temperature=0.2, max_tokens=1500, timeout=120,
-        thinking_level="low")
+        api_key=key, temperature=0.2, max_tokens=400, timeout=60,
+        thinking_level="none")
     return (raw or "").strip()
 
 
@@ -23337,7 +23335,12 @@ _MCP_PRINT_RULE = (
     "بأرقام لاتينية بين قوسين إنجليزيين (جزء-صفحة)، ولذي الجزء الواحد "
     "ص (صفحة)، باسم الكتاب **وطبعته** وجزئه وصفحته كما أعادتها أدوات "
     "MCP حرفيًا (مثل: كشاف القناع - ت مصيلحي (1-409)، صحيح البخاري - "
-    "ط السلطانية، رقم (1226) (2-68)). ولا تقدّم كتب التخريج المعاصرة "
+    "ط السلطانية، رقم (1226) (2-68)). يُمنع كتابة روابط ماركداون "
+    "[...](#almoghni-book/...) داخل المتن أو الحواشي عند تفعيل الطباعة "
+    "(لأن نظام الطباعة يختم الإحالة تلقائيًا ببطاقة تصفح واحدة). ولا تكرّر "
+    "حاشية مستقلة لكل سطر فرعي من الصفحة نفسها، ونوّع بين الأمهات العظمى "
+    "(فتح الباري، شرح النووي، المغني، المجموع، البدائع، المدونة، بداية المجتهد) "
+    "ولا تعتمد على كتاب واحد كطرح التثريب. ولا تقدّم كتب التخريج المعاصرة "
     "على الصحيحين والسنن متى ثبت الحديث في الصحيحين أو أحدهما.\n"
     "٦- يُمنع إنشاء أي جداول مطلقًا (لا <table> ولا جداول ماركداون بـ |)؛ "
     "اعرض الفروق والمقارنات بنثر مرتب وعناوين وفقرات، لأن في التطبيق أداة "
@@ -23758,13 +23761,199 @@ def _strip_procedural_meta_sections(text: str) -> str:
     return (body.rstrip() + ("\n\n" + fn_tail.lstrip() if fn_tail else "")).strip()
 
 
+def _strip_almoghni_md_links_for_print(text: str) -> str:
+    """قبل ختم طباعة المغني (1.10.948): يزيل روابط الماركداون المحلية
+    `[...](#almoghni-book/book_id/part/page)` حتى لا تُختم الإحالة مرتين
+    (مرة من النص ومرة من داخل الرابط) ولا يبقى نص ماركداون خام داخل HTML:
+    - إن سبقتها إحالة لنفس الموضع `(part-page)` مثل `الكتاب (3-22) [(3-22)](#almoghni-book/...)`
+      يُحذف الرابط المكرر بالكامل.
+    - وإن ورد الرابط وحده `[الكتاب (3-22)](#almoghni-book/...)` يُفكّ إلى نصه `الكتاب (3-22)`."""
+    if not text or "#almoghni-book/" not in text:
+        return text
+
+    # 1) حالة التكرار المزدوج: "(3-22) [(3-22)](#almoghni-book/...)" أو "(3-22) [الكتاب (3-22)](#almoghni-book/...)"
+    def _drop_dup(m: "re.Match") -> str:
+        prev_loc = m.group(1)
+        part = m.group(3)
+        page = m.group(4)
+        # إن كان الجزء والصفحة في الرابط يطابقان ما قبله مباشرة نحذف الرابط المكرر كله
+        if part and page and (f"{part}-{page}" in prev_loc or f"{part}/{page}" in prev_loc or f" {page}" in prev_loc or f"({page})" in prev_loc):
+            return prev_loc
+        label = (m.group(2) or "").strip()
+        if label and (f"{part}-{page}" in label or not re.fullmatch(r"\(?\s*\d+\s*[-/]\s*\d+\s*\)?", label)):
+            return f"{prev_loc} {label}"
+        return prev_loc
+
+    out = re.sub(
+        r"(\(\s*(?:ص\s*)?\d+(?:\s*[-/]\s*\d+)?\s*\))\s*\[([^\]]+)\]\(#almoghni-book/\d+/([^/)]+)/([^/)]+)\)",
+        _drop_dup,
+        text,
+    )
+    # 2) حالة الرابط المنفرد: "[العنوان (3-22)](#almoghni-book/...)" -> "العنوان (3-22)"
+    out = re.sub(
+        r"\[([^\]]+)\]\(#almoghni-book/\d+/[^/)]+/[^/)]+\)",
+        lambda m: (m.group(1) or "").strip(),
+        out,
+    )
+    return out
+
+
+def _dedupe_footnote_citations_and_entries(html: str) -> str:
+    """حارس حتمي بعد الختم (1.10.948):
+    1) داخل كل `<li id="fnN">`: يزيل أي `<span class="cit-src">` مكرر لنفس
+       `(data-book-id, data-part, data-page)` مع تنظيف بقايا `[...]` الفارغة،
+       فلا تكرر أي نافذة إحالة نفس المرجع مرتين أبدًا.
+    2) يوحّد الحواشي المتطابقة حرفيًا (التي تشير إلى نفس `(book_id, part, page)`
+       بلا تعليق إضافي) ويُعيد توجيه إشاراتها في المتن إلى الحاشية الأولى ثم يعيد
+       ترقيم الحواشي بالتسلسل النظيف (١)، (٢)، (٣)..."""
+    if not html:
+        return html
+    _ar_d = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+    _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+    def _clean_li_dupes(li_html: str) -> str:
+        seen_keys = set()
+
+        def _keep_first_span(m: "re.Match") -> str:
+            tag = m.group(0)
+            bm = re.search(r'data-book-id="([^"]*)"', tag)
+            pm = re.search(r'data-part="([^"]*)"', tag)
+            pgm = re.search(r'data-page="([^"]*)"', tag)
+            bk_m = re.search(r'data-book="([^"]*)"', tag)
+            key = (
+                (bm.group(1) if bm else (bk_m.group(1) if bk_m else "")),
+                (pm.group(1) if pm else ""),
+                (pgm.group(1) if pgm else ""),
+            )
+            if key[0] and key in seen_keys:
+                return ""
+            if key[0]:
+                seen_keys.add(key)
+            return tag
+
+        # إزالة أي بقايا رابط ماركداون حول الختم المكرر مثل [<span ...>(3-22)</span>](#almoghni-book/...)
+        cleaned = re.sub(
+            r'\s*\[\s*(<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>)\s*\]\(#almoghni-book/[^)]+\)',
+            lambda m: " " + m.group(1),
+            li_html,
+            flags=re.I,
+        )
+        cleaned = re.sub(
+            r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>',
+            _keep_first_span,
+            cleaned,
+            flags=re.I,
+        )
+        # تنظيف الفراغات وعلامات الترقيم الزائدة بعد حذف الختم المكرر
+        cleaned = re.sub(r"\s+\.", ".", cleaned)
+        cleaned = re.sub(r" {2,}", " ", cleaned)
+        return cleaned
+
+    m_sep = re.search(r"<hr\b[^>]*>\s*<ol\b[^>]*>([\s\S]*?)</ol>", html, flags=re.I)
+    if not m_sep:
+        return _clean_li_dupes(html)
+
+    body = html[:m_sep.start()]
+    ol_inner = m_sep.group(1)
+    after_ol = html[m_sep.end():]
+
+    li_matches = list(re.finditer(
+        r'<li\b[^>]*\bid=["\']fn(\d+)["\'][^>]*>([\s\S]*?)</li>',
+        ol_inner, flags=re.I,
+    ))
+    if not li_matches:
+        return html
+
+    # 1) تنظيف التكرار داخل كل <li> + اكتشاف الحواشي المتطابقة للمصدر والصفحة نفسها
+    kept_entries: List[Tuple[str, str]] = []  # (orig_num, cleaned_inner)
+    sig_to_new_idx: Dict[tuple, int] = {}
+    old_to_new_idx: Dict[str, int] = {}
+
+    for lm in li_matches:
+        orig_num = lm.group(1)
+        inner = _clean_li_dupes(lm.group(2))
+        spans = re.findall(r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>', inner, flags=re.I)
+        sig = None
+        if len(spans) == 1:
+            sp = spans[0]
+            bm = re.search(r'data-book-id="([^"]*)"', sp)
+            pm = re.search(r'data-part="([^"]*)"', sp)
+            pgm = re.search(r'data-page="([^"]*)"', sp)
+            # فحص النص خارج رقم الحاشية والختم: إن لم يكن إلا "انظر:/ينظر:" بلا إضافة علمية فهي حاشية مكررة صرفة
+            residual = re.sub(r'<sup>\s*<small>\s*\([٠-٩0-9]+\)\s*</small>\s*</sup>', '', inner, flags=re.I)
+            residual = residual.replace(sp, '')
+            residual = re.sub(r'<[^>]+>', ' ', residual)
+            residual = re.sub(r'[\s\.:،؛\-–—()\[\]]+', ' ', residual).strip()
+            if bm and bm.group(1) and residual in ("", "انظر", "ينظر", "انظر أيضا", "ينظر أيضا", "راجع", "المصدر السابق"):
+                sig = (bm.group(1), pm.group(1) if pm else "", pgm.group(1) if pgm else "")
+
+        if sig is not None and sig in sig_to_new_idx:
+            old_to_new_idx[orig_num] = sig_to_new_idx[sig]
+        else:
+            new_idx = len(kept_entries) + 1
+            kept_entries.append((orig_num, inner))
+            old_to_new_idx[orig_num] = new_idx
+            if sig is not None:
+                sig_to_new_idx[sig] = new_idx
+
+    # إذا لم تتكرر أي حاشية، نكتفي بحفظ الحواشي المنظفة من ازدواج الختم داخل <li>
+    if len(kept_entries) == len(li_matches):
+        new_lis = [
+            f'<li id="fn{orig_num}">{inner}</li>'
+            for orig_num, inner in kept_entries
+        ]
+        rebuilt_ol = "<hr>\n<ol>\n" + "\n".join(new_lis) + "\n</ol>"
+        return body + rebuilt_ol + after_ol
+
+    # 2) إعادة توجيه أرقام الحواشي في المتن للأرقام الموحّدة الجديدة
+    def _remap_body_sup(m: "re.Match") -> str:
+        raw_d = m.group(1).translate(_en_d)
+        new_i = old_to_new_idx.get(raw_d)
+        if not new_i:
+            return m.group(0)
+        return f"<sup><small>({str(new_i).translate(_ar_d)})</small></sup>"
+
+    new_body = re.sub(
+        r"<sup>\s*<small>\s*\(([٠-٩0-9]+)\)\s*</small>\s*</sup>",
+        _remap_body_sup,
+        body,
+        flags=re.I,
+    )
+    # إزالة إشارتين متتاليتين متطابقتين في المتن مثل (١)(١)
+    new_body = re.sub(
+        r"(<sup><small>\([٠-٩0-9]+\)</small></sup>)(?:\s*\1)+",
+        r"\1",
+        new_body,
+    )
+
+    # 3) إعادة ترقيم قائمة <ol> بالتسلسل 1..K
+    new_lis = []
+    for new_i, (_orig_num, inner) in enumerate(kept_entries, start=1):
+        ar_n = str(new_i).translate(_ar_d)
+        if re.search(r"<sup>\s*<small>\s*\([٠-٩0-9]+\)\s*</small>\s*</sup>", inner, flags=re.I):
+            inner_renum = re.sub(
+                r"<sup>\s*<small>\s*\([٠-٩0-9]+\)\s*</small>\s*</sup>",
+                f"<sup><small>({ar_n})</small></sup>",
+                inner,
+                count=1,
+                flags=re.I,
+            )
+        else:
+            inner_renum = f"<sup><small>({ar_n})</small></sup> " + inner.lstrip()
+        new_lis.append(f'<li id="fn{new_i}">{inner_renum}</li>')
+
+    rebuilt_ol = "<hr>\n<ol>\n" + "\n".join(new_lis) + "\n</ol>"
+    return new_body + rebuilt_ol + after_ol
+
+
 def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
     (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
     بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
     cit-src (تُعرض حواشيَ مرتبطة بالمتن ونوافذ إحالات في الواجهة)،
-    كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير."""
-    cleaned = _strip_procedural_meta_sections(text)
+    كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير وإزالة أي
+    تكرار مزدوج في الإحالات أو الحواشي."""
+    cleaned = _strip_almoghni_md_links_for_print(_strip_procedural_meta_sections(text))
     structured = _normalize_scholarly_footnotes_html(cleaned)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
     stamped, unresolved = enrich_unstamped_citations(
@@ -23772,6 +23961,7 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     swept, stats = _footnote_icon_sweep(stamped)
     out = _validate_citation_stamps(swept)
     out = _mcp_drop_warning_marks(out)
+    out = _dedupe_footnote_citations_and_entries(out)
     stats = dict(stats or {})
     stats["leads_adjusted"] = leads
     return out, unresolved, stats

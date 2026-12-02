@@ -3042,6 +3042,85 @@ class McpSearchUpgradeTests(unittest.TestCase):
             if orig_single is not None:
                 slm._hadith_dossier_single = orig_single
 
+    def test_mcp_fix_duplicate_citations_footnotes_bias_and_speed_1_10_948(self):
+        """
+        حالة ذهبية (1.10.948) لحادثة 2026-12-02 16:47:
+        1) منع تكرار ختم cit-src مرتين في الحاشية الواحدة عند ورود رابط #almoghni-book
+           بجانب الإحالة النصية، ومنع بقاء نص الماركداون الخام (#almoghni-book/...) في HTML الطباعة.
+        2) توحيد الحواشي المتطابقة حرفيًا (نفس المصدر والجزء والصفحة بلا زيادة) وإعادة
+           الترقيم بالتسلسل النظيف حتى لا تتكرر نفس الحاشية 10 مرات.
+        3) ترتيب شريحة khilaf_and_shuruh بأولوية الأمهات (فتح الباري، شرح النووي، المغني،
+           بداية المجتهد، الاستذكار، الإشراف...) بدل BM25 الخام حتى لا يهيمن «طرح التثريب» على الصدارة.
+        4) دمج خلايا الطبقات الأربع لكل مذهب في استعلام واحد بدل 20 استعلامًا منفصلًا
+           لرفع السرعة الفعلية على ويندوز (Lucene).
+        """
+        from web_ui import server
+        from web_ui import library_search as ls
+
+        # 1) فك روابط #almoghni-book المكررة قبل الختم + إزالة تكرار cit-src داخل الحاشية الواحدة
+        raw_html = (
+            '<p style="text-indent:30px">القول الأول في المسألة<sup><small>(١)</small></sup> '
+            'والقول الثاني فيها<sup><small>(٢)</small></sup> '
+            'وتكرار القول الأول<sup><small>(٣)</small></sup>.</p>\n'
+            '<hr>\n<ol>\n'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: طرح التثريب في شرح التقريب للعراقي (3-22) '
+            '[(3-22)](#almoghni-book/3998/3/22).</li>\n'
+            '<li id="fn2"><sup><small>(٢)</small></sup> ينظر: [فتح الباري بشرح البخاري - ط السلفية (3-93)](#almoghni-book/1455/3/93).</li>\n'
+            '<li id="fn3"><sup><small>(٣)</small></sup> ينظر: طرح التثريب في شرح التقريب للعراقي (3-22) '
+            '[(3-22)](#almoghni-book/3998/3/22).</li>\n'
+            '</ol>'
+        )
+        self.assertTrue(hasattr(server, "_strip_almoghni_md_links_for_print"),
+                        "يجب تعريف _strip_almoghni_md_links_for_print في server.py")
+        stripped = server._strip_almoghni_md_links_for_print(raw_html)
+        self.assertNotIn("#almoghni-book/", stripped,
+                         "يجب ألا يبقى رابط #almoghni-book خامًا في طباعة HTML")
+        self.assertEqual(stripped.count("(3-22)"), 2,
+                         "يجب حذف التكرار المزدوج (3-22) [(3-22)](#almoghni-book/...) داخل كل حاشية")
+
+        # 2) توحيد الحواشي المتطابقة وإزالة تكرار cit-src داخل <li> الواحدة
+        self.assertTrue(hasattr(server, "_dedupe_footnote_citations_and_entries"),
+                        "يجب تعريف _dedupe_footnote_citations_and_entries في server.py")
+        dup_stamped = (
+            '<p style="text-indent:30px">أولاً<sup><small>(١)</small></sup> '
+            'ثانيًا<sup><small>(٢)</small></sup> ثالثًا<sup><small>(٣)</small></sup>.</p>\n'
+            '<hr>\n<ol>\n'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book-id="3998" data-part="3" data-page="22">طرح التثريب (3-22)</span> '
+            '<span class="cit-src" data-book-id="3998" data-part="3" data-page="22">(3-22)</span>.</li>\n'
+            '<li id="fn2"><sup><small>(٢)</small></sup> ينظر: '
+            '<span class="cit-src" data-book-id="1455" data-part="3" data-page="93">فتح الباري (3-93)</span>.</li>\n'
+            '<li id="fn3"><sup><small>(٣)</small></sup> ينظر: '
+            '<span class="cit-src" data-book-id="3998" data-part="3" data-page="22">طرح التثريب (3-22)</span>.</li>\n'
+            '</ol>'
+        )
+        deduped = server._dedupe_footnote_citations_and_entries(dup_stamped)
+        fn_items = re.findall(r'<li[^>]*id="fn\d+"[^>]*>.*?</li>', deduped, re.S)
+        self.assertEqual(len(fn_items), 2,
+                         f"الحاشية الثالثة مطابقة للأولى فيجب توحيدها لتصبح 2 حاشية لا 3؛ الفعلي:\n{deduped}")
+        self.assertEqual(fn_items[0].count('class="cit-src"'), 1,
+                         f"يجب ألا يظهر أكثر من ختم cit-src واحد لنفس الموضع في الحاشية الواحدة:\n{fn_items[0]}")
+        # المتن: الإشارة الثالثة يجب أن تُعاد توجيهها إلى (١) بدل (٣)
+        body_part = deduped.split("<hr>")[0]
+        self.assertNotIn("(٣)", body_part, "بعد دمج الحاشية (٣) مع (١) يجب ألا تبقى إشارة يتيمة (٣)")
+        self.assertEqual(body_part.count("(١)"), 2, "يجب أن تشير الجملة الثالثة إلى الحاشية (١) الموحدة")
+
+        # 3) ترتيب الأمهات في khilaf_and_shuruh يمنع هيمنة طرح التثريب على فتح الباري والمغني
+        idx = ls.LibraryIndex.__new__(ls.LibraryIndex)
+        self.assertTrue(hasattr(ls.LibraryIndex, "_sort_khilaf_by_authority"),
+                        "يجب تعريف _sort_khilaf_by_authority في LibraryIndex")
+        mixed = [
+            {"book_id": 3998, "title": "طرح التثريب"},
+            {"book_id": 1113, "title": "نيل الأوطار"},
+            {"book_id": 2437, "title": "المغني لابن قدامة"},
+            {"book_id": 1455, "title": "فتح الباري"},
+        ]
+        ordered = idx._sort_khilaf_by_authority(mixed)
+        self.assertEqual([x["book_id"] for x in ordered[:2]], [1455, 2437],
+                         f"يجب أن يتصدر فتح الباري والمغني على طرح التثريب: {[x['book_id'] for x in ordered]}")
+        self.assertEqual(ordered[-1]["book_id"], 3998,
+                         "طرح التثريب يجب أن يأتي أخيرًا لا أولًا")
+
 
 if __name__ == "__main__":
     unittest.main()
