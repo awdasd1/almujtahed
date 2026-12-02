@@ -24848,19 +24848,38 @@ async def api_chat_audit(payload: Dict[str, Any] = Body(...)):
 
 
 def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
-    """تحليل مخرج نموذج «تحليل ونقد» (1.10.957) إلى بنية مضمونة (مع خط رجعة نصي آمن)."""
+    """تحليل مخرج نموذج «تحليل ونقد» (1.10.958) إلى بنية مضمونة مع ترميم الفواصل
+    الزائدة ووسم parsed_ok لمنع حفظ استجابة فارغة كـ 200 OK."""
     txt = str(raw_text or "").strip()
+    if not txt:
+        return {
+            "parsed_ok": False,
+            "scientific_score": None,
+            "verdict": "",
+            "gaps": [],
+            "attribution_notes": [],
+            "strengths": [],
+            "actionable_steps": [],
+        }
     cleaned = re.sub(r"^```(?:json)?\s*|\s*```$", "", txt, flags=re.I | re.S).strip()
     obj = None
-    try:
-        obj = json.loads(cleaned)
-    except Exception:
+
+    def _try_load(cand: str):
+        try:
+            return json.loads(cand)
+        except Exception:
+            # إزالة الفواصل الزائدة قبل } أو ] التي تكتبها بعض النماذج
+            fixed = re.sub(r",\s*([}\]])", r"\1", cand)
+            try:
+                return json.loads(fixed)
+            except Exception:
+                return None
+
+    obj = _try_load(cleaned)
+    if obj is None:
         m = re.search(r"\{[\s\S]*\}", cleaned)
         if m:
-            try:
-                obj = json.loads(m.group(0))
-            except Exception:
-                obj = None
+            obj = _try_load(m.group(0))
 
     def _as_list(val: Any) -> List[str]:
         if isinstance(val, list):
@@ -24871,8 +24890,9 @@ def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
 
     if not isinstance(obj, dict):
         return {
+            "parsed_ok": bool(len(txt) >= 30),
             "scientific_score": None,
-            "verdict": txt[:600] or "تعذر استخلاص التقييم.",
+            "verdict": txt[:900],
             "gaps": [],
             "attribution_notes": [],
             "strengths": [],
@@ -24884,8 +24904,9 @@ def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
     except Exception:
         sc = None
     return {
+        "parsed_ok": True,
         "scientific_score": sc,
-        "verdict": str(obj.get("verdict") or "").strip()[:700],
+        "verdict": str(obj.get("verdict") or "").strip()[:900],
         "gaps": _as_list(obj.get("gaps")),
         "attribution_notes": _as_list(obj.get("attribution_notes")),
         "strengths": _as_list(obj.get("strengths")),
@@ -24895,7 +24916,7 @@ def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
 
 @app.post("/api/chat/audit/critique")
 async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Body(...)):
-    """طبقة «تحليل ونقد» العلمية الاختيارية (1.10.957): مستقلة تمامًا عن المحرك
+    """طبقة «تحليل ونقد» العلمية الاختيارية (1.10.958): مستقلة تمامًا عن المحرك
     الحتمي ولا تعمل إلا عند طلب الباحث يدويًا، لرصد الفجوات العلمية ودقة النسبة
     وتحرير محل النزاع وتقديم توصيات عملية لسد النقص."""
     p = payload or {}
@@ -24934,19 +24955,37 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
 
     def _call():
         t0 = time.monotonic()
+        msgs = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        # ميزانية 8192 + thinking_level="low" حتى لا تبتلع نماذج التفكير (مثل openai/gpt-5)
+        # كامل الميزانية قبل كتابة نص الـ JSON (حادثة 2026-12-02 22:15 — 1.10.958)
         raw = call_openrouter_raw(
             model_id=model_id,
-            messages=[
-                {"role": "system", "content": sys_prompt},
-                {"role": "user", "content": user_prompt},
-            ],
+            messages=msgs,
             api_key=key,
             temperature=0.2,
-            max_tokens=2200,
-            timeout=90,
-            thinking_level="none",
+            max_tokens=8192,
+            timeout=110,
+            thinking_level="low",
         )
+        if not (raw or "").strip():
+            # إعادة محاولة ثانية بميزانية أوسع وتفكير أدنى إذا استنفد النموذج التوكنات
+            raw = call_openrouter_raw(
+                model_id=model_id,
+                messages=msgs,
+                api_key=key,
+                temperature=0.2,
+                max_tokens=16384,
+                timeout=120,
+                thinking_level="minimal",
+            )
         parsed = _parse_audit_critique_json(raw or "")
+        if not parsed.get("parsed_ok"):
+            raise RuntimeError(
+                f"النموذج ({model_id}) أعاد استجابة فارغة؛ جرّب إعادة المحاولة أو اختيار نموذج آخر مثل claude-sonnet-5.5 أو gemini-2.5-flash."
+            )
         parsed["model"] = model_id
         parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
         parsed["created_at"] = datetime.now().isoformat(timespec="seconds")
@@ -24955,7 +24994,7 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
     try:
         return await asyncio.to_thread(_call)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:240]}")
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:260]}")
 
 
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:

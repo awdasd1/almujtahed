@@ -3675,6 +3675,28 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("تحليل ونقد", index_html)
         self.assertIn("raCritiqueCard", index_html)
 
+    def test_audit_critique_reasoning_budget_and_empty_guard_1_10_958(self):
+        """حالة ذهبية (1.10.958) لحادثة 2026-12-02 22:15 (openai/gpt-5 -> تعذر استخلاص التقييم):
+        1) يجب ألا يمرّر api_chat_audit_critique ميزانية 2200 توكن ولا thinking_level='none'
+           التي تترك نماذج التفكير مثل openai/gpt-5 تستهلك كامل الميزانية في التفكير وتعيد نصًا فارغًا.
+        2) _parse_audit_critique_json يرمّم JSON محاطًا بنص أو فاصلة أخيرة زائدة ويعيد parsed_ok=False عند الفراغ."""
+        import inspect
+        src = inspect.getsource(server.api_chat_audit_critique)
+        self.assertNotIn("max_tokens=2200", src,
+                         "ميزانية 2200 توكن تبتلعها نماذج التفكير مثل openai/gpt-5 قبل كتابة الـ JSON")
+        self.assertIn('thinking_level="low"', src,
+                      "يجب تمرير thinking_level='low' لتقييد تفكير نماذج Reasoning مثل gpt-5")
+
+        empty_p = server._parse_audit_critique_json("")
+        self.assertFalse(empty_p.get("parsed_ok", True),
+                         "يجب وسم الناتج الفارغ بـ parsed_ok=False لئلا يُحفظ كـ 200 OK فاسد")
+
+        noisy = 'إليك التقييم:\n{"scientific_score": 91, "verdict": "بحث محرر ومتقن.", "gaps": ["غياب قول المالكية",], "attribution_notes": [], "strengths": ["تحرير دقيق"], "actionable_steps": ["أضف قول المالكية"]}\nشكرًا.'
+        good_p = server._parse_audit_critique_json(noisy)
+        self.assertTrue(good_p.get("parsed_ok"))
+        self.assertEqual(good_p["scientific_score"], 91)
+        self.assertEqual(good_p["gaps"], ["غياب قول المالكية"])
+
 
 if __name__ == "__main__":
     unittest.main()

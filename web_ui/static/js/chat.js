@@ -12884,7 +12884,12 @@ function _raRenderCritique(crit) {
   const status = document.getElementById('raCritiqueStatus');
   if (status) status.style.display = 'none';
   if (!body) return;
-  if (!crit || typeof crit !== 'object') {
+  const _isBrokenEmpty = crit && typeof crit === 'object'
+    && crit.scientific_score === null
+    && (!crit.gaps || !crit.gaps.length)
+    && (!crit.strengths || !crit.strengths.length)
+    && (String(crit.verdict || '').trim() === '' || String(crit.verdict || '').trim() === 'تعذر استخلاص التقييم.');
+  if (!crit || typeof crit !== 'object' || _isBrokenEmpty) {
     if (btn) btn.textContent = '🧠 بدء التحليل والنقد';
     body.innerHTML = '<div class="ra-critique-empty">اضغط <b>«بدء التحليل والنقد»</b> لاستدعاء مراجعة علمية تكشف الفجوات والأقوال الغائبة وملاحظات النسبة وتقترح خطوات استدراك جاهزة — دون أي مساس بنتائج المحرك الحتمي أعلاه.</div>';
     return;
