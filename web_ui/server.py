@@ -23121,9 +23121,10 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
     فارغ حين تكون الأربعة معطلة كلها (النمط المجرد)."""
     parts = []
     if getattr(req, "plan_indexes", False):
-        parts.append("رسم الخطة: قبل أول استدعاء أداة اكتب خطة بحث قصيرة معلنة "
-                     "(محاور المسألة وترتيب تناولها)، والتزمها في استعلاماتك، "
-                     "واختم ببيان ما تحقق منها وما تعذر.")
+        parts.append("رسم الخطة: التزم محاور خطة البحث وترتيبها في استعلاماتك، "
+                     "ثم ادخل مباشرةً في صلب الجواب العلمي بسمت أهل العلم — "
+                     "يُمنع مطلقًا افتتاح الجواب أو ختمه بفقرات تبرير إجرائي "
+                     "أو سرد ما فتحته أو لم تفتحه من أدوات وكتب أو قسم «ما تحقق وما تعذر».")
     if getattr(req, "research_anchors", False):
         parts.append("مراسي البحث: نوّع صياغات استعلاماتك إلى الأدوات بمراسٍ "
                      "متعددة لألفاظ المسألة ومصطلحات أهل الفن فيها، ولا تكتفِ "
@@ -23345,7 +23346,11 @@ _MCP_PRINT_RULE = (
     "على الصحيحين والسنن متى ثبت الحديث في الصحيحين أو أحدهما.\n"
     "٦- يُمنع إنشاء أي جداول مطلقًا (لا <table> ولا جداول ماركداون بـ |)؛ "
     "اعرض الفروق والمقارنات بنثر مرتب وعناوين وفقرات، لأن في التطبيق أداة "
-    "خاصة مستقلة لرسم الجداول متى احتاجها الباحث."
+    "خاصة مستقلة لرسم الجداول متى احتاجها الباحث.\n"
+    "٧- ابدأ البحث بصلب المسألة العلمية مباشرةً (أولًا: تحرير المسألة...) "
+    "واختمه بخلاصة علمية محررة، ويُمنع مطلقًا افتتاح البحث أو ختمه بفقرات "
+    "تبرير إجرائي (مثل: «لم أستوفِ في هذا الجواب...»، «قرأتُ ملف المسألة...»، "
+    "«لم أفتح أبواب الأمهات...»، «خلاصة ما تحقق وما تعذر»)."
 )
 
 
@@ -23661,13 +23666,111 @@ def _mcp_drop_warning_marks(text: str) -> str:
     return text.replace("⚠", "")
 
 
+_PROCEDURAL_LEAD_RE = re.compile(
+    r"(?:لم\s+أستوفِ?\s+في\s+هذا\s+الجواب|ملاحظة\s+(?:عن\s+التوثيق|منهجية)|تنبيه\s+منهجي|"
+    r"قرأتُ\s+ملف\s+المسألة|لم\s+أفتح\s+أبواب\s+الأمهات|لم\s+أبحث\s+دعوى\s+الإجماع\s+بأداة|"
+    r"لم\s+أفحص\s+تغطية\s+الكتب|لم\s+يظهر\s+لي\s+نصهما\s+الأصلي\s+في\s+أداة|"
+    r"لم\s+أمرّر\s+الاقتباسات\s+على\s+أداة)",
+    re.U,
+)
+_PROCEDURAL_TAIL_HEADING_RE = re.compile(
+    r"(?:خلاصة\s+ما\s+تحقق\s+وما\s+تعذر|ما\s+تحقق\s+وما\s+تعذر|ما\s+تحقق\s+من\s+الخطة\s+وما\s+تعذر|"
+    r"ملاحظات\s+(?:على|عن)\s+التوثيق|تنبيه\s+منهجي)",
+    re.U,
+)
+_PROCEDURAL_TAIL_PARA_RE = re.compile(
+    r"(?:تعذر\s+أن\s+أستوفي|تحقق\s+لي\s+حصر[\s\S]{0,200}وتعذر|لم\s+أتحقق\s+من\s+أرقام[\s\S]{0,160}أداة\s+التخريج|"
+    r"لم\s+أتتبّع\s+تخريجه\s+بنفسي|لم\s+أستوفِ?\s+في\s+هذا\s+البحث)",
+    re.U,
+)
+
+
+def _strip_procedural_meta_sections(text: str) -> str:
+    """حارس حتمي (1.10.945): يزيل فقرات التبرير الإجرائي الصرف من صدر الجواب
+    وذيله (مثل «لم أستوفِ في هذا الجواب... لم أفتح أبواب الأمهات...» أو قسم
+    «خلاصة ما تحقق وما تعذر») ويُنظّف الحواشي اليتيمة التابعة لها فقط دون مسّ
+    صلب البحث العلمي أو أي حاشية مستعملة."""
+    if not text or not isinstance(text, str):
+        return text or ""
+    # فصل المتن عن ذيل الحواشي <hr><ol> إن وُجد
+    m_fn = re.search(r"(<hr\s*/?>\s*<ol\b[\s\S]*?</ol>\s*)$", text, re.I)
+    body = text[:m_fn.start()] if m_fn else text
+    fn_tail = m_fn.group(1) if m_fn else ""
+    removed_chunks: List[str] = []
+
+    # 1) HTML: إزالة فقرة افتتاحية تبريرية في صدر المتن (قبل أول عنوان)
+    m_lead_html = re.match(r"^(\s*<p\b[^>]*>([\s\S]*?)</p>\s*)", body, re.I)
+    if m_lead_html:
+        inner_lead = re.sub(r"<[^>]+>", " ", m_lead_html.group(2))
+        if (not re.search(r"<sup\b", m_lead_html.group(2), re.I)
+                and _PROCEDURAL_LEAD_RE.search(inner_lead)):
+            removed_chunks.append(m_lead_html.group(1))
+            body = body[m_lead_html.end():]
+
+    # 2) HTML: إزالة قسم ختامي بعنوان «خلاصة ما تحقق وما تعذر» وما يليه في آخر المتن
+    m_tail_html = re.search(
+        r"(<p\b[^>]*>\s*<b>[^<]*?" + _PROCEDURAL_TAIL_HEADING_RE.pattern + r"[^<]*?</b>\s*</p>[\s\S]*)$",
+        body, re.I,
+    )
+    if m_tail_html:
+        removed_chunks.append(m_tail_html.group(1))
+        body = body[:m_tail_html.start()].rstrip()
+    else:
+        # أو فقرة أخيرة تبريرية بحتة بلا عنوان
+        m_last_p = re.search(r"(<p\b[^>]*>([\s\S]*?)</p>\s*)$", body, re.I)
+        if m_last_p:
+            inner_last = re.sub(r"<[^>]+>", " ", m_last_p.group(2))
+            if _PROCEDURAL_TAIL_PARA_RE.search(inner_last):
+                removed_chunks.append(m_last_p.group(1))
+                body = body[:m_last_p.start()].rstrip()
+
+    # 3) Markdown: إزالة فقرة افتتاحية أو ختامية تبريرية في النمط المجرد أيضًا
+    if not re.search(r"<p[\s>]|<ol[\s>]", body, re.I):
+        paras = re.split(r"\n{2,}", body.strip())
+        # فقرة تبرير بعد العنوان الرئيسي # ... مباشرة أو في البداية
+        check_idx = 1 if (len(paras) > 1 and paras[0].lstrip().startswith("#")) else 0
+        if check_idx < len(paras) and _PROCEDURAL_LEAD_RE.search(paras[check_idx]):
+            removed_chunks.append(paras.pop(check_idx))
+        # قسم أو فقرة تبرير في الذيل
+        while paras:
+            last = paras[-1].strip()
+            if (_PROCEDURAL_TAIL_HEADING_RE.search(last.splitlines()[0])
+                    or _PROCEDURAL_TAIL_PARA_RE.search(last)):
+                removed_chunks.append(paras.pop())
+            else:
+                break
+        body = "\n\n".join(paras)
+
+    # 4) تنظيف الحواشي اليتيمة في <ol> التي ورد رقمها فقط داخل القسم التبريري المحذوف
+    if fn_tail and removed_chunks:
+        _indic_to_w = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+        rem_blob = "\n".join(removed_chunks)
+        rem_nums = {
+            re.sub(r"\D", "", n.translate(_indic_to_w))
+            for n in re.findall(r"<sup>\s*<small>\s*\(([^)<]{1,8})\)\s*</small>\s*</sup>", rem_blob, re.I)
+        }
+        kept_nums = {
+            re.sub(r"\D", "", n.translate(_indic_to_w))
+            for n in re.findall(r"<sup>\s*<small>\s*\(([^)<]{1,8})\)\s*</small>\s*</sup>", body, re.I)
+        }
+        orphan_nums = {n for n in (rem_nums - kept_nums) if n}
+        for onum in orphan_nums:
+            fn_tail = re.sub(
+                rf'\s*<li\b[^>]*\bid=["\']fn{re.escape(onum)}["\'][^>]*>[\s\S]*?</li>',
+                "", fn_tail, flags=re.I,
+            )
+
+    return (body.rstrip() + ("\n\n" + fn_tail.lstrip() if fn_tail else "")).strip()
+
+
 def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
     (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
     بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
     cit-src (تُعرض حواشيَ مرتبطة بالمتن ونوافذ إحالات في الواجهة)،
     كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير."""
-    structured = _normalize_scholarly_footnotes_html(text)
+    cleaned = _strip_procedural_meta_sections(text)
+    structured = _normalize_scholarly_footnotes_html(cleaned)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
     stamped, unresolved = enrich_unstamped_citations(
         enforce_standard_citations(adjusted))
@@ -23764,8 +23867,8 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 if plan_text:
                     sections.append(
                         "[خطة البحث المعتمدة من أداة رسم خطة المغني — "
-                        "نفّذ محاورها بترتيبها، واختم ببيان ما تحقق منها "
-                        "وما تعذر]:\n" + plan_text)
+                        "نفّذ محاورها بترتيبها، ثم ادخل في صلب الجواب العلمي "
+                        "مباشرةً بلا فقرات تبرير إجرائي ولا قسم «ما تحقق وما تعذر»]:\n" + plan_text)
                 adopted = (jobs.get("anchors") or {}).get("adopted") or []
                 anchor_lines = "\n".join(
                     f"- {a.get('phrase')} ({a.get('genre') or 'عام'}، "
@@ -23809,7 +23912,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             if server_inst:
                 loop_kw["server_instructions"] = server_inst
             out = _mcp_model_loop(**loop_kw)
-            reply_text = out["text"]
+            reply_text = _strip_procedural_meta_sections(out["text"])
             if getattr(req, "print_format", False) and reply_text:
                 try:
                     reply_text, _unres, _pstats = _mcp_print_finalize(

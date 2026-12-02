@@ -2927,6 +2927,53 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("mcp-book-ref", js)
         self.assertIn("#almoghni-book/", js)
 
+    def test_strip_procedural_meta_sections_and_guided_prompt_1_10_945(self):
+        """
+        حالة ذهبية (1.10.945): إزالة فقرات التبرير الإجرائي من النمط الموجّه:
+        1) _mcp_guidance_system و_MCP_PRINT_RULE لا يأمران بـ«ما تحقق وما تعذر»، بل يمنعان
+           افتتاح البحث أو ختمه بالتبرير الإجرائي.
+        2) _strip_procedural_meta_sections تحذف فقرة الصدر التبريرية (مثل «لم أستوفِ في هذا الجواب...
+           لم أفتح أبواب الأمهات...») وقسم الخاتمة («خامسًا: خلاصة ما تحقق وما تعذر...») وتبقي
+           صلب البحث العلمي وحواشيه سليمة.
+        """
+        from web_ui import server
+
+        class _Req:
+            plan_indexes = True
+            research_anchors = True
+            tools_manager = True
+            print_format = True
+
+        gs = server._mcp_guidance_system(_Req())
+        self.assertNotIn("واختم ببيان ما تحقق منها وما تعذر", gs)
+        self.assertIn("تبرير إجرائي", gs)
+        self.assertIn("تبرير إجرائي", server._MCP_PRINT_RULE)
+        self.assertTrue(hasattr(server, "_strip_procedural_meta_sections"),
+                        "يجب تعريف الحارس الحتمي _strip_procedural_meta_sections")
+
+        sample_html = (
+            '<p style="text-indent:30px">لم أستوفِ في هذا الجواب كل ما في المسألة. '
+            'قرأتُ ملف المسألة الفقهية وأحاديث الباب. ولم أفتح أبواب الأمهات لكل مذهب على حدة، '
+            'ولم أبحث دعوى الإجماع بأداة الإجماع، ولم أفحص تغطية الكتب.</p>\n\n'
+            '<p><b>أولًا: تحرير المسألة</b></p>\n'
+            '<p style="text-indent:30px">اختلف الفقهاء في محل سجود السهو على خمسة أقوال.<sup><small>(١)</small></sup></p>\n'
+            '<p><b>خامسًا: خلاصة ما تحقق وما تعذر</b></p>\n'
+            '<p style="text-indent:30px">تحقق لي حصر الأقوال الخمسة، وتعذر أن أستوفي قراءة نصوص الأمهات '
+            'ولم أتتبّع تخريجه بنفسي.<sup><small>(٢)</small></sup></p>\n'
+            '<hr>\n<ol>\n'
+            '<li id="fn1"><sup><small>(١)</small></sup> ينظر: طرح التثريب للعراقي (3-22).</li>\n'
+            '<li id="fn2"><sup><small>(٢)</small></sup> ينظر: الدراية لابن حجر (1-207).</li>\n'
+            '</ol>'
+        )
+        cleaned = server._strip_procedural_meta_sections(sample_html)
+        self.assertNotIn("لم أستوفِ في هذا الجواب", cleaned)
+        self.assertNotIn("خلاصة ما تحقق وما تعذر", cleaned)
+        self.assertNotIn("تعذر أن أستوفي", cleaned)
+        self.assertIn("أولًا: تحرير المسألة", cleaned)
+        self.assertIn("اختلف الفقهاء في محل سجود السهو", cleaned)
+        self.assertIn('id="fn1"', cleaned)
+        self.assertNotIn('id="fn2"', cleaned, "يجب حذف الحاشية اليتيمة التي كانت حصرية في قسم «ما تعذر» المحذوف")
+
 
 if __name__ == "__main__":
     unittest.main()
