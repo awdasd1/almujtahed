@@ -13387,8 +13387,69 @@ function toggleClosedResearchDrafts(idx) {
   }
 }
 
+async function repairResearchAuditCitations() {
+  const idx = _raState.msgIdx;
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (idx === null || !session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  const btn = document.getElementById('raRepairBtn');
+  const prevLabel = btn ? btn.textContent : '';
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = '⏳ جارٍ إصلاح الإحالات…';
+  }
+  try {
+    const existingCritique = (msg.research_audit && msg.research_audit.critique)
+      || (_raState.audit && _raState.audit.critique) || null;
+    const roundLog = (msg.research_audit && Array.isArray(msg.research_audit.rounds))
+      ? msg.research_audit.rounds : null;
+    const resp = await fetch('/api/chat/audit/repair', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        content: msg.content || '',
+        duration_ms: msg.duration_ms || null,
+        model: msg.model || '',
+        round_log: roundLog,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر إصلاح الإحالات');
+    const sum = data.repair_summary || {};
+    if (data.reply) msg.content = data.reply;
+    if (data.research_audit && typeof data.research_audit === 'object') {
+      if (existingCritique) data.research_audit.critique = existingCritique;
+      msg.research_audit = data.research_audit;
+      _raState.audit = data.research_audit;
+    }
+    saveChatSessions();
+    renderSessionMessages(activeSessionId, { keepPosition: true });
+    _raRenderAll();
+    if (typeof showToast === 'function') {
+      if (sum.total_changes > 0) {
+        const parts = [];
+        if (sum.pdf_upgraded) parts.push(`ترقية ${sum.pdf_upgraded} لـ PDF`);
+        if (sum.mismatches_fixed) parts.push(`إصلاح ${sum.mismatches_fixed} تطابق`);
+        if (sum.shifted_fixed) parts.push(`ضبط ${sum.shifted_fixed} انزياح`);
+        if (sum.unstamped_fixed) parts.push(`ختم ${sum.unstamped_fixed} إحالة`);
+        showToast(`🔧 تم الإصلاح الآلي (${parts.join(' · ')}) — الدرجة ${sum.score_before}% ← ${sum.score_after}%`);
+      } else {
+        showToast('✅ جميع الإحالات سليمة ومُثبتة على أفضل طبعة متاحة بالفعل.');
+      }
+    }
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`⚠️ ${err.message || 'تعذر إصلاح الإحالات'}`);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = prevLabel || '🔧 إصلاح الإحالات آليًا';
+    }
+  }
+}
+
 window.runResearchAuditCritique = runResearchAuditCritique;
 window.applyCritiqueFollowup = applyCritiqueFollowup;
 window.closeAndConsolidateResearch = closeAndConsolidateResearch;
 window.toggleConsolidationDiff = toggleConsolidationDiff;
 window.toggleClosedResearchDrafts = toggleClosedResearchDrafts;
+window.repairResearchAuditCitations = repairResearchAuditCitations;

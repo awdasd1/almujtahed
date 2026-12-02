@@ -369,6 +369,7 @@ class LibraryIndex:
             return {"status": "error", "message": "empty query"}
         rows = self._query_shards("pages_fts", match, limit, book_ids)
         results = self._shape(rows, limit, death_max, death_min, categories, include_alive)
+        results = self._boost_pdf_in_search_results(results, explicit_books=bool(book_ids))
         scope_books = len(book_ids) if book_ids else sum(
             1 for bid in self.meta if self._passes(bid, death_max, death_min, categories, include_alive))
         return {"status": "ok", "query": query, "mode": mode, "death_max": death_max,
@@ -461,6 +462,52 @@ class LibraryIndex:
             seen.add(ek)
             out.append(best_for_ek[ek][1])
         return out
+
+    @staticmethod
+    def _boost_pdf_in_search_results(hits: list, *, explicit_books: bool = False) -> list:
+        """رفع تغطية المصوّرات الكاملة PDF تلقائيًا في نتائج البحث مع الحفاظ على دقة الصلة (1.10.964):
+        1) إن لم يحدد الباحث أرقام كتب بعينها: يطوي طبعات العمل الواحد لصالح الطبعة الموحّدة ثم المصوّرة PDF،
+           ويمنح المصوّرات PDF تقدّمًا معتدلًا عند تقارب درجات الصلة مع تأخير الطبعات البديلة.
+        2) يوسم كل نتيجة بحقل has_pdf لتظهر بوضوح للباحث والنموذج."""
+        if not hits:
+            return []
+        try:
+            import shamela_pdf as _spdf
+            pdf_ids = _spdf.pdf_book_ids()
+            canon_ids = _spdf.CANONICAL_EDITION_IDS
+            sec_ids = _spdf.SECONDARY_EDITION_IDS
+        except Exception:
+            pdf_ids = frozenset()
+            canon_ids = frozenset({1228, 1481})
+            sec_ids = frozenset()
+
+        work = list(hits) if explicit_books else LibraryIndex._prefer_pdf_editions(hits)
+        if not explicit_books and len(work) > 1:
+            scores = [float(h.get("score") or 0.0) for h in work]
+            higher_is_better = any(s > 0 for s in scores)
+
+            def _eff_key(pair):
+                orig_idx, h = pair
+                bid = int(h.get("book_id") or 0) if str(h.get("book_id") or "").isdigit() else 0
+                raw_s = float(h.get("score") or 0.0)
+                if bid in canon_ids:
+                    mult = 1.18
+                elif bid in pdf_ids:
+                    mult = 1.12
+                elif bid in sec_ids:
+                    mult = 0.82
+                else:
+                    mult = 1.0
+                if higher_is_better:
+                    return (-(raw_s * mult), orig_idx)
+                return (raw_s * mult, orig_idx)
+
+            work = [h for _, h in sorted(enumerate(work), key=_eff_key)]
+
+        for h in work:
+            bid = int(h.get("book_id") or 0) if str(h.get("book_id") or "").isdigit() else 0
+            h["has_pdf"] = bool(bid and bid in pdf_ids)
+        return work
 
     @classmethod
     def _sort_khilaf_by_authority(cls, hits: list) -> list:
@@ -825,6 +872,7 @@ class LibraryIndex:
         ],
         "المالكية_والظاهرية_والمقاصد": [
             3794,  # الإحكام في أصول الأحكام لابن حزم [PDF]
+            686,   # المقدمة في الأصول لابن القصار - ت السليماني [PDF]
             5884,  # شرح تنقيح الفصول للقرافي
             4281,  # الموافقات للشاطبي
             4283,  # إرشاد الفحول للشوكاني
@@ -1806,10 +1854,16 @@ class ShamelaLuceneIndex(LibraryIndex):
             return {"status": "too_broad", "query": query, "mode": mode, "count": 0,
                     "results": [], "message": _TOO_BROAD_MSG}
         import shamela_search
-        return shamela_search.search(
+        res = shamela_search.search(
             query, mode=mode, death_max=death_max, death_min=death_min,
             categories=categories, book_ids=book_ids,
             include_alive=include_alive, limit=int(limit or 10))
+        if isinstance(res, dict) and isinstance(res.get("results"), list):
+            res["results"] = self._boost_pdf_in_search_results(
+                res["results"], explicit_books=bool(book_ids)
+            )
+            res["count"] = len(res["results"])
+        return res
 
     def search_headings(self, query, mode="phrase", death_max=None, death_min=None, categories=None,
                         book_ids=None, include_alive=False, limit=10, demote_lexica=True):

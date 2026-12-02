@@ -81,6 +81,96 @@ SECONDARY_EDITION_IDS: frozenset = frozenset({
     5830, 5831,            # بدائل إرشاد الساري
 })
 
+# خريطة صريحة من كل طبعة بديلة إلى نظيرتها الموحّدة المصوّرة PDF كاملة (1.10.964)
+_SECONDARY_TO_CANONICAL_MAP: dict = {
+    1458: 1228, 1167: 1228, 706: 1228, 842: 1228,   # صحيح البخاري
+    683: 1481,                                       # صحيح مسلم
+    630: 8151, 1480: 8151,                           # سنن أبي داود
+    2859: 1220, 1279: 1220,                          # سنن الترمذي
+    797: 1197,                                       # سنن النسائي
+    1095: 8128, 1092: 8128,                          # سنن ابن ماجه
+    8129: 6193,                                      # مسند أحمد
+    1468: 6494, 2864: 6494, 5187: 6494,              # موطأ مالك
+    3587: 267,                                       # مذكرة أصول الفقه للشنقيطي
+    2855: 8445,                                      # السنن الكبرى للبيهقي
+    518: 1482,                                       # صحيح ابن حبان
+    1097: 1268, 1631: 1268,                          # المستدرك
+    2992: 2437,                                      # المغني
+    5570: 5772,                                      # الإنصاف
+    598: 5792,                                       # كشاف القناع
+    1477: 222,                                       # التمهيد لابن عبد البر
+    3297: 1113,                                      # نيل الأوطار
+    5828: 188,                                       # زاد المعاد
+    5830: 5822, 5831: 5822,                          # إرشاد الساري
+}
+_PDF_EDITION_MAP_CACHE: dict = {"loaded": False, "map": {}}
+
+
+def preferred_pdf_edition_map() -> dict:
+    """خريطة حتمية (مخبّأة في الذاكرة) تربط كل book_id بلا PDF كامل بنظيرته
+    الشقيقة ذات النسخة المصوّرة الكاملة (PDF) للعمل نفسه في الكتالوج (1.10.964)."""
+    if _PDF_EDITION_MAP_CACHE["loaded"]:
+        return _PDF_EDITION_MAP_CACHE["map"]
+    pdfs = pdf_book_ids()
+    ed_map: dict = {}
+    for sec_id, can_id in _SECONDARY_TO_CANONICAL_MAP.items():
+        if not pdfs or can_id in pdfs:
+            ed_map[int(sec_id)] = int(can_id)
+    try:
+        cat = shamela_link._catalog_path()
+        if cat.exists() and pdfs:
+            ccon = sqlite3.connect(f"file:{cat}?mode=ro", uri=True)
+            rows = ccon.execute(
+                "SELECT book_id, title_ar, main_author_name_ar FROM books"
+            ).fetchall()
+            ccon.close()
+
+            def _base_key(t: str, a: str) -> str:
+                s = re.sub(
+                    r"\s*[-–—]\s*(?:ط|ت|ن|دار|تحقيق|طبعة|مؤسسة|نسخة|الطبعة).*$",
+                    "",
+                    str(t or ""),
+                ).strip()
+                s = re.sub(r"[ً-ٰٟ]", "", s)
+                s = re.sub(r"\s+", " ", s)
+                auth = re.sub(r"[ً-ٰٟ]", "", str(a or "")).strip()[:16]
+                return f"{s}|{auth}" if len(s) >= 6 else ""
+
+            groups: dict = {}
+            for bid, title, author in rows:
+                try:
+                    bi = int(bid)
+                except Exception:
+                    continue
+                k = _base_key(title, author)
+                if k:
+                    groups.setdefault(k, []).append(bi)
+            for _k, bids in groups.items():
+                pdf_cands = [b for b in bids if b in pdfs]
+                nopdf_cands = [b for b in bids if b not in pdfs]
+                if not pdf_cands or not nopdf_cands:
+                    continue
+                # تفضيل الطبعة المعتمدة أولًا إن وُجدت بين المصوّرات
+                best_pdf = next((b for b in pdf_cands if b in CANONICAL_EDITION_IDS), pdf_cands[0])
+                for nb in nopdf_cands:
+                    ed_map.setdefault(nb, best_pdf)
+    except Exception:
+        pass
+    _PDF_EDITION_MAP_CACHE["map"] = ed_map
+    _PDF_EDITION_MAP_CACHE["loaded"] = True
+    return ed_map
+
+
+def preferred_pdf_book_id(book_id: int) -> int | None:
+    """إرجاع رقم الطبعة الشقيقة ذات المصوّر PDF الكامل إن كان الكتاب بلا PDF، وإلا None."""
+    try:
+        bid = int(book_id)
+    except Exception:
+        return None
+    if bid in pdf_book_ids() and bid not in SECONDARY_EDITION_IDS:
+        return None
+    return preferred_pdf_edition_map().get(bid)
+
 
 def pdf_book_ids() -> frozenset:
     """مجموعة book_id في كتالوجنا التي لها نسخة مصوّرة (PDF) **كاملة** على القرص في الشاملة

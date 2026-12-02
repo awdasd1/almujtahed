@@ -24976,6 +24976,250 @@ async def api_chat_audit(payload: Dict[str, Any] = Body(...)):
     )
 
 
+def _repair_research_citations(html_text: str) -> Tuple[str, Dict[str, Any]]:
+    """إصلاح حتمي فوري للإحالات المشتبه بها وترقية الطبعات البديلة إلى PDF
+    دون أي استدعاء LLM ودون المساس بحرف واحد من متن البحث (1.10.964):
+    ١- ترقية الأختام التي تشير لطبعات بديلة/بلا PDF إلى نظيرتها الشقيقة المصوّرة PDF
+       عند ثبوت مطابقة النص في الطبعة المصوّرة.
+    ٢- إعادة ختم أي إحالة غير مختومة وتنظيف التكرار وإزالة وسوم التحذير.
+    ٣- تصحيح الإحالات غير المطابقة (mismatch) وانزياح الصفحات بمدى موسّع."""
+    src = str(html_text or "")
+    if not src.strip():
+        return src, {
+            "pdf_upgraded": 0, "mismatches_fixed": 0, "shifted_fixed": 0,
+            "unstamped_fixed": 0, "total_changes": 0,
+        }
+
+    m_hr = re.search(r"<hr\b[^>]*>", src, flags=re.I)
+    if not m_hr:
+        # لا ذيل حواشٍ — نكتفي بإعادة الختم الآمن
+        stamped, _unres = enrich_unstamped_citations(enforce_standard_citations(src))
+        out = _mcp_drop_warning_marks(_validate_citation_stamps(stamped))
+        diff = int(out != src)
+        return out, {
+            "pdf_upgraded": 0, "mismatches_fixed": 0, "shifted_fixed": 0,
+            "unstamped_fixed": diff, "total_changes": diff,
+        }
+
+    body_orig = src[:m_hr.start()]
+    tail_orig = src[m_hr.start():]
+    pdf_upgraded = 0
+    mismatches_fixed = 0
+
+    # خريطة سياق كل رقم حاشية من المتن (لا نعدّل المتن إطلاقًا!)
+    _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+    fn_ctx: Dict[str, str] = {}
+    for m_ref in re.finditer(r"<sup>\s*<small>\s*\(([٠-٩0-9]+)\)\s*</small>\s*</sup>", body_orig, flags=re.I):
+        fnum = m_ref.group(1).translate(_en_d)
+        start_c = max(0, m_ref.start() - 320)
+        snip = re.sub(r"<[^>]+>", " ", body_orig[start_c:m_ref.start()])
+        snip = re.sub(r"\s+", " ", snip).strip()
+        if snip:
+            fn_ctx[fnum] = (fn_ctx.get(fnum, "") + " " + snip).strip()[-420:]
+
+    def _query_terms_from_text(t: str) -> List[str]:
+        s = re.sub(r"[^\u0621-\u064A\s]", " ", str(t or ""))
+        stop = {
+            "في", "من", "على", "عن", "إلى", "الى", "مع", "ما", "أن", "ان", "إن", "لا",
+            "هو", "هي", "هم", "هذا", "هذه", "ذلك", "التي", "الذي", "كان", "قد", "ثم",
+            "أو", "او", "بل", "لكن", "قال", "ذكر", "نقل", "حكى", "فإن", "فان", "وهو",
+            "عند", "قبل", "بعد", "بين", "فيه", "فيها", "عليه", "به", "له", "لها", "كل",
+        }
+        toks = [w for w in s.split() if len(w) >= 4 and w not in stop]
+        uniq: List[str] = []
+        for w in toks:
+            if w not in uniq:
+                uniq.append(w)
+            if len(uniq) >= 7:
+                break
+        return uniq
+
+    try:
+        import shamela_pdf as _spdf
+        _ed_map = _spdf.preferred_pdf_edition_map()
+    except Exception:
+        _ed_map = {}
+
+    try:
+        import shamela_local_mcp as _slm
+    except Exception:
+        _slm = None
+
+    def _meta_by_id(bid_i: int) -> Optional[dict]:
+        try:
+            idx = _book_catalog_by_id()
+            return idx.get(int(bid_i))
+        except Exception:
+            return None
+
+    def _find_best_page_in_book(target_bid: int, query_text: str) -> Optional[dict]:
+        if not _slm or not query_text:
+            return None
+        terms = _query_terms_from_text(query_text)
+        if len(terms) < 2:
+            return None
+        q = " ".join(terms[:5])
+        try:
+            res = _slm.search_in_book(str(target_bid), q, limit=3)
+            hits = (res or {}).get("results") or []
+            if not hits and len(terms) >= 3:
+                res = _slm.search_in_book(str(target_bid), " ".join(terms[:3]), limit=3)
+                hits = (res or {}).get("results") or []
+            if hits:
+                top = hits[0]
+                return {
+                    "part": str(top.get("part") or "").strip(),
+                    "page": str(top.get("page") or top.get("page_num") or "").strip(),
+                    "snippet": str(top.get("snippet") or top.get("text") or "").strip(),
+                }
+        except Exception:
+            return None
+        return None
+
+    def _rebuild_span(bid_i: int, part: str, page: str, quote: str = "") -> Optional[str]:
+        meta = _meta_by_id(bid_i)
+        if not meta or not page:
+            return None
+        title = str(meta.get("title") or meta.get("title_ar") or "").strip()
+        rel = str(meta.get("rel_path") or "").strip()
+        author = str(meta.get("author") or meta.get("main_author_name_ar") or "").strip()
+        vols = meta.get("volume_count") or meta.get("volume_count_observed")
+        label = canonical_citation_label(title, part, page, volume_count=vols, book_id=bid_i, author=author)
+        q_clean = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(quote or ""))).strip()[:160]
+        attrs = [
+            'class="cit-src"',
+            f'data-book="{html.escape(title, quote=True)}"',
+        ]
+        if rel:
+            attrs.append(f'data-rel-path="{html.escape(rel, quote=True)}"')
+        attrs.append(f'data-book-id="{bid_i}"')
+        attrs.append(f'data-part="{html.escape(str(part or ""), quote=True)}"')
+        attrs.append(f'data-page="{html.escape(str(page or ""), quote=True)}"')
+        if q_clean:
+            attrs.append(f'data-quote="{html.escape(q_clean, quote=True)}"')
+        return f"<span {' '.join(attrs)}>{html.escape(label)}</span>"
+
+    # المرحلة 1: داخل كل <li> في الذيل — ترقية الطبعات البديلة إلى PDF + إنقاذ mismatch ببحث داخل الكتاب
+    def _repair_li(lm: "re.Match") -> str:
+        nonlocal pdf_upgraded, mismatches_fixed
+        op, fnum, inner, cl = lm.group(1), lm.group(2), lm.group(3), lm.group(4)
+        ctx = fn_ctx.get(fnum, "")
+
+        def _repair_span(sm: "re.Match") -> str:
+            nonlocal pdf_upgraded, mismatches_fixed
+            attrs = sm.group(1) or ""
+            bm = re.search(r'data-book-id="(\d+)"', attrs)
+            if not bm:
+                return sm.group(0)
+            bid_i = int(bm.group(1))
+            qm = re.search(r'data-quote="([^"]*)"', attrs)
+            q_hint = html.unescape(qm.group(1)) if qm else ""
+            is_mismatch = 'data-verify="mismatch"' in attrs
+
+            # أ) إصلاح إحالة mismatch بالبحث داخل نفس الكتاب بمدى مفتوح
+            if is_mismatch and ctx:
+                hit = _find_best_page_in_book(bid_i, ctx)
+                if hit and hit.get("page"):
+                    rebuilt = _rebuild_span(bid_i, hit["part"], hit["page"], hit.get("snippet") or "")
+                    if rebuilt:
+                        mismatches_fixed += 1
+                        return rebuilt
+
+            # ب) ترقية طبعة بديلة / بلا PDF إلى نظيرتها الشقيقة المصوّرة PDF إن ثبتت المطابقة فيها
+            pdf_bid = _ed_map.get(bid_i)
+            if pdf_bid and pdf_bid != bid_i:
+                probe_text = (q_hint + " " + ctx).strip()
+                hit_pdf = _find_best_page_in_book(int(pdf_bid), probe_text)
+                if hit_pdf and hit_pdf.get("page"):
+                    rebuilt_pdf = _rebuild_span(int(pdf_bid), hit_pdf["part"], hit_pdf["page"], hit_pdf.get("snippet") or "")
+                    if rebuilt_pdf:
+                        pdf_upgraded += 1
+                        return rebuilt_pdf
+
+            return sm.group(0)
+
+        new_inner = re.sub(
+            r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>',
+            _repair_span,
+            inner,
+            flags=re.I,
+        )
+        return f"{op}{new_inner}{cl}"
+
+    repaired_tail = re.sub(
+        r'(<li\b[^>]*\bid=["\']fn(\d+)["\'][^>]*>)([\s\S]*?)(</li>)',
+        _repair_li,
+        tail_orig,
+        flags=re.I,
+    )
+
+    # المرحلة 2: ختم الإحالات غير المختومة في الذيل فقط (دون المساس بالمتن) + تنظيف التكرار والتحقق القياسي
+    stamps_before = len(re.findall(r'class="[^"]*cit-src', repaired_tail, flags=re.I))
+    stamped_tail, _unres = enrich_unstamped_citations(enforce_standard_citations(repaired_tail))
+    stamped_tail = _mcp_drop_warning_marks(_validate_citation_stamps(stamped_tail))
+    stamps_after = len(re.findall(r'class="[^"]*cit-src', stamped_tail, flags=re.I))
+    unstamped_fixed = max(0, stamps_after - stamps_before)
+
+    combined = body_orig + stamped_tail
+    combined = _dedupe_footnote_citations_and_entries(combined)
+    combined, v_stats = _verify_and_repair_footnote_context(combined)
+    shifted_fixed = int((v_stats or {}).get("shifted_fixed") or 0) + int((v_stats or {}).get("reassigned") or 0)
+    if shifted_fixed:
+        combined = _dedupe_footnote_citations_and_entries(combined)
+
+    total_changes = pdf_upgraded + mismatches_fixed + shifted_fixed + unstamped_fixed
+    return combined, {
+        "pdf_upgraded": pdf_upgraded,
+        "mismatches_fixed": mismatches_fixed,
+        "shifted_fixed": shifted_fixed,
+        "unstamped_fixed": unstamped_fixed,
+        "total_changes": total_changes,
+        "verify": v_stats or {},
+    }
+
+
+@app.post("/api/chat/audit/repair")
+async def api_chat_audit_repair(payload: Dict[str, Any] = Body(...)):
+    """إصلاح حتمي آلي للإحالات المشتبه بها وترقية الطبعات البديلة إلى PDF
+    بضغطة زر من لوحة التدقيق (بلا LLM وبلا تعديل للمتن — 1.10.964)."""
+    p = payload or {}
+    content = str(p.get("content") or "")
+    if not content.strip():
+        raise HTTPException(status_code=400, detail="لا يوجد نص إجابة لإصلاح إحالاته.")
+    duration_ms = p.get("duration_ms")
+    dur_sec = (float(duration_ms) / 1000.0) if duration_ms else None
+    model = str(p.get("model") or "")
+    round_log = p.get("round_log") if isinstance(p.get("round_log"), list) else None
+
+    def _run():
+        before_au = _build_research_audit(content, round_log=round_log, duration_sec=dur_sec, model=model)
+        repaired_html, rep_sum = _repair_research_citations(content)
+        after_au = _build_research_audit(
+            repaired_html,
+            round_log=round_log,
+            print_stats={"verify": rep_sum.get("verify") or {}},
+            duration_sec=dur_sec,
+            model=model,
+        )
+        rep_sum["score_before"] = int(((before_au.get("scores") or {}).get("overall")) or 0)
+        rep_sum["score_after"] = int(((after_au.get("scores") or {}).get("overall")) or 0)
+        rep_sum["pdf_pct_before"] = int(((before_au.get("metrics") or {}).get("pdf_pct")) or 0)
+        rep_sum["pdf_pct_after"] = int(((after_au.get("metrics") or {}).get("pdf_pct")) or 0)
+        print(
+            f"🔧 [Audit Repair] أُصلحت الإحالات حتميًا: PDF+{rep_sum['pdf_upgraded']}، "
+            f"تطابق+{rep_sum['mismatches_fixed']}، انزياح+{rep_sum['shifted_fixed']}، "
+            f"ختم+{rep_sum['unstamped_fixed']} (الدرجة {rep_sum['score_before']}→{rep_sum['score_after']})",
+            flush=True,
+        )
+        return {
+            "reply": repaired_html,
+            "repair_summary": rep_sum,
+            "research_audit": after_au,
+        }
+
+    return await asyncio.to_thread(_run)
+
+
 def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
     """تحليل مخرج نموذج «تحليل ونقد» (1.10.958) إلى بنية مضمونة مع ترميم الفواصل
     الزائدة ووسم parsed_ok لمنع حفظ استجابة فارغة كـ 200 OK."""

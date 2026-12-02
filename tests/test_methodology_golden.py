@@ -3940,6 +3940,65 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("merge_integrity", chat_js)
         self.assertIn("chat-collapsed-drafts-bar", chat_js)
 
+    def test_pdf_priority_and_audit_auto_repair_1_10_964(self):
+        """1.10.964: رفع تغطية المصوّرات PDF تلقائيًا (preferred_pdf_book_id +
+        _boost_pdf_in_search_results) + زر إصلاح الإحالات المشتبه بها آليًا
+        من لوحة التدقيق (POST /api/chat/audit/repair)."""
+        import inspect
+        import shamela_pdf as spdf
+        import library_search as ls
+        import web_ui.server as srv
+
+        # 1) خريطة الطبعات المصوّرة PDF الشقيقة في shamela_pdf
+        self.assertTrue(hasattr(spdf, "preferred_pdf_edition_map"))
+        self.assertTrue(hasattr(spdf, "preferred_pdf_book_id"))
+        ed_map = spdf.preferred_pdf_edition_map()
+        self.assertIsInstance(ed_map, dict)
+        # بدائل الطبعات المعتمدة تُربط بنظيرتها المصوّرة PDF
+        self.assertEqual(spdf.preferred_pdf_book_id(3587), 267)
+        self.assertEqual(spdf.preferred_pdf_book_id(2992), 2437)
+        self.assertEqual(spdf.preferred_pdf_book_id(1477), 222)
+
+        # 2) تفضيل PDF التلقائي في نتائج البحث ووسم has_pdf
+        self.assertTrue(hasattr(ls.LibraryIndex, "_boost_pdf_in_search_results"))
+        sample_hits = [
+            {"book_id": 3587, "title": "مذكرة أصول الفقه - ط العلوم", "author": "الشنقيطي", "score": -5.0},
+            {"book_id": 267, "title": "مذكرة أصول الفقه - ط عطاءات العلم", "author": "الشنقيطي", "score": -4.8},
+            {"book_id": 2437, "title": "المغني لابن قدامة - ت التركي", "author": "ابن قدامة", "score": -4.9},
+        ]
+        boosted = ls.LibraryIndex._boost_pdf_in_search_results(sample_hits)
+        self.assertTrue(all("has_pdf" in h for h in boosted))
+        # الطبعة المصوّرة #267 تطوي البديلة #3587 وتتصدر
+        bids_out = [h["book_id"] for h in boosted]
+        self.assertIn(267, bids_out)
+        self.assertNotIn(3587, bids_out)
+
+        # 3) محرك الإصلاح الآلي الحتمي + مسار /api/chat/audit/repair
+        self.assertTrue(hasattr(srv, "_repair_research_citations"))
+        self.assertTrue(hasattr(srv, "api_chat_audit_repair"))
+        sample_html = (
+            '<p style="text-indent:30px">نص علمي ثابت لا يتغير.<sup><small>(١)</small></sup></p>\n'
+            '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> ينظر: '
+            '<span class="cit-src" data-book="صحيح البخاري - ن عطاءات العلم" data-book-id="1228" data-part="1" data-page="1">'
+            'صحيح البخاري (1-1)</span>.</li></ol>'
+        )
+        repaired_html, rep_sum = srv._repair_research_citations(sample_html)
+        self.assertIn("نص علمي ثابت لا يتغير.", repaired_html)
+        self.assertIn("total_changes", rep_sum)
+        self.assertIn("pdf_upgraded", rep_sum)
+        self.assertIn("mismatches_fixed", rep_sum)
+        self.assertNotIn("call_openrouter_raw", inspect.getsource(srv._repair_research_citations))
+
+        # 4) الواجهة: زر الإصلاح في لوحة التدقيق
+        with open(os.path.join(ROOT, "web_ui", "templates", "index.html"), encoding="utf-8") as fh:
+            idx_html = fh.read()
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        self.assertIn("raRepairBtn", idx_html)
+        self.assertIn("repairResearchAuditCitations", idx_html)
+        self.assertIn("repairResearchAuditCitations", chat_js)
+        self.assertIn("/api/chat/audit/repair", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()
