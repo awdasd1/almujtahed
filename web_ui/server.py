@@ -24997,6 +24997,138 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
         raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:260]}")
 
 
+def _build_consolidate_messages(
+    question: str,
+    base_answer: str,
+    amendments: List[Dict[str, Any]],
+) -> List[Dict[str, str]]:
+    """بناء رسائل دمج الاستدراكات وإعادة تنسيق البحث النهائي بالنموذج الأساسي بلا MCP (1.10.960)."""
+    def _clean_for_merge(raw_html: str) -> str:
+        # إبقاء البنية والنص والحواشي المطبوعة كما هي وتقليص سمات data-quote الطويلة جدًا لتوفير السياق
+        s = str(raw_html or "").strip()
+        s = re.sub(r'\s+data-quote="[^"]*"', "", s)
+        s = re.sub(r'\s+data-rel-path="[^"]*"', "", s)
+        return s
+
+    sys_prompt = (
+        "أنت محرر أبحاث شرعية محترف. مهمتك الآن **إغلاق البحث** بدمج الاستدراكات المعتمدة "
+        "داخل البحث الأصلي وإعادة تنسيقه في نسخة نهائية موحّدة متماسكة جاهزة للطباعة.\n"
+        "قواعد ملزمة بحروفها:\n"
+        "١- ادمج كل استدراك وفائدة علمية جديدة في موضعها العلمي الطبيعي داخل هيكل البحث الأصلي "
+        "(لا تُلصق الاستدراكات كملحق منفصل في الذيل إلا ما لا يندمج إلا في قسم مستقل متسق).\n"
+        "٢- حافظ على كامل مادة البحث الأصلي الموثّقة وأقواله وحواشيه دون حذف أي فائدة علمية ثابتة.\n"
+        "٣- أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع التطابق التام بين "
+        "إشارات المتن وذيل الحواشي <hr><ol><li id=\"fn1\">...</li></ol>.\n"
+        "٤- أمانة التوثيق المطلقة: يُمنع اختلاق أي كتاب أو جزء أو صفحة أو رقم حديث لم يرد في "
+        "البحث الأصلي أو في الاستدراكات المزوّدة لك؛ انقل أسماء الكتب وطبعاتها وأجزاءها وصفحاتها "
+        "حرفيًا كما وردت فيها دون تغيير.\n"
+        "٥- لا تُشِر إلى وجود «استدراكات» أو «تعديلات» أو «دمج» في المتن؛ أخرج البحث كأنما صيغ دفعةً واحدة.\n\n"
+        + _MCP_PRINT_RULE
+    )
+
+    amend_blocks = []
+    for i, item in enumerate(amendments or [], start=1):
+        pr = str((item or {}).get("prompt") or "").strip()
+        an = _clean_for_merge(str((item or {}).get("answer") or ""))[:22000]
+        if an:
+            amend_blocks.append(
+                f"=== استدراك رقم ({i}) ===\n"
+                + (f"موضوع الاستدراك: {pr}\n" if pr else "")
+                + f"نص الاستدراك وحواشيه:\n{an}"
+            )
+
+    user_prompt = (
+        f"السؤال الأصلي للبحث:\n{str(question or '').strip()[:1500]}\n\n"
+        f"=== البحث الأصلي الكامل (بمتنه وحواشيه) ===\n"
+        f"{_clean_for_merge(base_answer)[:36000]}\n\n"
+        f"{chr(10).join(amend_blocks)}\n\n"
+        "أخرج الآن **النسخة النهائية الكاملة المدمجة والمنسّقة للطباعة** بوسوم HTML القياسية "
+        "وترقيم حواشٍ موحّد متسلسل (١)، (٢)... مع حفظ كل توثيقات البحث الأصلي والاستدراكات بدقة."
+    )
+    return [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+
+@app.post("/api/chat/consolidate")
+async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(...)):
+    """إغلاق البحث ودمج الاستدراكات وإعادة التنسيق عبر النموذج الأساسي مباشرةً
+    دون إرسال أي طلبات للـ MCP (1.10.960)."""
+    p = payload or {}
+    key = owner_openrouter_key(request, p.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في حسابك لإغلاق البحث ودمج الاستدراكات.")
+    question = str(p.get("question") or "").strip()
+    base_answer = str(p.get("base_answer") or "").strip()
+    amendments = p.get("amendments") if isinstance(p.get("amendments"), list) else []
+    if not base_answer:
+        raise HTTPException(status_code=400, detail="تعذر العثور على نص البحث الأصلي للدمج.")
+    if not amendments:
+        raise HTTPException(status_code=400, detail="لا توجد استدراكات لدمجها.")
+    model_id = normalize_model_id(str(p.get("model") or "anthropic/claude-sonnet-5.5").strip())
+    do_print = bool(p.get("print_format", True))
+
+    msgs = _build_consolidate_messages(question, base_answer, amendments)
+
+    def _run():
+        t0 = time.monotonic()
+        # استدعاء مباشر للنموذج الأساسي عبر call_openrouter_raw — صفر أدوات MCP!
+        merged = call_openrouter_raw(
+            model_id=model_id,
+            messages=msgs,
+            api_key=key,
+            temperature=0.2,
+            max_tokens=16384,
+            timeout=180,
+            thinking_level="low",
+        )
+        if not (merged or "").strip():
+            raise RuntimeError(f"لم يُخرج النموذج الأساسي ({model_id}) نصًا عند إغلاق البحث.")
+        reply_text = _strip_procedural_meta_sections(merged)
+        unres, pstats = 0, {}
+        if do_print and reply_text:
+            try:
+                reply_text, unres, pstats = _mcp_print_finalize(reply_text, key)
+            except Exception as exc:
+                print(f"🖨 [Consolidate] تعذر الختم الطباعي ({exc}) — أُبقي النص المدمج", flush=True)
+        elapsed = round(time.monotonic() - t0, 1)
+        audit_obj = _build_research_audit(
+            reply_text,
+            round_log=[{
+                "round": 1,
+                "tools": ["دمج وإغلاق البحث (بلا MCP)"],
+                "tool_errors": 0,
+                "round_sec": elapsed,
+                "elapsed_sec": elapsed,
+            }],
+            print_stats=pstats,
+            unresolved=unres,
+            duration_sec=elapsed,
+            model=model_id,
+            stages=["دمج الاستدراكات", "إغلاق البحث", "طباعة"],
+        )
+        print(
+            f"🔒 [Consolidate] أُغلق البحث ودُمج {len(amendments)} استدراك بالنموذج الأساسي "
+            f"{model_id} في {elapsed}ث (بلا MCP) — {pstats.get('defs', 0)} حاشية",
+            flush=True,
+        )
+        return {
+            "reply": reply_text,
+            "model": model_id,
+            "elapsed_sec": elapsed,
+            "unresolved": unres,
+            "print_stats": pstats,
+            "research_audit": audit_obj,
+            "mcp_called": False,
+        }
+
+    try:
+        return await asyncio.to_thread(_run)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إغلاق البحث ودمج الاستدراكات: {str(exc)[:260]}")
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات

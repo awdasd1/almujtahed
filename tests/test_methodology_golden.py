@@ -3716,6 +3716,42 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("chatInputText", m_fn.group(0),
                       "يجب أن يدرج applyCritiqueFollowup نص الاستدراك في مربع الحوار #chatInputText")
 
+    def test_amendment_close_and_consolidate_no_mcp_1_10_960(self):
+        """حالة ذهبية (1.10.960) لدورة الاستدراك وإغلاق البحث دون MCP:
+        1) تسجيل مسار POST /api/chat/consolidate ودالة _build_consolidate_messages في server.py.
+        2) إغلاق البحث يستدعي النموذج الأساسي عبر call_openrouter_raw مباشرةً بلا أي أدوات MCP.
+        3) في الواجهة (chat.js): جواب الاستدراك (is_amendment_reply) يُزيل زر تدقيق البحث
+           ويستبدله بزر «إغلاق البحث» (closeAndConsolidateResearch) الذي يدمج الاستدراكات
+           وينسّق النسخة النهائية عبر /api/chat/consolidate."""
+        import inspect
+
+        routes = {getattr(r, "path", "") for r in server.app.routes}
+        self.assertIn("/api/chat/consolidate", routes,
+                      "يجب تسجيل مسار POST /api/chat/consolidate لإغلاق البحث ودمج الاستدراكات")
+        self.assertTrue(hasattr(server, "_build_consolidate_messages"),
+                        "يجب تعريف server._build_consolidate_messages لبناء موجه الدمج")
+
+        msgs = server._build_consolidate_messages(
+            question="مسألة النسخ قبل التمكن",
+            base_answer="<p>نص البحث الأصلي.</p>",
+            amendments=[{"prompt": "أضف قول المالكية", "answer": "<p>نص الاستدراك في المذهب المالكي.</p>"}],
+        )
+        self.assertEqual(len(msgs), 2)
+        self.assertIn("نص البحث الأصلي", msgs[1]["content"])
+        self.assertIn("نص الاستدراك في المذهب المالكي", msgs[1]["content"])
+
+        src = inspect.getsource(server.api_chat_consolidate)
+        self.assertIn("call_openrouter_raw", src, "يجب استدعاء النموذج الأساسي مباشرة عبر call_openrouter_raw")
+        self.assertNotIn("_mcp_model_loop", src, "يُمنع إرسال أي طلبات للـ MCP عند إغلاق البحث")
+        self.assertNotIn("mcp_openai_tools", src, "يُمنع ربط أي أدوات MCP عند إغلاق البحث")
+
+        with open(os.path.join(ROOT, "web_ui", "static", "js", "chat.js"), encoding="utf-8") as fh:
+            chat_js = fh.read()
+        self.assertIn("is_amendment_reply", chat_js)
+        self.assertIn("closeAndConsolidateResearch", chat_js)
+        self.assertIn("إغلاق البحث", chat_js)
+        self.assertIn("/api/chat/consolidate", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

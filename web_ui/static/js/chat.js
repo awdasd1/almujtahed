@@ -2411,6 +2411,10 @@ function renderSessionMessages(sessionId, options) {
           📏 تقرير البحث
         </button>
         ${(() => {
+          // في جواب الاستدراك: يُزال زر «تدقيق البحث» منعًا للتتابع غير المنتهي ويحل محله «إغلاق البحث» (1.10.960)
+          if (msg.is_amendment_reply) {
+            return `<button type="button" class="btn-msg-export btn-msg-close-research" onclick="closeAndConsolidateResearch(${idx})" title="إغلاق البحث ودمج الاستدراكات وإعادة تنسيق البحث بالكامل عبر النموذج الأساسي دون إرسال طلبات للـ MCP">✅ إغلاق البحث</button>`;
+          }
           const _au = msg.research_audit;
           const _sc = (_au && _au.scores && typeof _au.scores.overall === 'number') ? _au.scores.overall : null;
           const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
@@ -2447,6 +2451,16 @@ function renderSessionMessages(sessionId, options) {
             <div class="chat-regenerated-badge" title="إجابة أُعيد توليدها مع الإبقاء على الإجابة السابقة">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
               <span>إجابة معاد توليدها</span>
+            </div>
+          ` : ''}
+          ${(!isUser && msg.research_closed) ? `
+            <div class="chat-closed-badge" title="نسخة نهائية مدمجة بعد إغلاق البحث وإدراج الاستدراكات وإعادة التنسيق بالنموذج الأساسي بلا MCP">
+              <span>✅ النسخة النهائية المغلقة بعد دمج الاستدراكات</span>
+            </div>
+          ` : ''}
+          ${(!isUser && msg.is_amendment_reply) ? `
+            <div class="chat-regenerated-badge" style="background:rgba(124,58,237,0.12);color:#6d28d9;border-color:rgba(124,58,237,0.35);" title="جواب استدراك من قسم تحليل ونقد — يمكنك إغلاق البحث ودمجه بالنموذج الأساسي">
+              <span>↩️ جواب استدراك — جاهز لإغلاق البحث ودمجه</span>
             </div>
           ` : ''}
           ${briefTitleHtml}
@@ -4070,9 +4084,16 @@ async function sendChatMessage() {
     userMessageContent += (userMessageContent ? '\n\n' : '') + fileNotices;
   }
 
+  const _pendingAmend = (_raState && _raState.pendingAmendment && _raState.pendingAmendment.sessionId === session.id)
+    ? _raState.pendingAmendment
+    : null;
+  if (_pendingAmend) _raState.pendingAmendment = null;
+
   session.messages.push({
     role: 'user',
-    content: userMessageContent
+    content: userMessageContent,
+    is_amendment_request: !!_pendingAmend,
+    amendment_parent_idx: _pendingAmend ? _pendingAmend.parentIdx : undefined,
   });
 
   input.value = '';
@@ -4085,7 +4106,11 @@ async function sendChatMessage() {
 
 
   // إرسال الطلب للنموذج واستقبال الرد
-  await triggerChatCompletion(session, outgoingAttachments, { researchCommand: outgoingResearchCommand });
+  await triggerChatCompletion(session, outgoingAttachments, {
+    researchCommand: outgoingResearchCommand,
+    isAmendment: !!_pendingAmend,
+    amendmentParentIdx: _pendingAmend ? _pendingAmend.parentIdx : undefined,
+  });
 }
 
 // =============================================================================
@@ -4332,6 +4357,8 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       thinking_label: (typeof thinkingEffortLabel === 'function') ? thinkingEffortLabel(data.thinking_effort) : '',
       witnesses: Array.isArray(data.witnesses) ? data.witnesses : [],
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
+      is_amendment_reply: !!(options && options.isAmendment),
+      amendment_parent_idx: (options && options.isAmendment && typeof options.amendmentParentIdx === 'number') ? options.amendmentParentIdx : undefined,
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,
       regenerated: !!options.regenerated,
       stage: (options && options.discussionMode === 'finalize') ? 'final'
@@ -12341,6 +12368,7 @@ const _raState = {
   audit: null,
   filter: 'all',
   charts: [],
+  pendingAmendment: null,
 };
 
 function _raDisposeCharts() {
@@ -12899,11 +12927,14 @@ function _raRenderCritique(crit) {
   const sc = (typeof crit.scientific_score === 'number') ? `${crit.scientific_score}%` : '—';
   const metaBits = [crit.model, crit.elapsed_sec ? `${crit.elapsed_sec}ث` : ''].filter(Boolean).join(' · ');
 
+  const _activeSess = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  const _curMsg = (_activeSess && _activeSess.messages && _raState.msgIdx !== null) ? _activeSess.messages[_raState.msgIdx] : null;
+  const _allowFollowup = !(_curMsg && (_curMsg.research_closed || _curMsg.is_amendment_reply));
   const renderItems = (arr, emptyMsg, withApply) => {
     const list = Array.isArray(arr) ? arr.filter(Boolean) : [];
     if (!list.length) return `<li style="opacity:.72">${emptyMsg}</li>`;
     return list.map((txt, i) => {
-      const btnHtml = withApply
+      const btnHtml = (withApply && _allowFollowup)
         ? `<button type="button" class="ra-apply-btn" data-crit-step="${i}" onclick="applyCritiqueFollowup(${i})" title="وضع الاستدراك في مربع المحادثة">↩️ استدراك</button>`
         : '';
       return `<li><span>${escapeHtml(String(txt))}</span>${btnHtml}</li>`;
@@ -13002,6 +13033,11 @@ function applyCritiqueFollowup(stepIndex) {
   const steps = (crit && Array.isArray(crit.actionable_steps)) ? crit.actionable_steps : [];
   const text = steps[stepIndex];
   if (!text) return;
+  // وسم الإرسال القادم كجولة استدراك مرتبطة بالبحث الأصلي (1.10.960)
+  _raState.pendingAmendment = {
+    parentIdx: _raState.msgIdx,
+    sessionId: activeSessionId,
+  };
   closeResearchAuditModal();
   const input = document.getElementById('chatInputText')
     || document.getElementById('chatInput')
@@ -13016,8 +13052,132 @@ function applyCritiqueFollowup(stepIndex) {
     input.scrollIntoView({ behavior: 'smooth', block: 'center' });
     input.focus();
   }
-  if (typeof showToast === 'function') showToast('تم إدراج الاستدراك في مربع الحوار — يمكنك التعديل أو الضغط على إرسال');
+  if (typeof showToast === 'function') showToast('تم إدراج الاستدراك في مربع الحوار — عند إرساله سيظهر زر «✅ إغلاق البحث» في جوابه');
+}
+
+async function closeAndConsolidateResearch(amendIdx) {
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (!session || !session.messages || !session.messages[amendIdx]) return;
+  if (chatGraphBusy) return;
+
+  const msgs = session.messages;
+  const amendMsg = msgs[amendIdx];
+
+  // 1) تحديد البحث الأصلي الأساسي المرتبط بهذا الاستدراك
+  let baseIdx = (typeof amendMsg.amendment_parent_idx === 'number'
+    && msgs[amendMsg.amendment_parent_idx]
+    && msgs[amendMsg.amendment_parent_idx].role === 'assistant')
+    ? amendMsg.amendment_parent_idx
+    : -1;
+  if (baseIdx < 0) {
+    for (let i = amendIdx - 1; i >= 0; i--) {
+      const m = msgs[i];
+      if (m && m.role === 'assistant' && !m.is_amendment_reply && !m.selection_research && (m.content || '').trim()) {
+        baseIdx = i;
+        break;
+      }
+    }
+  }
+  if (baseIdx < 0) {
+    if (typeof showToast === 'function') showToast('⚠️ لم يُعثر على البحث الأصلي لدمج الاستدراكات معه.');
+    return;
+  }
+  const baseMsg = msgs[baseIdx];
+
+  // 2) تحديد السؤال الأصلي للبحث
+  let origQuestion = '';
+  for (let i = baseIdx - 1; i >= 0; i--) {
+    if (msgs[i] && msgs[i].role === 'user' && (msgs[i].content || '').trim()) {
+      origQuestion = String(msgs[i].content || '');
+      break;
+    }
+  }
+
+  // 3) جمع جميع الاستدراكات الواقعة بعد البحث الأصلي حتى amendIdx (بما فيها الجواب الحالي)
+  const amendments = [];
+  for (let i = baseIdx + 1; i <= amendIdx; i++) {
+    const m = msgs[i];
+    if (m && m.role === 'assistant' && !m.selection_research && (m.content || '').trim()) {
+      let pr = '';
+      if (i > 0 && msgs[i - 1] && msgs[i - 1].role === 'user') {
+        pr = String(msgs[i - 1].content || '');
+      }
+      amendments.push({ prompt: pr, answer: String(m.content || '') });
+    }
+  }
+  if (!amendments.length) {
+    if (typeof showToast === 'function') showToast('لا توجد استدراكات لدمجها.');
+    return;
+  }
+
+  // النموذج الأساسي للبحث الأصلي (بدون أي طلبات MCP)
+  const primaryModel = baseMsg.model || amendMsg.model || selectedModel || 'anthropic/claude-sonnet-5.5';
+  const _provKeys = (typeof readProviderKeys === 'function') ? readProviderKeys() : {};
+  const _apiKey = (_provKeys && _provKeys.openrouter) || localStorage.getItem('almojtahed_openrouter_key') || '';
+  const container = document.getElementById('chatMessagesContainer') || document.getElementById('chatMessages');
+  const typingBubble = document.createElement('div');
+  typingBubble.className = 'message-bubble assistant';
+  typingBubble.id = 'typingBubbleIndicator';
+  typingBubble.innerHTML = `
+    <div class="message-avatar">مج</div>
+    <div class="message-content">
+      <span style="display:inline-block;animation:pulse 1.2s infinite;font-size:13.5px;color:var(--text-muted);">
+        🔒 جارٍ إغلاق البحث ودمج ${amendments.length} استدراك وإعادة التنسيق عبر النموذج الأساسي «<strong>${escapeHtml(cleanModelDisplayName(primaryModel))}</strong>» (دون إرسال طلبات للـ MCP)…
+      </span>
+    </div>
+  `;
+  if (container) {
+    container.appendChild(typingBubble);
+    scrollToBottom();
+  }
+  const stopClock = startChatAnswerClock(typingBubble);
+  const control = startChatRun();
+  try {
+    const resp = await fetch('/api/chat/consolidate', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      signal: control.signal,
+      body: JSON.stringify({
+        question: origQuestion,
+        base_answer: baseMsg.content || '',
+        amendments,
+        model: primaryModel,
+        api_key: _apiKey || null,
+        print_format: (typeof chatResearchOption === 'function') ? chatResearchOption('print') : true,
+      }),
+    });
+    const data = await resp.json();
+    const durMs = stopClock();
+    typingBubble.remove();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر إغلاق البحث ودمج الاستدراكات');
+
+    session.messages.push({
+      role: 'assistant',
+      content: data.reply || '',
+      model: data.model || primaryModel,
+      provider: baseMsg.provider || activeProvider,
+      agent_group: '🔒 إغلاق البحث ودمج الاستدراكات (بلا MCP)',
+      duration_ms: durMs,
+      stage: 'final',
+      research_closed: true,
+      research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
+      witnesses: [],
+    });
+    saveChatSessions();
+    renderSessionMessages(activeSessionId);
+    scrollToBottom();
+    if (typeof showToast === 'function') showToast('✅ تم إغلاق البحث ودمج الاستدراكات وإعادة التنسيق بنجاح');
+  } catch (err) {
+    stopClock();
+    typingBubble.remove();
+    if (!chatStopped(err) && typeof showToast === 'function') {
+      showToast(`⚠️ ${err.message || 'تعذر إغلاق البحث'}`);
+    }
+  } finally {
+    endChatRun();
+  }
 }
 
 window.runResearchAuditCritique = runResearchAuditCritique;
 window.applyCritiqueFollowup = applyCritiqueFollowup;
+window.closeAndConsolidateResearch = closeAndConsolidateResearch;
