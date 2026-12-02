@@ -1860,19 +1860,19 @@ class McpModesContractTests(unittest.TestCase):
         self.assertIn("بعد السلام", out2)
 
     def test_internal_mcp_lists_library_search_tools_first(self):
-        # حادثة 2026-12-01 (19:46): اقتصر نموذج MCP الداخلي على كتاب
-        # واحد («المغني») لأن أول قائمة أدوات /mcp كانت أدوات الكتاب
-        # الواحد (get_page_range/locate_in_book/search_in_book) وأدوات
-        # البحث الشامل في المكتبة مدفونة في ذيل القائمة.
+        # قرار 1.10.947: ترشيق السطح إلى 12 أداة حادة غير متداخلة تتصدرها
+        # الملفات الشاملة والبحث الشامل والقراءة الدفعية، بلا أدوات الكتاب
+        # الواحد المكررة (search_in_book/locate_in_book/get_page_range) في
+        # tools/list مع إبقائها عاملة في _mcp_dispatch للتوافق الخلفي.
         names = [t.get("name") for t in server._mcp_protocol_tools()]
-        for wide in ("search_library", "fiqh_dossier", "hadith_dossier",
-                     "search_headings", "madhhab_authorities"):
+        self.assertLessEqual(len(names), 12,
+                             f"سطح /mcp يجب ألا يتجاوز 12 أداة رشيقة، الموجود ({len(names)}): {names}")
+        for wide in ("fiqh_dossier", "hadith_dossier", "search_library",
+                     "search_headings", "read_pages_batch", "madhhab_authorities"):
             self.assertIn(wide, names)
-            for single in ("search_in_book", "locate_in_book", "get_page_range"):
-                self.assertIn(single, names)
-                self.assertLess(
-                    names.index(wide), names.index(single),
-                    f"أداة البحث الشامل {wide} تأخرت بعد أداة الكتاب الواحد {single}")
+        self.assertLess(names.index("fiqh_dossier"), names.index("get_book_toc"))
+        for dup in ("search_in_book", "locate_in_book", "get_page_range"):
+            self.assertNotIn(dup, names, f"أداة مكررة للكتاب الواحد يجب إخفاؤها عن السطح الرشيق: {dup}")
 
     def test_ui_server_model_contract(self):
         js = self._read("web_ui/static/js/chat.js")
@@ -2129,20 +2129,20 @@ class McpSearchUpgradeTests(unittest.TestCase):
         import shamela_local_mcp as slm
         import shamela_search as ss
 
-        # 1) مع محرك فهرس متاح: سطح رشيق (<= 25 أداة بدل 41) ويتصدره الدوسيهات والقراءة الدفعية
+        # 1) مع محرك فهرس متاح: سطح رشيق (<= 12 أداة ذهبية حادة بدل 23/41) ويتصدره الدوسيهات والقراءة الدفعية
         orig_status = ls.index_status
         try:
             ls.index_status = lambda: {"available": True, "backend": "shamela_lucene", "shards": 0}
             tools = server._mcp_protocol_tools()
             names = [t["name"] for t in tools]
-            self.assertLessEqual(len(names), 25,
+            self.assertLessEqual(len(names), 12,
                                  f"سطح /mcp ما زال متضخمًا ({len(names)} أداة): {names}")
-            for must in ("search_library", "search_batch", "search_headings",
-                         "fiqh_dossier", "hadith_dossier", "ayah_dossier",
-                         "word_dossier", "read_pages_batch", "verify_batch",
-                         "madhhab_authorities", "authority_books"):
+            for must in ("fiqh_dossier", "hadith_dossier", "ayah_dossier",
+                         "word_dossier", "creed_issue",
+                         "search_library", "search_batch", "search_headings",
+                         "read_pages_batch", "verify_batch", "madhhab_authorities", "get_book_toc"):
                 self.assertIn(must, names, f"أداة جوهرية مفقودة من /mcp: {must}")
-            self.assertLess(names.index("read_pages_batch"), names.index("get_page_range"))
+            self.assertLess(names.index("read_pages_batch"), names.index("get_book_toc"))
 
             # 2) عند غياب الفهرس كليًا (لا FTS ولا Lucene): حجب الأدوات المعتمدة على الفهرس
             ls.index_status = lambda: {"available": False, "building": False, "shards": 0}
@@ -2975,6 +2975,72 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("اختلف الفقهاء في محل سجود السهو", cleaned)
         self.assertIn('id="fn1"', cleaned)
         self.assertNotIn('id="fn2"', cleaned, "يجب حذف الحاشية اليتيمة التي كانت حصرية في قسم «ما تعذر» المحذوف")
+
+    def test_mcp_speed_cache_batch_hadith_and_slim_surface_1_10_947(self):
+        """
+        حالة ذهبية (1.10.947): الخطوة 1+2 (التسريع بالتوازي والـ Cache + ترشيق الأدوات):
+        1) سطح /mcp رشيق (12 أداة غير متداخلة) مع بقاء _mcp_dispatch قابلًا للأسماء القديمة.
+        2) _PAGE_CACHE يمنع إعادة قراءة الصفحة من القرص عند تكرار get_page.
+        3) _attach_texts_parallel و_DOSSIER_CACHE موجودتان وعاملتان.
+        4) hadith_dossier يدعم texts=[...] لتخريج عدة أحاديث بالتوازي في استدعاء واحد.
+        """
+        from web_ui import shamela_local_mcp as slm
+        from web_ui import server
+
+        # 1) السطح الرشيق (<= 12 أداة) + schema hadith_dossier يدعم texts
+        tools = server._mcp_protocol_tools()
+        names = [t["name"] for t in tools]
+        self.assertLessEqual(len(names), 12)
+        hd_spec = next(t for t in tools if t["name"] == "hadith_dossier")
+        self.assertIn("texts", hd_spec["inputSchema"]["properties"],
+                      "يجب أن تدعم مواصفة hadith_dossier معامل texts للتخريج الدفعي المتوازي")
+
+        # 2) وجود _PAGE_CACHE و_DOSSIER_CACHE و_attach_texts_parallel
+        self.assertTrue(hasattr(slm, "_PAGE_CACHE"), "يجب تعريف _PAGE_CACHE في shamela_local_mcp")
+        self.assertTrue(hasattr(slm, "_DOSSIER_CACHE"), "يجب تعريف _DOSSIER_CACHE في shamela_local_mcp")
+        self.assertTrue(hasattr(slm, "_attach_texts_parallel"), "يجب تعريف _attach_texts_parallel")
+
+        # 3) التحقق من أن _PAGE_CACHE يخدم القراءة الثانية بلا إعادة استدعاء _readable_book
+        calls = {"n": 0}
+        orig_rb = slm._readable_book
+        orig_res = slm.resolve_book
+        slm._PAGE_CACHE.clear()
+        try:
+            def _fake_rb(b):
+                calls["n"] += 1
+                return {
+                    "book_id": 999999,
+                    "by_loc": {"1|10": [{"part": "1", "page_num": 10, "seq": 1, "page_id": 10}]},
+                    "entries": [{"part": "1", "page_num": 10, "seq": 1, "page_id": 10}],
+                    "fetch": lambda ms: [{"part": "1", "page_num": 10, "seq": 1, "body": "نص تجريبي محفوظ", "footnotes": ""}],
+                }
+            slm._readable_book = _fake_rb
+            slm.resolve_book = lambda b: {"status": "ok", "book_id": 999999, "title": "كتاب تجريبي", "author": "مؤلف"}
+            r1 = slm.get_page(999999, 10, "1")
+            r2 = slm.get_page(999999, 10, "1")
+            self.assertEqual(r1.get("status"), "ok")
+            self.assertEqual(r2.get("status"), "ok")
+            self.assertEqual(calls["n"], 1, f"يجب أن تُقرأ الصفحة من القرص مرة واحدة فقط ثم من _PAGE_CACHE، الفعلي: {calls['n']}")
+        finally:
+            slm._readable_book = orig_rb
+            slm.resolve_book = orig_res
+            slm._PAGE_CACHE.clear()
+
+        # 4) التخريج الدفعي المتوازي في hadith_dossier(texts=[...])
+        orig_single = getattr(slm, "_hadith_dossier_single", None)
+        try:
+            if orig_single is not None:
+                slm._hadith_dossier_single = lambda q, limit=8, brief=False: {
+                    "status": "ok", "text": q, "primary_sources": [{"title": f"أصل {q}"}]
+                }
+            batch_out = slm.hadith_dossier(texts=["حديث ابن بحينة", "حديث عمران بن حصين"])
+            self.assertEqual(batch_out.get("status"), "ok")
+            self.assertIn("notice", batch_out)
+            self.assertEqual(batch_out.get("count"), 2)
+            self.assertEqual(len(batch_out.get("items") or []), 2)
+        finally:
+            if orig_single is not None:
+                slm._hadith_dossier_single = orig_single
 
 
 if __name__ == "__main__":

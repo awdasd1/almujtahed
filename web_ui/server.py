@@ -11284,9 +11284,9 @@ ALMOGHNI_MCP_GUIDE = (
     "1. NEVER ANSWER FROM MEMORY FIRST: For ANY Islamic, Arabic, fiqh, hadith, tafsir, creed, usul, language, or history question — even short, well-known, or general ones, and even if the user does not mention sources or Shamela — CALL THE MATCHING TOOL FIRST before writing a single word of the answer.\n"
     "2. DOSSIER FIRST:\n"
     "   - Fiqh / legal ruling → fiqh_dossier (returns khilaf_and_shuruh: فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار + key_authorities: البدائع، المبسوط، المدونة، مواهب الجليل، الأم، المجموع، الإنصاف، المحلى + Kuwaiti Encyclopedia + chronological layers).\n"
-    "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (returns identity + primary_sources verbatim texts and numbers from الصحيحان والسنن).\n"
-    "   - Verse → ayah_dossier. Word → word_dossier. Creed → creed_issue. Maxims → qawaid_search. History → tarikh_search. Contemporary term → anchor_lookup then search_batch.\n"
-    "3. MANDATORY PRIMARY HADITH TAKHRIJ & PARALLEL CALLS (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book, and NEVER prefer a contemporary takhrij book over الصحيحان/السنن when the hadith is in the primary collections. For ALL main proof hadiths in a fiqh or creed answer, issue parallel hadith_dossier(text=...) tool calls IN THE SAME ROUND (one call per hadith simultaneously) to verify exact wording and numbers directly from الصحيحان/السنن (primary_sources) before delivering.\n"
+    "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (pass `text` for one OR `texts: [...]` up to 6 hadiths in ONE parallel batch call; returns identity + primary_sources verbatim texts, numbers, and citation_markdown from الصحيحان والسنن).\n"
+    "   - Verse → ayah_dossier. Word → word_dossier. Creed → creed_issue. General/topical/maxims/history/book-scoped search → search_library or search_batch (supports categories/book_ids).\n"
+    "3. MANDATORY PRIMARY HADITH TAKHRIJ IN ONE BATCH CALL (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book, and NEVER prefer a contemporary takhrij book over الصحيحان/السنن when the hadith is in the primary collections. For ALL main proof hadiths in a fiqh or creed answer, pass them together in ONE call `hadith_dossier(texts=[...])` (up to 6 hadiths executed in parallel) to verify exact wording and numbers directly from الصحيحان/السنن (primary_sources) before delivering.\n"
     "4. KHILAF COVERAGE, FULL SECTIONS & MANDATORY MARKDOWN CITATION LINKS: Read both khilaf_and_shuruh and key_authorities to cover ALL positions (including التخيير، الظاهرية، تعقّب الإجماع، واعتراضات الحفاظ). Use read_pages_batch with scope='section' (to read the full chapter/section up to 6 pages) or context=1 when a passage is cut. MANDATORY CITATION FORMAT: End every source-based paragraph or bullet with the exact `citation_markdown` link returned by the tool — e.g. `[فتح الباري بشرح البخاري - ط السلفية (3-94)](#almoghni-book/1455/3/94)`. Every citation MUST be a Markdown link using `#almoghni-book/book_id/part/page` copied verbatim from tool output; NEVER output bare unlinked book/page citations like `(المغني 2/416)` or raw `[#id]` tags, and NEVER guess hadith numbers or page numbers from memory.\n"
     "5. ATTRIBUTION (OWN VIEW vs REPORTED VIEW & MATN vs FOOTNOTE): An author is NOT the speaker of every view in his book. Phrases like «قيل», «حكى», «وذهب قوم», «وقال فلان» report someone else's view; attribute a view to the author ONLY where he adopts it («الصحيح عندنا», «الأظهر», «المذهب», «قلت»), otherwise write «حكاه فلان عن فلان». Footnotes belong to the editor, never the author. Never claim consensus (إجماع) unless explicitly stated in the text AND checked for critiques (e.g. ابن حجر/ابن المنذر).\n"
     "6. VERIFY & WRITE DIRECTLY: Run verify_batch on verbatim quotes before finalizing (NOT_FOUND forbids quoting; MATCH_FOOTNOTE is editor's note). Deliver a direct, scholarly, well-documented answer without verbose self-narration of tool steps; note any genuine gap briefly in place."
@@ -11531,17 +11531,12 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
 
 
 _MCP_CURATED_SURFACE = (
-    # 1) البحث الشامل والدفعي وفهرس العناوين الحقيقي (4)
-    "search_library", "search_batch", "search_headings", "survey_topic",
-    # 2) الملفات الموضوعية الشاملة Dossiers (5)
+    # 1) الملفات الموضوعية الشاملة Dossiers — بوابة البداية لكل فن (5)
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
-    # 3) القراءة الدفعية والتحقق الدفعي وتغطية الكتب (3)
-    "read_pages_batch", "verify_batch", "get_book_coverage",
-    # 4) الضبط والمرجعيات والفنون الخاصة (6)
-    "madhhab_authorities", "authority_books", "anchor_lookup",
-    "qawaid_search", "tarikh_search", "attestations",
-    # 5) أدوات الكتاب الواحد عند التخصيص (5)
-    "resolve_book", "locate_in_book", "get_book_toc", "get_page_range", "search_in_book",
+    # 2) البحث الشامل والدفعي وفهرس العناوين الحقيقي (3)
+    "search_library", "search_batch", "search_headings",
+    # 3) القراءة الدفعية والتحقق الدفعي والمرجعيات وفهرس الكتاب (4)
+    "read_pages_batch", "verify_batch", "madhhab_authorities", "get_book_toc",
 )
 
 # الأدوات المعتمدة على محرك فهرس المكتبة (FTS5 أو جسر Lucene الشاملة):
