@@ -200,14 +200,18 @@ def editions_for_work(work_name: str, db_path: str) -> List[Dict[str, Any]]:
         ed = _primary_edition(work_name, db_path)
         if ed:
             out.append(ed)
-    # تفضيل الطبعات ذات النسخة المصوّرة PDF في الشاملة بترتيب مستقر (1.10.949)
+    # توحيد طبعة صحيح البخاري على «ن عطاءات العلم (#1228)» وتفضيل الطبعات ذات PDF بترتيب مستقر (1.10.950)
+    _CANONICAL_EDITIONS = frozenset({1228})
     try:
         import shamela_pdf as _spdf
         _pids = _spdf.pdf_book_ids()
-        if _pids and len(out) > 1:
-            out.sort(key=lambda e: 0 if int(e.get("book_id") or 0) in _pids else 1)
     except Exception:
-        pass
+        _pids = frozenset()
+    if len(out) > 1:
+        out.sort(key=lambda e: (
+            0 if int(e.get("book_id") or 0) in _CANONICAL_EDITIONS else 1,
+            0 if int(e.get("book_id") or 0) in _pids else 1,
+        ))
     return out
 
 

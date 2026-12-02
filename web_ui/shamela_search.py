@@ -698,6 +698,12 @@ def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limi
             mult *= 1.45
         if bid_int in pdf_ids:
             mult *= 1.16
+        # توحيد طبعة صحيح البخاري على «ن عطاءات العلم (#1228)» ما لم تُطلب طبعة أخرى صراحةً (1.10.950)
+        if not strict_few_books:
+            if bid_int == 1228:
+                mult *= 1.25
+            elif bid_int in (1458, 1167, 706, 842):
+                mult *= 0.80
         if any(tok in title for tok in _AUDIO_TRANSCRIPT_TOKENS):
             mult *= 0.48
         elif not req_allows_modern:

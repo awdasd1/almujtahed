@@ -2885,7 +2885,7 @@ class McpSearchUpgradeTests(unittest.TestCase):
         class _FakeHadithIdx:
             _SAHIHAYN_IDS = getattr(ls.LibraryIndex, "_SAHIHAYN_IDS", [])
             meta = {
-                1458: {"title": "صحيح البخاري - ط السلطانية", "author": "البخاري", "death": 256},
+                1228: {"title": "صحيح البخاري - ن عطاءات العلم", "author": "البخاري", "death": 256},
                 683: {"title": "صحيح مسلم - ط التركية", "author": "مسلم", "death": 261},
                 1893: {"title": "مستخرج الطوسي", "author": "الطوسي", "death": 312},
             }
@@ -2893,9 +2893,9 @@ class McpSearchUpgradeTests(unittest.TestCase):
             def search(self, query, mode="phrase", categories=None, book_ids=None, limit=20, **kw):
                 if book_ids:
                     out = []
-                    if 1458 in book_ids:
-                        out.append({"book_id": 1458, "page_id": 165, "title": "صحيح البخاري - ط السلطانية",
-                                    "author": "البخاري", "author_death_hijri": 256, "part": "1", "page_num": 165})
+                    if 1228 in book_ids:
+                        out.append({"book_id": 1228, "page_id": 617, "title": "صحيح البخاري - ن عطاءات العلم",
+                                    "author": "البخاري", "author_death_hijri": 256, "part": "1", "page_num": 617})
                     if 683 in book_ids:
                         out.append({"book_id": 683, "page_id": 83, "title": "صحيح مسلم - ط التركية",
                                     "author": "مسلم", "author_death_hijri": 261, "part": "2", "page_num": 83})
@@ -2916,9 +2916,9 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             _ht.takhrij = orig_tk
         usul_ids = [r["book_id"] for r in (loci.get("groups") or {}).get("أصول") or []]
-        self.assertIn(1458, usul_ids, f"يجب أن يدخل صحيح البخاري في أصول hadith_loci، العائد: {usul_ids}")
+        self.assertIn(1228, usul_ids, f"يجب أن يدخل صحيح البخاري في أصول hadith_loci، العائد: {usul_ids}")
         self.assertIn(683, usul_ids, f"يجب أن يدخل صحيح مسلم في أصول hadith_loci، العائد: {usul_ids}")
-        self.assertEqual(usul_ids[0], 1458, "يجب أن يتقدم صحيح البخاري على المستخرجات")
+        self.assertEqual(usul_ids[0], 1228, "يجب أن يتقدم صحيح البخاري على المستخرجات")
 
         # 4) ALMOGHNI_MCP_GUIDE + chat.js يدعمان روابط #almoghni-book/ الحية
         self.assertIn("citation_markdown", server.ALMOGHNI_MCP_GUIDE)
@@ -3181,6 +3181,64 @@ class McpSearchUpgradeTests(unittest.TestCase):
                       f"يجب أن يقتطع _contextual_page_quote موضع حديث ابن بحينة لا أول الصفحة! الفعلي: {q}")
         self.assertNotIn("مختصرا", q.replace("ُ", "").replace("َ", "").replace("ِ", "").replace("ْ", "").replace("ّ", "").replace("ً", ""),
                          f"لا يجوز تظليل حديث ١٢٢٠ (الاختصار) عند توثيق حديث ابن بحينة ١٢٢٥! الفعلي: {q}")
+
+    def test_unify_bukhari_to_ataat_al_ilm_1_10_950(self):
+        """حالة ذهبية (1.10.950) لطلب المستخدم 2026-12-02 19:52:
+        توحيد طبعة صحيح البخاري عبر المنظومة كلها على «صحيح البخاري - ن عطاءات العلم (#1228)»
+        بدل «ط السلطانية (#1458)»."""
+        import book_identity as bi
+        import hadith_takhrij as ht
+        import library_search as ls
+        import shamela_search as ss
+        import shamela_link as sl
+
+        # 1) book_identity يحسم صحيح البخاري على #1228 (ن عطاءات العلم) أولًا
+        r_bi = bi.resolve_book("صحيح البخاري", str(sl._catalog_path()), limit=6)
+        self.assertEqual(r_bi.get("status"), "resolved")
+        self.assertEqual(r_bi.get("book_ids", [None])[0], 1228,
+                         f"يجب أن تكون #1228 (عطاءات العلم) رأس طبعات البخاري في book_identity، العائد: {r_bi.get('book_ids')}")
+        self.assertIn("عطاءات العلم", r_bi.get("title") or "")
+
+        # 2) hadith_takhrij.editions_for_work يضع #1228 أولًا
+        eds = ht.editions_for_work("صحيح البخاري", str(sl._catalog_path()))
+        self.assertTrue(eds and int(eds[0]["book_id"]) == 1228,
+                        f"يجب أن يقدّم سلّم التخريج طبعة عطاءات العلم #1228 أولًا، العائد: {eds[:3]}")
+
+        # 3) LibraryIndex._SAHIHAYN_IDS و _prefer_pdf_editions يوحّدان البخاري على #1228
+        self.assertIn(1228, ls.LibraryIndex._SAHIHAYN_IDS)
+        self.assertNotIn(1458, ls.LibraryIndex._SAHIHAYN_IDS)
+        folded = ls.LibraryIndex._prefer_pdf_editions([
+            {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية", "author": "البخاري"},
+            {"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم", "author": "البخاري"},
+        ])
+        self.assertEqual([h["book_id"] for h in folded], [1228],
+                         f"عند طي طبعات البخاري يجب إبقاء #1228 (عطاءات العلم)، العائد: {folded}")
+
+        # 4) shamela_search._scholarly_rerank يقدّم #1228 على #1458 عند تساوي الدرجة
+        rows = [
+            {"book_id": 1458, "title": "صحيح البخاري - ط السلطانية", "category": "كتب السنة",
+             "author_death_hijri": 256, "score": 10.0},
+            {"book_id": 1228, "title": "صحيح البخاري - ن عطاءات العلم", "category": "كتب السنة",
+             "author_death_hijri": 256, "score": 10.0},
+        ]
+        reranked = ss._scholarly_rerank(rows, limit=2)
+        self.assertEqual(int(reranked[0]["book_id"]), 1228,
+                         f"يجب تقديم #1228 على #1458 في _scholarly_rerank، العائد: {[r['book_id'] for r in reranked]}")
+
+        # 5) _CANONICAL_HADITH_TITLES و _MCP_PRINT_RULE يعتمدان ن عطاءات العلم
+        self.assertIn("صحيح البخاري - ن عطاءات العلم", server._CANONICAL_HADITH_TITLES)
+        self.assertNotIn("صحيح البخاري - ط السلطانية", server._CANONICAL_HADITH_TITLES)
+        self.assertIn("عطاءات العلم", server._MCP_PRINT_RULE)
+        self.assertNotIn("ط السلطانية", server._MCP_PRINT_RULE)
+
+        # 6) enrich_unstamped_citations يختم «صحيح البخاري (1-617)» على #1228 بلا تلميح طبعة
+        sample_html = (
+            '<p style="text-indent:30px">روى البخاري عن عبد الله بن بحينة أنه قام من اثنتين.<sup><small>(١)</small></sup></p>'
+            '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> انظر: صحيح البخاري (1-617).</li></ol>'
+        )
+        stamped, _ = server.enrich_unstamped_citations(sample_html)
+        self.assertIn('data-book-id="1228"', stamped,
+                      f"يجب أن تُختم إحالة «صحيح البخاري (1-617)» على #1228 (ن عطاءات العلم):\n{stamped}")
 
 
 if __name__ == "__main__":

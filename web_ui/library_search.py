@@ -431,10 +431,13 @@ class LibraryIndex:
     _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
     _KHILAF_RANK = {bid: i for i, bid in enumerate(_KHILAF_SHURUH_IDS)}
 
+    _CANONICAL_EDITION_IDS = frozenset({1228})  # صحيح البخاري - ن عطاءات العلم (الطبعة الموحّدة المعتمدة 1.10.950)
+
     @staticmethod
     def _prefer_pdf_editions(hits: list) -> list:
-        """عند تعدد طبعات العمل الواحد في نتائج البحث، تُقدّم الطبعة ذات النسخة المصوّرة (PDF)
-        على الطبعة النصية المجردة قبل طيّ الطبعات بـ _edition_key (1.10.949)."""
+        """عند تعدد طبعات العمل الواحد في نتائج البحث، تُقدّم الطبعة الموحّدة المعتمدة
+        (مثل #1228 صحيح البخاري - ن عطاءات العلم) ثم الطبعة ذات النسخة المصوّرة (PDF)
+        على الطبعة النصية المجردة قبل طيّ الطبعات بـ _edition_key (1.10.950)."""
         if not hits:
             return []
         try:
@@ -442,16 +445,15 @@ class LibraryIndex:
             pdf_ids = _spdf.pdf_book_ids()
         except Exception:
             pdf_ids = frozenset()
-        if not pdf_ids:
-            return list(hits)
-        # ترتيب مستقر يقدّم داخل كل عمل (edition_key) الطبعة المصورة PDF دون الإخلال بترتيب الأعمال
+        canon_ids = LibraryIndex._CANONICAL_EDITION_IDS
+        # ترتيب مستقر يقدّم داخل كل عمل (edition_key) الطبعة الموحّدة ثم المصورة PDF دون الإخلال بترتيب الأعمال
         best_for_ek: dict = {}
         for h in hits:
             ek = LibraryIndex._edition_key(h)
             bid = int(h.get("book_id") or 0) if str(h.get("book_id") or "").isdigit() else 0
-            has_p = bid in pdf_ids
-            if ek not in best_for_ek or (has_p and not best_for_ek[ek][0]):
-                best_for_ek[ek] = (has_p, h)
+            rank = 2 if bid in canon_ids else (1 if bid in pdf_ids else 0)
+            if ek not in best_for_ek or rank > best_for_ek[ek][0]:
+                best_for_ek[ek] = (rank, h)
         out, seen = [], set()
         for h in hits:
             ek = LibraryIndex._edition_key(h)
@@ -831,7 +833,7 @@ class LibraryIndex:
                              "note": "أقدم ما وُجد فيما أرجعه البحث العباري (٢٤٠ مرشحًا لكل صيغة)؛ ليس حصرًا كليًا، ومقدمات المحققين مستبعدة من الأقدمية."}}
 
     # ---------- مواضع حديث بأصناف كتب الحديث ----------
-    _SAHIHAYN_IDS = [1458, 683, 1481, 706]  # صحيح البخاري ط السلطانية، صحيح مسلم ط التركية وت عبد الباقي، البخاري ت البغا
+    _SAHIHAYN_IDS = [1228, 683, 1481]  # صحيح البخاري ن عطاءات العلم (موحّدة 1.10.950)، صحيح مسلم ط التركية وت عبد الباقي
 
     def hadith_loci(self, text, limit=20):
         cats = [("أصول", ["كتب السنة"]), ("شروح", ["شروح الحديث"]),
@@ -922,7 +924,7 @@ class LibraryIndex:
                         sn = str(h.get("snippet") or "")
                         ov = sum(1 for rt in _root_hints if rt in sn)
                         is_b = 0 if "صحيح البخاري" in (h.get("title") or "") else 1
-                        pref_ed = 0 if h.get("book_id") in (1458, 683, 1481) else 1
+                        pref_ed = 0 if h.get("book_id") in (1228, 683, 1481) else 1
                         return (is_b, -ov, pref_ed)
                     s_hits.sort(key=_sahih_score)
                     prepended = []
