@@ -6917,6 +6917,69 @@ function _scholarQuoteMarkdown(text) {
   }).join('\n\n');
 }
 
+// روابط إحالات MCP المغني المحلية (#almoghni-book/book_id/part/page):
+// تحوّل كل رابط حتمي من أدوات المغني إلى رابط/زر تصفح حي يفتح قارئ الكتب المحلي على الصفحة بالملّي.
+function _convertInlineIdCitations(text) {
+  const source = String(text || '');
+  if (!source || !source.includes('#')) return source;
+  // إن كتب النموذج: «عنوان الكتاب (ج-ص) [#1455]» نحوّلها إلى رابط #almoghni-book قبل أن يحذف stripVisibleShamelaIds المعرّف
+  return source.split(/(<[^>]+>|\[[^\]]+\]\([^)]+\))/).map((chunk) => {
+    if (!chunk || chunk.startsWith('<') || (chunk.startsWith('[') && chunk.includes(']('))) return chunk;
+    return chunk.replace(
+      /([\u0600-\u06FF][\u0600-\u06FF\s«»\-–—،]{2,90}?)\s*\(\s*([0-9٠-٩۰-۹]{1,4})\s*[-–—/／]\s*([0-9٠-٩۰-۹]{1,4})\s*\)\s*\[#\s*(\d{1,7})\s*\]/g,
+      (all, rawTitle, partRaw, pageRaw, bid) => {
+        let prefix = '';
+        let title = String(rawTitle || '').trim();
+        const splitIn = title.match(/^(.+?\s+(?:في|من|عن|عند|انظر|راجع|ينظر)\s+)(.+)$/);
+        if (splitIn && splitIn[2].trim().length >= 3) {
+          prefix = splitIn[1];
+          title = splitIn[2].trim();
+        }
+        if (!title || title.length < 3) return all;
+        const norm = (s) => String(s).replace(/[٠-٩۰-۹]/g, (d) => '01234567890123456789'['٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹'.indexOf(d)]);
+        const p = norm(partRaw);
+        const pg = norm(pageRaw);
+        return `${prefix}[${title} (${p}-${pg})](#almoghni-book/${bid}/${p}/${pg})`;
+      }
+    );
+  }).join('');
+}
+
+function _localBookRefLinks(html) {
+  return String(html || '').replace(
+    /<a\s+[^>]*?href="(?:#almoghni-book\/|almoghni:\/\/book\/|\/book\/)(\d{1,7})\/([^"\/?#]*)\/(\d{1,6})[^"]*"[^>]*>([\s\S]*?)<\/a>/gi,
+    (m, bookId, partRaw, pageRaw, inner) => {
+      const part = (partRaw && partRaw !== '0' && partRaw !== 'None') ? decodeURIComponent(partRaw) : '';
+      const page = String(pageRaw || '').trim();
+      const plain = inner.replace(/<[^>]+>/g, '').trim();
+      const bookTitle = plain.replace(/\s*\([^)]*\)\s*$/, '').trim() || plain;
+      return `<a class="mcp-book-ref" href="#almoghni-book/${escapeHtml(bookId)}/${escapeHtml(part || '0')}/${escapeHtml(page)}" data-book-id="${escapeHtml(bookId)}" data-part="${escapeHtml(part)}" data-page="${escapeHtml(page)}" data-book="${escapeHtml(bookTitle)}" title="فتح الموضع في قارئ المغني">${inner}<span class="mcp-book-ref-arrow" aria-hidden="true">↗</span></a>`;
+    }
+  );
+}
+window._localBookRefLinks = _localBookRefLinks;
+
+if (typeof document !== 'undefined' && !window.__mcpBookRefClickBound) {
+  window.__mcpBookRefClickBound = true;
+  document.addEventListener('click', (e) => {
+    const link = e.target && e.target.closest ? e.target.closest('a.mcp-book-ref') : null;
+    if (!link) return;
+    e.preventDefault();
+    const bookId = link.getAttribute('data-book-id') || '';
+    const part = link.getAttribute('data-part') || '';
+    const pageNum = parseInt(link.getAttribute('data-page') || '', 10) || null;
+    const bookTitle = link.getAttribute('data-book') || (link.textContent || '').replace(/↗/g, '').trim();
+    if (typeof openBookReader === 'function' && bookId) {
+      openBookReader({
+        book_id: bookId,
+        book_title: bookTitle,
+        part: part,
+        page_num: pageNum,
+      });
+    }
+  });
+}
+
 // روابط مراجع الويب في الإجابة: لا رابط فوق نص المرجع — النص عادٍ،
 // وسهم مائل ↗ في نهايته وحده هو الرابط القابل للضغط.
 function _webRefArrows(html) {
@@ -6948,15 +7011,16 @@ function formatMarkdown(text, scope, opts) {
   const _beautify = !(opts && opts.formattingAgent);
   const _webRefs = !!(opts && opts.webRefs);
   text = restoreEscapedCitSpans(text);
+  text = _convertInlineIdCitations(text);
   text = enforceStandardCitations(text);
   text = stripVisibleShamelaIds(text);
   if (/<p[\s>]|<sup[\s>]|<ol[\s>]/i.test(text)) {
     if (!_beautify) {
-      const _raw = renderScholarlyAnswer(text, scope);
+      const _raw = _localBookRefLinks(renderScholarlyAnswer(text, scope));
       return attachTableToolbar(_webRefs ? _webRefArrows(_raw) : _raw);
     }
     const _pm = _protectMath(text);
-    const _sch = _classScholarQuotes(_restoreMath(renderScholarlyAnswer(_pm.text, scope), _pm.store));
+    const _sch = _localBookRefLinks(_classScholarQuotes(_restoreMath(renderScholarlyAnswer(_pm.text, scope), _pm.store)));
     return attachTableToolbar(_webRefs ? _webRefArrows(_sch) : _sch);
   }
   text = chatDisplayText(text, scope);
@@ -7000,6 +7064,7 @@ function formatMarkdown(text, scope, opts) {
 
   html = restoreProtectedCitSpans(html, protectedCit.store);
   if (_beautify) html = _classScholarQuotes(_restoreMath(html, _mathStore));
+  html = _localBookRefLinks(html);
   if (_webRefs) html = _webRefArrows(html);
   return attachTableToolbar(html);
 }

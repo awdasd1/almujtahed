@@ -2309,6 +2309,32 @@ body:has(#paneChat.active) .main-content {
   transform: translate(1px, -1px);
 }
 
+/* رابط إحالة محلية حتمية من MCP المغني يفتح الصفحة مباشرةً في قارئ الكتب */
+.mcp-book-ref {
+  display: inline-flex;
+  align-items: baseline;
+  gap: 3px;
+  color: var(--accent-clay, #8b4513);
+  background: rgba(184, 115, 51, 0.08);
+  border: 1px solid rgba(184, 115, 51, 0.28);
+  border-radius: 6px;
+  padding: 0 6px;
+  margin: 0 2px;
+  text-decoration: none;
+  font-weight: 600;
+  cursor: pointer;
+  transition: background 0.15s ease, border-color 0.15s ease, transform 0.12s ease;
+}
+.mcp-book-ref:hover {
+  background: rgba(184, 115, 51, 0.18);
+  border-color: rgba(184, 115, 51, 0.55);
+}
+.mcp-book-ref-arrow {
+  font-size: 11.5px;
+  font-weight: 800;
+  color: var(--accent-gold, #b87333);
+}
+
 /* اقتباس علمي مميز في المحادثة (بلا وكيل تنسيق وطباعة): آية/حديث/قول عالم */
 .scholar-quote {
   position: relative;

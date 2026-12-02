@@ -2828,6 +2828,105 @@ class McpSearchUpgradeTests(unittest.TestCase):
         ka_hanbali = (out.get("key_authorities") or {}).get("حنبلي") or []
         self.assertGreaterEqual(len(ka_hanbali), 2, f"يجب أن تعود أمهات المذهب بعد التخفيف التدريجي، العائد: {ka_hanbali}")
 
+    def test_mcp_citation_markdown_notice_sahihayn_quota_and_ui_1_10_944(self):
+        """
+        حالة ذهبية (1.10.944): ضبط إحالات MCP المغني على مستوى دقة الشاملة:
+        1) citation_markdown حتمي بصيغة [العنوان (ج-ص)](#almoghni-book/book_id/part/page) في كل أداة.
+        2) حقل notice إلزامي في صدر كل رد أداة + تحديث ALMOGHNI_MCP_GUIDE.
+        3) حصة إلزامية للصحيحين (1458/683/1481) في hadith_loci فلا تسقط أحاديث الصحيحين
+           (مثل ابن بحينة وعمران بن حصين) تحت المستخرجات والشروح.
+        4) واجهة chat.js تحوّل #almoghni-book/{id}/{part}/{page} إلى رابط .mcp-book-ref يفتح openBookReader.
+        """
+        from web_ui import shamela_local_mcp as slm
+        from web_ui import library_search as ls
+        from web_ui import server
+
+        # 1) دالة _format_markdown_citation و_MCP_TOOL_NOTICE
+        self.assertTrue(hasattr(slm, "_format_markdown_citation"), "يجب تعريف _format_markdown_citation")
+        self.assertTrue(hasattr(slm, "_MCP_TOOL_NOTICE"), "يجب تعريف _MCP_TOOL_NOTICE")
+        md = slm._format_markdown_citation("فتح الباري بشرح البخاري - ط السلفية", "3", 94, 1455)
+        self.assertEqual(md, "[فتح الباري بشرح البخاري - ط السلفية (3-94)](#almoghni-book/1455/3/94)")
+        self.assertIn("citation_markdown", slm._MCP_TOOL_NOTICE)
+        self.assertIn("#almoghni-book/", slm._MCP_TOOL_NOTICE)
+
+        # 2) read_pages_batch يرجع notice وcitation_markdown لكل عنصر
+        orig_rb, orig_gp, orig_ih, orig_cw = (
+            slm._readable_book, slm.get_page, slm.get_issue_heading, slm._cached_book_coverage_warning
+        )
+        try:
+            slm._readable_book = lambda b: {
+                "status": "ok", "book_id": 8155,
+                "title": "الإشراف على مذاهب العلماء لابن المنذر", "author": "ابن المنذر",
+            }
+            slm.get_page = lambda b, pn, part=None: {
+                "status": "ok",
+                "book": {"book_id": 8155, "title": "الإشراف على مذاهب العلماء لابن المنذر", "author": "ابن المنذر"},
+                "page": {"part": "2", "page_num": int(pn), "body": "افترق أهل العلم في سجود السهو أربع فرق", "footnotes": ""},
+                "citation": {"book_id": 8155, "part": "2", "page_num": int(pn)},
+            }
+            slm.get_issue_heading = lambda b, pn, part=None: {"status": "ok", "heading": {"title": "باب سجود السهو"}}
+            slm._cached_book_coverage_warning = lambda k: None
+            rpb = slm.read_pages_batch([{"book": "8155", "part": "2", "page_num": 72}])
+            self.assertIn("notice", rpb)
+            self.assertEqual(list(rpb.keys())[0], "notice")
+            self.assertEqual(
+                rpb["items"][0].get("citation_markdown"),
+                "[الإشراف على مذاهب العلماء لابن المنذر (2-72)](#almoghni-book/8155/2/72)",
+            )
+        finally:
+            slm._readable_book = orig_rb
+            slm.get_page = orig_gp
+            slm.get_issue_heading = orig_ih
+            slm._cached_book_coverage_warning = orig_cw
+
+        # 3) حصة إلزامية للصحيحين في hadith_loci: حتى لو لم يُرجِع البحث العام في كتب السنة إلا المستخرجات
+        class _FakeHadithIdx:
+            _SAHIHAYN_IDS = getattr(ls.LibraryIndex, "_SAHIHAYN_IDS", [])
+            meta = {
+                1458: {"title": "صحيح البخاري - ط السلطانية", "author": "البخاري", "death": 256},
+                683: {"title": "صحيح مسلم - ط التركية", "author": "مسلم", "death": 261},
+                1893: {"title": "مستخرج الطوسي", "author": "الطوسي", "death": 312},
+            }
+
+            def search(self, query, mode="phrase", categories=None, book_ids=None, limit=20, **kw):
+                if book_ids:
+                    out = []
+                    if 1458 in book_ids:
+                        out.append({"book_id": 1458, "page_id": 165, "title": "صحيح البخاري - ط السلطانية",
+                                    "author": "البخاري", "author_death_hijri": 256, "part": "1", "page_num": 165})
+                    if 683 in book_ids:
+                        out.append({"book_id": 683, "page_id": 83, "title": "صحيح مسلم - ط التركية",
+                                    "author": "مسلم", "author_death_hijri": 261, "part": "2", "page_num": 83})
+                    return {"results": out}
+                if categories == ["كتب السنة"]:
+                    return {"results": [{"book_id": 1893, "page_id": 322, "title": "مستخرج الطوسي",
+                                         "author": "الطوسي", "author_death_hijri": 312, "part": "2", "page_num": 322}]}
+                return {"results": []}
+
+        fake_h = _FakeHadithIdx()
+        fake_h.hadith_loci = ls.LibraryIndex.hadith_loci.__get__(fake_h, _FakeHadithIdx)
+        # نُعطّل سلّم hadith_takhrij مؤقتًا لمحاكاة حالة فشله مع «ابن بحينة»
+        import hadith_takhrij as _ht
+        orig_tk = _ht.takhrij
+        try:
+            _ht.takhrij = lambda *a, **kw: {"identity": {}, "found": []}
+            loci = fake_h.hadith_loci("ابن بحينة سجود السهو", limit=8)
+        finally:
+            _ht.takhrij = orig_tk
+        usul_ids = [r["book_id"] for r in (loci.get("groups") or {}).get("أصول") or []]
+        self.assertIn(1458, usul_ids, f"يجب أن يدخل صحيح البخاري في أصول hadith_loci، العائد: {usul_ids}")
+        self.assertIn(683, usul_ids, f"يجب أن يدخل صحيح مسلم في أصول hadith_loci، العائد: {usul_ids}")
+        self.assertEqual(usul_ids[0], 1458, "يجب أن يتقدم صحيح البخاري على المستخرجات")
+
+        # 4) ALMOGHNI_MCP_GUIDE + chat.js يدعمان روابط #almoghni-book/ الحية
+        self.assertIn("citation_markdown", server.ALMOGHNI_MCP_GUIDE)
+        self.assertIn("#almoghni-book/", server.ALMOGHNI_MCP_GUIDE)
+        with open("web_ui/static/js/chat.js", "r", encoding="utf-8") as fh:
+            js = fh.read()
+        self.assertIn("_localBookRefLinks", js)
+        self.assertIn("mcp-book-ref", js)
+        self.assertIn("#almoghni-book/", js)
+
 
 if __name__ == "__main__":
     unittest.main()

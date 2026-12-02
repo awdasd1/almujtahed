@@ -743,6 +743,8 @@ class LibraryIndex:
                              "note": "أقدم ما وُجد فيما أرجعه البحث العباري (٢٤٠ مرشحًا لكل صيغة)؛ ليس حصرًا كليًا، ومقدمات المحققين مستبعدة من الأقدمية."}}
 
     # ---------- مواضع حديث بأصناف كتب الحديث ----------
+    _SAHIHAYN_IDS = [1458, 683, 1481, 706]  # صحيح البخاري ط السلطانية، صحيح مسلم ط التركية وت عبد الباقي، البخاري ت البغا
+
     def hadith_loci(self, text, limit=20):
         cats = [("أصول", ["كتب السنة"]), ("شروح", ["شروح الحديث"]),
                 ("تخريج", ["التخريج والأطراف", "العلل والسؤالات الحديثية"])]
@@ -758,8 +760,6 @@ class LibraryIndex:
             for hit in (tr.get("found") or []):
                 bid = hit.get("book_id")
                 m = self.meta.get(int(bid), {}) if bid else {}
-                stem = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+",
-                                str(hit.get("title") or hit.get("work") or ""))[0].strip()
                 row = {
                     "book_id": bid, "title": hit.get("title") or m.get("title"),
                     "author": m.get("author"), "author_death_hijri": m.get("death"),
@@ -775,13 +775,92 @@ class LibraryIndex:
                 groups["أصول"] = ladder_rows
         except Exception:
             identity = identity or {}
+
+        # حصة إلزامية للصحيحين عبر FTS السريع: لا يغرق البخاري أو مسلم تحت المستخرجات والشروح
+        # عندما يبحث المستخدم بصيغة وصفية أو اسم راوٍ (مثل «ابن بحينة سجود السهو» أو «عمران بن حصين الخرباق»)
+        sahih_ids = list(getattr(self, "_SAHIHAYN_IDS", []) or [])
+        if sahih_ids:
+            existing_titles = " ".join(str(r.get("title") or "") for r in (groups.get("أصول") or []))
+            has_bukhari = "صحيح البخاري" in existing_titles
+            has_muslim = "صحيح مسلم" in existing_titles
+            if not (has_bukhari and has_muslim):
+                s_hits = []
+                r_sp = self.search(text, mode="phrase", book_ids=sahih_ids, limit=8)
+                s_hits.extend(r_sp.get("results") or [])
+                if len(s_hits) < 2:
+                    r_sw = self.search(text, mode="words", book_ids=sahih_ids, limit=8)
+                    s_hits.extend(r_sw.get("results") or [])
+                if len(s_hits) < 2:
+                    # تخفيف ذكي: نجرّب أولًا الجمع بين الكلمة المميزة للراوي وجذر كلمة الموضوع (مثل: بحينة + سجد عند «ابن بحينة سجود السهو»)
+                    # ثم أول كلمتين، ثم الأولى، ثم الأخيرتين
+                    toks = [w for w in (text or "").split() if len(w) >= 3 and w not in ("حديث", "قصة", "رواية", "الصحيحين", "البخاري", "مسلم")]
+                    cands_q = []
+                    if len(toks) >= 3:
+                        _subj = re.sub(r"^ال", "", toks[2])
+                        _subj_cons = re.sub(r"[اويىةه]", "", _subj)
+                        if len(_subj_cons) >= 3:
+                            cands_q.append(f"{toks[0]} {toks[1]} {_subj_cons}")
+                            cands_q.append(f"{toks[1]} {_subj_cons}")
+                    if len(toks) >= 2:
+                        cands_q.append(" ".join(toks[:2]))
+                    if toks:
+                        cands_q.append(toks[0])
+                    if len(toks) >= 3:
+                        cands_q.append(" ".join(toks[-2:]))
+                    for cand_q in cands_q:
+                        if not cand_q or cand_q == text:
+                            continue
+                        r_sc = self.search(cand_q, mode="words", book_ids=sahih_ids, limit=18)
+                        if r_sc.get("results"):
+                            s_hits.extend(r_sc.get("results") or [])
+                            break
+                if s_hits:
+                    usul_existing = list(groups.get("أصول") or [])
+                    seen_stems = {
+                        ("صحيح البخاري" if "صحيح البخاري" in str(r.get("title") or "")
+                         else "صحيح مسلم" if "صحيح مسلم" in str(r.get("title") or "") else "")
+                        for r in usul_existing
+                    }
+                    # جذور بقية الكلمات لتمييز الحديث المقصود حين يكون للراوي عدة أحاديث في الصحيحين
+                    _root_hints = []
+                    for _w in (text or "").split():
+                        _cw = re.sub(r"^ال", "", _w.strip())
+                        if len(_cw) >= 3 and _cw not in ("حديث", "قصة", "رواية", "ابن", "عن", "في"):
+                            _root_hints.append(_cw[:3])
+                            _cons = re.sub(r"[اويىةه]", "", _cw)
+                            if len(_cons) >= 3 and _cons[:3] != _cw[:3]:
+                                _root_hints.append(_cons[:3])
+                    def _sahih_score(h):
+                        sn = str(h.get("snippet") or "")
+                        ov = sum(1 for rt in _root_hints if rt in sn)
+                        is_b = 0 if "صحيح البخاري" in (h.get("title") or "") else 1
+                        pref_ed = 0 if h.get("book_id") in (1458, 683, 1481) else 1
+                        return (is_b, -ov, pref_ed)
+                    s_hits.sort(key=_sahih_score)
+                    prepended = []
+                    for sh in s_hits:
+                        t_s = str(sh.get("title") or "")
+                        stem_s = "صحيح البخاري" if "صحيح البخاري" in t_s else ("صحيح مسلم" if "صحيح مسلم" in t_s else t_s)
+                        if stem_s in seen_stems:
+                            continue
+                        seen_stems.add(stem_s)
+                        prepended.append(sh)
+                        seen.add((sh.get("book_id"), sh.get("page_id")))
+                        seen.add((sh.get("book_id"), sh.get("page_num")))
+                    if prepended:
+                        groups["أصول"] = prepended + usul_existing
+
         for label, cs in cats:
-            if label == "أصول" and groups.get("أصول"):
+            if label == "أصول" and groups.get("أصول") and any(r.get("from_ladder") for r in groups["أصول"]):
                 continue  # السلّم عرّف الأصول؛ لا تخلط معها ضجيج FTS
             r = self.search(text, mode="phrase", categories=cs, limit=int(limit or 20))
             if not r.get("results"):
                 r = self.search(text, mode="words", categories=cs, limit=int(limit or 20))
-            rows, seen_works = [], set()
+            rows, seen_works = list(groups.get(label) or []), set()
+            for existing_row in rows:
+                st0 = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+", existing_row.get("title") or "")[0].strip()
+                if st0:
+                    seen_works.add(st0)
             for h in r.get("results", []):
                 k = (h["book_id"], h["page_id"])
                 if k in seen:
@@ -798,10 +877,11 @@ class LibraryIndex:
                 def _rank(h):
                     t = h.get("title") or ""
                     r0 = 0 if "صحيح البخاري" in t else (1 if "صحيح مسلم" in t else 2)
-                    return (r0, h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998)
+                    d_val = h.get("author_death_hijri")
+                    return (r0, d_val if d_val and d_val != 99999 else 99998)
                 rows.sort(key=_rank)  # الصحاح قبل المسانيد والسنن
             else:
-                rows.sort(key=lambda h: (h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998))
+                rows.sort(key=lambda h: (h.get("author_death_hijri") if h.get("author_death_hijri") and h.get("author_death_hijri") != 99999 else 99998))
             groups[label] = rows
         note = ("تعريف الحديث من سلّم الأصول ثم مواضع الشروح والتخريج. "
                 "مرشحات لا حكم؛ الدرجة من كتب التخريج مقروءة على صفحاتها.")
