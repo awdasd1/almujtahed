@@ -4277,6 +4277,99 @@ class McpSearchUpgradeTests(unittest.TestCase):
         chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
         self.assertIn("traceInitModelId", chat_js)
 
+    def test_trace_bottleneck_advisor_1_10_969(self):
+        """عقد مستشار تشخيص التأخّر وتسريع رحلة الطلب (1.10.969):
+        - `_trace_build_bottleneck_digest` يستخرج أبطأ الخطوات وحصص النماذج والأدوات ونسبة توكنات التفكير بدقة حتمية.
+        - `_parse_trace_diagnose_json` يحلّل JSON التشخيص مع اقتراح نموذج أسرع وتعديل التفكير وصياغة السؤال.
+        - نقطة النهاية `/api/chat/trace/diagnose` وقسم الواجهة `#ltDiagSection` مع خيارَي Gemini 4 Neon وMuse Wonder وأزرار التطبيق الفوري."""
+        import server as srv
+        from pathlib import Path
+
+        for attr in ("_trace_build_bottleneck_digest", "_parse_trace_diagnose_json", "api_chat_trace_diagnose"):
+            self.assertTrue(hasattr(srv, attr), f"ينقص {attr} في server.py")
+
+        sample_trace = {
+            "trace_id": "tr-diag-969",
+            "status": "completed",
+            "mode": "mcp_direct",
+            "question": "حكم بيع العينة في المذاهب الأربعة",
+            "current_model": "openai/gpt-5",
+            "models_used": ["openai/gpt-5"],
+            "thinking_level": "high",
+            "elapsed_ms": 48000,
+            "active_round": 3,
+            "totals": {
+                "llm_calls": 2,
+                "mcp_calls": 2,
+                "mcp_cached": 0,
+                "mcp_errors": 0,
+                "prompt_tokens": 5200,
+                "completion_tokens": 2000,
+                "reasoning_tokens": 1400,
+                "total_tokens": 7200,
+                "openrouter_ms": 41000,
+                "mcp_ms": 4500,
+                "finalize_ms": 1500,
+            },
+            "events": [
+                {"seq": 1, "ts_ms": 0, "stage": "app", "action": "client_dispatch", "label": "خروج الطلب", "latency_ms": 0},
+                {"seq": 2, "ts_ms": 22000, "stage": "openrouter", "action": "llm_response", "label": "عودة الجولة 1",
+                 "model": "openai/gpt-5", "round": 1, "latency_ms": 21500, "prompt_tokens": 2400, "completion_tokens": 900, "reasoning_tokens": 700, "total_tokens": 3300},
+                {"seq": 3, "ts_ms": 26000, "stage": "mcp", "action": "mcp_done", "label": "اكتمال fiqh_dossier",
+                 "model": "openai/gpt-5", "tool": "fiqh_dossier", "round": 1, "latency_ms": 3900},
+                {"seq": 4, "ts_ms": 46000, "stage": "openrouter", "action": "llm_response", "label": "عودة الجولة 2",
+                 "model": "openai/gpt-5", "round": 2, "latency_ms": 19500, "prompt_tokens": 2800, "completion_tokens": 1100, "reasoning_tokens": 700, "total_tokens": 3900},
+            ],
+        }
+
+        digest = srv._trace_build_bottleneck_digest(sample_trace)
+        self.assertEqual(digest["elapsed_sec"], 48.0)
+        self.assertEqual(digest["totals"]["reasoning_ratio_pct"], 70.0)
+        self.assertTrue(digest["by_model"])
+        self.assertEqual(digest["by_model"][0]["model"], "openai/gpt-5")
+        self.assertTrue(digest["by_tool"])
+        self.assertEqual(digest["by_tool"][0]["tool"], "fiqh_dossier")
+        self.assertGreaterEqual(digest["slowest_steps"][0]["duration_sec"], 21.0)
+
+        sample_json = '''```json
+        {
+          "health_score": 52,
+          "summary": "معظم الزمن (85%) استُهلك في نموذجي OpenRouter بسبب التفكير العالي.",
+          "primary_bottleneck": {"source": "thinking", "target": "openai/gpt-5 (تفكير high)", "duration_sec": 41.0, "share_pct": 85.4, "reason": "توكنات التفكير بلغت 70% من الخرج."},
+          "bottlenecks": [{"step": "عودة الجولة 1", "impact": "عالي", "duration_sec": 21.5, "detail": "زمن استجابة مرتفع"}],
+          "faster_model_suggestion": {"should_change": true, "current_model": "openai/gpt-5", "recommended_model": "google/gemini-4-neon", "recommended_label": "Gemini 4 Neon", "expected_speedup": "أسرع بنحو 55%", "reason": "أسرع مع أدوات MCP"},
+          "thinking_suggestion": {"action": "lower", "current_level": "high", "recommended_level": "medium", "reason": "خفض التفكير يقلص الزمن دون فقدان الدقة"},
+          "query_rewrite_suggestion": {"should_rewrite": true, "rewritten_query": "حكم بيع العينة في المذاهب الأربعة مع أدلتها والراجح", "why_better": "توجيه أدق لأدوات الفقه"},
+          "quick_tips": ["جرّب تفكير medium للأسئلة الفقهية المعتادة"]
+        }
+        ```'''
+        parsed = srv._parse_trace_diagnose_json(sample_json)
+        self.assertTrue(parsed["parsed_ok"])
+        self.assertEqual(parsed["health_score"], 52)
+        self.assertEqual(parsed["primary_bottleneck"]["source"], "thinking")
+        self.assertEqual(parsed["faster_model_suggestion"]["recommended_model"], "google/gemini-4-neon")
+        self.assertEqual(parsed["thinking_suggestion"]["action"], "lower")
+        self.assertEqual(parsed["thinking_suggestion"]["recommended_level"], "medium")
+        self.assertTrue(parsed["query_rewrite_suggestion"]["should_rewrite"])
+        self.assertFalse(srv._parse_trace_diagnose_json("")["parsed_ok"])
+
+        srv_txt = Path(srv.__file__).read_text(encoding="utf-8")
+        self.assertIn('/api/chat/trace/diagnose', srv_txt)
+
+        root = Path(srv.__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="ltDiagSection"', idx_html)
+        self.assertIn('id="ltDiagModelSelect"', idx_html)
+        self.assertIn('id="ltDiagRunBtn"', idx_html)
+
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("runLiveTraceDiagnosis", chat_js)
+        self.assertIn("google/gemini-4-neon", chat_js)
+        self.assertIn("meta/muse-wonder", chat_js)
+        self.assertIn("applyTraceFasterModel", chat_js)
+        self.assertIn("applyTraceThinkingLevel", chat_js)
+        self.assertIn("applyTraceRewrittenQuery", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26085,6 +26085,393 @@ async def api_chat_trace_stream(trace_id: str, request: Request):
     )
 
 
+def _trace_build_bottleneck_digest(trace: Dict[str, Any]) -> Dict[str, Any]:
+    """ملخّص رقمي حتمي لرحلة الطلب (1.10.969): يستخرج أبطأ الخطوات وحصص كل نموذج
+    وكل أداة MCP ونسبة توكنات التفكير لتغذية نموذج التشخيص بأرقام حقيقية لا تخمينية."""
+    tr = trace if isinstance(trace, dict) else {}
+    tots = tr.get("totals") if isinstance(tr.get("totals"), dict) else {}
+    events = tr.get("events") if isinstance(tr.get("events"), list) else []
+
+    elapsed_ms = max(1, int(tr.get("elapsed_ms") or 0))
+    or_ms = int(tots.get("openrouter_live_ms") or tots.get("openrouter_ms") or 0)
+    mcp_ms = int(tots.get("mcp_live_ms") or tots.get("mcp_ms") or 0)
+    fin_ms = int(tots.get("finalize_live_ms") or tots.get("finalize_ms") or 0)
+    srv_ms = int(tots.get("server_ms") or max(0, elapsed_ms - (or_ms + mcp_ms + fin_ms)))
+
+    by_model_map: Dict[str, Dict[str, Any]] = {}
+    by_tool_map: Dict[str, Dict[str, Any]] = {}
+    timed_steps: List[Dict[str, Any]] = []
+    max_round = int(tr.get("active_round") or 0)
+
+    for ev in events:
+        if not isinstance(ev, dict):
+            continue
+        rnum = int(ev.get("round") or 0)
+        if rnum > max_round:
+            max_round = rnum
+        lat_ms = int(ev.get("latency_ms") or 0)
+        stage = str(ev.get("stage") or "")
+        action = str(ev.get("action") or "")
+        model = str(ev.get("model") or "").strip()
+        tool = str(ev.get("tool") or "").strip()
+
+        if action in ("llm_response", "llm_error") and model:
+            short_m, vendor = _short_model_name(model)
+            b = by_model_map.setdefault(model, {
+                "model": model,
+                "short_name": short_m,
+                "vendor": vendor,
+                "calls": 0,
+                "errors": 0,
+                "total_ms": 0,
+                "max_ms": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "reasoning_tokens": 0,
+            })
+            b["calls"] += 1
+            if action == "llm_error" or ev.get("error"):
+                b["errors"] += 1
+            b["total_ms"] += max(0, lat_ms)
+            if lat_ms > b["max_ms"]:
+                b["max_ms"] = lat_ms
+            b["prompt_tokens"] += int(ev.get("prompt_tokens") or 0)
+            b["completion_tokens"] += int(ev.get("completion_tokens") or 0)
+            b["reasoning_tokens"] += int(ev.get("reasoning_tokens") or 0)
+
+        if action == "mcp_done" and tool:
+            tb = by_tool_map.setdefault(tool, {
+                "tool": tool,
+                "calls": 0,
+                "cached_calls": 0,
+                "errors": 0,
+                "total_ms": 0,
+                "max_ms": 0,
+            })
+            tb["calls"] += 1
+            if ev.get("cached"):
+                tb["cached_calls"] += 1
+            if ev.get("error"):
+                tb["errors"] += 1
+            tb["total_ms"] += max(0, lat_ms)
+            if lat_ms > tb["max_ms"]:
+                tb["max_ms"] = lat_ms
+
+        if lat_ms > 0:
+            timed_steps.append({
+                "seq": int(ev.get("seq") or 0),
+                "ts_sec": round(int(ev.get("ts_ms") or 0) / 1000.0, 2),
+                "stage": stage,
+                "action": action,
+                "label": str(ev.get("label") or "")[:140],
+                "model": model,
+                "tool": tool,
+                "round": rnum,
+                "duration_sec": round(lat_ms / 1000.0, 2),
+                "share_pct": min(100, round((lat_ms / elapsed_ms) * 100, 1)),
+                "tokens": int(ev.get("total_tokens") or 0),
+                "reasoning_tokens": int(ev.get("reasoning_tokens") or 0),
+                "cached": bool(ev.get("cached")),
+                "error": bool(ev.get("error")),
+                "detail": str(ev.get("detail") or "")[:140],
+            })
+
+    by_model = []
+    for m in sorted(by_model_map.values(), key=lambda x: -x["total_ms"]):
+        by_model.append({
+            **m,
+            "total_sec": round(m["total_ms"] / 1000.0, 2),
+            "avg_sec": round((m["total_ms"] / max(1, m["calls"])) / 1000.0, 2),
+            "max_sec": round(m["max_ms"] / 1000.0, 2),
+            "share_pct": min(100, round((m["total_ms"] / elapsed_ms) * 100, 1)),
+        })
+
+    by_tool = []
+    for tb in sorted(by_tool_map.values(), key=lambda x: -x["total_ms"]):
+        by_tool.append({
+            **tb,
+            "total_sec": round(tb["total_ms"] / 1000.0, 2),
+            "max_sec": round(tb["max_ms"] / 1000.0, 2),
+            "share_pct": min(100, round((tb["total_ms"] / elapsed_ms) * 100, 1)),
+        })
+
+    timed_steps.sort(key=lambda x: -x["duration_sec"])
+    comp_tok = int(tots.get("completion_tokens") or 0)
+    reas_tok = int(tots.get("reasoning_tokens") or 0)
+    reasoning_ratio_pct = round((reas_tok / comp_tok) * 100, 1) if comp_tok > 0 else 0.0
+
+    return {
+        "mode": str(tr.get("mode") or "chat"),
+        "status": str(tr.get("status") or "running"),
+        "question": str(tr.get("question") or "").strip()[:500],
+        "current_model": str(tr.get("current_model") or "").strip(),
+        "models_used": list(tr.get("models_used") or []),
+        "thinking_level": str(tr.get("thinking_level") or ""),
+        "elapsed_sec": round(elapsed_ms / 1000.0, 2),
+        "rounds": max_round,
+        "events_count": len(events),
+        "stage_breakdown": {
+            "openrouter_sec": round(or_ms / 1000.0, 2),
+            "openrouter_pct": min(100, round((or_ms / elapsed_ms) * 100, 1)),
+            "mcp_sec": round(mcp_ms / 1000.0, 2),
+            "mcp_pct": min(100, round((mcp_ms / elapsed_ms) * 100, 1)),
+            "finalize_sec": round(fin_ms / 1000.0, 2),
+            "finalize_pct": min(100, round((fin_ms / elapsed_ms) * 100, 1)),
+            "server_sec": round(srv_ms / 1000.0, 2),
+            "server_pct": min(100, round((srv_ms / elapsed_ms) * 100, 1)),
+        },
+        "totals": {
+            "llm_calls": int(tots.get("llm_calls") or 0),
+            "mcp_calls": int(tots.get("mcp_calls") or 0),
+            "mcp_cached": int(tots.get("mcp_cached") or 0),
+            "mcp_errors": int(tots.get("mcp_errors") or 0),
+            "prompt_tokens": int(tots.get("prompt_tokens") or 0),
+            "completion_tokens": comp_tok,
+            "reasoning_tokens": reas_tok,
+            "total_tokens": int(tots.get("total_tokens") or 0),
+            "reasoning_ratio_pct": reasoning_ratio_pct,
+        },
+        "by_model": by_model[:8],
+        "by_tool": by_tool[:10],
+        "slowest_steps": timed_steps[:6],
+    }
+
+
+def _parse_trace_diagnose_json(raw_text: str) -> Dict[str, Any]:
+    """تحليل مخرج JSON من نموذج تشخيص رحلة الطلب (1.10.969) ببنية مضمونة."""
+    txt = str(raw_text or "").strip()
+    if not txt:
+        return {"parsed_ok": False, "summary": "", "bottlenecks": [], "quick_tips": []}
+
+    cleaned = re.sub(r"^```(?:json)?\s*", "", txt, flags=re.IGNORECASE)
+    cleaned = re.sub(r"\s*```$", "", cleaned).strip()
+    obj = None
+    for candidate in (cleaned, txt):
+        m = re.search(r"\{[\s\S]*\}", candidate)
+        if not m:
+            continue
+        blob = m.group(0)
+        for attempt in (blob, re.sub(r",\s*([}\]])", r"\1", blob)):
+            try:
+                parsed = json.loads(attempt)
+                if isinstance(parsed, dict):
+                    obj = parsed
+                    break
+            except Exception:
+                continue
+        if obj is not None:
+            break
+
+    if not isinstance(obj, dict):
+        return {
+            "parsed_ok": True,
+            "health_score": None,
+            "summary": cleaned[:900],
+            "primary_bottleneck": {"source": "balanced", "target": "—", "duration_sec": 0, "share_pct": 0, "reason": cleaned[:320]},
+            "bottlenecks": [],
+            "faster_model_suggestion": {"should_change": False, "recommended_model": "", "recommended_label": "", "expected_speedup": "", "reason": ""},
+            "thinking_suggestion": {"action": "keep", "current_level": "", "recommended_level": "", "reason": ""},
+            "query_rewrite_suggestion": {"should_rewrite": False, "rewritten_query": "", "why_better": ""},
+            "quick_tips": [],
+        }
+
+    score = obj.get("health_score")
+    try:
+        score = max(0, min(100, int(round(float(score))))) if score is not None else None
+    except Exception:
+        score = None
+
+    pb = obj.get("primary_bottleneck") if isinstance(obj.get("primary_bottleneck"), dict) else {}
+    fm = obj.get("faster_model_suggestion") if isinstance(obj.get("faster_model_suggestion"), dict) else {}
+    th = obj.get("thinking_suggestion") if isinstance(obj.get("thinking_suggestion"), dict) else {}
+    qr = obj.get("query_rewrite_suggestion") if isinstance(obj.get("query_rewrite_suggestion"), dict) else {}
+
+    def _fnum(v, default=0.0):
+        try:
+            return round(float(v), 2)
+        except Exception:
+            return default
+
+    raw_bns = obj.get("bottlenecks") if isinstance(obj.get("bottlenecks"), list) else []
+    bns = []
+    for item in raw_bns[:8]:
+        if isinstance(item, dict):
+            bns.append({
+                "step": str(item.get("step") or "").strip()[:140],
+                "impact": str(item.get("impact") or "متوسط").strip()[:30],
+                "duration_sec": _fnum(item.get("duration_sec"), 0.0),
+                "detail": str(item.get("detail") or "").strip()[:320],
+            })
+        elif item:
+            bns.append({"step": str(item).strip()[:140], "impact": "متوسط", "duration_sec": 0.0, "detail": ""})
+
+    raw_tips = obj.get("quick_tips") if isinstance(obj.get("quick_tips"), list) else []
+    tips = [str(x).strip()[:280] for x in raw_tips if str(x or "").strip()][:8]
+
+    act = str(th.get("action") or "keep").strip().lower()
+    if act not in ("raise", "lower", "keep"):
+        act = "keep"
+
+    return {
+        "parsed_ok": True,
+        "health_score": score,
+        "summary": str(obj.get("summary") or "").strip()[:700],
+        "primary_bottleneck": {
+            "source": str(pb.get("source") or "balanced").strip().lower()[:30],
+            "target": str(pb.get("target") or "—").strip()[:160],
+            "duration_sec": _fnum(pb.get("duration_sec"), 0.0),
+            "share_pct": _fnum(pb.get("share_pct"), 0.0),
+            "reason": str(pb.get("reason") or "").strip()[:420],
+        },
+        "bottlenecks": bns,
+        "faster_model_suggestion": {
+            "should_change": bool(fm.get("should_change")),
+            "current_model": str(fm.get("current_model") or "").strip()[:120],
+            "recommended_model": str(fm.get("recommended_model") or "").strip()[:120],
+            "recommended_label": str(fm.get("recommended_label") or "").strip()[:120],
+            "expected_speedup": str(fm.get("expected_speedup") or "").strip()[:120],
+            "reason": str(fm.get("reason") or "").strip()[:420],
+        },
+        "thinking_suggestion": {
+            "action": act,
+            "current_level": str(th.get("current_level") or "").strip()[:40],
+            "recommended_level": str(th.get("recommended_level") or "").strip().lower()[:40],
+            "reason": str(th.get("reason") or "").strip()[:420],
+        },
+        "query_rewrite_suggestion": {
+            "should_rewrite": bool(qr.get("should_rewrite")),
+            "rewritten_query": str(qr.get("rewritten_query") or "").strip()[:700],
+            "why_better": str(qr.get("why_better") or "").strip()[:420],
+        },
+        "quick_tips": tips,
+    }
+
+
+@app.post("/api/chat/trace/diagnose")
+async def api_chat_trace_diagnose(request: Request, payload: Dict[str, Any] = Body(...)):
+    """مستشار تشخيص التأخّر وتسريع رحلة الطلب (1.10.969): يحلّل سجل الرحلة الرقمي عبر
+    نموذج مراقبة دقيق (مثل google/gemini-4-neon أو meta/muse-wonder) ليحدد مصدر التأخّر
+    (نموذج / أداة MCP / تفكير / صياغة سؤال) ويقترح نموذجًا أسرع وضبط التفكير وصياغة أدق."""
+    p = payload or {}
+    key = owner_openrouter_key(request, p.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في حسابك لتشغيل تشخيص رحلة الطلب.")
+
+    trace_obj = p.get("trace") if isinstance(p.get("trace"), dict) else None
+    trace_id = str(p.get("trace_id") or (trace_obj or {}).get("trace_id") or "").strip()
+    if trace_id:
+        live_snap = _trace_snapshot(trace_id)
+        if live_snap and (not trace_obj or len(live_snap.get("events") or []) >= len(trace_obj.get("events") or [])):
+            trace_obj = live_snap
+    if not trace_obj:
+        raise HTTPException(status_code=400, detail="لا توجد بيانات رحلة طلب لتحليلها بعد.")
+
+    model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
+    digest = _trace_build_bottleneck_digest(trace_obj)
+    available_models_hint = [
+        "google/gemini-4-neon (سريع جدًا ومتزن للبحث والأدوات)",
+        "google/gemini-2.5-flash (فائق السرعة للأسئلة المباشرة والجولات الخفيفة)",
+        "anthropic/claude-sonnet-5.5 (متوازن جدًا: دقة عالية وسرعة ممتازة مع أدوات MCP)",
+        "meta/muse-wonder (دقيق جدًا في المراقبة والتحرير المتوسط السرعة)",
+        "openai/gpt-5 (عميق لكنه أبطأ عند تفعيل تفكير عالٍ)",
+    ]
+
+    sys_prompt = (
+        "أنت مهندس أداء ومراقب رحلات طلبات دقيق في تطبيق «المغني» (تطبيق بحث شرعي يتصل بـ OpenRouter وأدوات الشاملة MCP).\n"
+        "مهمتك قراءة الأرقام الحقيقية لرحلة الطلب أدناه (بلا أي اختلاق أو مبالغة) وتحديد سبب التأخّر بدقة:\n"
+        "- هل التأخر من نموذج معين (بطء استجابة أو إفراط توكنات تفكير أو كثرة جولات)؟\n"
+        "- أم من خطوة/أداة MCP معينة (استعلام عام جدًا أو استدعاءات متكررة بلا كاش أو فشل أداة)؟\n"
+        "- أم من صياغة سؤال البحث نفسه (اتساع السؤال أو عدم تحديد المصطلح التراثي أو المذهب)؟\n"
+        "ثم قدّم 3 اقتراحات عملية محدّدة:\n"
+        "1) اقتراح نموذج أسرع أو أنسب من النماذج الفعلية (أو الإبقاء عليه إن كان ممتازًا).\n"
+        "2) اقتراح رفع مستوى التفكير (raise) أو خفضه (lower) أو إبقائه (keep) مع ذكر المستوى المقترح (none/low/medium/high).\n"
+        "3) اقتراح إعادة صياغة أدق وأقصر لسؤال البحث لتقليل جولات MCP والوصول السريع للأمهات.\n"
+        "أخرج JSON صالحًا فقط بالعربية بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
+        "{\n"
+        '  "health_score": 0..100,\n'
+        '  "summary": "ملخص تشخيصي صريح في جملتين بالأرقام الحقيقية",\n'
+        '  "primary_bottleneck": {\n'
+        '    "source": "model | mcp | prompt | thinking | finalize | balanced",\n'
+        '    "target": "اسم النموذج أو الخطوة/الأداة المتسببة بالتأخر تحديدًا",\n'
+        '    "duration_sec": رقم,\n'
+        '    "share_pct": رقم,\n'
+        '    "reason": "تفسير دقيق مبني على السجل"\n'
+        '  },\n'
+        '  "bottlenecks": [{"step": "...", "impact": "عالي|متوسط|منخفض", "duration_sec": رقم, "detail": "..."}],\n'
+        '  "faster_model_suggestion": {\n'
+        '    "should_change": true/false,\n'
+        '    "current_model": "...",\n'
+        '    "recommended_model": "معرّف النموذج مثل google/gemini-4-neon أو anthropic/claude-sonnet-5.5",\n'
+        '    "recommended_label": "الاسم المقروء للنموذج",\n'
+        '    "expected_speedup": "مثلاً: أسرع بنحو 40%",\n'
+        '    "reason": "لماذا هذا النموذج أنسب هنا"\n'
+        '  },\n'
+        '  "thinking_suggestion": {\n'
+        '    "action": "raise | lower | keep",\n'
+        '    "current_level": "...",\n'
+        '    "recommended_level": "none | low | medium | high",\n'
+        '    "reason": "لماذا نرفع أو نخفض أو نبقي التفكير"\n'
+        '  },\n'
+        '  "query_rewrite_suggestion": {\n'
+        '    "should_rewrite": true/false,\n'
+        '    "rewritten_query": "صياغة سؤال بحث محسّنة وجاهزة للإرسال",\n'
+        '    "why_better": "كيف ستسرّع البحث وتقلل الجولات"\n'
+        '  },\n'
+        '  "quick_tips": ["توصية عملية 1", "توصية 2"]\n'
+        "}\n"
+        "التزم الصدق التام: إذا كانت الرحلة سريعة ومتوازنة فاذكر ذلك ولا تختلق بطئًا وهميًا."
+    )
+
+    user_prompt = (
+        "البيانات الرقمية الحقيقية لرحلة الطلب:\n"
+        + json.dumps(digest, ensure_ascii=False, indent=2)
+        + "\n\nنماذج متاحة مرجعية للمقارنة:\n- "
+        + "\n- ".join(available_models_hint)
+    )
+
+    def _call():
+        t0 = time.monotonic()
+        msgs = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        diag_max_tok = resolve_model_max_output_tokens(model_id)
+        raw = call_openrouter_raw(
+            model_id=model_id,
+            messages=msgs,
+            api_key=key,
+            temperature=0.15,
+            max_tokens=diag_max_tok,
+            timeout=120,
+            thinking_level="low",
+        )
+        if not (raw or "").strip():
+            raw = call_openrouter_raw(
+                model_id=model_id,
+                messages=msgs,
+                api_key=key,
+                temperature=0.15,
+                max_tokens=diag_max_tok,
+                timeout=120,
+                thinking_level="minimal",
+            )
+        parsed = _parse_trace_diagnose_json(raw or "")
+        if not parsed.get("parsed_ok"):
+            raise RuntimeError(
+                f"أعاد نموذج التشخيص ({model_id}) استجابة فارغة؛ جرّب نموذجًا آخر مثل google/gemini-4-neon أو meta/muse-wonder."
+            )
+        parsed["model"] = model_id
+        parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
+        parsed["created_at"] = datetime.now().isoformat(timespec="seconds")
+        parsed["digest"] = digest
+        return parsed
+
+    try:
+        return await asyncio.to_thread(_call)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام تشخيص رحلة الطلب: {str(exc)[:260]}")
+
+
 def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
     """تحليل مخرج نموذج «تحليل ونقد» (1.10.958) إلى بنية مضمونة مع ترميم الفواصل
     الزائدة ووسم parsed_ok لمنع حفظ استجابة فارغة كـ 200 OK."""

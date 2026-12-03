@@ -13899,6 +13899,8 @@ const _ltState = {
   clockTimer: null,
   localStartMs: 0,
   lastSnap: null,
+  lastDiagnosis: null,
+  savedMsgIdx: null,
   charts: {},
   cacheById: {},
 };
@@ -14054,18 +14056,25 @@ function _ltStopModalStream() {
   if (_ltState.clockTimer) { clearInterval(_ltState.clockTimer); _ltState.clockTimer = null; }
 }
 
-function openLiveTraceModal(traceId, savedSnap = null) {
+function openLiveTraceModal(traceId, savedSnap = null, msgIdx = null) {
   const modal = document.getElementById('liveTraceModal');
   if (!modal) return;
   _ltStopModalStream();
   _ltDisposeCharts();
   modal.style.display = 'flex';
   _ltState.activeTraceId = traceId || (savedSnap && savedSnap.trace_id) || null;
+  _ltState.savedMsgIdx = (typeof msgIdx === 'number') ? msgIdx : null;
   _ltState.lastSnap = null;
+  _ltState.lastDiagnosis = null;
+
+  _ltPopulateDiagModels();
 
   const snapToUse = savedSnap || (traceId ? _ltState.cacheById[traceId] : null);
   if (snapToUse) {
     _ltRenderSnapshot(snapToUse);
+    _ltRenderDiagnosis(snapToUse.diagnosis || null);
+  } else {
+    _ltRenderDiagnosis(null);
   }
 
   // إذا كانت لقطة محفوظة ومنتهية لا نفتح بثًا
@@ -14138,7 +14147,7 @@ function openSavedMessageTrace(msgIdx) {
     if (typeof showToast === 'function') showToast('لا توجد بيانات رحلة طلب محفوظة لهذه الرسالة.');
     return;
   }
-  openLiveTraceModal(msg.request_trace.trace_id || null, msg.request_trace);
+  openLiveTraceModal(msg.request_trace.trace_id || null, msg.request_trace, msgIdx);
 }
 
 function closeLiveTraceModal() {
@@ -14431,3 +14440,308 @@ window.detachLiveTraceInline = detachLiveTraceInline;
 window.openLiveTraceModal = openLiveTraceModal;
 window.openSavedMessageTrace = openSavedMessageTrace;
 window.closeLiveTraceModal = closeLiveTraceModal;
+
+// =========================================================================
+// مستشار تشخيص التأخّر وتسريع رحلة الطلب (1.10.969 — Gemini 4 Neon / Muse Wonder)
+// =========================================================================
+function _ltPopulateDiagModels() {
+  const sel = document.getElementById('ltDiagModelSelect');
+  if (!sel) return;
+  const presets = [
+    ['google/gemini-4-neon', 'Gemini 4 Neon — مراقب سريع ودقيق'],
+    ['meta/muse-wonder', 'Muse Wonder — عملاق المراقبة والتحليل'],
+    ['anthropic/claude-sonnet-5.5', 'Claude Sonnet 5.5 — متوازن ودقيق'],
+    ['google/gemini-2.5-flash', 'Gemini 2.5 Flash — فائق السرعة'],
+  ];
+  const saved = (localStorage.getItem('almojtahed_trace_diag_model') || '').trim();
+  const prev = sel.value || saved || presets[0][0];
+  sel.innerHTML = presets
+    .map(([id, label]) => `<option value="${_ltEscape(id)}">${_ltEscape(label)}</option>`)
+    .join('');
+  if (presets.some(([id]) => id === prev)) sel.value = prev;
+  else sel.value = presets[0][0];
+  sel.onchange = () => {
+    try { localStorage.setItem('almojtahed_trace_diag_model', sel.value); } catch (_) {}
+  };
+}
+
+function _ltSourceArabic(src) {
+  const map = {
+    model: 'نموذج الذكاء الاصطناعي',
+    mcp: 'أداة الشاملة MCP',
+    prompt: 'صياغة سؤال البحث',
+    thinking: 'مستوى التفكير (Reasoning)',
+    finalize: 'بوابة التوثيق والطباعة',
+    balanced: 'رحلة متوازنة بلا اختناق حاد',
+  };
+  return map[String(src || '').toLowerCase()] || src || 'عام';
+}
+
+function _ltThinkingArabic(lvl) {
+  const map = {
+    none: 'بدون تفكير (none)',
+    minimal: 'أدنى (minimal)',
+    low: 'منخفض (low)',
+    medium: 'متوسط (medium)',
+    high: 'عالي (high)',
+    max: 'أقصى (max)',
+  };
+  return map[String(lvl || '').toLowerCase()] || lvl || 'متوسط';
+}
+
+function _ltRenderDiagnosis(diag) {
+  const body = document.getElementById('ltDiagBody');
+  const btn = document.getElementById('ltDiagRunBtn');
+  const status = document.getElementById('ltDiagStatus');
+  if (status) status.style.display = 'none';
+  if (!body) return;
+  _ltState.lastDiagnosis = diag || null;
+
+  if (!diag || typeof diag !== 'object' || !diag.parsed_ok) {
+    if (btn) btn.textContent = '🩺 تشخيص التأخّر واقتراح التحسين';
+    body.innerHTML = '<div class="ra-critique-empty">اضغط <b>«🩺 تشخيص التأخّر واقتراح التحسين»</b> ليراجع <b>Gemini 4 Neon</b> أو <b>Muse Wonder</b> أرقام الرحلة ويحدد مصدر التأخّر بدقة (نموذج معيّن أو خطوة MCP أو التفكير أو الصياغة) مع اقتراحات قابلة للتطبيق فورًا.</div>';
+    return;
+  }
+
+  if (btn) btn.textContent = '🔄 إعادة التشخيص';
+
+  const score = (typeof diag.health_score === 'number') ? diag.health_score : null;
+  const scoreCls = score === null ? '' : (score >= 75 ? '' : (score >= 45 ? 'is-mid' : 'is-low'));
+  const pb = diag.primary_bottleneck || {};
+  const isBalanced = String(pb.source || '').toLowerCase() === 'balanced';
+  const fm = diag.faster_model_suggestion || {};
+  const th = diag.thinking_suggestion || {};
+  const qr = diag.query_rewrite_suggestion || {};
+  const bns = Array.isArray(diag.bottlenecks) ? diag.bottlenecks : [];
+  const tips = Array.isArray(diag.quick_tips) ? diag.quick_tips : [];
+
+  const metaBits = [
+    diag.model ? `المراقب: ${diag.model}` : '',
+    diag.elapsed_sec ? `في ${diag.elapsed_sec}ث` : '',
+  ].filter(Boolean).join(' · ');
+
+  const pbMeta = [
+    _ltSourceArabic(pb.source),
+    pb.duration_sec ? `${pb.duration_sec} ث` : '',
+    pb.share_pct ? `(${pb.share_pct}% من الزمن)` : '',
+  ].filter(Boolean).join(' · ');
+
+  const thAction = String(th.action || 'keep').toLowerCase();
+  const thBadgeTxt = thAction === 'raise' ? '⬆️ يُقترح رفع التفكير'
+    : (thAction === 'lower' ? '⬇️ يُقترح خفض التفكير' : '✓ المستوى مناسب');
+  const thBadgeCls = thAction === 'raise' ? 'is-raise' : (thAction === 'lower' ? 'is-lower' : 'is-keep');
+
+  const modelApplyBtn = (fm.should_change && fm.recommended_model)
+    ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceFasterModel('${_ltEscape(fm.recommended_model)}')">⚡ اعتماد هذا النموذج</button>`
+    : '';
+  const thinkApplyBtn = (thAction !== 'keep' && th.recommended_level)
+    ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceThinkingLevel('${_ltEscape(th.recommended_level)}')">🧠 ضبط التفكير إلى ${_ltEscape(_ltThinkingArabic(th.recommended_level))}</button>`
+    : '';
+  const queryApplyBtns = (qr.rewritten_query)
+    ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceRewrittenQuery()">↩️ وضع الصياغة في مربع البحث</button>
+       <button type="button" class="lt-diag-apply-btn" onclick="copyTraceRewrittenQuery()">📋 نسخ الصياغة</button>`
+    : '';
+
+  const bnsHtml = bns.length
+    ? bns.map((b) => {
+        const dur = b.duration_sec ? ` <b>(${_ltEscape(b.duration_sec)} ث)</b>` : '';
+        const imp = b.impact ? ` <span class="lt-diag-pill">${_ltEscape(b.impact)}</span>` : '';
+        return `<li><b>${_ltEscape(b.step || 'خطوة')}</b>${dur}${imp}${b.detail ? ` — ${_ltEscape(b.detail)}` : ''}</li>`;
+      }).join('')
+    : '<li style="opacity:0.75;">لم تُرصد اختناقات فرعية إضافية.</li>';
+
+  const tipsHtml = tips.length
+    ? tips.map((t) => `<li>${_ltEscape(t)}</li>`).join('')
+    : '<li style="opacity:0.75;">لا توجد ملاحظات إضافية.</li>';
+
+  body.innerHTML = `
+    <div class="lt-diag-hero">
+      <div class="lt-diag-score ${scoreCls}">
+        <b>${score !== null ? `${score}%` : '—'}</b>
+        <span>كفاءة الرحلة</span>
+      </div>
+      <div>
+        <div style="font-size:13.5px;font-weight:700;line-height:1.6;">${_ltEscape(diag.summary || 'اكتمل تحليل الرحلة.')}</div>
+        ${metaBits ? `<div class="ra-critique-meta" style="margin-top:4px;">${_ltEscape(metaBits)}</div>` : ''}
+        <div class="lt-diag-bn-banner ${isBalanced ? 'is-ok' : ''}">
+          <b>${isBalanced ? '✅ حالة الاختناق:' : '🎯 مصدر التأخّر الرئيسي:'}</b>
+          <span>${_ltEscape(pb.target || '—')}</span>
+          ${pbMeta ? ` <span style="opacity:0.8;">(${_ltEscape(pbMeta)})</span>` : ''}
+          ${pb.reason ? `<div style="margin-top:3px;opacity:0.9;">${_ltEscape(pb.reason)}</div>` : ''}
+        </div>
+      </div>
+    </div>
+
+    <div class="lt-diag-grid">
+      <div class="lt-diag-box">
+        <h4><span>⚡ اقتراح نموذج أسرع</span><span class="lt-diag-pill">${fm.should_change ? 'يُنصح بالتبديل' : 'مناسب حاليًا'}</span></h4>
+        <div style="font-size:13px;font-weight:800;direction:ltr;text-align:right;">${_ltEscape(fm.recommended_label || fm.recommended_model || 'الإبقاء على النموذج الحالي')}</div>
+        ${fm.expected_speedup ? `<div style="font-size:12px;color:#15803d;font-weight:700;">${_ltEscape(fm.expected_speedup)}</div>` : ''}
+        <div class="lt-diag-reason">${_ltEscape(fm.reason || 'أداء النموذج الحالي متزن لهذه الجولة.')}</div>
+        <div class="lt-diag-actions">${modelApplyBtn}</div>
+      </div>
+
+      <div class="lt-diag-box">
+        <h4><span>🧠 مستوى التفكير</span><span class="lt-diag-pill ${thBadgeCls}">${thBadgeTxt}</span></h4>
+        <div style="font-size:12.5px;font-weight:700;">المقترح: ${_ltEscape(_ltThinkingArabic(th.recommended_level || th.current_level || 'medium'))}</div>
+        <div class="lt-diag-reason">${_ltEscape(th.reason || 'مستوى التفكير الحالي مناسب لطبيعة السؤال.')}</div>
+        <div class="lt-diag-actions">${thinkApplyBtn}</div>
+      </div>
+
+      <div class="lt-diag-box">
+        <h4><span>✍️ صياغة سؤال البحث</span><span class="lt-diag-pill">${qr.should_rewrite ? 'صياغة أسرع' : 'صياغة جيدة'}</span></h4>
+        ${qr.rewritten_query ? `<div class="lt-diag-quote">${_ltEscape(qr.rewritten_query)}</div>` : ''}
+        <div class="lt-diag-reason">${_ltEscape(qr.why_better || 'الصياغة الحالية واضحة ومباشرة.')}</div>
+        <div class="lt-diag-actions">${queryApplyBtns}</div>
+      </div>
+    </div>
+
+    <div class="lt-diag-subgrid">
+      <div class="lt-diag-box">
+        <h4><span>🔍 تفاصيل خطوات التأخّر المرصودة</span></h4>
+        <ul class="lt-diag-list">${bnsHtml}</ul>
+      </div>
+      <div class="lt-diag-box">
+        <h4><span>💡 توصيات سريعة لتسريع الجولات القادمة</span></h4>
+        <ul class="lt-diag-list">${tipsHtml}</ul>
+      </div>
+    </div>
+  `;
+}
+
+async function runLiveTraceDiagnosis() {
+  const snap = _ltState.lastSnap || (_ltState.activeTraceId ? _ltState.cacheById[_ltState.activeTraceId] : null);
+  if (!snap) {
+    if (typeof showToast === 'function') showToast('لا توجد بيانات رحلة طلب جاهزة للتشخيص بعد.');
+    return;
+  }
+  const sel = document.getElementById('ltDiagModelSelect');
+  const btn = document.getElementById('ltDiagRunBtn');
+  const status = document.getElementById('ltDiagStatus');
+  const chosenModel = (sel && sel.value) || 'google/gemini-4-neon';
+
+  if (btn) btn.disabled = true;
+  if (status) {
+    status.style.display = '';
+    status.textContent = `⏳ جارٍ تحليل أرقام الرحلة ورصد مصادر التأخّر عبر ${chosenModel}…`;
+  }
+  try {
+    const resp = await fetch('/api/chat/trace/diagnose', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        trace_id: snap.trace_id || _ltState.activeTraceId || null,
+        trace: snap,
+        model: chosenModel,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر إتمام تشخيص رحلة الطلب');
+
+    snap.diagnosis = data;
+    if (snap.trace_id) _ltState.cacheById[snap.trace_id] = snap;
+
+    // حفظ التشخيص داخل الرسالة المحفوظة بالجلسة النشطة إن وُجدت
+    const session = (typeof getActiveChatSession === 'function')
+      ? getActiveChatSession()
+      : (Array.isArray(chatSessions) ? chatSessions.find((s) => s.id === activeSessionId) : null);
+    if (session && Array.isArray(session.messages)) {
+      let targetMsg = (_ltState.savedMsgIdx !== null && session.messages[_ltState.savedMsgIdx])
+        ? session.messages[_ltState.savedMsgIdx]
+        : null;
+      if (!targetMsg && snap.trace_id) {
+        targetMsg = session.messages.find((m) => m && m.request_trace && m.request_trace.trace_id === snap.trace_id) || null;
+      }
+      if (targetMsg) {
+        if (!targetMsg.request_trace) targetMsg.request_trace = snap;
+        targetMsg.request_trace.diagnosis = data;
+        if (typeof saveChatSessions === 'function') saveChatSessions();
+      }
+    }
+
+    _ltRenderDiagnosis(data);
+  } catch (err) {
+    if (status) {
+      status.style.display = '';
+      status.textContent = `⚠️ ${err.message || 'تعذر إتمام تشخيص رحلة الطلب'}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+function scrollToTraceDiagnosis(autoRun = false) {
+  const sec = document.getElementById('ltDiagSection');
+  if (sec) sec.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  if (autoRun && !_ltState.lastDiagnosis) {
+    runLiveTraceDiagnosis();
+  }
+}
+
+function applyTraceFasterModel(modelId) {
+  const mid = String(modelId || '').trim();
+  if (!mid) return;
+  const sel = document.getElementById('chatModelSelect');
+  if (sel) {
+    let found = Array.from(sel.options || []).some((o) => o.value === mid);
+    if (!found) {
+      const opt = document.createElement('option');
+      opt.value = mid;
+      opt.textContent = mid;
+      sel.appendChild(opt);
+    }
+    sel.value = mid;
+    sel.dispatchEvent(new Event('change', { bubbles: true }));
+  }
+  try { localStorage.setItem('almojtahed_active_chat_model', mid); } catch (_) {}
+  if (typeof showToast === 'function') showToast(`⚡ تم اعتماد النموذج المقترح (${mid}) للجولة القادمة`);
+}
+
+function applyTraceThinkingLevel(level) {
+  const lvl = String(level || '').trim().toLowerCase();
+  if (!lvl) return;
+  if (typeof setThinkingLevel === 'function') setThinkingLevel(lvl);
+  const sel = document.getElementById('chatThinkingSelect');
+  if (sel) {
+    if (Array.from(sel.options || []).some((o) => o.value === lvl)) {
+      sel.value = lvl;
+      sel.dispatchEvent(new Event('change', { bubbles: true }));
+    }
+  }
+  if (typeof showToast === 'function') showToast(`🧠 تم ضبط مستوى التفكير إلى: ${_ltThinkingArabic(lvl)}`);
+}
+
+function applyTraceRewrittenQuery() {
+  const q = String(_ltState.lastDiagnosis?.query_rewrite_suggestion?.rewritten_query || '').trim();
+  if (!q) return;
+  closeLiveTraceModal();
+  const input = document.getElementById('chatInputText')
+    || document.getElementById('chatInput')
+    || document.querySelector('textarea.chat-textarea');
+  if (input) {
+    input.value = q;
+    input.style.height = 'auto';
+    input.style.height = Math.min(220, Math.max(44, input.scrollHeight)) + 'px';
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    input.focus();
+  }
+  if (typeof showToast === 'function') showToast('✍️ تم وضع صياغة السؤال المحسّنة في مربع البحث — جاهزة للإرسال');
+}
+
+function copyTraceRewrittenQuery() {
+  const q = String(_ltState.lastDiagnosis?.query_rewrite_suggestion?.rewritten_query || '').trim();
+  if (!q) return;
+  if (navigator.clipboard && navigator.clipboard.writeText) {
+    navigator.clipboard.writeText(q).then(() => {
+      if (typeof showToast === 'function') showToast('📋 تم نسخ صياغة السؤال المقترحة');
+    }).catch(() => {});
+  }
+}
+
+window.runLiveTraceDiagnosis = runLiveTraceDiagnosis;
+window.scrollToTraceDiagnosis = scrollToTraceDiagnosis;
+window.applyTraceFasterModel = applyTraceFasterModel;
+window.applyTraceThinkingLevel = applyTraceThinkingLevel;
+window.applyTraceRewrittenQuery = applyTraceRewrittenQuery;
+window.copyTraceRewrittenQuery = copyTraceRewrittenQuery;
