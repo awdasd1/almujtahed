@@ -4377,6 +4377,9 @@ class McpSearchUpgradeTests(unittest.TestCase):
         agents_js = (root / "static" / "js" / "agents.js").read_text(encoding="utf-8")
         self.assertIn("cleanAgentModelTitle(agent.model)", agents_js)
         self.assertIn("if (level === 'max') return 'أقصى';", agents_js)
+        # عقد 1.10.971: زر «إصلاح الإحالات آليًا» يعيد رسم اللوحة بـ _raRenderAuditData دون استدعاء _raRenderAll غير المعرّفة
+        self.assertNotIn("_raRenderAll(", chat_js)
+        self.assertIn("if (_raState.audit) _raRenderAuditData(_raState.audit, msg);", chat_js)
 
 
 if __name__ == "__main__":

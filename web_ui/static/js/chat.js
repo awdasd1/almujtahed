@@ -13463,7 +13463,7 @@ async function repairResearchAuditCitations() {
     }
     saveChatSessions();
     renderSessionMessages(activeSessionId, { keepPosition: true });
-    _raRenderAll();
+    if (_raState.audit) _raRenderAuditData(_raState.audit, msg);
     if (typeof showToast === 'function') {
       if (sum.total_changes > 0) {
         const parts = [];
