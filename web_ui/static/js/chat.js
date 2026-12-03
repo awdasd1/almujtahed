@@ -14532,10 +14532,10 @@ function _ltRenderDiagnosis(diag) {
   const thBadgeCls = thAction === 'raise' ? 'is-raise' : (thAction === 'lower' ? 'is-lower' : 'is-keep');
 
   const modelApplyBtn = (fm.should_change && fm.recommended_model)
-    ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceFasterModel('${_ltEscape(fm.recommended_model)}')">⚡ اعتماد هذا النموذج</button>`
+    ? `<button type="button" class="lt-diag-apply-btn" id="ltDiagApplyModelBtn" onclick="applyTraceFasterModel('${_ltEscape(fm.recommended_model)}', this)">⚡ اعتماد هذا النموذج</button>`
     : '';
   const thinkApplyBtn = (thAction !== 'keep' && th.recommended_level)
-    ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceThinkingLevel('${_ltEscape(th.recommended_level)}')">🧠 ضبط التفكير إلى ${_ltEscape(_ltThinkingArabic(th.recommended_level))}</button>`
+    ? `<button type="button" class="lt-diag-apply-btn" id="ltDiagApplyThinkBtn" onclick="applyTraceThinkingLevel('${_ltEscape(th.recommended_level)}', this)">🧠 ضبط التفكير إلى ${_ltEscape(_ltThinkingArabic(th.recommended_level))}</button>`
     : '';
   const queryApplyBtns = (qr.rewritten_query)
     ? `<button type="button" class="lt-diag-apply-btn" onclick="applyTraceRewrittenQuery()">↩️ وضع الصياغة في مربع البحث</button>
@@ -14678,7 +14678,121 @@ function scrollToTraceDiagnosis(autoRun = false) {
   }
 }
 
-function applyTraceFasterModel(modelId) {
+function _ltNormalizeThinkingLevel(level) {
+  const lvl = String(level || '').trim().toLowerCase();
+  if (lvl === 'none' || lvl === 'minimal' || lvl === 'low') return 'low';
+  if (lvl === 'high') return 'high';
+  if (lvl === 'max') return 'max';
+  return 'medium';
+}
+
+function _ltSyncActiveAgentsConfig(patch) {
+  // مزامنة بطاقة خادم MCP المباشر (مثل «داخلي») أو الوكيل النشط في الوكلاء مع توصيات التشخيص (1.10.970)
+  const updatedNames = [];
+  try {
+    const groups = (Array.isArray(window.agentGroups) && window.agentGroups.length)
+      ? window.agentGroups
+      : (typeof readChatAgentGroups === 'function' ? readChatAgentGroups() : []);
+    if (!Array.isArray(groups) || !groups.length) return updatedNames;
+
+    const snap = _ltState.lastSnap || {};
+    const traceMode = String(snap.mode || '').toLowerCase();
+    const traceModel = String(snap.current_model || '').trim();
+    const selectedIds = new Set(
+      typeof readSelectedChatGroupIds === 'function' ? readSelectedChatGroupIds(groups) : []
+    );
+
+    const targets = [];
+    const seenIds = new Set();
+    const pushTarget = (ag) => {
+      if (!ag) return;
+      const key = ag.id || ag.name;
+      if (seenIds.has(key)) return;
+      seenIds.add(key);
+      targets.push(ag);
+    };
+
+    // 1) وكلاء MCP المفعّلون داخل المجموعة المختارة حاليًا في المحادثة (مثل بطاقة «داخلي»)
+    groups.filter((g) => g && selectedIds.has(g.id)).forEach((g) => {
+      (g.agents || []).forEach((ag) => {
+        if (ag && String(ag.kind || '').toLowerCase() === 'mcp' && ag.enabled !== false && ag.active !== false) {
+          pushTarget(ag);
+        }
+      });
+    });
+
+    // 2) إن لم يُوجد في المختارة وكانت الرحلة على مسار MCP، نبحث عن بطاقة MCP المفعّلة أو الداخلية المطابقة
+    if (!targets.length && (traceMode === 'mcp_direct' || traceMode === 'mcp_raw')) {
+      groups.forEach((g) => {
+        (g.agents || []).forEach((ag) => {
+          if (!ag || String(ag.kind || '').toLowerCase() !== 'mcp') return;
+          const isInternal = (typeof isInternalMcpUrl === 'function') ? isInternalMcpUrl(ag.url || '') : false;
+          const matchesModel = traceModel && String(ag.model || '').trim() === traceModel;
+          if ((ag.enabled !== false && ag.active !== false) || isInternal || matchesModel) {
+            pushTarget(ag);
+          }
+        });
+      });
+    }
+
+    // 3) في حال كان وكيل منفرد واحد هو النشط في المجموعة (غير MCP) نحدّثه أيضًا
+    if (!targets.length && typeof buildChatAgentGroupPayload === 'function') {
+      const built = buildChatAgentGroupPayload();
+      const solo = built && built.activeAgent;
+      if (solo && solo.id) {
+        groups.forEach((g) => {
+          const found = (g.agents || []).find((a) => a && a.id === solo.id);
+          if (found) pushTarget(found);
+        });
+      }
+    }
+
+    if (!targets.length) return updatedNames;
+
+    targets.forEach((ag) => {
+      if (patch.model) ag.model = patch.model;
+      if (patch.thinking) ag.thinking = patch.thinking;
+      updatedNames.push(ag.name || ag.id || 'MCP');
+    });
+
+    if (typeof saveAgentGroups === 'function') {
+      saveAgentGroups(groups);
+    } else {
+      window.agentGroups = groups;
+      try {
+        localStorage.setItem(ownerStorageKey('almojtahed_agent_groups'), JSON.stringify(groups));
+      } catch (_) {}
+      fetch('/api/agent-groups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(groups),
+      }).catch(() => {});
+    }
+    if (typeof renderAgentsGrid === 'function') renderAgentsGrid();
+    if (typeof populateChatAgentGroupsDropdown === 'function') populateChatAgentGroupsDropdown();
+
+    // إذا كانت نافذة تعديل بطاقة MCP مفتوحة حاليًا نحدّث حقولها مباشرة
+    const editMcpId = document.getElementById('editMcpId')?.value;
+    if (editMcpId && targets.some((t) => t.id === editMcpId)) {
+      if (patch.model) {
+        const hm = document.getElementById('mcpSelectedModelId');
+        if (hm) hm.value = patch.model;
+        if (typeof populateMcpModelDropdown === 'function') populateMcpModelDropdown(patch.model);
+      }
+      if (patch.thinking) {
+        const ts = document.getElementById('mcpThinkingSelect');
+        if (ts && Array.from(ts.options || []).some((o) => o.value === patch.thinking)) {
+          ts.value = patch.thinking;
+        }
+      }
+    }
+  } catch (err) {
+    console.warn('Sync active MCP agents from trace diagnosis error:', err);
+  }
+  return updatedNames;
+}
+
+function applyTraceFasterModel(modelId, btnEl = null) {
   const mid = String(modelId || '').trim();
   if (!mid) return;
   const sel = document.getElementById('chatModelSelect');
@@ -14687,18 +14801,25 @@ function applyTraceFasterModel(modelId) {
     if (!found) {
       const opt = document.createElement('option');
       opt.value = mid;
-      opt.textContent = mid;
+      opt.textContent = (typeof cleanModelDisplayName === 'function') ? cleanModelDisplayName(mid) : mid;
       sel.appendChild(opt);
     }
     sel.value = mid;
     sel.dispatchEvent(new Event('change', { bubbles: true }));
   }
   try { localStorage.setItem('almojtahed_active_chat_model', mid); } catch (_) {}
-  if (typeof showToast === 'function') showToast(`⚡ تم اعتماد النموذج المقترح (${mid}) للجولة القادمة`);
+  const updatedCards = _ltSyncActiveAgentsConfig({ model: mid });
+  const cardTxt = updatedCards.length ? ` وتحديث بطاقة «${updatedCards.join('، ')}» في الوكلاء` : '';
+  if (btnEl) {
+    btnEl.textContent = updatedCards.length
+      ? `✅ تم الاعتماد (بطاقة ${updatedCards[0]})`
+      : '✅ تم اعتماد النموذج';
+  }
+  if (typeof showToast === 'function') showToast(`⚡ تم اعتماد النموذج (${mid})${cardTxt}`);
 }
 
-function applyTraceThinkingLevel(level) {
-  const lvl = String(level || '').trim().toLowerCase();
+function applyTraceThinkingLevel(level, btnEl = null) {
+  const lvl = _ltNormalizeThinkingLevel(level);
   if (!lvl) return;
   if (typeof setThinkingLevel === 'function') setThinkingLevel(lvl);
   const sel = document.getElementById('chatThinkingSelect');
@@ -14708,7 +14829,14 @@ function applyTraceThinkingLevel(level) {
       sel.dispatchEvent(new Event('change', { bubbles: true }));
     }
   }
-  if (typeof showToast === 'function') showToast(`🧠 تم ضبط مستوى التفكير إلى: ${_ltThinkingArabic(lvl)}`);
+  const updatedCards = _ltSyncActiveAgentsConfig({ thinking: lvl });
+  const cardTxt = updatedCards.length ? ` وتحديث بطاقة «${updatedCards.join('، ')}» في الوكلاء` : '';
+  if (btnEl) {
+    btnEl.textContent = updatedCards.length
+      ? `✅ ضُبط التفكير (بطاقة ${updatedCards[0]})`
+      : '✅ تم ضبط التفكير';
+  }
+  if (typeof showToast === 'function') showToast(`🧠 تم ضبط مستوى التفكير إلى: ${_ltThinkingArabic(lvl)}${cardTxt}`);
 }
 
 function applyTraceRewrittenQuery() {

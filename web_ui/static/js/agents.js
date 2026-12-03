@@ -639,6 +639,7 @@ function cleanAgentModelTitle(modelId) {
 function getThinkingText(level) {
   if (level === 'low') return 'منخفض';
   if (level === 'high') return 'عالي (عميق)';
+  if (level === 'max') return 'أقصى';
   return 'متوسط';
 }
 
@@ -685,6 +686,8 @@ function renderAgentsGrid() {
         </div>
         <p class="agent-desc">${escapeHtml(agent.url || '')}</p>
         <div class="agent-params-badge-grid">
+          ${agent.model ? `<span class="param-badge" style="color: var(--accent-clay); border-color: rgba(197, 160, 89, 0.4); font-weight: 600;">🤖 ${cleanAgentModelTitle(agent.model)}</span>` : ''}
+          <span class="param-badge">🧠 تفكير: ${getThinkingText(agent.thinking || 'medium')}</span>
           <span class="param-badge">${tools.length} فروع محددة</span>
         </div>
         <div style="font-size: 12px; color: var(--text-light); background: var(--bg-canvas); padding: 8px 10px; border-radius: var(--radius-sm); border: 1px dashed var(--border-subtle); margin-top: 6px; line-height: 1.5; max-height: 64px; overflow-y: auto;">

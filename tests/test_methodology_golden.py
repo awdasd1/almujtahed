@@ -4370,6 +4370,14 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("applyTraceThinkingLevel", chat_js)
         self.assertIn("applyTraceRewrittenQuery", chat_js)
 
+        # عقد 1.10.970: تطبيق النموذج والتفكير يزامن بطاقات MCP في الوكلاء (مثل «داخلي») ويحفظها ويعيد رسمها
+        self.assertIn("_ltSyncActiveAgentsConfig", chat_js)
+        self.assertIn("_ltNormalizeThinkingLevel", chat_js)
+        self.assertIn("saveAgentGroups(groups)", chat_js)
+        agents_js = (root / "static" / "js" / "agents.js").read_text(encoding="utf-8")
+        self.assertIn("cleanAgentModelTitle(agent.model)", agents_js)
+        self.assertIn("if (level === 'max') return 'أقصى';", agents_js)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -26384,7 +26384,7 @@ async def api_chat_trace_diagnose(request: Request, payload: Dict[str, Any] = Bo
         "- أم من صياغة سؤال البحث نفسه (اتساع السؤال أو عدم تحديد المصطلح التراثي أو المذهب)؟\n"
         "ثم قدّم 3 اقتراحات عملية محدّدة:\n"
         "1) اقتراح نموذج أسرع أو أنسب من النماذج الفعلية (أو الإبقاء عليه إن كان ممتازًا).\n"
-        "2) اقتراح رفع مستوى التفكير (raise) أو خفضه (lower) أو إبقائه (keep) مع ذكر المستوى المقترح (none/low/medium/high).\n"
+        "2) اقتراح رفع مستوى التفكير (raise) أو خفضه (lower) أو إبقائه (keep) مع ذكر المستوى المقترح من المستويات المعتمدة في التطبيق فقط (low/medium/high/max).\n"
         "3) اقتراح إعادة صياغة أدق وأقصر لسؤال البحث لتقليل جولات MCP والوصول السريع للأمهات.\n"
         "أخرج JSON صالحًا فقط بالعربية بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
         "{\n"
@@ -26409,7 +26409,7 @@ async def api_chat_trace_diagnose(request: Request, payload: Dict[str, Any] = Bo
         '  "thinking_suggestion": {\n'
         '    "action": "raise | lower | keep",\n'
         '    "current_level": "...",\n'
-        '    "recommended_level": "none | low | medium | high",\n'
+        '    "recommended_level": "low | medium | high | max",\n'
         '    "reason": "لماذا نرفع أو نخفض أو نبقي التفكير"\n'
         '  },\n'
         '  "query_rewrite_suggestion": {\n'
