@@ -4158,6 +4158,72 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("openModelsAnalyticsDashboard", chat_js)
         self.assertIn("/api/chat/analytics/models", chat_js)
 
+    def test_live_request_tracer_1_10_967(self):
+        """1.10.967: نظام متابعة الطلب في الوقت الفعلي (Live Request Tracer):
+        - تسجيل مراحل الرحلة (التطبيق ← الخادم ← OpenRouter ← الشاملة MCP ← بوابة التوثيق ← العودة)
+        - تحديث النموذج العامل حاليًا، التوكنات، أزمنة الخطوات، وتوزيع الوقت بدقة
+        - نقاط النهاية الحية /api/chat/trace/{trace_id} و /api/chat/trace/{trace_id}/stream
+        - زر «📡 متابعة الطلب» في فقاعة الانتظار وزر «📡 رحلة الطلب» على الرسالة المحفوظة + نافذة ECharts."""
+        import server as srv
+        from pathlib import Path
+
+        for attr in ("_trace_start", "_trace_event", "_trace_finish", "_trace_snapshot", "ChatRequest"):
+            self.assertTrue(hasattr(srv, attr), f"ينقص {attr} في server.py")
+
+        # 1) ChatRequest يقبل trace_id اختياريًا
+        req = srv.ChatRequest(messages=[{"role": "user", "content": "سؤال تجريبي"}], trace_id="tr-test-967")
+        self.assertEqual(req.trace_id, "tr-test-967")
+
+        # 2) دورة حياة تتبّع كاملة: بدء → OpenRouter → MCP → OpenRouter → بوابة التوثيق → اكتمال
+        tid = "tr-golden-967"
+        srv._trace_start(tid, mode="mcp_raw", model="anthropic/claude-sonnet-5.5",
+                         thinking_level="medium", question="حكم النسخ قبل التمكن")
+        srv._trace_event(tid, stage="openrouter", action="llm_request",
+                         label="إرسال الجولة 1 إلى OpenRouter",
+                         model="anthropic/claude-sonnet-5.5", round_num=1)
+        srv._trace_event(tid, stage="openrouter", action="llm_response",
+                         label="عودة الجولة 1 من OpenRouter",
+                         model="anthropic/claude-sonnet-5.5", round_num=1,
+                         latency_ms=2150, prompt_tokens=1800, completion_tokens=420)
+        srv._trace_event(tid, stage="mcp", action="mcp_call",
+                         label="تنفيذ أداة fiqh_dossier", tool="fiqh_dossier", round_num=1)
+        srv._trace_event(tid, stage="mcp", action="mcp_done",
+                         label="اكتمال fiqh_dossier", tool="fiqh_dossier",
+                         round_num=1, latency_ms=850, cached=False, detail="12 نصًا")
+        srv._trace_event(tid, stage="finalize", action="finalize_done",
+                         label="اكتمال بوابة التوثيق والختم الآلي", latency_ms=640)
+        snap = srv._trace_finish(tid, status="completed")
+
+        self.assertEqual(snap["trace_id"], tid)
+        self.assertEqual(snap["status"], "completed")
+        self.assertEqual(snap["progress_pct"], 100)
+        self.assertEqual(snap["current_model"], "anthropic/claude-sonnet-5.5")
+        self.assertEqual(snap["totals"]["llm_calls"], 1)
+        self.assertEqual(snap["totals"]["mcp_calls"], 1)
+        self.assertEqual(snap["totals"]["prompt_tokens"], 1800)
+        self.assertEqual(snap["totals"]["completion_tokens"], 420)
+        self.assertEqual(snap["totals"]["total_tokens"], 2220)
+        self.assertGreaterEqual(snap["totals"]["openrouter_ms"], 2150)
+        self.assertGreaterEqual(snap["totals"]["mcp_ms"], 850)
+        self.assertGreaterEqual(snap["totals"]["finalize_ms"], 640)
+        self.assertGreaterEqual(len(snap["events"]), 7)
+
+        # 3) وجود نقاط النهاية وعناصر الواجهة (القيجات + الرسم الخطي + الزر)
+        srv_txt = Path(srv.__file__).read_text(encoding="utf-8")
+        self.assertIn('/api/chat/trace/{trace_id}/stream', srv_txt)
+        self.assertIn('/api/chat/trace/{trace_id}', srv_txt)
+
+        root = Path(srv.__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="liveTraceModal"', idx_html)
+        self.assertIn('id="ltChartLine"', idx_html)
+        self.assertIn('id="ltGaugeProgress"', idx_html)
+
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("openLiveTraceModal", chat_js)
+        self.assertIn("openSavedMessageTrace", chat_js)
+        self.assertIn("/api/chat/trace/", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

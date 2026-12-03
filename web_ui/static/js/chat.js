@@ -2443,6 +2443,7 @@ function renderSessionMessages(sessionId, options) {
           const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
           return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="لوحة تدقيق البحث التفاعلية: قيجات الجودة، خط سير الجولات، توزيع المصادر، النجاحات والتنبيهات">🧭 تدقيق البحث ${_pill}</button>`;
         })()}
+        ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
         </button>
@@ -4285,17 +4286,28 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     typingMessage = `🔎 بحث مخصص عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» في حدودك: ${customResearch.books.length ? customResearch.books.length + ' كتابًا مختارًا' : 'المكتبة كلها'}، وحتى ${CUSTOM_LENGTH_WITNESSES[customResearch.length] || 150} شاهدًا...`;
   }
 
+  const liveTraceId = (typeof createLiveTraceId === 'function') ? createLiveTraceId() : ('tr-' + Date.now());
   typingBubble.innerHTML = `
     <div class="message-avatar">مج</div>
     <div class="message-content">
       <span style="display: inline-block; animation: pulse 1.2s infinite; font-size: 13.5px; color: var(--text-muted);">
         ${typingMessage}
       </span>
+      <div class="lt-bubble-bar">
+        <button type="button" class="lt-trace-open-btn" onclick="openLiveTraceModal('${liveTraceId}')">
+          <span class="lt-live-dot"></span>
+          <span>📡 متابعة الطلب</span>
+        </button>
+        <span class="lt-live-pill" id="ltInlinePill_${liveTraceId}">جاري تهيئة المسار · النموذج: ${escapeHtml(modelDisplayName)}</span>
+      </div>
     </div>
   `;
   container.appendChild(typingBubble);
   scrollToBottom();
   const stopAnswerClock = startChatAnswerClock(typingBubble);
+  if (typeof attachLiveTraceInline === 'function') {
+    attachLiveTraceInline(liveTraceId, { model: executionModel, pillId: `ltInlinePill_${liveTraceId}` });
+  }
 
   const control = startChatRun();
   try {
@@ -4305,6 +4317,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       signal: control.signal,
       body: JSON.stringify({
         chat_id: (typeof activeSessionId !== 'undefined' ? activeSessionId : null),
+        trace_id: liveTraceId,
         model: executionModel,
         provider: activeProvider,
         api_key: apiKey,
@@ -4364,6 +4377,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
 
     const data = await response.json();
     const durationMs = stopAnswerClock();
+    if (typeof detachLiveTraceInline === 'function') detachLiveTraceInline(liveTraceId, data.request_trace || null);
     typingBubble.remove();
 
     const replyMessage = {
@@ -4379,6 +4393,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       thinking_label: (typeof thinkingEffortLabel === 'function') ? thinkingEffortLabel(data.thinking_effort) : '',
       witnesses: Array.isArray(data.witnesses) ? data.witnesses : [],
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
+      request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
       is_amendment_reply: !!(options && options.isAmendment),
       amendment_parent_idx: (options && options.isAmendment && typeof options.amendmentParentIdx === 'number') ? options.amendmentParentIdx : undefined,
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,
@@ -4397,6 +4412,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
 
   } catch (err) {
     const durationMs = stopAnswerClock();
+    if (typeof detachLiveTraceInline === 'function') detachLiveTraceInline(liveTraceId, null);
     typingBubble.remove();
     if (chatStopped(err)) {
       if (typeof showToast === 'function') showToast('تم الإيقاف');
@@ -13140,12 +13156,20 @@ async function closeAndConsolidateResearch(amendIdx) {
   const typingBubble = document.createElement('div');
   typingBubble.className = 'message-bubble assistant';
   typingBubble.id = 'typingBubbleIndicator';
+  const liveTraceId = (typeof createLiveTraceId === 'function') ? createLiveTraceId() : ('tr-cons-' + Date.now());
   typingBubble.innerHTML = `
     <div class="message-avatar">مج</div>
     <div class="message-content">
       <span style="display:inline-block;animation:pulse 1.2s infinite;font-size:13.5px;color:var(--text-muted);">
         🔒 جارٍ إغلاق البحث ودمج ${amendments.length} استدراك وإعادة التنسيق عبر النموذج الأساسي «<strong>${escapeHtml(cleanModelDisplayName(primaryModel))}</strong>» (دون إرسال طلبات للـ MCP)…
       </span>
+      <div class="lt-bubble-bar">
+        <button type="button" class="lt-trace-open-btn" onclick="openLiveTraceModal('${liveTraceId}')">
+          <span class="lt-live-dot"></span>
+          <span>📡 متابعة الطلب</span>
+        </button>
+        <span class="lt-live-pill" id="ltInlinePill_${liveTraceId}">جاري إرسال طلب الإغلاق إلى OpenRouter…</span>
+      </div>
     </div>
   `;
   if (container) {
@@ -13153,6 +13177,9 @@ async function closeAndConsolidateResearch(amendIdx) {
     scrollToBottom();
   }
   const stopClock = startChatAnswerClock(typingBubble);
+  if (typeof attachLiveTraceInline === 'function') {
+    attachLiveTraceInline(liveTraceId, { model: primaryModel, pillId: `ltInlinePill_${liveTraceId}` });
+  }
   const control = startChatRun();
   try {
     const resp = await fetch('/api/chat/consolidate', {
@@ -13160,6 +13187,7 @@ async function closeAndConsolidateResearch(amendIdx) {
       headers: { 'Content-Type': 'application/json' },
       signal: control.signal,
       body: JSON.stringify({
+        trace_id: liveTraceId,
         question: origQuestion,
         base_answer: baseMsg.content || '',
         amendments,
@@ -13170,6 +13198,7 @@ async function closeAndConsolidateResearch(amendIdx) {
     });
     const data = await resp.json();
     const durMs = stopClock();
+    if (typeof detachLiveTraceInline === 'function') detachLiveTraceInline(liveTraceId, data.request_trace || null);
     typingBubble.remove();
     if (!resp.ok) throw new Error(data.detail || 'تعذر إغلاق البحث ودمج الاستدراكات');
 
@@ -13186,6 +13215,7 @@ async function closeAndConsolidateResearch(amendIdx) {
       drafts_collapsed: false,
       merge_integrity: (data.merge_integrity && typeof data.merge_integrity === 'object') ? data.merge_integrity : undefined,
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
+      request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
       witnesses: [],
     });
     saveChatSessions();
@@ -13194,6 +13224,7 @@ async function closeAndConsolidateResearch(amendIdx) {
     if (typeof showToast === 'function') showToast('✅ تم إغلاق البحث ودمج الاستدراكات وإعادة التنسيق بنجاح');
   } catch (err) {
     stopClock();
+    if (typeof detachLiveTraceInline === 'function') detachLiveTraceInline(liveTraceId, null);
     typingBubble.remove();
     if (!chatStopped(err) && typeof showToast === 'function') {
       showToast(`⚠️ ${err.message || 'تعذر إغلاق البحث'}`);
@@ -13844,3 +13875,531 @@ window.refreshModelsAnalytics = refreshModelsAnalytics;
 window.sortModelsAnalyticsTable = sortModelsAnalyticsTable;
 window.selectModelAnalyticsRow = selectModelAnalyticsRow;
 window.jumpToAnalyzedResearch = jumpToAnalyzedResearch;
+
+// =========================================================================
+// متابعة الطلب في الوقت الفعلي (Live Request Tracer — 1.10.967)
+// SSE + قيجات ECharts + رسم بياني خطي حي + خريطة المسار + Waterfall
+// =========================================================================
+const _ltState = {
+  activeTraceId: null,
+  inlineTraceId: null,
+  inlinePillId: null,
+  inlineEs: null,
+  inlinePoll: null,
+  modalEs: null,
+  modalPoll: null,
+  clockTimer: null,
+  localStartMs: 0,
+  lastSnap: null,
+  charts: {},
+  cacheById: {},
+};
+
+function createLiveTraceId() {
+  const rnd = Math.random().toString(36).slice(2, 9);
+  return `tr-${Date.now()}-${rnd}`;
+}
+
+function _ltStageArabic(stage) {
+  const map = {
+    app: 'التطبيق',
+    server: 'خادم المغني',
+    openrouter: 'OpenRouter',
+    mcp: 'الشاملة MCP',
+    finalize: 'بوابة التوثيق',
+    done: 'مكتمل',
+    error: 'تنبيه/خطأ',
+  };
+  return map[stage] || stage || '—';
+}
+
+function _ltFmtClock(ms) {
+  const totalSec = Math.max(0, (Number(ms) || 0) / 1000);
+  const mins = Math.floor(totalSec / 60);
+  const secs = (totalSec % 60).toFixed(1).padStart(4, '0');
+  return `${String(mins).padStart(2, '0')}:${secs}`;
+}
+
+function _ltEscape(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _ltUpdateInlinePill(snap) {
+  if (!_ltState.inlinePillId || !snap) return;
+  const el = document.getElementById(_ltState.inlinePillId);
+  if (!el) return;
+  const stageAr = _ltStageArabic(snap.current_stage);
+  const mShort = snap.current_model_short || snap.current_model || '';
+  const toolPart = snap.active_tool ? ` · الأداة: ${snap.active_tool}` : '';
+  const tots = snap.totals || {};
+  const tokPart = tots.total_tokens ? ` · ${tots.total_tokens.toLocaleString()} توكن` : '';
+  el.textContent = `الآن في [${stageAr}]${toolPart}${mShort ? ` · النموذج: ${mShort}` : ''}${tokPart}`;
+}
+
+function _ltStopInlineStream() {
+  if (_ltState.inlineEs) { try { _ltState.inlineEs.close(); } catch (_) {} _ltState.inlineEs = null; }
+  if (_ltState.inlinePoll) { clearInterval(_ltState.inlinePoll); _ltState.inlinePoll = null; }
+}
+
+function attachLiveTraceInline(traceId, opts = {}) {
+  _ltStopInlineStream();
+  _ltState.inlineTraceId = traceId;
+  _ltState.inlinePillId = opts.pillId || null;
+  _ltState.localStartMs = Date.now();
+  const initialSnap = {
+    trace_id: traceId,
+    status: 'running',
+    current_stage: 'app',
+    current_label: 'خروج الطلب من التطبيق إلى خادم المغني…',
+    current_model: opts.model || '',
+    current_model_short: (opts.model || '').split('/').pop() || '—',
+    progress_pct: 6,
+    elapsed_ms: 0,
+    totals: {},
+    events: [],
+  };
+  _ltState.cacheById[traceId] = initialSnap;
+
+  const onSnap = (snap) => {
+    if (!snap || typeof snap !== 'object') return;
+    _ltState.cacheById[traceId] = snap;
+    _ltUpdateInlinePill(snap);
+    if (_ltState.activeTraceId === traceId) {
+      _ltRenderSnapshot(snap);
+    }
+    if (snap.status === 'completed' || snap.status === 'error' || snap.status === 'aborted') {
+      _ltStopInlineStream();
+    }
+  };
+
+  if (typeof EventSource !== 'undefined') {
+    try {
+      const es = new EventSource(`/api/chat/trace/${encodeURIComponent(traceId)}/stream`);
+      _ltState.inlineEs = es;
+      es.onmessage = (ev) => {
+        try { onSnap(JSON.parse(ev.data)); } catch (_) {}
+      };
+      es.onerror = () => {
+        if (_ltState.inlineEs === es) {
+          try { es.close(); } catch (_) {}
+          _ltState.inlineEs = null;
+          _ltStartInlinePolling(traceId, onSnap);
+        }
+      };
+      return;
+    } catch (_) {}
+  }
+  _ltStartInlinePolling(traceId, onSnap);
+}
+
+function _ltStartInlinePolling(traceId, onSnap) {
+  if (_ltState.inlinePoll) clearInterval(_ltState.inlinePoll);
+  _ltState.inlinePoll = setInterval(async () => {
+    try {
+      const r = await fetch(`/api/chat/trace/${encodeURIComponent(traceId)}`);
+      if (!r.ok) return;
+      const d = await r.json();
+      onSnap(d);
+    } catch (_) {}
+  }, 600);
+}
+
+function detachLiveTraceInline(traceId, finalSnap) {
+  if (finalSnap && typeof finalSnap === 'object') {
+    _ltState.cacheById[traceId] = finalSnap;
+    if (_ltState.activeTraceId === traceId) {
+      _ltRenderSnapshot(finalSnap);
+    }
+  }
+  if (_ltState.inlineTraceId === traceId) {
+    _ltStopInlineStream();
+    _ltState.inlineTraceId = null;
+    _ltState.inlinePillId = null;
+  }
+}
+
+function _ltDisposeCharts() {
+  Object.values(_ltState.charts).forEach((ch) => {
+    try { if (ch && !ch.isDisposed()) ch.dispose(); } catch (_) {}
+  });
+  _ltState.charts = {};
+}
+
+function _ltGetOrInitChart(domId) {
+  const el = document.getElementById(domId);
+  if (!el || !window.echarts) return null;
+  let inst = _ltState.charts[domId];
+  if (inst && !inst.isDisposed()) return inst;
+  const old = window.echarts.getInstanceByDom(el);
+  if (old) { try { old.dispose(); } catch (_) {} }
+  inst = window.echarts.init(el);
+  _ltState.charts[domId] = inst;
+  return inst;
+}
+
+function _ltStopModalStream() {
+  if (_ltState.modalEs) { try { _ltState.modalEs.close(); } catch (_) {} _ltState.modalEs = null; }
+  if (_ltState.modalPoll) { clearInterval(_ltState.modalPoll); _ltState.modalPoll = null; }
+  if (_ltState.clockTimer) { clearInterval(_ltState.clockTimer); _ltState.clockTimer = null; }
+}
+
+function openLiveTraceModal(traceId, savedSnap = null) {
+  const modal = document.getElementById('liveTraceModal');
+  if (!modal) return;
+  _ltStopModalStream();
+  _ltDisposeCharts();
+  modal.style.display = 'flex';
+  _ltState.activeTraceId = traceId || (savedSnap && savedSnap.trace_id) || null;
+  _ltState.lastSnap = null;
+
+  const snapToUse = savedSnap || (traceId ? _ltState.cacheById[traceId] : null);
+  if (snapToUse) {
+    _ltRenderSnapshot(snapToUse);
+  }
+
+  // إذا كانت لقطة محفوظة ومنتهية لا نفتح بثًا
+  if (savedSnap && savedSnap.status && savedSnap.status !== 'running' && savedSnap.status !== 'pending') {
+    return;
+  }
+
+  // عدّاد حي ناعم كل 200ms أثناء التشغيل
+  _ltState.clockTimer = setInterval(() => {
+    const s = _ltState.lastSnap;
+    const pill = document.getElementById('ltTimerPill');
+    if (!pill) return;
+    if (s && s.status === 'running') {
+      const baseMs = Number(s.elapsed_ms) || 0;
+      const delta = Date.now() - (_ltState.lastSnapAtMs || Date.now());
+      pill.textContent = _ltFmtClock(baseMs + Math.max(0, delta));
+    }
+  }, 200);
+
+  if (traceId && traceId !== _ltState.inlineTraceId) {
+    // فتح اتصال SSE مستقل لهذه النافذة
+    const onSnap = (snap) => {
+      if (!snap || typeof snap !== 'object') return;
+      _ltState.cacheById[traceId] = snap;
+      _ltRenderSnapshot(snap);
+      if (snap.status === 'completed' || snap.status === 'error' || snap.status === 'aborted' || snap.status === 'not_found') {
+        _ltStopModalStream();
+      }
+    };
+    if (typeof EventSource !== 'undefined') {
+      try {
+        const es = new EventSource(`/api/chat/trace/${encodeURIComponent(traceId)}/stream`);
+        _ltState.modalEs = es;
+        es.onmessage = (ev) => { try { onSnap(JSON.parse(ev.data)); } catch (_) {} };
+        es.onerror = () => {
+          if (_ltState.modalEs === es) {
+            try { es.close(); } catch (_) {}
+            _ltState.modalEs = null;
+            _ltState.modalPoll = setInterval(async () => {
+              try {
+                const r = await fetch(`/api/chat/trace/${encodeURIComponent(traceId)}`);
+                if (r.ok) onSnap(await r.json());
+              } catch (_) {}
+            }, 600);
+          }
+        };
+      } catch (_) {}
+    }
+  }
+}
+
+function openSavedMessageTrace(msgIdx) {
+  const session = (typeof getActiveChatSession === 'function')
+    ? getActiveChatSession()
+    : (Array.isArray(chatSessions) ? chatSessions.find((s) => s.id === activeSessionId) : null);
+  const msg = session && Array.isArray(session.messages) ? session.messages[msgIdx] : null;
+  if (!msg || !msg.request_trace) {
+    if (typeof showToast === 'function') showToast('لا توجد بيانات رحلة طلب محفوظة لهذه الرسالة.');
+    return;
+  }
+  openLiveTraceModal(msg.request_trace.trace_id || null, msg.request_trace);
+}
+
+function closeLiveTraceModal() {
+  const modal = document.getElementById('liveTraceModal');
+  if (modal) modal.style.display = 'none';
+  _ltState.activeTraceId = null;
+  _ltStopModalStream();
+  _ltDisposeCharts();
+}
+
+function _ltRenderSnapshot(snap) {
+  if (!snap || typeof snap !== 'object') return;
+  _ltState.lastSnap = snap;
+  _ltState.lastSnapAtMs = Date.now();
+
+  const status = snap.status || 'running';
+  const dot = document.getElementById('ltLiveDot');
+  const badge = document.getElementById('ltStatusBadge');
+  const meta = document.getElementById('ltMetaLine');
+  const timer = document.getElementById('ltTimerPill');
+  const curModelEl = document.getElementById('ltCurrentModel');
+  const curStepEl = document.getElementById('ltCurrentStep');
+  const callsEl = document.getElementById('ltCallsCounter');
+  const toksEl = document.getElementById('ltTokensCounter');
+
+  if (dot) {
+    dot.classList.remove('is-done', 'is-err');
+    if (status === 'completed') dot.classList.add('is-done');
+    else if (status === 'error' || status === 'aborted') dot.classList.add('is-err');
+  }
+  if (badge) {
+    badge.textContent = status === 'completed' ? 'مكتمل ✓'
+      : (status === 'error' ? 'توقّف بخطأ' : (status === 'aborted' ? 'موقوف' : 'حيّ الآن ●'));
+  }
+  if (timer) timer.textContent = _ltFmtClock(snap.elapsed_ms || 0);
+  if (meta) {
+    const q = snap.question ? `السؤال: «${snap.question}» · ` : '';
+    const modelsCnt = (snap.models_used || []).length;
+    meta.textContent = `${q}المسار: ${snap.mode || 'chat'}${modelsCnt > 1 ? ` · شارك ${modelsCnt} نماذج` : ''}`;
+  }
+  if (curModelEl) {
+    const mName = snap.current_model_short || snap.current_model || '—';
+    const vend = snap.current_vendor ? ` (${snap.current_vendor})` : '';
+    curModelEl.textContent = `${mName}${vend}`;
+  }
+  if (curStepEl) {
+    curStepEl.textContent = snap.current_label || _ltStageArabic(snap.current_stage);
+  }
+  const tots = snap.totals || {};
+  if (callsEl) {
+    const cacheTxt = tots.mcp_cached ? ` (${tots.mcp_cached} كاش)` : '';
+    callsEl.textContent = `${tots.llm_calls || 0} OpenRouter · ${tots.mcp_calls || 0} MCP${cacheTxt}`;
+  }
+  if (toksEl) {
+    const totTok = Number(tots.total_tokens) || 0;
+    const pt = Number(tots.prompt_tokens) || 0;
+    const ct = Number(tots.completion_tokens) || 0;
+    toksEl.textContent = totTok ? `${totTok.toLocaleString()} (${pt.toLocaleString()}↑ / ${ct.toLocaleString()}↓)` : 'بانتظار رد OpenRouter…';
+  }
+
+  // تحديث خريطة المحطات الـ 5
+  const events = Array.isArray(snap.events) ? snap.events : [];
+  const visited = new Set(events.map((e) => e.stage));
+  visited.add('app');
+  if (status === 'completed') { visited.add('server'); visited.add('finalize'); }
+
+  const activeStage = (status === 'completed') ? 'finalize' : (snap.current_stage || 'server');
+  document.querySelectorAll('#ltPipeline .lt-node').forEach((node) => {
+    const st = node.getAttribute('data-stage');
+    node.classList.toggle('is-visited', visited.has(st));
+    node.classList.toggle('is-active', status === 'running' && st === activeStage);
+    node.classList.toggle('is-err', status === 'error' && st === activeStage);
+  });
+  document.querySelectorAll('#ltPipeline .lt-arrow').forEach((arr) => {
+    const k = arr.getAttribute('data-arrow') || '';
+    arr.classList.toggle('is-hot', status === 'running' && k.includes(activeStage));
+  });
+
+  const orSec = ((tots.openrouter_live_ms ?? tots.openrouter_ms ?? 0) / 1000).toFixed(1);
+  const mcpSec = ((tots.mcp_live_ms ?? tots.mcp_ms ?? 0) / 1000).toFixed(1);
+  const finSec = ((tots.finalize_live_ms ?? tots.finalize_ms ?? 0) / 1000).toFixed(1);
+  const elOrSub = document.getElementById('ltNodeOrSub');
+  const elMcpSub = document.getElementById('ltNodeMcpSub');
+  const elFinSub = document.getElementById('ltNodeFinSub');
+  const elSrvSub = document.getElementById('ltNodeServerSub');
+  if (elOrSub) elOrSub.textContent = `${orSec} ث (${tots.llm_calls || 0})`;
+  if (elMcpSub) elMcpSub.textContent = `${mcpSec} ث (${tots.mcp_calls || 0})`;
+  if (elFinSub) elFinSub.textContent = `${finSec} ث`;
+  if (elSrvSub) elSrvSub.textContent = `${((tots.server_ms || 0) / 1000).toFixed(1)} ث`;
+
+  // رسم القيجات والخط الزمني
+  _ltRenderGauges(snap, tots);
+  _ltRenderLineChart(events);
+  _ltRenderEventsTable(events);
+}
+
+function _ltRenderGauges(snap, tots) {
+  const dark = (typeof _maIsDark === 'function') ? _maIsDark() : false;
+  const txtCol = dark ? '#e5e0d5' : '#2f2922';
+  const trackCol = dark ? 'rgba(255,255,255,0.12)' : 'rgba(120,100,70,0.16)';
+
+  const totalLiveMs = Math.max(1, Number(snap.elapsed_ms) || 1);
+  const orLiveMs = Number(tots.openrouter_live_ms ?? tots.openrouter_ms ?? 0);
+  const mcpLiveMs = Number(tots.mcp_live_ms ?? tots.mcp_ms ?? 0);
+  const orPct = Math.min(100, Math.round((orLiveMs / totalLiveMs) * 100));
+  const mcpPct = Math.min(100, Math.round((mcpLiveMs / totalLiveMs) * 100));
+  const prog = Math.min(100, Math.max(0, Number(snap.progress_pct) || 0));
+
+  const mkGauge = (domId, val, color, subId, subText) => {
+    const ch = _ltGetOrInitChart(domId);
+    if (ch) {
+      ch.setOption({
+        backgroundColor: 'transparent',
+        series: [{
+          type: 'gauge',
+          startAngle: 205,
+          endAngle: -25,
+          min: 0, max: 100,
+          radius: '92%',
+          progress: { show: true, width: 12, roundCap: true, itemStyle: { color } },
+          pointer: { show: false },
+          axisLine: { roundCap: true, lineStyle: { width: 12, color: [[1, trackCol]] } },
+          axisTick: { show: false },
+          splitLine: { show: false },
+          axisLabel: { show: false },
+          detail: {
+            valueAnimation: true,
+            offsetCenter: [0, '8%'],
+            fontSize: 24,
+            fontWeight: 800,
+            color: txtCol,
+            formatter: '{value}%',
+          },
+          data: [{ value: val }],
+        }],
+      });
+    }
+    const sub = document.getElementById(subId);
+    if (sub) sub.textContent = subText;
+  };
+
+  mkGauge('ltGaugeProgress', prog, snap.status === 'error' ? '#dc2626' : '#16a34a',
+    'ltGaugeProgressSub', `${_ltStageArabic(snap.current_stage)} · جولة ${snap.active_round || 1}`);
+  mkGauge('ltGaugeOrShare', orPct, '#2563eb',
+    'ltGaugeOrShareSub', `${(orLiveMs / 1000).toFixed(1)} ث عبر ${tots.llm_calls || 0} نداء`);
+  mkGauge('ltGaugeMcpShare', mcpPct, '#b8963c',
+    'ltGaugeMcpShareSub', `${(mcpLiveMs / 1000).toFixed(1)} ث عبر ${tots.mcp_calls || 0} أداة`);
+}
+
+function _ltRenderLineChart(events) {
+  const ch = _ltGetOrInitChart('ltChartLine');
+  if (!ch) return;
+  const dark = (typeof _maIsDark === 'function') ? _maIsDark() : false;
+  const txtCol = dark ? '#e5e0d5' : '#2f2922';
+  const gridCol = dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,100,70,0.16)';
+
+  const xLabels = [];
+  const orLatSeries = [];
+  const mcpLatSeries = [];
+  const cumTokSeries = [];
+  let runningTok = 0;
+
+  events.forEach((ev, idx) => {
+    const tLabel = `${((Number(ev.ts_ms) || 0) / 1000).toFixed(1)}ث`;
+    const shortTag = ev.tool ? ev.tool : (ev.action === 'llm_response' ? `OR#${ev.round || idx}` : _ltStageArabic(ev.stage));
+    xLabels.push(`${tLabel}\n${shortTag}`);
+    const latSec = Number(((Number(ev.latency_ms) || 0) / 1000).toFixed(2));
+    if (ev.stage === 'openrouter' && ev.action === 'llm_response') {
+      orLatSeries.push(latSec);
+      mcpLatSeries.push(null);
+    } else if (ev.stage === 'mcp' && ev.action === 'mcp_done') {
+      orLatSeries.push(null);
+      mcpLatSeries.push(latSec);
+    } else {
+      orLatSeries.push(ev.stage === 'finalize' && ev.action === 'finalize_done' ? latSec : 0);
+      mcpLatSeries.push(null);
+    }
+    if (typeof ev.cum_tokens === 'number' && ev.cum_tokens > runningTok) {
+      runningTok = ev.cum_tokens;
+    }
+    cumTokSeries.push(runningTok);
+  });
+
+  ch.setOption({
+    backgroundColor: 'transparent',
+    animationDuration: 220,
+    tooltip: { trigger: 'axis' },
+    legend: { top: 0, textStyle: { color: txtCol, fontFamily: 'inherit', fontSize: 11.5 } },
+    grid: { left: 18, right: 24, top: 34, bottom: 44, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: xLabels.length ? xLabels : ['0.0ث'],
+      axisLabel: { color: txtCol, fontSize: 10, interval: 'auto' },
+    },
+    yAxis: [
+      {
+        type: 'value',
+        name: 'زمن الخطوة (ث)',
+        nameTextStyle: { color: txtCol, fontSize: 11 },
+        axisLabel: { color: txtCol },
+        splitLine: { lineStyle: { color: gridCol } },
+      },
+      {
+        type: 'value',
+        name: 'التوكنات التراكمية',
+        nameTextStyle: { color: txtCol, fontSize: 11 },
+        axisLabel: { color: txtCol },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: 'زمن OpenRouter / التوثيق (ث)',
+        type: 'line',
+        smooth: true,
+        connectNulls: true,
+        symbolSize: 8,
+        data: orLatSeries.length ? orLatSeries : [0],
+        lineStyle: { color: '#2563eb', width: 2.5 },
+        itemStyle: { color: '#2563eb' },
+        areaStyle: { color: 'rgba(37, 99, 235, 0.14)' },
+      },
+      {
+        name: 'زمن الشاملة MCP (ث)',
+        type: 'line',
+        smooth: true,
+        connectNulls: true,
+        symbolSize: 8,
+        data: mcpLatSeries.length ? mcpLatSeries : [0],
+        lineStyle: { color: '#16a34a', width: 2.5 },
+        itemStyle: { color: '#16a34a' },
+        areaStyle: { color: 'rgba(22, 163, 74, 0.13)' },
+      },
+      {
+        name: 'التوكنات التراكمية',
+        type: 'line',
+        yAxisIndex: 1,
+        smooth: true,
+        symbolSize: 6,
+        data: cumTokSeries.length ? cumTokSeries : [0],
+        lineStyle: { color: '#b8963c', width: 2, type: 'dashed' },
+        itemStyle: { color: '#b8963c' },
+      },
+    ],
+  });
+}
+
+function _ltRenderEventsTable(events) {
+  const tbody = document.getElementById('ltEventsBody');
+  const cntEl = document.getElementById('ltEventsCount');
+  if (cntEl) cntEl.textContent = `${events.length} حدث`;
+  if (!tbody) return;
+  const maxLat = Math.max(200, ...events.map((e) => Number(e.latency_ms) || 0));
+  tbody.innerHTML = events.map((ev) => {
+    const latMs = Number(ev.latency_ms) || 0;
+    const barW = latMs > 0 ? Math.max(6, Math.round((latMs / maxLat) * 80)) : 0;
+    const barCol = ev.stage === 'openrouter' ? '#2563eb'
+      : (ev.stage === 'mcp' ? '#16a34a' : (ev.stage === 'finalize' ? '#7c3aed' : '#b8963c'));
+    const latTxt = latMs > 0 ? `${(latMs / 1000).toFixed(2)} ث` : '—';
+    const tokTxt = ev.total_tokens ? `${Number(ev.total_tokens).toLocaleString()}` : '—';
+    const actorTxt = ev.tool ? `🔧 ${ev.tool}${ev.cached ? ' [CACHE]' : ''}` : (ev.model_short || '—');
+    const detTxt = ev.detail ? `<div style="font-size:11px;opacity:0.75;margin-top:2px;">${_ltEscape(ev.detail)}</div>` : '';
+    return `
+      <tr>
+        <td style="font-family:monospace;white-space:nowrap;">${_ltFmtClock(ev.ts_ms || 0)}</td>
+        <td><span class="lt-stage-badge lt-stage-${_ltEscape(ev.stage || 'server')}">${_ltEscape(_ltStageArabic(ev.stage))}</span></td>
+        <td>${_ltEscape(ev.label || '')}${detTxt}</td>
+        <td style="direction:ltr;text-align:right;font-size:11.5px;">${_ltEscape(actorTxt)}</td>
+        <td style="white-space:nowrap;">
+          <div class="lt-wf-bar-wrap">
+            ${barW ? `<span class="lt-wf-bar" style="width:${barW}px;background:${barCol};"></span>` : ''}
+            <span>${latTxt}</span>
+          </div>
+        </td>
+        <td style="font-variant-numeric:tabular-nums;">${tokTxt}</td>
+      </tr>`;
+  }).join('');
+}
+
+window.createLiveTraceId = createLiveTraceId;
+window.attachLiveTraceInline = attachLiveTraceInline;
+window.detachLiveTraceInline = detachLiveTraceInline;
+window.openLiveTraceModal = openLiveTraceModal;
+window.openSavedMessageTrace = openSavedMessageTrace;
+window.closeLiveTraceModal = closeLiveTraceModal;

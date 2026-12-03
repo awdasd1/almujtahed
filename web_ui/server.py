@@ -2147,6 +2147,16 @@ def call_openrouter_raw(
         with urllib.request.urlopen(request, timeout=timeout) as resp:
             return json.loads(resp.read().decode("utf-8"))
 
+    _tr_id = _current_trace_id()
+    _tr_t0 = time.monotonic()
+    if _tr_id:
+        _trace_event(
+            _tr_id, stage="openrouter", action="llm_request",
+            label=f"إرسال طلب إلى OpenRouter ({resolved_model})",
+            model=resolved_model,
+            detail=f"عدد الرسائل: {len(messages)} · max_tokens={effective_max_tokens}",
+        )
+
     resp_data = None
     for _attempt in range(3):
         try:
@@ -2162,7 +2172,27 @@ def call_openrouter_raw(
                 OPENROUTER_MAX_OUTPUT[resolved_model] = new_cap
                 payload["max_tokens"] = new_cap
                 continue
+            if _tr_id:
+                _trace_event(
+                    _tr_id, stage="openrouter", action="llm_error",
+                    label=f"خطأ من OpenRouter ({error.code})",
+                    model=resolved_model, error=True,
+                    latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+                    detail=detail[:200],
+                )
             raise
+    if _tr_id and isinstance(resp_data, dict):
+        _u = resp_data.get("usage") or {}
+        _pt = int(_u.get("prompt_tokens") or 0)
+        _ct = int(_u.get("completion_tokens") or 0)
+        _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+        _trace_event(
+            _tr_id, stage="openrouter", action="llm_response",
+            label=f"عودة الرد من OpenRouter ({resolved_model})",
+            model=resolved_model,
+            latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+            prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+        )
     choice = resp_data.get("choices", [{}])[0]
     msg_obj = choice.get("message", {})
     content = (msg_obj.get("content") or "").strip()
@@ -2228,6 +2258,7 @@ class ChatRequest(BaseModel):
     tools_manager: bool = True  # خيار «مدير الأدوات»: معطّلًا لا يعمل مدير أدوات ولو كان في المجموعة؛ ومفعّلًا بلا مدير في المجموعة يُضاف الافتراضي
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
     is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
+    trace_id: Optional[str] = None  # معرّف تتبّع الطلب الحي في الوقت الفعلي (1.10.967)
 
 
 class BookResolveRequest(BaseModel):
@@ -23362,9 +23393,19 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
 
 def _openrouter_chat_read(key: str, payload: dict) -> dict:
     """نداء OpenRouter واحد؛ خطأ المزود يُرفع بنصّه (رسالته ورمزه)
-    لا برقم HTTP مجرد — مع تراجع تلقائي ذكي إذا اعترض المزوّد على max_tokens (1.10.962)."""
+    لا برقم HTTP مجرد — مع تراجع تلقائي ذكي إذا اعترض المزوّد على max_tokens (1.10.962)
+    وربط تلقائي بمتابعة الطلب الحي (1.10.967)."""
     cur_payload = dict(payload)
     model_id = str(cur_payload.get("model") or "").strip()
+    _tr_id = _current_trace_id()
+    _tr_t0 = time.monotonic()
+    if _tr_id:
+        _trace_event(
+            _tr_id, stage="openrouter", action="llm_request",
+            label=f"إرسال الجولة إلى OpenRouter ({model_id})",
+            model=model_id,
+            detail=f"رسائل: {len(cur_payload.get('messages') or [])} · أدوات: {len(cur_payload.get('tools') or [])}",
+        )
     for _attempt in range(3):
         o_req = urllib.request.Request(
             "https://openrouter.ai/api/v1/chat/completions",
@@ -23373,7 +23414,24 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
             data=json.dumps(cur_payload).encode("utf-8"))
         try:
             with urllib.request.urlopen(o_req, timeout=240) as resp:
-                return json.loads(resp.read().decode("utf-8"))
+                out_json = json.loads(resp.read().decode("utf-8"))
+                if _tr_id and isinstance(out_json, dict):
+                    _u = out_json.get("usage") or {}
+                    _pt = int(_u.get("prompt_tokens") or 0)
+                    _ct = int(_u.get("completion_tokens") or 0)
+                    _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                    _ch0 = (out_json.get("choices") or [{}])[0]
+                    _tc_n = len(((_ch0.get("message") or {}).get("tool_calls")) or [])
+                    _act_det = f"طلب {_tc_n} أداة MCP" if _tc_n else "إخراج النص النهائي"
+                    _trace_event(
+                        _tr_id, stage="openrouter", action="llm_response",
+                        label=f"عودة OpenRouter ({model_id}) — {_act_det}",
+                        model=model_id,
+                        latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+                        prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                        detail=_act_det,
+                    )
+                return out_json
         except urllib.error.HTTPError as exc:
             detail = ""
             try:
@@ -23391,6 +23449,14 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
                         OPENROUTER_MAX_OUTPUT[normalize_model_id(model_id)] = new_cap
                     cur_payload["max_tokens"] = new_cap
                     continue
+            if _tr_id:
+                _trace_event(
+                    _tr_id, stage="openrouter", action="llm_error",
+                    label=f"خطأ OpenRouter ({exc.code})",
+                    model=model_id, error=True,
+                    latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+                    detail=detail[:200],
+                )
             raise RuntimeError(
                 f"خطأ المزود ({exc.code}): {detail or exc.reason}") from exc
     raise RuntimeError("تعذر إتمام الطلب إلى OpenRouter بعد محاولات ضبط سقف التوكن.")
@@ -23454,6 +23520,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             }
         dialog.append({"role": "assistant", "content": msg.get("content") or "",
                        "tool_calls": calls})
+        _loop_tr_id = _current_trace_id()
         def _exec_one_call(call: dict) -> Tuple[str, str, Optional[str], bool]:
             fn = call.get("function") or {}
             mapped = mapping.get(fn.get("name") or "")
@@ -23467,17 +23534,45 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             if mapped:
                 mname = mapped["name"]
                 is_err = False
+                _q_hint = str(args.get("topic") or args.get("query") or args.get("text") or (args.get("texts")[0] if isinstance(args.get("texts"), list) and args.get("texts") else "") or "").strip()[:80]
+                _t_mcp0 = time.monotonic()
+                if _loop_tr_id:
+                    _trace_event(
+                        _loop_tr_id, stage="mcp", action="mcp_call",
+                        label=f"استدعاء أداة MCP: {mname}",
+                        model=model, tool=mname, round_num=rnd,
+                        detail=_q_hint,
+                    )
+                _cached_hit = False
+                _res_hint = ""
                 try:
                     if mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
                         content = mcp_call_tool(mapped["url"], mapped.get("session"),
                                                 mname, args)
                     else:
-                        content = json.dumps(
-                            _mcp_dispatch(mname, args, request),
-                            ensure_ascii=False)
+                        _res_obj = _mcp_dispatch(mname, args, request)
+                        if isinstance(_res_obj, dict):
+                            _cached_hit = bool(_res_obj.get("_cached") or _res_obj.get("cached"))
+                            if _res_obj.get("texts_attached") is not None:
+                                _res_hint = f"{_res_obj.get('texts_attached')} نصًا مرفقًا"
+                            elif isinstance(_res_obj.get("results"), list):
+                                _res_hint = f"{len(_res_obj.get('results'))} نتيجة"
+                            elif isinstance(_res_obj.get("pages"), list):
+                                _res_hint = f"{len(_res_obj.get('pages'))} صفحة"
+                        content = json.dumps(_res_obj, ensure_ascii=False)
                 except Exception as exc:
                     is_err = True
                     content = f"تعذر تنفيذ الأداة: {exc}"
+                    _res_hint = str(exc)[:120]
+                if _loop_tr_id:
+                    _trace_event(
+                        _loop_tr_id, stage="mcp", action="mcp_done",
+                        label=f"اكتمال MCP: {mname}" + (" (كاش فوري)" if _cached_hit else ""),
+                        model=model, tool=mname, round_num=rnd,
+                        latency_ms=(time.monotonic() - _t_mcp0) * 1000.0,
+                        cached=_cached_hit, error=is_err,
+                        detail=_res_hint or _q_hint,
+                    )
                 if len(content) > 200000:
                     content = content[:200000] + "…[قُصّت نتيجة الأداة عند 200 ألف حرف]"
                 return call_id, content, mname, is_err
@@ -24540,6 +24635,13 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     cit-src (تُعرض حواشيَ مرتبطة بالمتن ونوافذ إحالات في الواجهة)،
     كنسة الحواشي، والتحقق الأخير — ثم إسقاط كل وسم تحذير وإزالة أي
     تكرار مزدوج في الإحالات أو الحواشي، ثم المدقّق الآلي السريع للسياق."""
+    _tr_id = _current_trace_id()
+    _t_fin0 = time.monotonic()
+    if _tr_id:
+        _trace_event(
+            _tr_id, stage="finalize", action="finalize_start",
+            label="دخول بوابة الطباعة والتوثيق والختم الآلي للحواشي",
+        )
     cleaned = _strip_almoghni_md_links_for_print(_strip_procedural_meta_sections(text))
     structured = _normalize_scholarly_footnotes_html(cleaned)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
@@ -24562,6 +24664,13 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     stats = dict(stats or {})
     stats["leads_adjusted"] = leads
     stats["verify"] = v_stats
+    if _tr_id:
+        _trace_event(
+            _tr_id, stage="finalize", action="finalize_done",
+            label="اكتمال بوابة التوثيق وختم الحواشي والتحقق الحرفي",
+            latency_ms=(time.monotonic() - _t_fin0) * 1000.0,
+            detail=f"حواشٍ: {stats.get('defs', 0)} · غير محلولة: {unresolved}",
+        )
     return out, unresolved, stats
 
 
@@ -25561,6 +25670,397 @@ async def api_chat_analytics_models(
     return await asyncio.to_thread(_run)
 
 
+# =========================================================================
+# متابعة الطلب في الوقت الفعلي (Live Request Tracer — 1.10.967)
+# =========================================================================
+_LIVE_TRACES: Dict[str, Dict[str, Any]] = {}
+_LIVE_TRACES_LOCK = threading.Lock()
+_ACTIVE_TRACE_LOCAL = threading.local()
+_LIVE_TRACE_TTL_SEC = 900  # حفظ التتبّع في الذاكرة لمدة 15 دقيقة
+
+
+def _current_trace_id() -> Optional[str]:
+    tid = getattr(_ACTIVE_TRACE_LOCAL, "trace_id", None)
+    return str(tid).strip() if tid else None
+
+
+def _set_current_trace_id(trace_id: Optional[str]) -> Optional[str]:
+    prev = getattr(_ACTIVE_TRACE_LOCAL, "trace_id", None)
+    _ACTIVE_TRACE_LOCAL.trace_id = (str(trace_id).strip() or None) if trace_id else None
+    return prev
+
+
+def _prune_old_traces_locked(now_ts: float):
+    if len(_LIVE_TRACES) < 30:
+        return
+    expired = [
+        k for k, v in _LIVE_TRACES.items()
+        if v.get("status") != "running" and (now_ts - float(v.get("updated_at") or now_ts)) > _LIVE_TRACE_TTL_SEC
+    ]
+    for k in expired:
+        _LIVE_TRACES.pop(k, None)
+    if len(_LIVE_TRACES) > 120:
+        ordered = sorted(_LIVE_TRACES.items(), key=lambda kv: float(kv[1].get("updated_at") or 0))
+        for k, _ in ordered[: len(_LIVE_TRACES) - 100]:
+            _LIVE_TRACES.pop(k, None)
+
+
+def _trace_compute_progress(rec: Dict[str, Any]) -> int:
+    st = rec.get("status")
+    if st == "completed":
+        return 100
+    if st in ("error", "aborted"):
+        return max(10, min(95, int(rec.get("progress_pct") or 20)))
+    stage = rec.get("current_stage") or "server"
+    tots = rec.get("totals") or {}
+    llm_calls = int(tots.get("llm_calls") or 0)
+    mcp_calls = int(tots.get("mcp_calls") or 0)
+    if stage == "app":
+        return 6
+    if stage == "server":
+        return 14
+    if stage == "mcp":
+        return min(72, 30 + mcp_calls * 8 + llm_calls * 10)
+    if stage == "openrouter":
+        if llm_calls == 0:
+            return 26
+        return min(84, 42 + llm_calls * 14 + mcp_calls * 4)
+    if stage == "finalize":
+        return 92
+    return 20
+
+
+def _trace_start(
+    trace_id: str,
+    *,
+    mode: str = "chat",
+    model: str = "",
+    thinking_level: str = "",
+    question: str = "",
+) -> Dict[str, Any]:
+    tid = str(trace_id or "").strip()
+    if not tid:
+        return {}
+    now = time.time()
+    short_m, vendor = _short_model_name(model) if model else ("—", "")
+    rec = {
+        "trace_id": tid,
+        "status": "running",
+        "mode": str(mode or "chat"),
+        "question": str(question or "").strip()[:180],
+        "started_at": now,
+        "updated_at": now,
+        "ended_at": None,
+        "current_stage": "server",
+        "current_action": "request_received",
+        "current_label": "استلام الطلب وتجهيز مسار البحث في الخادم",
+        "current_model": str(model or "").strip(),
+        "current_model_short": short_m,
+        "current_vendor": vendor,
+        "thinking_level": str(thinking_level or ""),
+        "active_round": 0,
+        "active_tool": "",
+        "stage_started_at": now,
+        "progress_pct": 12,
+        "models_used": ([str(model).strip()] if model else []),
+        "totals": {
+            "llm_calls": 0,
+            "mcp_calls": 0,
+            "mcp_cached": 0,
+            "mcp_errors": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "openrouter_ms": 0,
+            "mcp_ms": 0,
+            "finalize_ms": 0,
+            "server_ms": 0,
+        },
+        "events": [
+            {
+                "seq": 1,
+                "ts_ms": 0,
+                "stage": "app",
+                "action": "client_dispatch",
+                "label": "خروج الطلب من التطبيق إلى خادم المغني",
+                "model": str(model or "").strip(),
+                "model_short": short_m,
+                "tool": "",
+                "round": 0,
+                "latency_ms": 0,
+                "prompt_tokens": 0,
+                "completion_tokens": 0,
+                "total_tokens": 0,
+                "cached": False,
+                "error": False,
+                "detail": str(mode or ""),
+            }
+        ],
+    }
+    with _LIVE_TRACES_LOCK:
+        _prune_old_traces_locked(now)
+        _LIVE_TRACES[tid] = rec
+        return _trace_snapshot_locked(rec, now)
+
+
+def _trace_event(
+    trace_id: Optional[str],
+    *,
+    stage: str,
+    action: str,
+    label: str,
+    model: Optional[str] = None,
+    tool: str = "",
+    round_num: Optional[int] = None,
+    latency_ms: Optional[float] = None,
+    prompt_tokens: int = 0,
+    completion_tokens: int = 0,
+    reasoning_tokens: int = 0,
+    cached: bool = False,
+    error: bool = False,
+    detail: str = "",
+) -> Optional[Dict[str, Any]]:
+    tid = str(trace_id or _current_trace_id() or "").strip()
+    if not tid:
+        return None
+    now = time.time()
+    with _LIVE_TRACES_LOCK:
+        rec = _LIVE_TRACES.get(tid)
+        if not rec:
+            return None
+        ts_ms = max(0, int(round((now - float(rec["started_at"])) * 1000)))
+        lat = int(round(float(latency_ms))) if latency_ms is not None and latency_ms >= 0 else 0
+        eff_model = str(model or rec.get("current_model") or "").strip()
+        if eff_model:
+            short_m, vendor = _short_model_name(eff_model)
+            rec["current_model"] = eff_model
+            rec["current_model_short"] = short_m
+            rec["current_vendor"] = vendor
+            if eff_model not in rec["models_used"]:
+                rec["models_used"].append(eff_model)
+        else:
+            short_m = rec.get("current_model_short") or "—"
+
+        rec["updated_at"] = now
+        rec["current_stage"] = stage
+        rec["current_action"] = action
+        rec["current_label"] = str(label or "")
+        rec["stage_started_at"] = now
+        if round_num is not None and int(round_num) > 0:
+            rec["active_round"] = int(round_num)
+        rec["active_tool"] = str(tool or "") if action == "mcp_call" else ""
+
+        tots = rec["totals"]
+        pt = max(0, int(prompt_tokens or 0))
+        ct = max(0, int(completion_tokens or 0))
+        rt = max(0, int(reasoning_tokens or 0))
+        tot_tok = pt + ct
+
+        if action == "llm_response":
+            tots["llm_calls"] += 1
+            tots["openrouter_ms"] += lat
+            tots["prompt_tokens"] += pt
+            tots["completion_tokens"] += ct
+            tots["reasoning_tokens"] += rt
+            tots["total_tokens"] += tot_tok
+        elif action == "mcp_done":
+            tots["mcp_calls"] += 1
+            tots["mcp_ms"] += lat
+            if cached:
+                tots["mcp_cached"] += 1
+            if error:
+                tots["mcp_errors"] += 1
+        elif action == "finalize_done":
+            tots["finalize_ms"] += lat
+        elif action == "stage_done":
+            tots["server_ms"] += lat
+
+        ev = {
+            "seq": len(rec["events"]) + 1,
+            "ts_ms": ts_ms,
+            "stage": stage,
+            "action": action,
+            "label": str(label or ""),
+            "model": eff_model,
+            "model_short": short_m,
+            "tool": str(tool or ""),
+            "round": int(round_num or rec.get("active_round") or 0),
+            "latency_ms": lat,
+            "prompt_tokens": pt,
+            "completion_tokens": ct,
+            "reasoning_tokens": rt,
+            "total_tokens": tot_tok,
+            "cum_tokens": int(tots["total_tokens"]),
+            "cached": bool(cached),
+            "error": bool(error),
+            "detail": str(detail or "")[:240],
+        }
+        rec["events"].append(ev)
+        if len(rec["events"]) > 160:
+            rec["events"] = rec["events"][-160:]
+        rec["progress_pct"] = _trace_compute_progress(rec)
+        return ev
+
+
+def _trace_finish(
+    trace_id: Optional[str],
+    *,
+    status: str = "completed",
+    detail: str = "",
+) -> Optional[Dict[str, Any]]:
+    tid = str(trace_id or _current_trace_id() or "").strip()
+    if not tid:
+        return None
+    now = time.time()
+    with _LIVE_TRACES_LOCK:
+        rec = _LIVE_TRACES.get(tid)
+        if not rec:
+            return None
+        ts_ms = max(0, int(round((now - float(rec["started_at"])) * 1000)))
+        rec["status"] = status
+        rec["updated_at"] = now
+        rec["ended_at"] = now
+        rec["active_tool"] = ""
+        rec["current_stage"] = "done" if status == "completed" else "error"
+        rec["current_action"] = status
+        rec["current_label"] = (
+            "اكتمل الطلب وعاد الجواب إلى التطبيق"
+            if status == "completed"
+            else (detail or "تعذر إكمال الطلب")
+        )
+        rec["progress_pct"] = 100 if status == "completed" else rec.get("progress_pct", 20)
+        rec["events"].append({
+            "seq": len(rec["events"]) + 1,
+            "ts_ms": ts_ms,
+            "stage": "done" if status == "completed" else "error",
+            "action": status,
+            "label": rec["current_label"],
+            "model": rec.get("current_model") or "",
+            "model_short": rec.get("current_model_short") or "—",
+            "tool": "",
+            "round": int(rec.get("active_round") or 0),
+            "latency_ms": 0,
+            "prompt_tokens": 0,
+            "completion_tokens": 0,
+            "reasoning_tokens": 0,
+            "total_tokens": 0,
+            "cum_tokens": int((rec.get("totals") or {}).get("total_tokens") or 0),
+            "cached": False,
+            "error": status != "completed",
+            "detail": str(detail or "")[:240],
+        })
+        return _trace_snapshot_locked(rec, now)
+
+
+def _trace_snapshot_locked(rec: Dict[str, Any], now: Optional[float] = None) -> Dict[str, Any]:
+    now_t = now if now is not None else time.time()
+    end_t = float(rec["ended_at"]) if rec.get("ended_at") else now_t
+    elapsed_ms = max(0, int(round((end_t - float(rec["started_at"])) * 1000)))
+    stage_elapsed_ms = max(0, int(round((now_t - float(rec.get("stage_started_at") or rec["started_at"])) * 1000))) if rec.get("status") == "running" else 0
+    tots = dict(rec.get("totals") or {})
+    # حساب حصة الوقت المتبقية لخادم المغني
+    accounted = int(tots.get("openrouter_ms") or 0) + int(tots.get("mcp_ms") or 0) + int(tots.get("finalize_ms") or 0)
+    if rec.get("status") == "running":
+        if rec.get("current_stage") == "openrouter":
+            tots["openrouter_live_ms"] = int(tots.get("openrouter_ms") or 0) + stage_elapsed_ms
+        else:
+            tots["openrouter_live_ms"] = int(tots.get("openrouter_ms") or 0)
+        if rec.get("current_stage") == "mcp":
+            tots["mcp_live_ms"] = int(tots.get("mcp_ms") or 0) + stage_elapsed_ms
+        else:
+            tots["mcp_live_ms"] = int(tots.get("mcp_ms") or 0)
+        if rec.get("current_stage") == "finalize":
+            tots["finalize_live_ms"] = int(tots.get("finalize_ms") or 0) + stage_elapsed_ms
+        else:
+            tots["finalize_live_ms"] = int(tots.get("finalize_ms") or 0)
+    else:
+        tots["openrouter_live_ms"] = int(tots.get("openrouter_ms") or 0)
+        tots["mcp_live_ms"] = int(tots.get("mcp_ms") or 0)
+        tots["finalize_live_ms"] = int(tots.get("finalize_ms") or 0)
+    tots["server_ms"] = max(0, elapsed_ms - accounted)
+    return {
+        "trace_id": rec["trace_id"],
+        "status": rec["status"],
+        "mode": rec["mode"],
+        "question": rec["question"],
+        "elapsed_ms": elapsed_ms,
+        "elapsed_sec": round(elapsed_ms / 1000.0, 2),
+        "stage_elapsed_ms": stage_elapsed_ms,
+        "current_stage": rec["current_stage"],
+        "current_action": rec["current_action"],
+        "current_label": rec["current_label"],
+        "current_model": rec["current_model"],
+        "current_model_short": rec["current_model_short"],
+        "current_vendor": rec["current_vendor"],
+        "thinking_level": rec["thinking_level"],
+        "active_round": rec["active_round"],
+        "active_tool": rec["active_tool"],
+        "progress_pct": int(rec.get("progress_pct") or 0),
+        "models_used": list(rec.get("models_used") or []),
+        "totals": tots,
+        "events": list(rec.get("events") or []),
+    }
+
+
+def _trace_snapshot(trace_id: str) -> Optional[Dict[str, Any]]:
+    tid = str(trace_id or "").strip()
+    if not tid:
+        return None
+    with _LIVE_TRACES_LOCK:
+        rec = _LIVE_TRACES.get(tid)
+        if not rec:
+            return None
+        return _trace_snapshot_locked(rec)
+
+
+@app.get("/api/chat/trace/{trace_id}")
+async def api_chat_trace_snapshot(trace_id: str):
+    """لقطة فورية لحالة تتبّع الطلب الحي (1.10.967)."""
+    snap = _trace_snapshot(trace_id)
+    if not snap:
+        return {"trace_id": trace_id, "status": "pending", "progress_pct": 5, "events": [], "totals": {}}
+    return snap
+
+
+@app.get("/api/chat/trace/{trace_id}/stream")
+async def api_chat_trace_stream(trace_id: str, request: Request):
+    """بث حي SSE لرحلة الطلب لحظةً بلحظة (1.10.967)."""
+    async def _gen():
+        t_wait = time.time()
+        last_sig = None
+        last_hb = 0.0
+        while True:
+            if await request.is_disconnected():
+                break
+            snap = _trace_snapshot(trace_id)
+            now = time.time()
+            if snap is None:
+                if now - t_wait > 12.0:
+                    yield f"data: {json.dumps({'trace_id': trace_id, 'status': 'not_found'}, ensure_ascii=False)}\n\n"
+                    break
+                if now - last_hb >= 0.8:
+                    yield f"data: {json.dumps({'trace_id': trace_id, 'status': 'pending', 'progress_pct': 6, 'current_stage': 'app', 'current_label': 'جارٍ استلام الطلب في الخادم…', 'events': [], 'totals': {}}, ensure_ascii=False)}\n\n"
+                    last_hb = now
+                await asyncio.sleep(0.25)
+                continue
+
+            sig = (snap.get("status"), len(snap.get("events") or []), snap.get("current_stage"), snap.get("current_label"))
+            if sig != last_sig or (now - last_hb) >= 0.75:
+                yield f"data: {json.dumps(snap, ensure_ascii=False)}\n\n"
+                last_sig = sig
+                last_hb = now
+            if snap.get("status") in ("completed", "error", "aborted"):
+                break
+            await asyncio.sleep(0.25)
+
+    return StreamingResponse(
+        _gen(),
+        media_type="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )
+
+
 def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
     """تحليل مخرج نموذج «تحليل ونقد» (1.10.958) إلى بنية مضمونة مع ترميم الفواصل
     الزائدة ووسم parsed_ok لمنع حفظ استجابة فارغة كـ 200 OK."""
@@ -26016,8 +26516,28 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=400, detail="لا توجد استدراكات لدمجها.")
     model_id = normalize_model_id(str(p.get("model") or "anthropic/claude-sonnet-5.5").strip())
     do_print = bool(p.get("print_format", True))
+    tr_id = str(p.get("trace_id") or "").strip() or None
 
     msgs = _build_consolidate_messages(question, base_answer, amendments)
+
+    def _run_traced():
+        prev_tid = _set_current_trace_id(tr_id)
+        if tr_id:
+            _trace_start(tr_id, mode="consolidate", model=model_id,
+                         thinking_level="low", question=f"إغلاق البحث: {question[:120]}")
+        try:
+            res = _run()
+            if tr_id:
+                snap = _trace_finish(tr_id, status="completed")
+                if isinstance(res, dict) and snap:
+                    res["request_trace"] = snap
+            return res
+        except Exception as exc:
+            if tr_id:
+                _trace_finish(tr_id, status="error", detail=str(exc)[:220])
+            raise
+        finally:
+            _set_current_trace_id(prev_tid)
 
     def _run():
         t0 = time.monotonic()
@@ -26158,7 +26678,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         }
 
     try:
-        return await asyncio.to_thread(_run)
+        return await asyncio.to_thread(_run_traced)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر إغلاق البحث ودمج الاستدراكات: {str(exc)[:260]}")
 
@@ -26614,11 +27134,51 @@ async def chat_endpoint(req: ChatRequest, request: Request):
 
 
 def _chat_endpoint_sync(req: ChatRequest, request: Request):
+    tr_id = str(getattr(req, "trace_id", None) or "").strip() or None
+    prev_tid = _set_current_trace_id(tr_id)
+    if tr_id:
+        last_q = ""
+        for m in reversed(req.messages or []):
+            if getattr(m, "role", None) == "user":
+                last_q = str(getattr(m, "content", "") or "")
+                break
+        mode_lbl = (
+            "free" if req.free_mode else
+            ("mcp_direct" if req.mcp_direct else
+             ("mcp_raw" if (req.raw_mcp or _is_solo_shamela_mcp_raw_request(req)) else
+              ("agents" if req.agent_group else "research")))
+        )
+        _trace_start(
+            tr_id,
+            mode=mode_lbl,
+            model=str(req.model or ""),
+            thinking_level=str(req.thinking_level or ""),
+            question=last_q,
+        )
+    try:
+        res = _chat_endpoint_sync_impl(req, request)
+        if tr_id:
+            snap = _trace_finish(tr_id, status="completed")
+            if isinstance(res, dict) and snap:
+                res["request_trace"] = snap
+        return res
+    except Exception as exc:
+        if tr_id:
+            _trace_finish(tr_id, status="error", detail=str(exc)[:220])
+        raise
+    finally:
+        _set_current_trace_id(prev_tid)
+
+
+def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     _chat_t0 = time.time()
     _stage_marks: List[Tuple[str, int]] = []
 
     def _mark(stage: str):
         _stage_marks.append((stage, round(time.time() - _chat_t0)))
+        _tid = _current_trace_id()
+        if _tid:
+            _trace_event(_tid, stage="server", action="stage_mark", label=f"مرحلة البحث: {stage}")
     media_kind = (req.media_kind or "").strip().lower()
     if media_kind in ("image", "video"):
         return _generate_chat_media_sync(req, request, media_kind)
