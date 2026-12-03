@@ -4042,6 +4042,122 @@ class McpSearchUpgradeTests(unittest.TestCase):
         for cid in (2970, 175, 196, 28, 5423, 5606, 2994):
             self.assertIn(cid, spdf.CANONICAL_EDITION_IDS)
 
+    def test_models_analytics_dashboard_1_10_966(self):
+        """1.10.966: لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاث المستخدم:
+        - تجميع حتمي سريع لدرجات الجودة والتوثيق والتطابق وتغطية PDF والزمن والكتب والأخطاء لكل نموذج.
+        - دعم الأبحاث ذات research_audit المحفوظ + التحليل بأثر رجعي للأبحاث القديمة ذات أختام cit-src.
+        - استبعاد الاستدراكات اختياريًا + حساب الأبطال (champions) والسلسلة الزمنية (timeline).
+        - تكامل الواجهة (index.html + chat.js) والـ API (GET /api/chat/analytics/models)."""
+        import server as srv
+        from pathlib import Path
+
+        self.assertTrue(hasattr(srv, "_build_models_analytics"),
+                        "يجب وجود الدالة الحتمية _build_models_analytics في server.py")
+
+        sample_sessions = [
+            {
+                "id": "sess-1",
+                "title": "مسألة النسخ قبل التمكن",
+                "createdAt": "2026-12-01T10:00:00",
+                "messages": [
+                    {"role": "user", "content": "ما حكم النسخ قبل التمكن؟"},
+                    {
+                        "role": "assistant",
+                        "model": "anthropic/claude-opus-4.5",
+                        "duration_ms": 62000,
+                        "content": "<p>بحث موثق</p>",
+                        "research_audit": {
+                            "scores": {
+                                "overall": 92, "grade": "ممتاز",
+                                "documentation": 96, "verification": 95,
+                                "diversity": 90, "pdf_coverage": 88, "efficiency": 91,
+                            },
+                            "metrics": {
+                                "footnotes": 18, "stamps": 24, "unique_books": 10,
+                                "pdf_stamps": 21, "pdf_pct": 88,
+                                "unresolved": 0, "mismatches": 0,
+                                "rounds_count": 3, "duration_sec": 62.0,
+                            },
+                        },
+                    },
+                    {
+                        "role": "assistant",
+                        "model": "anthropic/claude-opus-4.5",
+                        "is_amendment_reply": True,
+                        "duration_ms": 20000,
+                        "content": "<p>استدراك</p>",
+                        "research_audit": {
+                            "scores": {
+                                "overall": 75, "grade": "جيد",
+                                "documentation": 80, "verification": 80,
+                                "diversity": 70, "pdf_coverage": 50, "efficiency": 85,
+                            },
+                            "metrics": {
+                                "footnotes": 4, "stamps": 4, "unique_books": 2,
+                                "pdf_stamps": 2, "pdf_pct": 50,
+                                "unresolved": 0, "mismatches": 0,
+                                "rounds_count": 1, "duration_sec": 20.0,
+                            },
+                        },
+                    },
+                ],
+            },
+            {
+                "id": "sess-2",
+                "title": "حكم بيع العينة",
+                "createdAt": "2026-12-02T14:30:00",
+                "messages": [
+                    {"role": "user", "content": "ما حكم بيع العينة؟"},
+                    {
+                        "role": "assistant",
+                        "model": "openai/gpt-5.2",
+                        "duration_ms": 38000,
+                        "consolidated": True,
+                        "content": (
+                            '<p>تحرير المسألة<sup>[1]</sup>.</p><hr><ol>'
+                            '<li>ينظر: <span class="cit-src" data-book-id="2970" data-part="1" data-page="10" '
+                            'data-rel-path="002970">شرح العقيدة الطحاوية (1-10)</span>.</li></ol>'
+                        ),
+                    },
+                ],
+            },
+        ]
+
+        # 1) استبعاد الاستدراكات افتراضيًا: يجب أن يظهر نموذجان فقط (كل واحد ببحث واحد)
+        rep = srv._build_models_analytics(sample_sessions, include_amendments=False)
+        self.assertEqual(rep["summary"]["total_researches"], 2)
+        self.assertEqual(rep["summary"]["models_count"], 2)
+        by_model = {m["model"]: m for m in rep["models"]}
+        self.assertIn("anthropic/claude-opus-4.5", by_model)
+        self.assertIn("openai/gpt-5.2", by_model)
+        self.assertEqual(by_model["anthropic/claude-opus-4.5"]["count"], 1)
+        self.assertEqual(by_model["anthropic/claude-opus-4.5"]["avg_overall"], 92.0)
+        self.assertEqual(by_model["openai/gpt-5.2"]["count"], 1)
+        self.assertEqual(by_model["openai/gpt-5.2"]["consolidated_count"], 1)
+        self.assertGreater(by_model["openai/gpt-5.2"]["avg_stamps"], 0)
+        self.assertTrue(len(by_model["openai/gpt-5.2"]["recent_researches"]) >= 1)
+        self.assertEqual(rep["summary"]["champions"]["fastest"]["model"], "openai/gpt-5.2")
+        self.assertTrue(len(rep["timeline"]) == 2)
+
+        # 2) مع شمول الاستدراكات: يصبح لـ claude-opus-4.5 بحثان ومتوسطه (92+75)/2 = 83.5
+        rep_all = srv._build_models_analytics(sample_sessions, include_amendments=True)
+        by_model_all = {m["model"]: m for m in rep_all["models"]}
+        self.assertEqual(by_model_all["anthropic/claude-opus-4.5"]["count"], 2)
+        self.assertAlmostEqual(by_model_all["anthropic/claude-opus-4.5"]["avg_overall"], 83.5, places=1)
+
+        # 3) وجود مسار API وعناصر الواجهة
+        srv_txt = Path(srv.__file__).read_text(encoding="utf-8")
+        self.assertIn('/api/chat/analytics/models', srv_txt)
+
+        root = Path(srv.__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn('id="modelsAnalyticsModal"', idx_html)
+        self.assertIn("openModelsAnalyticsDashboard", idx_html)
+
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("openModelsAnalyticsDashboard", chat_js)
+        self.assertIn("/api/chat/analytics/models", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -25228,6 +25228,339 @@ async def api_chat_audit_repair(payload: Dict[str, Any] = Body(...)):
     return await asyncio.to_thread(_run)
 
 
+def _short_model_name(model_id: str) -> Tuple[str, str]:
+    """استخراج اسم عرض رشيق واسم المزوّد/العائلة من معرّف النموذج (1.10.966)."""
+    raw = str(model_id or "").strip()
+    if not raw:
+        return "نموذج غير محدد", "أخرى"
+    vendor = ""
+    slug = raw
+    if "/" in raw:
+        vendor, slug = raw.split("/", 1)
+    slug = re.sub(r":(?:free|beta|extended|thinking)$", "", slug, flags=re.I)
+    vendor_map = {
+        "anthropic": "Anthropic",
+        "openai": "OpenAI",
+        "google": "Google",
+        "x-ai": "xAI",
+        "deepseek": "DeepSeek",
+        "qwen": "Qwen",
+        "meta-llama": "Meta",
+        "mistralai": "Mistral",
+    }
+    v_label = vendor_map.get(vendor.lower(), vendor or "أخرى")
+    return slug, v_label
+
+
+def _build_models_analytics(
+    sessions: List[dict],
+    *,
+    only_researched: bool = True,
+    include_amendments: bool = False,
+    max_retro_audits: int = 80,
+) -> Dict[str, Any]:
+    """محرّك إحصائيات ومقارنة أداء النماذج عبر أبحاث المستخدم (1.10.966 — حتمي بلا LLM).
+    يقرأ research_audit المحفوظ فوريًا، ويحلّل بأثر رجعي الرسائل القديمة ذات أختام cit-src."""
+    per_model: Dict[str, Dict[str, Any]] = {}
+    timeline_items: List[Dict[str, Any]] = []
+    retro_count = 0
+    total_sessions_scanned = 0
+    total_messages_scanned = 0
+
+    for sess in (sessions or []):
+        if not isinstance(sess, dict):
+            continue
+        total_sessions_scanned += 1
+        sess_id = str(sess.get("id") or "")
+        sess_title = str(sess.get("title") or "محادثة بلا عنوان").strip() or "محادثة بلا عنوان"
+        sess_date = str(sess.get("updatedAt") or sess.get("createdAt") or "")
+        msgs = sess.get("messages") or []
+        if not isinstance(msgs, list):
+            continue
+
+        for idx, msg in enumerate(msgs):
+            if not isinstance(msg, dict) or msg.get("role") != "assistant":
+                continue
+            total_messages_scanned += 1
+            if not include_amendments and msg.get("is_amendment_reply"):
+                continue
+
+            content = str(msg.get("content") or "")
+            if not content.strip() or content.lstrip().startswith("⚠️"):
+                continue
+
+            model_raw = str(msg.get("model") or "").strip()
+            au = msg.get("research_audit") if isinstance(msg.get("research_audit"), dict) else None
+            if not model_raw and au:
+                model_raw = str(((au.get("metrics") or {}).get("model")) or "").strip()
+            if not model_raw:
+                continue
+
+            has_stamps_html = ('cit-src' in content) or bool(re.search(r"<hr\b[^>]*>[\s\S]*?<ol\b", content, flags=re.I))
+            if only_researched and not au and not has_stamps_html:
+                continue
+
+            dur_ms = msg.get("duration_ms")
+            dur_sec: Optional[float] = None
+            try:
+                if dur_ms is not None and float(dur_ms) > 0:
+                    dur_sec = round(float(dur_ms) / 1000.0, 1)
+            except Exception:
+                dur_sec = None
+
+            if not au:
+                if retro_count >= max_retro_audits:
+                    continue
+                try:
+                    au = _build_research_audit(content, duration_sec=dur_sec, model=model_raw)
+                    retro_count += 1
+                except Exception:
+                    continue
+
+            scores = au.get("scores") or {}
+            metrics = au.get("metrics") or {}
+            stamps = int(metrics.get("stamps") or 0)
+            footnotes = int(metrics.get("footnotes") or 0)
+            if only_researched and stamps == 0 and footnotes == 0:
+                continue
+
+            overall = float(scores.get("overall") or 0)
+            doc_s = float(scores.get("documentation") or 0)
+            ver_s = float(scores.get("verification") or 0)
+            div_s = float(scores.get("diversity") or 0)
+            pdf_pct = float(metrics.get("pdf_pct") if metrics.get("pdf_pct") is not None else (scores.get("pdf_coverage") or 0))
+            eff_s = float(scores.get("efficiency") or 0)
+            unique_books = int(metrics.get("unique_books") or 0)
+            mismatches = int(metrics.get("mismatches") or 0)
+            unresolved = int(metrics.get("unresolved") or 0)
+            rounds_cnt = int(metrics.get("rounds_count") or 0)
+            if dur_sec is None and metrics.get("duration_sec"):
+                try:
+                    dur_sec = round(float(metrics.get("duration_sec")), 1)
+                except Exception:
+                    dur_sec = None
+
+            is_consolidated = bool(msg.get("consolidated") or msg.get("is_consolidated"))
+            is_amendment = bool(msg.get("is_amendment_reply"))
+            msg_date = str(msg.get("timestamp") or msg.get("createdAt") or sess_date or "")
+
+            bucket = per_model.get(model_raw)
+            if bucket is None:
+                short_name, vendor = _short_model_name(model_raw)
+                bucket = {
+                    "model": model_raw,
+                    "short_name": short_name,
+                    "vendor": vendor,
+                    "count": 0,
+                    "consolidated_count": 0,
+                    "amendment_count": 0,
+                    "sum_overall": 0.0,
+                    "sum_doc": 0.0,
+                    "sum_ver": 0.0,
+                    "sum_div": 0.0,
+                    "sum_pdf": 0.0,
+                    "sum_eff": 0.0,
+                    "sum_stamps": 0,
+                    "sum_footnotes": 0,
+                    "sum_books": 0,
+                    "sum_rounds": 0,
+                    "rounds_measured": 0,
+                    "total_mismatches": 0,
+                    "total_unresolved": 0,
+                    "durations": [],
+                    "best_overall": -1.0,
+                    "worst_overall": 101.0,
+                    "researches": [],
+                }
+                per_model[model_raw] = bucket
+
+            bucket["count"] += 1
+            if is_consolidated:
+                bucket["consolidated_count"] += 1
+            if is_amendment:
+                bucket["amendment_count"] += 1
+            bucket["sum_overall"] += overall
+            bucket["sum_doc"] += doc_s
+            bucket["sum_ver"] += ver_s
+            bucket["sum_div"] += div_s
+            bucket["sum_pdf"] += pdf_pct
+            bucket["sum_eff"] += eff_s
+            bucket["sum_stamps"] += stamps
+            bucket["sum_footnotes"] += footnotes
+            bucket["sum_books"] += unique_books
+            if rounds_cnt > 0:
+                bucket["sum_rounds"] += rounds_cnt
+                bucket["rounds_measured"] += 1
+            bucket["total_mismatches"] += mismatches
+            bucket["total_unresolved"] += unresolved
+            if dur_sec is not None and dur_sec > 0:
+                bucket["durations"].append(dur_sec)
+            if overall > bucket["best_overall"]:
+                bucket["best_overall"] = overall
+            if overall < bucket["worst_overall"]:
+                bucket["worst_overall"] = overall
+
+            rec_item = {
+                "session_id": sess_id,
+                "session_title": sess_title,
+                "msg_idx": idx,
+                "date": msg_date,
+                "overall": round(overall, 1),
+                "doc": round(doc_s, 1),
+                "ver": round(ver_s, 1),
+                "pdf_pct": round(pdf_pct, 1),
+                "stamps": stamps,
+                "unique_books": unique_books,
+                "mismatches": mismatches,
+                "unresolved": unresolved,
+                "duration_sec": dur_sec,
+                "consolidated": is_consolidated,
+                "is_amendment": is_amendment,
+            }
+            bucket["researches"].append(rec_item)
+            timeline_items.append({
+                **rec_item,
+                "model": model_raw,
+                "short_name": bucket["short_name"],
+            })
+
+    models_out: List[Dict[str, Any]] = []
+    for m_id, b in per_model.items():
+        c = max(1, b["count"])
+        avg_overall = round(b["sum_overall"] / c, 1)
+        avg_doc = round(b["sum_doc"] / c, 1)
+        avg_ver = round(b["sum_ver"] / c, 1)
+        avg_div = round(b["sum_div"] / c, 1)
+        avg_pdf = round(b["sum_pdf"] / c, 1)
+        avg_eff = round(b["sum_eff"] / c, 1)
+        avg_stamps = round(b["sum_stamps"] / c, 1)
+        avg_books = round(b["sum_books"] / c, 1)
+        avg_rounds = round(b["sum_rounds"] / b["rounds_measured"], 1) if b["rounds_measured"] else None
+        durs = b["durations"]
+        avg_dur = round(sum(durs) / len(durs), 1) if durs else None
+        min_dur = round(min(durs), 1) if durs else None
+        denom_stamps = max(1, b["sum_stamps"])
+        issue_rate = round(100.0 * (b["total_mismatches"] + b["total_unresolved"]) / denom_stamps, 1)
+        grade = (
+            "ممتاز" if avg_overall >= 90 else
+            "جيد جدًا" if avg_overall >= 80 else
+            "جيد" if avg_overall >= 68 else
+            "يحتاج مراجعة"
+        )
+        recent = sorted(b["researches"], key=lambda x: str(x.get("date") or ""), reverse=True)[:10]
+        models_out.append({
+            "model": m_id,
+            "short_name": b["short_name"],
+            "vendor": b["vendor"],
+            "count": b["count"],
+            "consolidated_count": b["consolidated_count"],
+            "amendment_count": b["amendment_count"],
+            "avg_overall": avg_overall,
+            "best_overall": round(b["best_overall"], 1) if b["best_overall"] >= 0 else 0.0,
+            "worst_overall": round(b["worst_overall"], 1) if b["worst_overall"] <= 100 else 0.0,
+            "grade": grade,
+            "avg_doc": avg_doc,
+            "avg_ver": avg_ver,
+            "avg_div": avg_div,
+            "avg_pdf_pct": avg_pdf,
+            "avg_eff": avg_eff,
+            "avg_stamps": avg_stamps,
+            "total_stamps": b["sum_stamps"],
+            "avg_unique_books": avg_books,
+            "avg_rounds": avg_rounds,
+            "avg_duration_sec": avg_dur,
+            "fastest_sec": min_dur,
+            "total_mismatches": b["total_mismatches"],
+            "total_unresolved": b["total_unresolved"],
+            "issue_rate": issue_rate,
+            "recent_researches": recent,
+        })
+
+    models_out.sort(key=lambda m: (-m["avg_overall"], -m["count"], m["short_name"]))
+
+    total_researches = sum(m["count"] for m in models_out)
+    total_stamps_all = sum(m["total_stamps"] for m in models_out)
+    total_consolidated_all = sum(m["consolidated_count"] for m in models_out)
+    avg_overall_all = round(
+        sum(m["avg_overall"] * m["count"] for m in models_out) / total_researches, 1
+    ) if total_researches else 0.0
+    avg_pdf_all = round(
+        sum(m["avg_pdf_pct"] * m["count"] for m in models_out) / total_researches, 1
+    ) if total_researches else 0.0
+
+    def _pick_champ(items, key_fn, reverse=True):
+        if not items:
+            return None
+        best = sorted(items, key=key_fn, reverse=reverse)[0]
+        return {
+            "model": best["model"],
+            "short_name": best["short_name"],
+            "vendor": best["vendor"],
+            "count": best["count"],
+            "avg_overall": best["avg_overall"],
+            "avg_pdf_pct": best["avg_pdf_pct"],
+            "avg_doc": best["avg_doc"],
+            "avg_duration_sec": best["avg_duration_sec"],
+            "issue_rate": best["issue_rate"],
+        }
+
+    with_dur = [m for m in models_out if m["avg_duration_sec"] is not None]
+    champions = {
+        "highest_quality": _pick_champ(models_out, lambda m: (m["avg_overall"], m["count"]), reverse=True),
+        "highest_pdf": _pick_champ(models_out, lambda m: (m["avg_pdf_pct"], m["avg_overall"]), reverse=True),
+        "most_accurate": _pick_champ(models_out, lambda m: (m["avg_doc"] + m["avg_ver"], -m["issue_rate"]), reverse=True),
+        "fastest": _pick_champ(with_dur, lambda m: (m["avg_duration_sec"], -m["avg_overall"]), reverse=False),
+    }
+
+    timeline_sorted = sorted(timeline_items, key=lambda x: str(x.get("date") or ""))[-40:]
+
+    return {
+        "status": "ok",
+        "filters": {
+            "only_researched": bool(only_researched),
+            "include_amendments": bool(include_amendments),
+        },
+        "summary": {
+            "total_sessions_scanned": total_sessions_scanned,
+            "total_messages_scanned": total_messages_scanned,
+            "total_researches": total_researches,
+            "models_count": len(models_out),
+            "total_stamps": total_stamps_all,
+            "total_consolidated": total_consolidated_all,
+            "avg_overall": avg_overall_all,
+            "avg_pdf_pct": avg_pdf_all,
+            "retro_computed": retro_count,
+            "champions": champions,
+        },
+        "models": models_out,
+        "timeline": timeline_sorted,
+    }
+
+
+@app.get("/api/chat/analytics/models")
+async def api_chat_analytics_models(
+    request: Request,
+    only_researched: int = 1,
+    include_amendments: int = 0,
+):
+    """لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاث العضو الحالي (1.10.966 — حتمي بلا LLM)."""
+    owner_id = current_owner_id(request)
+
+    def _run():
+        conn = _ensure_app_memory()
+        try:
+            sessions = _read_chat_sessions(conn, owner_id)
+        finally:
+            conn.close()
+        return _build_models_analytics(
+            sessions,
+            only_researched=bool(only_researched),
+            include_amendments=bool(include_amendments),
+        )
+
+    return await asyncio.to_thread(_run)
+
+
 def _parse_audit_critique_json(raw_text: str) -> Dict[str, Any]:
     """تحليل مخرج نموذج «تحليل ونقد» (1.10.958) إلى بنية مضمونة مع ترميم الفواصل
     الزائدة ووسم parsed_ok لمنع حفظ استجابة فارغة كـ 200 OK."""

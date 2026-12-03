@@ -7,7 +7,7 @@
     <title>المغني</title>
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.965">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.10.966">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -26,9 +26,9 @@
         <div class="header-top">
             <div class="brand-section">
                 <div class="brand-title">
-                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.965" alt="المغني">
+                    <img class="brand-mark" src="/static/brand-mark.png?v=1.10.966" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.965 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.10.966 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -46,6 +46,9 @@
                 </button>
                 <button class="btn-icon" id="themeToggleBtn" onclick="toggleTheme()" title="تبديل الثيم">
                     <i data-lucide="sun" class="icon" id="themeIconSun" aria-hidden="true"></i>
+                </button>
+                <button class="btn-icon" id="modelsAnalyticsHeaderBtn" type="button" onclick="openModelsAnalyticsDashboard()" title="لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاثك" aria-label="إحصائيات النماذج">
+                    <i data-lucide="bar-chart-3" class="icon" aria-hidden="true"></i>
                 </button>
                 <button class="btn-icon" id="themeDesignBtn" type="button" onclick="openThemeDesignModal()" title="تصميم" aria-label="تصميم">
                     <i data-lucide="paintbrush" class="icon" aria-hidden="true"></i>
@@ -373,6 +376,9 @@
                         <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 3v12"/><path d="M7 10l5 5 5-5"/><path d="M5 21h14"/></svg>
                         <input type="file" id="chatImportFile" class="native-file-input" accept="application/json,.json" onchange="importChatSessionFile(this)">
                     </label>
+                    <button type="button" class="btn-import-chat btn-models-analytics-side" id="btnOpenModelsAnalytics" onclick="openModelsAnalyticsDashboard()" title="لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاثك (درجات الجودة، PDF، السرعة، التوثيق)">
+                        <span>📊 إحصائيات النماذج</span>
+                    </button>
 
                     <div class="chat-history-header-row" style="display: flex; align-items: center; justify-content: space-between; margin: 6px 4px 2px;">
                         <span style="font-size: 11.5px; font-weight: 700; color: var(--text-light);">سجل المحادثات</span>
@@ -3138,6 +3144,7 @@
                         <p>اختر نموذجاً من OpenRouter، ثم أضف النموذج الآخر. السؤال الواحد يُجاب في العمودين معاً.</p>
                     </div>
                     <div class="compare-pickers" id="comparePickers"></div>
+                    <button type="button" class="ra-btn-action" onclick="openModelsAnalyticsDashboard()" title="عرض سجل أداء النماذج التاريخي عبر جميع أبحاثك">📊 سجل أداء النماذج</button>
                 </div>
                 <div class="compare-columns" id="compareColumns"></div>
                 <div class="chat-input-area" id="compareComposer" style="position: relative;">
@@ -7641,7 +7648,7 @@
         </div>
     </div>
 
-    <!-- نافذة لوحة تدقيق البحث التفاعلية (1.10.965 — Research Audit Dashboard بـ ECharts) -->
+    <!-- نافذة لوحة تدقيق البحث التفاعلية (1.10.966 — Research Audit Dashboard بـ ECharts) -->
     <div id="researchAuditModal" class="ra-modal-overlay" style="display:none;" onclick="if(event.target===this) closeResearchAuditModal()">
         <div class="ra-modal-box" role="dialog" aria-modal="true" aria-labelledby="raModalTitle">
             <div class="ra-modal-head">
@@ -7712,7 +7719,7 @@
                         </div>
                     </div>
 
-                    <!-- قسم تحليل ونقد العلمي الاختياري (1.10.965 — مستقل عن المحرك الحتمي ويعمل عند الطلب فقط) -->
+                    <!-- قسم تحليل ونقد العلمي الاختياري (1.10.966 — مستقل عن المحرك الحتمي ويعمل عند الطلب فقط) -->
                     <div class="ra-critique-card" id="raCritiqueCard">
                         <div class="ra-critique-head">
                             <div class="ra-critique-title-wrap">
@@ -7763,6 +7770,115 @@
         </div>
     </div>
 
+    <!-- نافذة لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاثك (1.10.966 — ECharts Analytics Dashboard) -->
+    <div id="modelsAnalyticsModal" class="ra-modal-overlay" style="display:none;" onclick="if(event.target===this) closeModelsAnalyticsModal()">
+        <div class="ra-modal-box ma-modal-box" role="dialog" aria-modal="true" aria-labelledby="maModalTitle">
+            <div class="ra-modal-head">
+                <div class="ra-head-info">
+                    <div class="ra-head-title-row">
+                        <span class="ra-head-icon">📊</span>
+                        <h3 id="maModalTitle">لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاثك</h3>
+                        <span id="maTotalBadge" class="ra-grade-badge">—</span>
+                    </div>
+                    <div id="maMetaLine" class="ra-meta-line">تحليل حتمي فوري لأبحاثك المحفوظة بلا أي استدعاء نماذج…</div>
+                </div>
+                <div class="ra-head-actions">
+                    <label class="ma-toggle-chip" title="عرض البحوث الموثّقة بالحواشي فقط أو شمول جميع الردود">
+                        <input type="checkbox" id="maOnlyResearchedChk" checked onchange="refreshModelsAnalytics()">
+                        <span>البحوث الموثّقة فقط</span>
+                    </label>
+                    <label class="ma-toggle-chip" title="تضمين جولات الاستدراك داخل متوسطات النماذج">
+                        <input type="checkbox" id="maIncludeAmendChk" onchange="refreshModelsAnalytics()">
+                        <span>شمول الاستدراكات</span>
+                    </label>
+                    <button type="button" class="ra-btn-action" id="maRefreshBtn" onclick="refreshModelsAnalytics()">🔄 تحديث</button>
+                    <button type="button" class="ra-btn-close" onclick="closeModelsAnalyticsModal()" aria-label="إغلاق">✕</button>
+                </div>
+            </div>
+            <div class="ra-modal-body" id="maModalBody">
+                <div id="maLoadingBox" class="ra-loading" style="display:none;">جارٍ تجميع إحصائيات أبحاثك ومقارنة النماذج…</div>
+                <div id="maEmptyBox" class="ma-empty-box" style="display:none;">
+                    لا توجد أبحاث موثّقة محفوظة بعد لتحليلها. ابدأ بحثًا شرعيًا موثّقًا عبر الشاملة ثم افتح هذه اللوحة لمقارنة أداء النماذج.
+                </div>
+                <div id="maContentWrap" style="display:none;">
+                    <!-- صف المؤشرات الكلية (KPIs) -->
+                    <div class="ma-kpi-strip" id="maKpiStrip"></div>
+
+                    <!-- بطاقات الأبطال الأربعة -->
+                    <div class="ma-champions-grid" id="maChampionsGrid"></div>
+
+                    <!-- شبكة الرسوم التفاعلية بـ ECharts -->
+                    <div class="ma-charts-grid">
+                        <div class="ra-chart-card ma-chart-wide">
+                            <div class="ra-card-head">مقارنة متوسطات النماذج (الجودة الكلية · التوثيق · التطابق · PDF%)</div>
+                            <div id="maChartBars" class="ma-chart-stage"></div>
+                        </div>
+                        <div class="ra-chart-card">
+                            <div class="ra-card-head">رادار المحاور الخمسة لأفضل النماذج</div>
+                            <div id="maChartRadar" class="ma-chart-stage"></div>
+                        </div>
+                        <div class="ra-chart-card">
+                            <div class="ra-card-head">الجودة مقابل السرعة (الحجم = عدد الأبحاث)</div>
+                            <div id="maChartScatter" class="ma-chart-stage"></div>
+                        </div>
+                    </div>
+
+                    <!-- جدول ترتيب النماذج القابل للفرز -->
+                    <div class="ra-table-card">
+                        <div class="ra-table-head">
+                            <div class="ra-card-head">جدول ترتيب النماذج التفاعلي (انقر على عمود للفرز، أو انقر صفًا لاستعراض أبحاث النموذج)</div>
+                            <span id="maSortHint" class="ma-sort-hint">مرتّب حسب: الدرجة الكلية ↓</span>
+                        </div>
+                        <div class="ra-table-wrap">
+                            <table class="ra-table ma-leaderboard-table">
+                                <thead>
+                                    <tr>
+                                        <th>#</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('short_name')">النموذج</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('count')">الأبحاث</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_overall')">الجودة الكلية</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_doc')">التوثيق</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_ver')">التطابق</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_pdf_pct')">مصوّرات PDF</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_stamps')">متوسط الأختام</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_unique_books')">الكتب الفريدة</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('avg_duration_sec')">متوسط الزمن</th>
+                                        <th class="ma-sortable" onclick="sortModelsAnalyticsTable('issue_rate')">نسبة الملحوظات</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="maLeaderboardBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+
+                    <!-- درج تفاصيل أبحاث النموذج المختار -->
+                    <div class="ra-table-card ma-drilldown-card" id="maDrilldownCard" style="display:none;">
+                        <div class="ra-table-head">
+                            <div class="ra-card-head" id="maDrilldownTitle">أبحاث النموذج</div>
+                            <button type="button" class="ra-pill" onclick="document.getElementById('maDrilldownCard').style.display='none'">إخفاء القائمة</button>
+                        </div>
+                        <div class="ra-table-wrap">
+                            <table class="ra-table">
+                                <thead>
+                                    <tr>
+                                        <th>عنوان البحث</th>
+                                        <th>الدرجة</th>
+                                        <th>التوثيق</th>
+                                        <th>PDF%</th>
+                                        <th>الأختام / الكتب</th>
+                                        <th>الزمن</th>
+                                        <th>الفتح</th>
+                                    </tr>
+                                </thead>
+                                <tbody id="maDrilldownBody"></tbody>
+                            </table>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    </div>
+
     <!-- مكتبات الجافاسكريبت التفاعلية -->
     <script src="/static/js/marked.min.js"></script>
     <script src="/static/vendor/katex/katex.min.js"></script>
@@ -7775,27 +7891,27 @@
     <script src="/static/js/markmap-lib.min.js"></script>
     <script src="/static/js/g6.min.js"></script>
     <script src="/static/js/g2.min.js"></script>
-    <script src="/static/js/app.js?v=1.10.965"></script>
-    <script src="/static/js/theme_design.js?v=1.10.965"></script>
-    <script src="/static/js/search.js?v=1.10.965"></script>
-    <script src="/static/js/reader.js?v=1.10.965"></script>
-    <script src="/static/js/force3d.js?v=1.10.965"></script>
-    <script src="/static/js/share.js?v=1.10.965"></script>
-    <script src="/static/js/chat.js?v=1.10.965"></script>
-    <script src="/static/js/documents.js?v=1.10.965"></script>
-    <script src="/static/js/designs.js?v=1.10.965"></script>
-    <script src="/static/js/texts.js?v=1.10.965"></script>
-    <script src="/static/js/agents.js?v=1.10.965"></script>
-    <script src="/static/js/providers.js?v=1.10.965"></script>
-    <script src="/static/js/tools.js?v=1.10.965"></script>
-    <script src="/static/js/shamela_link.js?v=1.10.965"></script>
-    <script src="/static/js/projects.js?v=1.10.965"></script>
-    <script src="/static/js/manuscripts.js?v=1.10.965"></script>
-    <script src="/static/js/reading.js?v=1.10.965"></script>
-    <script src="/static/js/archive.js?v=1.10.965"></script>
-    <script src="/static/js/compare.js?v=1.10.965"></script>
-    <script src="/static/js/local_models.js?v=1.10.965"></script>
-    <script src="/static/js/changelog.js?v=1.10.965"></script>
+    <script src="/static/js/app.js?v=1.10.966"></script>
+    <script src="/static/js/theme_design.js?v=1.10.966"></script>
+    <script src="/static/js/search.js?v=1.10.966"></script>
+    <script src="/static/js/reader.js?v=1.10.966"></script>
+    <script src="/static/js/force3d.js?v=1.10.966"></script>
+    <script src="/static/js/share.js?v=1.10.966"></script>
+    <script src="/static/js/chat.js?v=1.10.966"></script>
+    <script src="/static/js/documents.js?v=1.10.966"></script>
+    <script src="/static/js/designs.js?v=1.10.966"></script>
+    <script src="/static/js/texts.js?v=1.10.966"></script>
+    <script src="/static/js/agents.js?v=1.10.966"></script>
+    <script src="/static/js/providers.js?v=1.10.966"></script>
+    <script src="/static/js/tools.js?v=1.10.966"></script>
+    <script src="/static/js/shamela_link.js?v=1.10.966"></script>
+    <script src="/static/js/projects.js?v=1.10.966"></script>
+    <script src="/static/js/manuscripts.js?v=1.10.966"></script>
+    <script src="/static/js/reading.js?v=1.10.966"></script>
+    <script src="/static/js/archive.js?v=1.10.966"></script>
+    <script src="/static/js/compare.js?v=1.10.966"></script>
+    <script src="/static/js/local_models.js?v=1.10.966"></script>
+    <script src="/static/js/changelog.js?v=1.10.966"></script>
 
     <script>
         window.refreshLucideIcons = function () {

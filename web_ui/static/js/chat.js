@@ -13453,3 +13453,394 @@ window.closeAndConsolidateResearch = closeAndConsolidateResearch;
 window.toggleConsolidationDiff = toggleConsolidationDiff;
 window.toggleClosedResearchDrafts = toggleClosedResearchDrafts;
 window.repairResearchAuditCitations = repairResearchAuditCitations;
+
+// =========================================================================
+// لوحة إحصائيات ومقارنة أداء النماذج عبر أبحاثك (1.10.966 — ECharts)
+// =========================================================================
+const _maState = {
+  data: null,
+  sortKey: 'avg_overall',
+  sortDir: 'desc',
+  selectedModel: null,
+  charts: {},
+};
+
+function _maDisposeCharts() {
+  Object.values(_maState.charts).forEach((ch) => {
+    try { if (ch && !ch.isDisposed()) ch.dispose(); } catch (_) {}
+  });
+  _maState.charts = {};
+}
+
+function _maInitChart(domId) {
+  const el = document.getElementById(domId);
+  if (!el || !window.echarts) return null;
+  const old = window.echarts.getInstanceByDom(el);
+  if (old) { try { old.dispose(); } catch (_) {} }
+  const inst = window.echarts.init(el);
+  _maState.charts[domId] = inst;
+  return inst;
+}
+
+function _maEscape(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+function _maScoreClass(v) {
+  const n = Number(v) || 0;
+  return n >= 85 ? 'is-high' : (n >= 68 ? 'is-mid' : 'is-low');
+}
+
+function _maIsDark() {
+  const th = document.documentElement.getAttribute('data-theme') || '';
+  return /dark|night|obsidian|midnight/i.test(th) || document.body.classList.contains('dark-theme');
+}
+
+async function openModelsAnalyticsDashboard() {
+  const modal = document.getElementById('modelsAnalyticsModal');
+  if (!modal) return;
+  modal.style.display = 'flex';
+  await refreshModelsAnalytics();
+}
+
+function closeModelsAnalyticsModal() {
+  const modal = document.getElementById('modelsAnalyticsModal');
+  if (modal) modal.style.display = 'none';
+  _maDisposeCharts();
+}
+
+async function refreshModelsAnalytics() {
+  const loading = document.getElementById('maLoadingBox');
+  const emptyBox = document.getElementById('maEmptyBox');
+  const contentWrap = document.getElementById('maContentWrap');
+  const onlyRes = document.getElementById('maOnlyResearchedChk')?.checked ? 1 : 0;
+  const incAmend = document.getElementById('maIncludeAmendChk')?.checked ? 1 : 0;
+  const metaLine = document.getElementById('maMetaLine');
+  const badge = document.getElementById('maTotalBadge');
+
+  if (loading) loading.style.display = 'block';
+  if (emptyBox) emptyBox.style.display = 'none';
+  if (contentWrap) contentWrap.style.display = 'none';
+  _maDisposeCharts();
+
+  try {
+    const resp = await fetch(`/api/chat/analytics/models?only_researched=${onlyRes}&include_amendments=${incAmend}`);
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر تحميل إحصائيات النماذج');
+    _maState.data = data;
+    const sum = data.summary || {};
+    const models = Array.isArray(data.models) ? data.models : [];
+
+    if (badge) badge.textContent = `${sum.models_count || 0} نماذج · ${sum.total_researches || 0} بحث`;
+    if (metaLine) {
+      metaLine.textContent = `فُحصت ${sum.total_sessions_scanned || 0} محادثة (${sum.total_messages_scanned || 0} ردًا) · أبحاث محلّلة: ${sum.total_researches || 0} · إجمالي الأختام: ${sum.total_stamps || 0}`
+        + (sum.retro_computed ? ` · حُلّل ${sum.retro_computed} بحثًا قديمًا بأثر رجعي` : '');
+    }
+
+    if (loading) loading.style.display = 'none';
+    if (!models.length) {
+      if (emptyBox) emptyBox.style.display = 'block';
+      return;
+    }
+    if (contentWrap) contentWrap.style.display = 'block';
+    _maRenderKpisAndChampions(sum);
+    _maRenderCharts(models);
+    _maRenderLeaderboard();
+    const drill = document.getElementById('maDrilldownCard');
+    if (drill) drill.style.display = 'none';
+  } catch (err) {
+    if (loading) loading.style.display = 'none';
+    if (emptyBox) {
+      emptyBox.style.display = 'block';
+      emptyBox.textContent = `⚠️ ${err.message || 'تعذر تحميل لوحة الإحصائيات'}`;
+    }
+  }
+}
+
+function _maRenderKpisAndChampions(sum) {
+  const kpiEl = document.getElementById('maKpiStrip');
+  if (kpiEl) {
+    const kpis = [
+      { label: 'الأبحاث المحلّلة', val: sum.total_researches || 0, sub: `${sum.total_consolidated || 0} بحث مغلق نهائي` },
+      { label: 'النماذج المقارَنة', val: sum.models_count || 0, sub: 'من سجل محادثاتك' },
+      { label: 'متوسط الجودة العام', val: `${sum.avg_overall || 0}%`, sub: 'الدرجة الحتمية الموحّدة' },
+      { label: 'متوسط تغطية PDF', val: `${sum.avg_pdf_pct || 0}%`, sub: 'من إجمالي الإحالات' },
+      { label: 'إجمالي الأختام الموثّقة', val: sum.total_stamps || 0, sub: 'مرجع مختوم من الشاملة' },
+    ];
+    kpiEl.innerHTML = kpis.map((k) => `
+      <div class="ma-kpi-card">
+        <span class="ma-kpi-label">${_maEscape(k.label)}</span>
+        <span class="ma-kpi-val">${_maEscape(k.val)}</span>
+        <span class="ma-kpi-sub">${_maEscape(k.sub)}</span>
+      </div>`).join('');
+  }
+
+  const chEl = document.getElementById('maChampionsGrid');
+  if (chEl) {
+    const ch = sum.champions || {};
+    const cards = [
+      { key: 'highest_quality', icon: '🏆', title: 'الأعلى جودةً كلية', fmt: (c) => `متوسط ${c.avg_overall}% (${c.count} بحث)` },
+      { key: 'highest_pdf', icon: '📚', title: 'الأعلى تغطيةً لمصوّرات PDF', fmt: (c) => `تغطية PDF ${c.avg_pdf_pct}% · جودة ${c.avg_overall}%` },
+      { key: 'most_accurate', icon: '🛡️', title: 'الأدق توثيقًا وتطابقًا', fmt: (c) => `توثيق ${c.avg_doc}% · ملحوظات ${c.issue_rate}%` },
+      { key: 'fastest', icon: '⚡', title: 'الأسرع إنجازًا', fmt: (c) => `متوسط ${c.avg_duration_sec} ث · جودة ${c.avg_overall}%` },
+    ];
+    chEl.innerHTML = cards.map((item) => {
+      const c = ch[item.key];
+      if (!c) {
+        return `<div class="ma-champ-card"><span class="ma-champ-tag">${item.icon} ${item.title}</span><span class="ma-champ-name">—</span><span class="ma-champ-stat">لا توجد بيانات كافية</span></div>`;
+      }
+      return `
+        <div class="ma-champ-card" onclick="selectModelAnalyticsRow('${_maEscape(c.model).replace(/'/g, "\\'")}')" style="cursor:pointer;" title="انقر لاستعراض أبحاث هذا النموذج">
+          <span class="ma-champ-tag">${item.icon} ${item.title}</span>
+          <span class="ma-champ-name">${_maEscape(c.short_name)}</span>
+          <span class="ma-champ-stat">${_maEscape(item.fmt(c))}</span>
+        </div>`;
+    }).join('');
+  }
+}
+
+function _maRenderCharts(models) {
+  const dark = _maIsDark();
+  const txtCol = dark ? '#e5e0d5' : '#2f2922';
+  const gridCol = dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,100,70,0.15)';
+  const topBars = models.slice(0, 10);
+
+  // 1) Grouped Bar Chart: الجودة + التوثيق + التطابق + تغطية PDF
+  const barCh = _maInitChart('maChartBars');
+  if (barCh) {
+    barCh.setOption({
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      legend: { top: 0, textStyle: { color: txtCol, fontFamily: 'inherit' } },
+      grid: { left: 16, right: 20, top: 36, bottom: 44, containLabel: true },
+      xAxis: {
+        type: 'category',
+        data: topBars.map((m) => m.short_name),
+        axisLabel: { color: txtCol, interval: 0, rotate: topBars.length > 5 ? 18 : 0, fontSize: 11 },
+      },
+      yAxis: {
+        type: 'value', max: 100,
+        axisLabel: { color: txtCol, formatter: '{value}%' },
+        splitLine: { lineStyle: { color: gridCol } },
+      },
+      series: [
+        { name: 'الجودة الكلية', type: 'bar', data: topBars.map((m) => m.avg_overall), itemStyle: { color: '#b8963c', borderRadius: [5, 5, 0, 0] } },
+        { name: 'التوثيق', type: 'bar', data: topBars.map((m) => m.avg_doc), itemStyle: { color: '#2563eb', borderRadius: [5, 5, 0, 0] } },
+        { name: 'التطابق', type: 'bar', data: topBars.map((m) => m.avg_ver), itemStyle: { color: '#16a34a', borderRadius: [5, 5, 0, 0] } },
+        { name: 'تغطية PDF', type: 'bar', data: topBars.map((m) => m.avg_pdf_pct), itemStyle: { color: '#7c3aed', borderRadius: [5, 5, 0, 0] } },
+      ],
+    });
+  }
+
+  // 2) Radar Chart لأفضل 4 نماذج
+  const radarCh = _maInitChart('maChartRadar');
+  if (radarCh) {
+    const top4 = models.slice(0, 4);
+    const palette = ['#b8963c', '#2563eb', '#16a34a', '#7c3aed'];
+    radarCh.setOption({
+      backgroundColor: 'transparent',
+      tooltip: { trigger: 'item' },
+      legend: { bottom: 0, textStyle: { color: txtCol, fontSize: 11 } },
+      radar: {
+        radius: '62%',
+        center: ['50%', '45%'],
+        indicator: [
+          { name: 'التوثيق', max: 100 },
+          { name: 'التطابق', max: 100 },
+          { name: 'التنوّع', max: 100 },
+          { name: 'PDF%', max: 100 },
+          { name: 'الكفاءة', max: 100 },
+        ],
+        axisName: { color: txtCol, fontSize: 11.5 },
+        splitLine: { lineStyle: { color: gridCol } },
+        splitArea: { areaStyle: { color: ['transparent', dark ? 'rgba(255,255,255,0.03)' : 'rgba(184,150,60,0.04)'] } },
+      },
+      series: [{
+        type: 'radar',
+        data: top4.map((m, i) => ({
+          name: m.short_name,
+          value: [m.avg_doc, m.avg_ver, m.avg_div, m.avg_pdf_pct, m.avg_eff],
+          lineStyle: { color: palette[i % palette.length], width: 2 },
+          itemStyle: { color: palette[i % palette.length] },
+          areaStyle: { color: palette[i % palette.length], opacity: 0.14 },
+        })),
+      }],
+    });
+  }
+
+  // 3) Scatter Chart: الجودة مقابل متوسط الزمن بالثواني
+  const scCh = _maInitChart('maChartScatter');
+  if (scCh) {
+    const pts = models.filter((m) => m.avg_duration_sec != null && m.avg_duration_sec > 0);
+    if (!pts.length) {
+      scCh.setOption({
+        title: { text: 'لا توجد أزمنة مسجّلة بعد في الأبحاث المحلّلة', left: 'center', top: 'middle', textStyle: { color: txtCol, fontSize: 13, fontWeight: 'normal' } },
+      });
+    } else {
+      scCh.setOption({
+        backgroundColor: 'transparent',
+        tooltip: {
+          trigger: 'item',
+          formatter: (p) => {
+            const m = p.data.meta;
+            return `<b>${_maEscape(m.short_name)}</b><br/>الجودة الكلية: <b>${m.avg_overall}%</b><br/>متوسط الزمن: <b>${m.avg_duration_sec} ث</b><br/>تغطية PDF: <b>${m.avg_pdf_pct}%</b><br/>عدد الأبحاث: <b>${m.count}</b>`;
+          },
+        },
+        grid: { left: 20, right: 26, top: 24, bottom: 38, containLabel: true },
+        xAxis: {
+          type: 'value', name: 'الزمن (ث)', nameLocation: 'middle', nameGap: 24,
+          nameTextStyle: { color: txtCol },
+          axisLabel: { color: txtCol },
+          splitLine: { lineStyle: { color: gridCol } },
+        },
+        yAxis: {
+          type: 'value', name: 'الجودة %', max: 100,
+          nameTextStyle: { color: txtCol },
+          axisLabel: { color: txtCol },
+          splitLine: { lineStyle: { color: gridCol } },
+        },
+        series: [{
+          type: 'scatter',
+          data: pts.map((m) => ({
+            value: [m.avg_duration_sec, m.avg_overall],
+            symbolSize: Math.max(16, Math.min(46, 14 + m.count * 5)),
+            meta: m,
+            itemStyle: {
+              color: m.avg_overall >= 88 ? '#16a34a' : (m.avg_overall >= 75 ? '#b8963c' : '#dc2626'),
+              opacity: 0.85,
+            },
+          })),
+          label: {
+            show: true,
+            position: 'top',
+            formatter: (p) => p.data.meta.short_name,
+            color: txtCol,
+            fontSize: 10.5,
+          },
+        }],
+      });
+    }
+  }
+}
+
+const _MA_SORT_LABELS = {
+  short_name: 'اسم النموذج',
+  count: 'عدد الأبحاث',
+  avg_overall: 'الجودة الكلية',
+  avg_doc: 'التوثيق',
+  avg_ver: 'التطابق',
+  avg_pdf_pct: 'تغطية PDF',
+  avg_stamps: 'متوسط الأختام',
+  avg_unique_books: 'الكتب الفريدة',
+  avg_duration_sec: 'متوسط الزمن',
+  issue_rate: 'نسبة الملحوظات',
+};
+
+function sortModelsAnalyticsTable(key) {
+  if (_maState.sortKey === key) {
+    _maState.sortDir = (_maState.sortDir === 'desc') ? 'asc' : 'desc';
+  } else {
+    _maState.sortKey = key;
+    _maState.sortDir = (key === 'avg_duration_sec' || key === 'issue_rate' || key === 'short_name') ? 'asc' : 'desc';
+  }
+  _maRenderLeaderboard();
+}
+
+function _maRenderLeaderboard() {
+  const tbody = document.getElementById('maLeaderboardBody');
+  const hint = document.getElementById('maSortHint');
+  const models = ((_maState.data && _maState.data.models) || []).slice();
+  const key = _maState.sortKey;
+  const mul = _maState.sortDir === 'asc' ? 1 : -1;
+
+  models.sort((a, b) => {
+    const va = a[key];
+    const vb = b[key];
+    if (va == null && vb == null) return 0;
+    if (va == null) return 1;
+    if (vb == null) return -1;
+    if (typeof va === 'string') return va.localeCompare(vb, 'en') * mul;
+    return (Number(va) - Number(vb)) * mul;
+  });
+
+  if (hint) {
+    hint.textContent = `مرتّب حسب: ${_MA_SORT_LABELS[key] || key} ${_maState.sortDir === 'asc' ? '↑' : '↓'}`;
+  }
+  if (!tbody) return;
+  tbody.innerHTML = models.map((m, idx) => {
+    const sel = (_maState.selectedModel === m.model) ? ' is-selected' : '';
+    const durTxt = m.avg_duration_sec != null ? `${m.avg_duration_sec} ث` : '—';
+    const issCls = m.issue_rate <= 2 ? 'ra-tag-ok' : (m.issue_rate >= 10 ? 'ra-tag-err' : '');
+    return `
+      <tr class="${sel}" onclick="selectModelAnalyticsRow('${_maEscape(m.model).replace(/'/g, "\\'")}')">
+        <td>${idx + 1}</td>
+        <td>
+          <div class="ma-model-cell">
+            <span class="ma-model-name">${_maEscape(m.short_name)}</span>
+            <span class="ma-model-vendor">${_maEscape(m.vendor)}${m.consolidated_count ? ` · ${m.consolidated_count} مغلق` : ''}</span>
+          </div>
+        </td>
+        <td><b>${m.count}</b></td>
+        <td><span class="ma-score-pill ${_maScoreClass(m.avg_overall)}">${m.avg_overall}%</span></td>
+        <td>${m.avg_doc}%</td>
+        <td>${m.avg_ver}%</td>
+        <td><span class="${m.avg_pdf_pct >= 65 ? 'ra-tag-pdf' : 'ra-tag-nopdf'}">${m.avg_pdf_pct}%</span></td>
+        <td>${m.avg_stamps}</td>
+        <td>${m.avg_unique_books}</td>
+        <td>${durTxt}</td>
+        <td class="${issCls}">${m.issue_rate}%</td>
+      </tr>`;
+  }).join('');
+}
+
+function selectModelAnalyticsRow(modelId) {
+  _maState.selectedModel = modelId;
+  _maRenderLeaderboard();
+  const models = (_maState.data && _maState.data.models) || [];
+  const target = models.find((m) => m.model === modelId);
+  const card = document.getElementById('maDrilldownCard');
+  const titleEl = document.getElementById('maDrilldownTitle');
+  const bodyEl = document.getElementById('maDrilldownBody');
+  if (!target || !card || !bodyEl) return;
+
+  card.style.display = 'block';
+  if (titleEl) {
+    titleEl.textContent = `أحدث أبحاث النموذج: ${target.short_name} (${target.count} بحث · أفضل درجة ${target.best_overall}% · أدنى درجة ${target.worst_overall}%)`;
+  }
+  const list = target.recent_researches || [];
+  bodyEl.innerHTML = list.map((r) => `
+    <tr>
+      <td>${_maEscape(r.session_title)}${r.consolidated ? ' <span class="ra-tag-pdf">مغلق</span>' : ''}${r.is_amendment ? ' <span class="ra-tag-nopdf">استدراك</span>' : ''}</td>
+      <td><span class="ma-score-pill ${_maScoreClass(r.overall)}">${r.overall}%</span></td>
+      <td>${r.doc}%</td>
+      <td>${r.pdf_pct}%</td>
+      <td>${r.stamps} ختم / ${r.unique_books} كتاب</td>
+      <td>${r.duration_sec != null ? `${r.duration_sec} ث` : '—'}</td>
+      <td>
+        <button type="button" class="ma-jump-btn" onclick="jumpToAnalyzedResearch('${_maEscape(r.session_id).replace(/'/g, "\\'")}', ${Number(r.msg_idx) || 0})">فتح البحث</button>
+      </td>
+    </tr>`).join('');
+  card.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+function jumpToAnalyzedResearch(sessionId, msgIdx) {
+  closeModelsAnalyticsModal();
+  if (typeof switchMainTab === 'function') switchMainTab('chat');
+  if (typeof selectChatSession === 'function' && sessionId) {
+    selectChatSession(sessionId);
+    setTimeout(() => {
+      const el = document.querySelector(`.chat-message[data-msg-idx="${msgIdx}"]`)
+        || document.querySelectorAll('.chat-message')[msgIdx];
+      if (el) el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }, 180);
+  }
+}
+
+window.openModelsAnalyticsDashboard = openModelsAnalyticsDashboard;
+window.closeModelsAnalyticsModal = closeModelsAnalyticsModal;
+window.refreshModelsAnalytics = refreshModelsAnalytics;
+window.sortModelsAnalyticsTable = sortModelsAnalyticsTable;
+window.selectModelAnalyticsRow = selectModelAnalyticsRow;
+window.jumpToAnalyzedResearch = jumpToAnalyzedResearch;
