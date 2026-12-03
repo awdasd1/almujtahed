@@ -4287,6 +4287,14 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   }
 
   const liveTraceId = (typeof createLiveTraceId === 'function') ? createLiveTraceId() : ('tr-' + Date.now());
+  // النموذج الفعلي الأولي للعرض في شريط المتابعة: في وضع MCP المباشر نعرض نموذج خادم MCP نفسه
+  // لا نموذج القائمة العامة (حتى لا يظهر نموذج لا دور له في الجولة — 1.10.968).
+  const traceInitModelId = (useMcpDirect && mcpDirectInfo?.entries?.[0]?.model)
+    ? mcpDirectInfo.entries[0].model
+    : executionModel;
+  const traceInitModelDisplay = (useMcpDirect && mcpDirectInfo?.entries?.[0]?.model)
+    ? cleanModelDisplayName(mcpDirectInfo.entries[0].model)
+    : modelDisplayName;
   typingBubble.innerHTML = `
     <div class="message-avatar">مج</div>
     <div class="message-content">
@@ -4298,7 +4306,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
           <span class="lt-live-dot"></span>
           <span>📡 متابعة الطلب</span>
         </button>
-        <span class="lt-live-pill" id="ltInlinePill_${liveTraceId}">جاري تهيئة المسار · النموذج: ${escapeHtml(modelDisplayName)}</span>
+        <span class="lt-live-pill" id="ltInlinePill_${liveTraceId}">جاري تهيئة المسار · النموذج: ${escapeHtml(traceInitModelDisplay)}</span>
       </div>
     </div>
   `;
@@ -4306,7 +4314,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   scrollToBottom();
   const stopAnswerClock = startChatAnswerClock(typingBubble);
   if (typeof attachLiveTraceInline === 'function') {
-    attachLiveTraceInline(liveTraceId, { model: executionModel, pillId: `ltInlinePill_${liveTraceId}` });
+    attachLiveTraceInline(liveTraceId, { model: traceInitModelId, pillId: `ltInlinePill_${liveTraceId}` });
   }
 
   const control = startChatRun();
@@ -13964,6 +13972,7 @@ function attachLiveTraceInline(traceId, opts = {}) {
 
   const onSnap = (snap) => {
     if (!snap || typeof snap !== 'object') return;
+    if (snap.status === 'not_found') return;
     _ltState.cacheById[traceId] = snap;
     _ltUpdateInlinePill(snap);
     if (_ltState.activeTraceId === traceId) {
@@ -14076,6 +14085,18 @@ function openLiveTraceModal(traceId, savedSnap = null) {
     }
   }, 200);
 
+  if (traceId) {
+    // عند فتح نافذة المتابعة أثناء طلب حي نضمن وصول أحدث لقطة فورًا
+    fetch(`/api/chat/trace/${encodeURIComponent(traceId)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (d && d.status && d.status !== 'not_found' && _ltState.activeTraceId === traceId) {
+          _ltState.cacheById[traceId] = d;
+          _ltRenderSnapshot(d);
+        }
+      }).catch(() => {});
+  }
+
   if (traceId && traceId !== _ltState.inlineTraceId) {
     // فتح اتصال SSE مستقل لهذه النافذة
     const onSnap = (snap) => {
@@ -14161,7 +14182,14 @@ function _ltRenderSnapshot(snap) {
   if (curModelEl) {
     const mName = snap.current_model_short || snap.current_model || '—';
     const vend = snap.current_vendor ? ` (${snap.current_vendor})` : '';
-    curModelEl.textContent = `${mName}${vend}`;
+    const usedArr = Array.isArray(snap.models_used) ? snap.models_used : [];
+    const others = usedArr
+      .map((m) => String(m || '').split('/').pop())
+      .filter((n) => n && n !== mName);
+    const uniqOthers = [...new Set(others)];
+    curModelEl.textContent = uniqOthers.length
+      ? `${mName}${vend} · +${uniqOthers.length} آخر (${uniqOthers.slice(0, 2).join('، ')})`
+      : `${mName}${vend}`;
   }
   if (curStepEl) {
     curStepEl.textContent = snap.current_label || _ltStageArabic(snap.current_stage);

@@ -15574,8 +15574,9 @@ def generate_anchor_panel(query: str, api_key: str, intent_genres: Optional[List
             return []
 
     per_model: Dict[str, List[str]] = {}
+    _ap_tid = _current_trace_id()
     with concurrent.futures.ThreadPoolExecutor(max_workers=max(1, len(_generators))) as ex:
-        for model_id, anchors in zip(_generators, ex.map(one_generator, _generators)):
+        for model_id, anchors in zip(_generators, ex.map(_with_trace(one_generator, _ap_tid), _generators)):
             if anchors:
                 per_model[model_id] = anchors
     if not per_model:
@@ -23580,7 +23581,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
 
         if len(calls) > 1:
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, len(calls))) as tex:
-                call_results = list(tex.map(_exec_one_call, calls))
+                call_results = list(tex.map(_with_trace(_exec_one_call, _loop_tr_id), calls))
         else:
             call_results = [_exec_one_call(c) for c in calls]
         names = []
@@ -25690,6 +25691,22 @@ def _set_current_trace_id(trace_id: Optional[str]) -> Optional[str]:
     return prev
 
 
+def _with_trace(fn, trace_id: Optional[str] = None):
+    """يلفّ أي دالة لتمرير trace_id إلى الخيوط الفرعية داخل ThreadPoolExecutor (1.10.968)."""
+    tid = str(trace_id or _current_trace_id() or "").strip() or None
+    if not tid:
+        return fn
+
+    def _wrapped(*args, **kwargs):
+        prev = _set_current_trace_id(tid)
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            _set_current_trace_id(prev)
+
+    return _wrapped
+
+
 def _prune_old_traces_locked(now_ts: float):
     if len(_LIVE_TRACES) < 30:
         return
@@ -25712,22 +25729,29 @@ def _trace_compute_progress(rec: Dict[str, Any]) -> int:
     if st in ("error", "aborted"):
         return max(10, min(95, int(rec.get("progress_pct") or 20)))
     stage = rec.get("current_stage") or "server"
+    action = rec.get("current_action") or ""
     tots = rec.get("totals") or {}
     llm_calls = int(tots.get("llm_calls") or 0)
     mcp_calls = int(tots.get("mcp_calls") or 0)
+    evs_cnt = len(rec.get("events") or [])
+    prev_p = int(rec.get("progress_pct") or 0)
     if stage == "app":
-        return 6
-    if stage == "server":
-        return 14
-    if stage == "mcp":
-        return min(72, 30 + mcp_calls * 8 + llm_calls * 10)
-    if stage == "openrouter":
+        p = 6
+    elif stage == "server":
+        p = min(28, 12 + max(0, evs_cnt - 1) * 3)
+    elif stage == "mcp":
+        p = min(78, 30 + mcp_calls * 7 + llm_calls * 8 + (3 if action == "mcp_call" else 0))
+    elif stage == "openrouter":
         if llm_calls == 0:
-            return 26
-        return min(84, 42 + llm_calls * 14 + mcp_calls * 4)
-    if stage == "finalize":
-        return 92
-    return 20
+            p = 24 if action == "llm_request" else 28
+        else:
+            p = min(88, 38 + llm_calls * 12 + mcp_calls * 4 + (3 if action == "llm_request" else 0))
+    elif stage == "finalize":
+        p = 96 if action == "finalize_done" else 91
+    else:
+        p = 20
+    # التقدم لا يتراجع للخلف أثناء سريان الطلب
+    return max(prev_p, min(97, p))
 
 
 def _trace_start(
@@ -26722,6 +26746,13 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     def _one(entry: Dict[str, Any]) -> Dict[str, Any]:
         name = str(entry.get("name") or entry.get("url") or "MCP")
         model = normalize_model_id(str(entry.get("model") or req.model or ""))
+        _one_tid = _current_trace_id()
+        if _one_tid:
+            _trace_event(
+                _one_tid, stage="server", action="mcp_connect",
+                label=f"تهيئة خادم MCP «{name}» وجلب كتالوج الأدوات",
+                model=model,
+            )
         try:
             server = {"name": name, "tools": entry.get("tools") or []}
             if entry.get("internal") or _is_internal_mcp_url(str(entry.get("url") or "")):
@@ -26730,6 +26761,12 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             else:
                 server["url"] = str(entry.get("url") or "")
                 tools, mapping = mcp_openai_tools([server])
+            if _one_tid and tools:
+                _trace_event(
+                    _one_tid, stage="server", action="mcp_ready",
+                    label=f"جاهز: خادم «{name}» ({len(tools)} أداة MCP)",
+                    model=model,
+                )
             if not tools:
                 return {"name": name, "model": model,
                         "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
@@ -26755,23 +26792,24 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                     and globals().get("_mcp_plan_brief") is _MCP_PLAN_BRIEF_ORIG
                     and globals().get("_mcp_tools_brief") is _MCP_TOOLS_BRIEF_ORIG
                 )
+                _gx_tid = _current_trace_id()
                 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as gx:
                     futs = {}
                     if getattr(req, "research_anchors", False):
                         futs["anchors"] = gx.submit(
-                            generate_anchor_panel, question, key)
+                            _with_trace(generate_anchor_panel, _gx_tid), question, key)
                     if _use_combined:
                         futs["plan_and_tools"] = gx.submit(
-                            _mcp_plan_and_tools_brief, key=key, model=model,
+                            _with_trace(_mcp_plan_and_tools_brief, _gx_tid), key=key, model=model,
                             question=question, tools=tools)
                     else:
                         if _want_plan:
                             futs["plan"] = gx.submit(
-                                _mcp_plan_brief, key=key, model=model,
+                                _with_trace(_mcp_plan_brief, _gx_tid), key=key, model=model,
                                 question=question, tools=tools)
                         if _want_tools:
                             futs["tools"] = gx.submit(
-                                _mcp_tools_brief, key=key, model=model,
+                                _with_trace(_mcp_tools_brief, _gx_tid), key=key, model=model,
                                 question=question, tools=tools)
                     for stage_key, fut in futs.items():
                         try:
@@ -26881,9 +26919,10 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             return {"name": name, "model": model,
                     "reply": f"⚠️ تعذر إكمال بحث هذا الخادم: {exc}"}
 
+    _mcp_direct_tid = _current_trace_id()
     with concurrent.futures.ThreadPoolExecutor(
             max_workers=max(1, len(entries_in))) as ex:
-        results = list(ex.map(_one, entries_in))
+        results = list(ex.map(_with_trace(_one, _mcp_direct_tid), entries_in))
     if len(results) == 1:
         reply = results[0]["reply"]
     else:
@@ -27148,11 +27187,22 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
              ("mcp_raw" if (req.raw_mcp or _is_solo_shamela_mcp_raw_request(req)) else
               ("agents" if req.agent_group else "research")))
         )
+        # في وضع MCP المباشر، النموذج الفعلي الأول هو نموذج خادم MCP المختار
+        # لا نموذج القائمة العامة (تجنّب الإيهام بظهور نموذج لا دور له في الجولة 1.10.968).
+        init_model = str(req.model or "")
+        init_thinking = str(req.thinking_level or "")
+        if req.mcp_direct:
+            for _me in (req.mcp_direct or []):
+                if isinstance(_me, dict) and str(_me.get("model") or "").strip():
+                    init_model = normalize_model_id(str(_me.get("model") or ""))
+                    if str(_me.get("thinking") or "").strip():
+                        init_thinking = str(_me.get("thinking") or "").strip()
+                    break
         _trace_start(
             tr_id,
             mode=mode_lbl,
-            model=str(req.model or ""),
-            thinking_level=str(req.thinking_level or ""),
+            model=init_model,
+            thinking_level=init_thinking,
             question=last_q,
         )
     try:
@@ -27738,7 +27788,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             # والتطعيم يُستدرك بمرور تكملي سريع في نطاقات أصحابه.
             if _advisor_agents and not _reuse_package:
                 _council_future = concurrent.futures.ThreadPoolExecutor(max_workers=1).submit(
-                    _consult_research_advisors,
+                    _with_trace(_consult_research_advisors),
                     query=search_query,
                     advisors=_advisor_agents,
                     specialists=active_agents,
@@ -28128,6 +28178,16 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             attach_reasoning(payload, ag_model, ag_thinking)
 
             def _read(body: dict) -> dict:
+                _tr = _current_trace_id()
+                _t0_r = time.monotonic()
+                _m_r = str(body.get("model") or ag_model or "")
+                if _tr:
+                    _trace_event(
+                        _tr, stage="openrouter", action="llm_request",
+                        label=f"إرسال وكيل «{'مدير الأدوات' if is_manager else 'متخصص'}» إلى OpenRouter ({_m_r})",
+                        model=_m_r,
+                        detail=f"رسائل: {len(body.get('messages') or [])} · أدوات: {len(body.get('tools') or [])}",
+                    )
                 o_req = urllib.request.Request(
                     "https://openrouter.ai/api/v1/chat/completions",
                     headers={
@@ -28138,8 +28198,33 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     },
                     data=json.dumps(body).encode("utf-8"),
                 )
-                with urllib.request.urlopen(o_req, timeout=120) as resp:
-                    return json.loads(resp.read().decode("utf-8"))
+                try:
+                    with urllib.request.urlopen(o_req, timeout=120) as resp:
+                        out_j = json.loads(resp.read().decode("utf-8"))
+                    if _tr and isinstance(out_j, dict):
+                        _u = out_j.get("usage") or {}
+                        _pt = int(_u.get("prompt_tokens") or 0)
+                        _ct = int(_u.get("completion_tokens") or 0)
+                        _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                        _tcn = len((((out_j.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or [])
+                        _trace_event(
+                            _tr, stage="openrouter", action="llm_response",
+                            label=f"عودة الوكيل من OpenRouter ({_m_r})" + (f" — {_tcn} أداة" if _tcn else ""),
+                            model=_m_r,
+                            latency_ms=(time.monotonic() - _t0_r) * 1000.0,
+                            prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                        )
+                    return out_j
+                except Exception as _exc_r:
+                    if _tr:
+                        _trace_event(
+                            _tr, stage="openrouter", action="llm_error",
+                            label=f"خطأ OpenRouter في الوكيل ({_m_r})",
+                            model=_m_r, error=True,
+                            latency_ms=(time.monotonic() - _t0_r) * 1000.0,
+                            detail=str(_exc_r)[:180],
+                        )
+                    raise
 
             try:
                 resp_data = _read(payload)
@@ -28166,10 +28251,24 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if not isinstance(args, dict):
                         args = {}
                     if mapped:
+                        _tm_tr = _current_trace_id()
+                        _tm_t0 = time.monotonic()
+                        if _tm_tr:
+                            _trace_event(_tm_tr, stage="mcp", action="mcp_call",
+                                         label=f"استدعاء MCP: {mapped['name']}",
+                                         model=ag_model, tool=mapped["name"])
+                        _tm_err = False
                         try:
                             output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args)
                         except Exception as exc:
+                            _tm_err = True
                             output = f"تعذر استدعاء الأداة: {exc}"
+                        if _tm_tr:
+                            _trace_event(_tm_tr, stage="mcp", action="mcp_done",
+                                         label=f"اكتمال MCP: {mapped['name']}",
+                                         model=ag_model, tool=mapped["name"],
+                                         latency_ms=(time.monotonic() - _tm_t0) * 1000.0,
+                                         error=_tm_err)
                         if output and not output.startswith("تعذر"):
                             if is_manager:
                                 harvested.append(f"[حزمة داخلية موثّقة | المصدر: أدوات المغني الداخلية | الأداة: {mapped['name']}] {output[:1500]}")
@@ -28410,8 +28509,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 "packages": _packages,
             }
 
+        _workers_tid = _current_trace_id()
         with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(active_agents), 12)) as executor:
-            future_to_agent = {executor.submit(_worker_subagent, pair): pair for pair in enumerate(active_agents)}
+            future_to_agent = {executor.submit(_with_trace(_worker_subagent, _workers_tid), pair): pair for pair in enumerate(active_agents)}
             for fut in concurrent.futures.as_completed(future_to_agent):
                 try:
                     res = fut.result()
@@ -28498,8 +28598,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     anchor_prefetch[str(_idx)] = _fresh + list(anchor_prefetch.get(str(_idx)) or [])
                     return _worker_subagent((_idx, _ag))
 
+                _rex_tid = _current_trace_id()
                 with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_starved[:3]), 3)) as _rex:
-                    for _new_d in _rex.map(_rebalance_one, _starved[:3]):
+                    for _new_d in _rex.map(_with_trace(_rebalance_one, _rex_tid), _starved[:3]):
                         if _new_d:
                             for _i2, _old in enumerate(subagents_dossiers):
                                 if _old.get("agent_index") == _new_d.get("agent_index"):
@@ -29207,6 +29308,16 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 effort = attach_reasoning(payload, target_model, req.thinking_level) if with_reasoning else None
 
                 def _read(body_payload: dict) -> dict:
+                    _tr = _current_trace_id()
+                    _t0_d = time.monotonic()
+                    _m_d = str(body_payload.get("model") or target_model or "")
+                    if _tr:
+                        _trace_event(
+                            _tr, stage="openrouter", action="llm_request",
+                            label=f"إرسال التحرير النهائي إلى OpenRouter ({_m_d})",
+                            model=_m_d,
+                            detail=f"رسائل: {len(body_payload.get('messages') or [])} · أدوات: {len(body_payload.get('tools') or [])}",
+                        )
                     o_req = urllib.request.Request(
                         "https://openrouter.ai/api/v1/chat/completions",
                         headers={
@@ -29217,8 +29328,33 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         },
                         data=json.dumps(body_payload).encode("utf-8")
                     )
-                    with urllib.request.urlopen(o_req, timeout=_director_http_timeout) as resp:
-                        return json.loads(resp.read().decode("utf-8"))
+                    try:
+                        with urllib.request.urlopen(o_req, timeout=_director_http_timeout) as resp:
+                            out_j = json.loads(resp.read().decode("utf-8"))
+                        if _tr and isinstance(out_j, dict):
+                            _u = out_j.get("usage") or {}
+                            _pt = int(_u.get("prompt_tokens") or 0)
+                            _ct = int(_u.get("completion_tokens") or 0)
+                            _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                            _tcn = len((((out_j.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or [])
+                            _trace_event(
+                                _tr, stage="openrouter", action="llm_response",
+                                label=f"عودة المدير من OpenRouter ({_m_d})" + (f" — {_tcn} أداة" if _tcn else " — إخراج الجواب"),
+                                model=_m_d,
+                                latency_ms=(time.monotonic() - _t0_d) * 1000.0,
+                                prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                            )
+                        return out_j
+                    except Exception as _exc_d:
+                        if _tr:
+                            _trace_event(
+                                _tr, stage="openrouter", action="llm_error",
+                                label=f"خطأ OpenRouter في التحرير ({_m_d})",
+                                model=_m_d, error=True,
+                                latency_ms=(time.monotonic() - _t0_d) * 1000.0,
+                                detail=str(_exc_d)[:180],
+                            )
+                        raise
 
                 def _finish(msg_obj: dict) -> str:
                     content = (msg_obj.get("content") or "").strip()
@@ -29324,10 +29460,24 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         if not isinstance(args, dict):
                             args = {}
                         if mapped:
+                            _dm_tr = _current_trace_id()
+                            _dm_t0 = time.monotonic()
+                            if _dm_tr:
+                                _trace_event(_dm_tr, stage="mcp", action="mcp_call",
+                                             label=f"استدعاء MCP: {mapped['name']}",
+                                             model=target_model, tool=mapped["name"])
+                            _dm_err = False
                             try:
                                 output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args)
                             except Exception as exc:
+                                _dm_err = True
                                 output = f"تعذر استدعاء الأداة: {exc}"
+                            if _dm_tr:
+                                _trace_event(_dm_tr, stage="mcp", action="mcp_done",
+                                             label=f"اكتمال MCP: {mapped['name']}",
+                                             model=target_model, tool=mapped["name"],
+                                             latency_ms=(time.monotonic() - _dm_t0) * 1000.0,
+                                             error=_dm_err)
                         else:
                             output = "الأداة غير متاحة في الخوادم المحددة"
                         dialog.append({

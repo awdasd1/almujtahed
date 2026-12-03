@@ -4224,6 +4224,59 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("openSavedMessageTrace", chat_js)
         self.assertIn("/api/chat/trace/", chat_js)
 
+    def test_live_trace_propagates_across_threads_and_uses_mcp_direct_model_1_10_968(self):
+        """عقد إصلاح 1.10.968:
+        1) `_with_trace` ينقل trace_id إلى خيوط ThreadPoolExecutor الفرعية فلا تسقط أحداث
+           MCP/OpenRouter في مسار MCP المباشر أو الوكلاء أو المراسي.
+        2) عند إرسال طلب `mcp_direct` يكون النموذج الابتدائي في التتبع هو نموذج خادم MCP نفسه
+           وليس نموذج القائمة العامة (تجنّب الإيهام بظهور نموذج لا دور له في الجولة).
+        3) `progress_pct` لا يتراجع للخلف ويتصاعد فعليًا مع كل حدث MCP وOpenRouter."""
+        import concurrent.futures
+        import server as srv
+        from pathlib import Path
+
+        self.assertTrue(hasattr(srv, "_with_trace"), "ينقص _with_trace لتمرير trace_id عبر الخيوط")
+
+        # 1) تمرير trace_id داخل ThreadPoolExecutor
+        tid = "tr-thread-prop-968"
+        srv._trace_start(tid, mode="mcp_direct", model="anthropic/claude-sonnet-5.5",
+                         thinking_level="medium", question="اختبار تمرير الخيوط")
+        prev = srv._set_current_trace_id(tid)
+        try:
+            def _child_worker(idx: int):
+                cur = srv._current_trace_id()
+                srv._trace_event(
+                    cur, stage="mcp", action="mcp_done",
+                    label=f"أداة من خيط {idx}", model="anthropic/claude-sonnet-5.5",
+                    tool=f"tool_{idx}", round_num=1, latency_ms=120,
+                )
+                return cur
+
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                seen = list(ex.map(srv._with_trace(_child_worker), [1, 2]))
+            self.assertEqual(seen, [tid, tid])
+        finally:
+            srv._set_current_trace_id(prev)
+
+        snap = srv._trace_snapshot(tid)
+        self.assertIsNotNone(snap)
+        self.assertEqual(snap["totals"]["mcp_calls"], 2)
+        self.assertGreater(snap["progress_pct"], 25)
+        self.assertEqual(snap["current_model"], "anthropic/claude-sonnet-5.5")
+
+        # 2) _chat_endpoint_sync يختار نموذج خادم MCP المباشر بدلاً من req.model العام
+        srv_txt = Path(srv.__file__).read_text(encoding="utf-8")
+        self.assertIn("if req.mcp_direct:", srv_txt)
+        self.assertIn("_with_trace(_one", srv_txt)
+        self.assertIn("_with_trace(_worker_subagent", srv_txt)
+        self.assertIn("_with_trace(_exec_one_call", srv_txt)
+        self.assertIn("_with_trace(generate_anchor_panel", srv_txt)
+
+        # 3) الواجهة تعرض نموذج خادم MCP المباشر في شريط المتابعة الأولي لا النموذج العام
+        root = Path(srv.__file__).resolve().parent
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("traceInitModelId", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()
