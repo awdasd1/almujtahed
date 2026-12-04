@@ -29403,7 +29403,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 f"(مفروض حتميًا على الأدوات؛ ويُحظر ذكر أو نسبة أي نقل لكتاب متأخر عن هذا العام)."
                 if _eff_dm else ""
             )
-            _depth_note = _research_depth_instruction(req.research_depth)
+            _depth_note = _research_depth_guidance(req.research_depth)
             _sys_parts = [
                 f"أنت الوكيل التخصصي: «{ag_name_l}»." + (f" تخصصك: {ag_desc_l}." if ag_desc_l else ""),
                 str(ag.get("system_prompt") or ag.get("systemPrompt") or "").strip(),
@@ -29653,14 +29653,18 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             )
             if _use_scoped_mcp:
                 # مسار MCP السريع للوكيل (عدسة MCP المغني الداخلية أو خادم MCP خارجي)
+                _mcp_failed = False
                 try:
                     rep, mcp_cits = _mcp_collector_report(ag, search_query)
                 except Exception as exc:
+                    _mcp_failed = True
+                    print(f"❌ [Scoped MCP Agent Error] «{ag_name}»: {type(exc).__name__}: {exc}", flush=True)
                     rep, mcp_cits = f"تعذر جمع هذا الوكيل عبر MCP: {exc}", []
                 return {
                     "name": ag_name, "desc": ag_desc, "model": ag_model,
                     "books": ag_books, "core_rank": ag.get("_core_rank", 99),
                     "agent_index": idx, "citations": mcp_cits, "report": rep,
+                    "failed": _mcp_failed,
                 }
 
             if not cits:
