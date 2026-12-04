@@ -30698,7 +30698,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
 
             safe_max_output_tokens = _custom_output_limit(req.max_tokens) if req.custom_generation else _get_safe_max_tokens_for_model(call_model, req.max_tokens)
             applied_effort = None
-            _director_http_timeout = 90 if _sufficiency_short else 180
+            _director_http_timeout = 90 if _sufficiency_short else (360 if subagents_dossiers else 240)
 
             def _query_openrouter(target_model: str, max_tok: Optional[int] = None, with_reasoning: bool = True, allow_tools: bool = True):
                 nonlocal applied_effort
@@ -31013,8 +31013,54 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             except Exception as e:
                 if str(call_model or "").startswith("local:"):
                     live_reply = "تعذر تشغيل النموذج المحلي. تأكد أن ملف GGUF سليم وأن ذاكرة الجهاز تكفي لتحميله."
-                live_error = f"{type(e).__name__}: {str(e)[:200]}"
-                print(f"Live model query error for {call_model}: {type(e).__name__}: {str(e)[:300]}", flush=True)
+                else:
+                    live_error = f"{type(e).__name__}: {str(e)[:200]}"
+                    print(f"Live model query error for {call_model}: {type(e).__name__}: {str(e)[:300]}", flush=True)
+                    # أخطاء الشبكة أو انتهاء مهلة المزوّد المؤقتة (مثل 504/502/503/524/Timeout):
+                    # لا تُهدر تقارير الفريق (101+ شاهدًا) بفشل واحد — أعد المحاولة أولًا بلا تفكير
+                    # ثقيل لتقليص زمن الاستجابة، ثم إن تكرر الفشل حوّل التوليف للنموذج الاحتياطي.
+                    _err_low = str(e).lower()
+                    _is_transient = any(k in _err_low for k in ("504", "502", "503", "524", "429", "timeout", "timed out", "temporar", "overloaded", "gateway"))
+                    if _is_transient:
+                        try:
+                            print(f"🔄 [Director Retry] إعادة توليف {call_model} بعد خطأ مؤقت بتفكير منخفض/بلا تفكير...", flush=True)
+                            live_reply = _query_openrouter(
+                                call_model,
+                                min(65536, max(safe_max_output_tokens, 24576)),
+                                with_reasoning=False,
+                                allow_tools=not (_synthesis_mode or _sufficiency_short or bool(subagents_dossiers)),
+                            )
+                            if (live_reply or "").strip():
+                                live_error = None
+                                print(f"✅ [Director Retry] نجحت إعادة التوليف بـ {call_model} ({len(live_reply)} حرفًا)", flush=True)
+                        except Exception as _r1_err:
+                            live_error = f"{type(_r1_err).__name__}: {str(_r1_err)[:200]}"
+                            print(f"⚠ [Director Retry] فشلت الإعادة على {call_model}: {_r1_err}", flush=True)
+                    if not (live_reply or "").strip() and (subagents_dossiers or retrieved_citations):
+                        _fallback_models = [
+                            m for m in (_SYNTHESIS_RESCUE_MODEL, "google/gemini-2.5-pro", "google/gemini-2.5-flash")
+                            if m and m != call_model
+                        ]
+                        for _fb_m in _fallback_models:
+                            try:
+                                print(f"🛟 [Director Fallback] تحويل التوليف إلى النموذج الاحتياطي {_fb_m} بعد تعذر {call_model}...", flush=True)
+                                _fb_out = call_openrouter_raw(
+                                    model_id=_fb_m,
+                                    messages=messages_payload,
+                                    api_key=key,
+                                    temperature=_sampling_temperature(),
+                                    max_tokens=resolve_model_max_output_tokens(_fb_m),
+                                    timeout=420,
+                                    thinking_level="low",
+                                ) or ""
+                                if len(_fb_out.strip()) >= 800:
+                                    live_reply = _fb_out
+                                    live_error = None
+                                    applied_effort = "low"
+                                    print(f"🛟 [Director Fallback] نجح التوليف الاحتياطي بـ {_fb_m} ({len(_fb_out)} حرفًا)", flush=True)
+                                    break
+                            except Exception as _fb_err:
+                                print(f"⚠ [Director Fallback] فشل {_fb_m}: {_fb_err}", flush=True)
         except Exception as outer_e:
             print(f"Outer live model handler error: {outer_e}")
 
