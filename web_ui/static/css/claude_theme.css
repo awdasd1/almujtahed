@@ -3947,6 +3947,102 @@ input:checked+.slider-toggle:before {
   flex-shrink: 0;
 }
 
+.chat-checklist-year-row {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: default;
+}
+
+.chat-checklist-year-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  cursor: pointer;
+  margin: 0;
+}
+
+.chat-checklist-year-label input {
+  margin-top: 0;
+}
+
+.chat-checklist-year-input-wrap {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+}
+
+.chat-checklist-year-input {
+  width: 82px;
+  padding: 3px 7px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 6px;
+  background: var(--bg-surface, #fff);
+  color: var(--text-main);
+  font-size: 12px;
+  font-weight: 600;
+  text-align: center;
+  direction: ltr;
+  margin-top: 0 !important;
+}
+
+.chat-checklist-year-input:focus {
+  outline: none;
+  border-color: var(--accent-clay, #c66a42);
+}
+
+.chat-checklist-year-suffix {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  font-weight: 600;
+}
+
+.chat-checklist-depth-row {
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  cursor: default;
+}
+
+.chat-checklist-depth-label {
+  font-size: 12px;
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.chat-checklist-depth-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 2px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 8px;
+  background: var(--bg-surface, rgba(255, 255, 255, 0.7));
+}
+
+.chat-depth-pill {
+  border: none;
+  background: transparent;
+  color: var(--text-secondary);
+  font-family: inherit;
+  font-size: 11.5px;
+  font-weight: 600;
+  padding: 4px 9px;
+  border-radius: 6px;
+  cursor: pointer;
+  transition: background 0.15s ease, color 0.15s ease;
+}
+
+.chat-depth-pill:hover {
+  background: rgba(29, 78, 137, 0.1);
+  color: var(--text-main);
+}
+
+.chat-depth-pill.is-active {
+  background: var(--accent-clay, #c66a42);
+  color: #fff;
+}
+
 .form-group {
   display: flex;
   flex-direction: column;

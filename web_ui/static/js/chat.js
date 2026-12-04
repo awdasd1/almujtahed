@@ -4215,7 +4215,11 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     && isSoloShamelaMcpRawRequest(assignedGroupPayload, mcpPayload);
   const useRawMcp = !!window.chatRawMcp || soloShamelaRaw;
   let sendWitnessLimit = (typeof currentWitnessCount === 'function') ? currentWitnessCount() : 50;
-  let sendDeathMax = (typeof currentDeathMax === 'function') ? currentDeathMax() : null;
+  const checklistDeathMax = (!freeMode && !customMode && typeof chatChecklistDeathMax === 'function')
+    ? chatChecklistDeathMax() : null;
+  let sendDeathMax = checklistDeathMax != null
+    ? checklistDeathMax
+    : ((typeof currentDeathMax === 'function') ? currentDeathMax() : null);
   let sendDeathMin = null;
   let sendIntentGenres = (typeof currentIntentGenres === 'function') ? currentIntentGenres() : null;
   let sendSelectedBooks = null;
@@ -4354,7 +4358,8 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         selected_books: sendSelectedBooks,
         selected_categories: sendSelectedCategories,
         custom_focus_topics: sendFocusTopics,
-        web_search: (freeMode || customMode) ? chatWebSearchOn : null,
+        web_search: (freeMode || customMode) ? chatWebSearchOn : (chatResearchOption('web_search') ? true : null),
+        research_depth: freeMode ? null : (typeof chatResearchDepth === 'function' ? chatResearchDepth() : 'medium'),
         research_command: freeMode ? null : ((options && options.researchCommand) || null),
         discussion_mode: (options && options.discussionMode) || (discussionState(session.id) === 'open' ? 'open' : null),
         risk_control: (options && options.riskControl && options.riskControl.length) ? { items: options.riskControl } : null,
@@ -6064,41 +6069,109 @@ function syncMcpForAgentsCheckbox() {
 window.syncMcpForAgentsCheckbox = syncMcpForAgentsCheckbox;
 
 // خيارات البحث في قائمة وكلاء المجموعة: مراسي البحث والبحث الدلالي،
-// وطباعة منسقة مع الحواشي، ورسم خطة البحث وفهارسها، ومدير الأدوات.
-// مفعّلة افتراضيًا؛ بحث لا تُفعَّل فيه يذهب سؤاله كما هو إلى مدير
-// المجموعة بلا مراسٍ ولا تنسيق طباعي ولا خطة وفهارس ولا مدير أدوات.
+// وطباعة منسقة مع الحواشي، ورسم خطة البحث وفهارسها، ومدير الأدوات،
+// بالإضافة إلى: بحث في الشبكة (Tavily)، المصادر إلى عام (سقف الوفاة)، ومستوى البحث (مختصر/متوسط/موسع).
 const CHAT_RESEARCH_OPTION_KEYS = {
   anchors: 'almojtahed_chat_research_anchors',
   print: 'almojtahed_chat_print_format',
   plan: 'almojtahed_chat_plan_indexes',
   tools: 'almojtahed_chat_tools_manager',
+  web_search: 'almojtahed_chat_web_search_opt',
+  death_max_on: 'almojtahed_chat_death_max_on',
+};
+const CHAT_RESEARCH_OPTION_DEFAULTS = {
+  anchors: true,
+  print: true,
+  plan: true,
+  tools: true,
+  web_search: false,
+  death_max_on: false,
 };
 const CHAT_RESEARCH_OPTION_BOXES = {
   anchors: 'chatAnchorsCheckbox',
   print: 'chatPrintFormatCheckbox',
   plan: 'chatPlanIndexesCheckbox',
   tools: 'chatToolsManagerCheckbox',
+  web_search: 'chatWebSearchOptCheckbox',
+  death_max_on: 'chatDeathMaxOptCheckbox',
 };
+const CHAT_DEATH_MAX_YEAR_KEY = 'almojtahed_chat_death_max_year';
+const CHAT_RESEARCH_DEPTH_KEY = 'almojtahed_chat_research_depth';
 
 function chatResearchOption(name) {
   const key = CHAT_RESEARCH_OPTION_KEYS[name];
-  if (!key) return true;
+  const defVal = Object.prototype.hasOwnProperty.call(CHAT_RESEARCH_OPTION_DEFAULTS, name)
+    ? CHAT_RESEARCH_OPTION_DEFAULTS[name] : true;
+  if (!key) return defVal;
   const raw = localStorage.getItem(key);
-  return raw === null ? true : raw === '1';
+  return raw === null ? defVal : raw === '1';
 }
 
 function setChatResearchOption(name, checked) {
   const key = CHAT_RESEARCH_OPTION_KEYS[name];
   if (!key) return;
   localStorage.setItem(key, checked ? '1' : '0');
+  if (name === 'death_max_on' && checked) {
+    const inp = document.getElementById('chatDeathMaxYearInput');
+    if (inp && !String(inp.value || '').trim()) {
+      setTimeout(() => { try { inp.focus(); } catch (e) {} }, 0);
+    }
+  }
   syncChatResearchOptions();
 }
 window.setChatResearchOption = setChatResearchOption;
+
+function setChatChecklistDeathMaxYear(val) {
+  const clean = String(val || '').replace(/[^\d]/g, '').slice(0, 4);
+  localStorage.setItem(CHAT_DEATH_MAX_YEAR_KEY, clean);
+  if (clean) {
+    const yr = parseInt(clean, 10);
+    if (Number.isFinite(yr) && yr > 0) {
+      localStorage.setItem(CHAT_RESEARCH_OPTION_KEYS.death_max_on, '1');
+      const box = document.getElementById(CHAT_RESEARCH_OPTION_BOXES.death_max_on);
+      if (box) box.checked = true;
+    }
+  }
+}
+window.setChatChecklistDeathMaxYear = setChatChecklistDeathMaxYear;
+
+function chatChecklistDeathMax() {
+  if (!chatResearchOption('death_max_on')) return null;
+  const raw = localStorage.getItem(CHAT_DEATH_MAX_YEAR_KEY) || '';
+  const yr = parseInt(raw, 10);
+  return (Number.isFinite(yr) && yr > 0 && yr <= 1500) ? yr : null;
+}
+window.chatChecklistDeathMax = chatChecklistDeathMax;
+
+function chatResearchDepth() {
+  const raw = String(localStorage.getItem(CHAT_RESEARCH_DEPTH_KEY) || 'medium').trim().toLowerCase();
+  if (raw === 'brief' || raw === 'medium' || raw === 'detailed') return raw;
+  return 'medium';
+}
+window.chatResearchDepth = chatResearchDepth;
+
+function setChatResearchDepth(depth) {
+  const d = (depth === 'brief' || depth === 'detailed') ? depth : 'medium';
+  localStorage.setItem(CHAT_RESEARCH_DEPTH_KEY, d);
+  syncChatResearchOptions();
+}
+window.setChatResearchDepth = setChatResearchDepth;
 
 function syncChatResearchOptions() {
   Object.keys(CHAT_RESEARCH_OPTION_BOXES).forEach((name) => {
     const box = document.getElementById(CHAT_RESEARCH_OPTION_BOXES[name]);
     if (box) box.checked = chatResearchOption(name);
+  });
+  const yrInp = document.getElementById('chatDeathMaxYearInput');
+  if (yrInp) {
+    const savedYr = localStorage.getItem(CHAT_DEATH_MAX_YEAR_KEY) || '';
+    if (yrInp.value !== savedYr && document.activeElement !== yrInp) {
+      yrInp.value = savedYr;
+    }
+  }
+  const curDepth = chatResearchDepth();
+  document.querySelectorAll('#chatResearchDepthGroup .chat-depth-pill').forEach((btn) => {
+    btn.classList.toggle('is-active', btn.getAttribute('data-depth') === curDepth);
   });
 }
 window.syncChatResearchOptions = syncChatResearchOptions;

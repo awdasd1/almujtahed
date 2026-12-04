@@ -4770,6 +4770,103 @@ class McpSearchUpgradeTests(unittest.TestCase):
             slm.get_page = orig_get_page
             slm._DOSSIER_CACHE.clear()
 
+    def test_checklist_web_year_depth_options_1_10_977(self):
+        """عقد الخيارات الثلاثة الجديدة في قائمة تحديد الوكلاء وضبطها خادميًا (1.10.977):
+        1) «بحث في الشبكة» (Tavily) — يكتب فقط «بحث في الشبكة» ويُلحق أداة search_web في حلقة MCP.
+        2) «المصادر الى عام» — حقل عام وفاة آخر عالم يُفرض حتميًا في death_max على جميع أدوات البحث والدوسيهات.
+        3) «مستوى البحث» (مختصر / متوسط / موسع) — يضبط توجيه النموذج وإعادة صياغة السؤال والتوكنات وbrief=True."""
+        import types
+        from pathlib import Path
+        import server as srv
+
+        root = Path(srv.__file__).resolve().parent
+        html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+
+        # 1) التحقق من النصوص والعناصر في الواجهة
+        self.assertIn("<span>بحث في الشبكة</span>", html)
+        self.assertIn("<span>المصادر الى عام</span>", html)
+        self.assertIn('id="chatDeathMaxYearInput"', html)
+        self.assertIn('id="chatResearchDepthGroup"', html)
+        for lbl in ("مختصر", "متوسط", "موسع"):
+            self.assertIn(f">{lbl}<", html)
+        for sym in ("chatChecklistDeathMax", "setChatChecklistDeathMaxYear", "chatResearchDepth", "setChatResearchDepth", "research_depth:"):
+            self.assertIn(sym, js)
+
+        # 2) تطبيع مستويات البحث والتوجيهات الذكائية
+        self.assertEqual(srv._normalize_research_depth("مختصر"), "brief")
+        self.assertEqual(srv._normalize_research_depth("متوسط"), "medium")
+        self.assertEqual(srv._normalize_research_depth("موسع"), "detailed")
+        self.assertIsNone(srv._normalize_research_depth(None))
+
+        base = dict(research_anchors=False, print_format=False, plan_indexes=False, tools_manager=False)
+        self.assertEqual(srv._mcp_guidance_system(types.SimpleNamespace(**base)), "")
+        g_all = srv._mcp_guidance_system(types.SimpleNamespace(
+            **base, death_max=500, web_search=True, research_depth="brief"
+        ))
+        self.assertIn("500هـ", g_all)
+        self.assertIn("search_web", g_all)
+        self.assertIn("مختصر", g_all)
+        self.assertIn("التوكنات", g_all)
+
+        # 3) التحقق التنفيذي داخل _mcp_model_loop: فرض death_max + brief=True + تنفيذ search_web (Tavily)
+        dispatched = []
+        tavily_calls = []
+        seen_payloads = []
+        call_round = {"n": 0}
+
+        def fake_read(payload):
+            call_round["n"] += 1
+            seen_payloads.append(dict(payload))
+            if call_round["n"] == 1:
+                return {"choices": [{"message": {"content": "", "tool_calls": [
+                    {"id": "c1", "function": {"name": "m0_fiqh_dossier", "arguments": '{"topic": "البيع", "death_max": 900}'}},
+                    {"id": "c2", "function": {"name": "search_web", "arguments": '{"query": "حكم المسألة المعاصرة"}'}},
+                ]}}]}
+            return {"choices": [{"message": {"content": "إجابة مختصرة موثقة."}}]}
+
+        orig_dispatch = srv._mcp_dispatch
+        orig_tavily = srv._tavily_search_sync
+        try:
+            def fake_dispatch(name, args, request):
+                dispatched.append((name, dict(args)))
+                return {"status": "ok", "hits": 1}
+
+            def fake_tavily(query, key, max_results=5, include_domains=None, timeout=35, search_depth="advanced"):
+                tavily_calls.append({"query": query, "key": key, "max_results": max_results, "search_depth": search_depth})
+                return {"answer": "خلاصة ويب", "results": [{"title": "مصدر", "url": "https://example.com", "content": "نص"}]}
+
+            srv._mcp_dispatch = fake_dispatch
+            srv._tavily_search_sync = fake_tavily
+            out = srv._mcp_model_loop(
+                key="k", model="anthropic/claude-sonnet-4.5", request=None,
+                messages=[{"role": "user", "content": "ما حكم البيع؟"}],
+                tools=[{"type": "function", "function": {"name": "m0_fiqh_dossier"}}, srv._tavily_mcp_tool_spec()],
+                mapping={
+                    "m0_fiqh_dossier": {"name": "fiqh_dossier", "url": ""},
+                    "search_web": {"name": "search_web", "kind": "tavily", "url": ""},
+                },
+                thinking_level="none",
+                guidance=g_all,
+                enforced_death_max=500,
+                research_depth="brief",
+                tavily_key="tvly-test-key",
+                read_fn=fake_read,
+            )
+            self.assertEqual(out["text"], "إجابة مختصرة موثقة.")
+            self.assertEqual(len(dispatched), 1)
+            dname, dargs = dispatched[0]
+            self.assertEqual(dname, "fiqh_dossier")
+            self.assertEqual(dargs.get("death_max"), 500, "لم يُقيد death_max حتميًا بالسقف 500 عند تمرير 900")
+            self.assertIs(dargs.get("brief"), True, "لم يُفرض brief=True تلقائيًا في مستوى البحث المختصر")
+            self.assertEqual(len(tavily_calls), 1)
+            self.assertEqual(tavily_calls[0]["key"], "tvly-test-key")
+            self.assertEqual(tavily_calls[0]["search_depth"], "basic")
+            self.assertLessEqual(seen_payloads[0]["max_tokens"], 3584)
+        finally:
+            srv._mcp_dispatch = orig_dispatch
+            srv._tavily_search_sync = orig_tavily
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2294,6 +2294,7 @@ class ChatRequest(BaseModel):
     print_format: bool = True  # خيار «طباعة منسقة مع الحواشي»: معطّلًا لا يخرج البحث منسقًا طباعيًا
     plan_indexes: bool = True  # خيار «رسم خطة البحث وفهارسها»: معطّلًا لا يرسم وكيل الخطة خطة ولا فهارس
     tools_manager: bool = True  # خيار «مدير الأدوات»: معطّلًا لا يعمل مدير أدوات ولو كان في المجموعة؛ ومفعّلًا بلا مدير في المجموعة يُضاف الافتراضي
+    research_depth: Optional[str] = None  # مستوى البحث: 'brief' (مختصر) | 'medium' (متوسط) | 'detailed' (موسع) — يضبط توجيه النموذج وإعادة صياغة السؤال والتوكنات والجولات (1.10.977)
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
     is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
     trace_id: Optional[str] = None  # معرّف تتبّع الطلب الحي في الوقت الفعلي (1.10.967)
@@ -23401,10 +23402,103 @@ def _is_solo_shamela_mcp_raw_request(req: "ChatRequest") -> bool:
     return False
 
 
+_MCP_DEATH_MAX_TOOLS = frozenset({
+    "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
+    "search_library", "search_batch", "search_headings", "survey_topic", "dossier_topic",
+    "creed_issue", "creed_search", "qawaid_search", "tarikh_search",
+})
+
+_MCP_BRIEF_CAPABLE_TOOLS = frozenset({
+    "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
+    "hadith_dossier", "ayah_dossier", "word_dossier",
+})
+
+
+def _normalize_research_depth(val: Any) -> Optional[str]:
+    """تطبيع مستوى البحث المطلوب إلى 'brief' | 'medium' | 'detailed' أو None."""
+    s = str(val or "").strip().lower()
+    if not s:
+        return None
+    if s in ("brief", "short", "concise", "مختصر", "موجز"):
+        return "brief"
+    if s in ("medium", "moderate", "balanced", "متوسط", "متوازن"):
+        return "medium"
+    if s in ("detailed", "expanded", "deep", "long", "موسع", "موسّع", "مفصل", "مفصّل"):
+        return "detailed"
+    return None
+
+
+def _research_depth_guidance(depth: Optional[str]) -> str:
+    """توجيه ذكائي لضبط مستوى البحث (مختصر / متوسط / موسع): يوجّه النموذج
+    لإعادة صياغة السؤال وفهم نطاقه وتنظيم الجولات والحفاظ على التوكنات."""
+    d = _normalize_research_depth(depth)
+    if d == "brief":
+        return (
+            "مستوى البحث — مختصر (ملزم للحفاظ على التوكنات والإيجاز الدقيق):\n"
+            "  • افهم المقصود الدقيق من سؤال الباحث وأعد صياغة توجهك البحثي على قدر السؤال تمامًا بلا تشعيب ولا استطراد ولا مقدمات مطوّلة.\n"
+            "  • حافظ على التوكنات بذكاء: استدعِ الدوسيه المناسب بمعامل `brief=True` واكتفِ بجولة إلى جولتين فقط، ولا تفتح صفحات إضافية إلا عند ضرورة حتمية.\n"
+            "  • قدّم إجابة علمية مركّزة وافية وموجزة في فقرات قصيرة مكثّفة (تحرير المسألة أو الحكم مباشرةً + أهم الأقوال والأدلة المحورية باختصار + التوثيق المباشر المقتضب) دون إطالة ولا إسهاب."
+        )
+    if d == "medium":
+        return (
+            "مستوى البحث — متوسط (تحرير علمي متوازن):\n"
+            "  • أعد صياغة محاور السؤال وتنظيمه في عناصر واضحة متناسبة تمامًا مع حجم المطلوب دون اختصار مخلّ ولا تطويل مملّ.\n"
+            "  • اعرض تحرير محل النزاع والأقوال المذهبية المعتمدة وأهم الأدلة ومناقشتها والترجيح والتوثيق المنضبط في 2 إلى 4 جولات بحثية مركّزة، وتجنّب الاستطراد في الفروع الهامشية."
+        )
+    if d == "detailed":
+        return (
+            "مستوى البحث — موسع (بحث علمي استقصائي معمّق وشامل):\n"
+            "  • وسّع النظر في سؤال الباحث إلى أصوله ومقدماته وفروعه ولوازمه، وأعد صياغة محاوره صياغةً استقصائيةً محكمة.\n"
+            "  • استوعب أقوال المذاهب بطبقاتها الثلاث (المتقدمون · المتوسطون · المتأخرون) مع الأقوال المنفردة والمتفرعة، وخرّج جميع الأدلة القرآنية والحديثية والأثرية والأصولية والمقاصدية وناقشها وردّ على الاعتراضات، واذكر الثمرة والتطبيقات بتوثيق مستفيض.\n"
+            "  • استفد من النصوص الكاملة في الدوسيهات (`brief=False`) وافتح الفصول الممتدة عبر `read_pages_batch(scope='section')` متى احتجت لاستيفاء الدليل أو التفريع."
+        )
+    return ""
+
+
+def _tavily_mcp_tool_spec() -> Dict[str, Any]:
+    """تعريف أداة البحث في الشبكة (Tavily) لإلحاقها بحلقة MCP عند تفعيل خيار «بحث في الشبكة»."""
+    return {
+        "type": "function",
+        "function": {
+            "name": "search_web",
+            "description": (
+                "بحث حيّ في شبكة الإنترنت عبر محرك Tavily AI — استدعِ هذه الأداة عند الحاجة إلى "
+                "معلومات معاصرة، قرارات ومقالات حديثة، إحصاءات، أو حقائق خارج المكتبة الشاملة، "
+                "واذكر روابط المصادر في الجواب. لا تجعلها بديلًا عن المصادر التراثية الأصلية فيما له شاهد في الشاملة."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "عبارة البحث الدقيقة في الشبكة (عربية أو إنجليزية)"},
+                    "max_results": {"type": "integer", "description": "عدد النتائج المطلوبة (3 إلى 8، الافتراضي 5)"},
+                    "search_depth": {"type": "string", "enum": ["basic", "advanced"], "description": "عمق البحث (basic للمختصر، advanced للمتوسط والموسع)"},
+                },
+                "required": ["query"],
+            },
+        },
+    }
+
+
+def _resolve_tavily_key_for_req(req: "ChatRequest", request: Any) -> str:
+    """استخراج مفتاح Tavily من خزينة المالك أو من providers المرسلة في الطلب."""
+    key = ""
+    try:
+        if request is not None:
+            key = (load_provider_keys(current_owner_id(request)).get("tavily") or "").strip()
+    except Exception:
+        key = ""
+    if not key and isinstance(getattr(req, "providers", None), dict):
+        key = str(req.providers.get("tavily") or "").strip()
+    return key
+
+
 def _mcp_guidance_system(req: "ChatRequest") -> str:
-    """توجيه أدوات المغني الأربعة داخل حلقة نموذج MCP (النمط الموجّه):
-    إرشاد لكيفية الاستعلام والعرض فحسب — لا استرجاع محلي ولا فريق.
-    فارغ حين تكون الأربعة معطلة كلها (النمط المجرد)."""
+    """توجيه أدوات المغني داخل حلقة نموذج MCP:
+    يشمل الخيارات الأربعة (الخطة، المراسي، الأدوات، الطباعة) + الخيارات الجديدة
+    (بحث في الشبكة عبر Tavily، المصادر إلى عام وفاة محدد، ومستوى البحث مختصر/متوسط/موسع).
+    فارغ تمامًا حين تكون جميعها معطلة (النمط المجرد)."""
     parts = []
     if getattr(req, "plan_indexes", False):
         parts.append("رسم الخطة: التزم محاور خطة البحث وترتيبها في استعلاماتك، "
@@ -23426,6 +23520,22 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
                      "نقل (الكتاب، الجزء، الصفحة). ويُمنع إنشاء أي جداول "
                      "مطلقًا (لا HTML ولا ماركداون) لأن للتطبيق أداة "
                      "خاصة لرسم الجداول متى احتاجها الباحث.")
+    _dmax = _parse_death_year(getattr(req, "death_max", None))
+    if _dmax:
+        parts.append(
+            f"تحديد الطبقة الزمنية (المصادر إلى عام {_dmax}هـ — ملزم): "
+            f"اقصر البحث والاستشهاد والاعتماد على العلماء المتوفين سنة {_dmax}هـ فما قبلها حصرًا، "
+            f"ومرّر `death_max={_dmax}` في أدوات البحث، واستبعد أي كتاب أو عالم توفي بعد عام {_dmax}هـ استبعادًا تامًا."
+        )
+    if getattr(req, "web_search", None) is True:
+        parts.append(
+            "بحث في الشبكة (Tavily): أداة `search_web` متاحة بيدك للبحث الحيّ في الإنترنت عند الحاجة إلى "
+            "معلومات حديثة أو مصادر خارج الشاملة؛ وثّق روابط الويب بوضوح عند استخدامها، ولا تجعلها بديلًا "
+            "عن المصادر التراثية الأصلية في المكتبة الشاملة فيما له شاهد فيها."
+        )
+    _depth_txt = _research_depth_guidance(getattr(req, "research_depth", None))
+    if _depth_txt:
+        parts.append(_depth_txt)
     if not parts:
         return ""
     return "توجيهات بحث من تطبيق المغني:\n" + "\n".join(f"- {p}" for p in parts)
@@ -23511,22 +23621,38 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                     server_instructions: Optional[str] = None,
                     max_rounds: int = 24,
                     temperature: float = 0.2,
-                    read_fn: Any = None) -> Dict[str, Any]:
+                    read_fn: Any = None,
+                    enforced_death_max: Optional[int] = None,
+                    research_depth: Optional[str] = None,
+                    tavily_key: Optional[str] = None) -> Dict[str, Any]:
     """حلقة نموذج يقود أدوات MCP بنفسه.
     يمرر server_instructions القادم رسميًا من بروتوكول initialize لخادم MCP
     (مثل Claude Desktop وCursor)، ولا يضيف من توجيهات التطبيق شيئًا
-    عند guidance=None (النمط المجرد)."""
+    عند guidance=None (النمط المجرد).
+    يفرض سقف الوفاة enforced_death_max حتميًا على أدوات الشاملة، ويضبط
+    مستوى البحث research_depth (brief/medium/detailed)، وينفّذ أداة
+    search_web (Tavily) متى فُعّلت (1.10.977)."""
 
     def _read(payload: dict) -> dict:
         return _openrouter_chat_read(key, payload)
 
     read = read_fn or _read
+    depth_norm = _normalize_research_depth(research_depth)
+    eff_max_rounds = int(max_rounds)
+    model_max_out = resolve_model_max_output_tokens(model)
+    if depth_norm == "brief":
+        eff_max_rounds = min(eff_max_rounds, 5)
+        _has_think = str(thinking_level or "").strip().lower() not in ("", "none", "off", "0", "false")
+        model_max_out = min(model_max_out, 6144 if _has_think else 3584)
+    elif depth_norm == "medium":
+        eff_max_rounds = min(eff_max_rounds, 12)
+
     sys_parts = [str(p).strip() for p in (server_instructions, guidance) if p and str(p).strip()]
     sys_prompt = "\n\n".join(sys_parts)
     dialog = ([{"role": "system", "content": sys_prompt}] if sys_prompt else []) + list(messages)
     payload: Dict[str, Any] = {
         "model": model, "messages": dialog, "temperature": float(temperature),
-        "max_tokens": resolve_model_max_output_tokens(model), "tools": tools, "tool_choice": "auto",
+        "max_tokens": model_max_out, "tools": tools, "tool_choice": "auto",
     }
     attach_reasoning(payload, model, thinking_level)
     trace: List[str] = []
@@ -23534,7 +23660,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     t0 = time.time()
     t_rnd = t0
     data = read(payload)
-    for rnd in range(1, max_rounds + 1):
+    for rnd in range(1, eff_max_rounds + 1):
         if isinstance(data, dict) and data.get("error"):
             raise RuntimeError(f"خطأ المزود: {str(data.get('error'))[:300]}")
         msg = (data.get("choices") or [{}])[0].get("message") or {}
@@ -23576,19 +23702,58 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             if mapped:
                 mname = mapped["name"]
                 is_err = False
+                # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة عند تفعيل «المصادر إلى عام»
+                if enforced_death_max and mname in _MCP_DEATH_MAX_TOOLS:
+                    _cur_dm = _parse_death_year(args.get("death_max"))
+                    args["death_max"] = min(_cur_dm, int(enforced_death_max)) if _cur_dm else int(enforced_death_max)
+                    if mname == "search_batch" and isinstance(args.get("queries"), list):
+                        for _qi in args["queries"]:
+                            if isinstance(_qi, dict):
+                                _qdm = _parse_death_year(_qi.get("death_max"))
+                                _qi["death_max"] = min(_qdm, int(enforced_death_max)) if _qdm else int(enforced_death_max)
+                # ضبط وضع الاختصار التلقائي على الدوسيهات في مستوى «مختصر» للحفاظ على التوكنات
+                if depth_norm == "brief" and mname in _MCP_BRIEF_CAPABLE_TOOLS:
+                    args["brief"] = True
                 _q_hint = str(args.get("topic") or args.get("query") or args.get("text") or (args.get("texts")[0] if isinstance(args.get("texts"), list) and args.get("texts") else "") or "").strip()[:80]
                 _t_mcp0 = time.monotonic()
+                _stage_name = "web" if mapped.get("kind") == "tavily" else "mcp"
                 if _loop_tr_id:
                     _trace_event(
-                        _loop_tr_id, stage="mcp", action="mcp_call",
-                        label=f"استدعاء أداة MCP: {mname}",
+                        _loop_tr_id, stage=_stage_name, action="mcp_call",
+                        label=("بحث في الشبكة (Tavily)" if _stage_name == "web" else f"استدعاء أداة MCP: {mname}"),
                         model=model, tool=mname, round_num=rnd,
                         detail=_q_hint,
                     )
                 _cached_hit = False
                 _res_hint = ""
                 try:
-                    if mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
+                    if mapped.get("kind") == "tavily":
+                        _tkey = (tavily_key or "").strip()
+                        if not _tkey:
+                            is_err = True
+                            content = json.dumps({"status": "error", "message": "مفتاح Tavily غير مضبوط في تبويب الخدمات"}, ensure_ascii=False)
+                        else:
+                            _tq = str(args.get("query") or "").strip()[:400]
+                            _tmax = max(1, min(int(args.get("max_results") or (3 if depth_norm == "brief" else 5)), 8))
+                            _tdep = str(args.get("search_depth") or ("basic" if depth_norm == "brief" else "advanced"))
+                            _tav_res = _tavily_search_sync(_tq, _tkey, max_results=_tmax, search_depth=_tdep)
+                            _tav_out = {
+                                "status": "ok",
+                                "provider": "Tavily",
+                                "query": _tq,
+                                "answer": str(_tav_res.get("answer") or "")[:1800],
+                                "results": [
+                                    {
+                                        "title": str(r.get("title") or "")[:220],
+                                        "url": str(r.get("url") or ""),
+                                        "content": str(r.get("content") or "")[:(700 if depth_norm == "brief" else 1400)],
+                                    }
+                                    for r in (_tav_res.get("results") or [])[:_tmax]
+                                ],
+                            }
+                            _res_hint = f"{len(_tav_out['results'])} نتيجة ويب"
+                            content = json.dumps(_tav_out, ensure_ascii=False)
+                    elif mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
                         content = mcp_call_tool(mapped["url"], mapped.get("session"),
                                                 mname, args)
                     else:
@@ -23608,8 +23773,8 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                     _res_hint = str(exc)[:120]
                 if _loop_tr_id:
                     _trace_event(
-                        _loop_tr_id, stage="mcp", action="mcp_done",
-                        label=f"اكتمال MCP: {mname}" + (" (كاش فوري)" if _cached_hit else ""),
+                        _loop_tr_id, stage=_stage_name, action="mcp_done",
+                        label=(("اكتمال بحث الشبكة" if _stage_name == "web" else f"اكتمال MCP: {mname}") + (" (كاش فوري)" if _cached_hit else "")),
                         model=model, tool=mname, round_num=rnd,
                         latency_ms=(time.monotonic() - _t_mcp0) * 1000.0,
                         cached=_cached_hit, error=is_err,
@@ -23653,17 +23818,17 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
     now_t = time.time()
     round_log.append({
-        "round": max_rounds + 1,
+        "round": eff_max_rounds + 1,
         "tools": ["إغلاق اضطراري"],
         "tool_errors": 0,
         "round_sec": round(max(0.0, now_t - t_rnd), 1),
         "elapsed_sec": round(max(0.0, now_t - t0), 1),
     })
-    print(f"🔁 [MCP Loop] {model} استنفد {max_rounds} جولة "
+    print(f"🔁 [MCP Loop] {model} استنفد {eff_max_rounds} جولة "
           f"بعد {now_t - t0:.0f}ث", flush=True)
     return {
         "text": text,
-        "rounds": max_rounds,
+        "rounds": eff_max_rounds,
         "trace": trace,
         "round_log": round_log,
         "elapsed_sec": round(max(0.0, now_t - t0), 1),
@@ -27221,22 +27386,32 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             if not tools:
                 return {"name": name, "model": model,
                         "reply": "⚠️ لا أدوات متاحة من هذا الخادم."}
+            enforced_death_max = _parse_death_year(getattr(req, "death_max", None))
+            depth_norm = _normalize_research_depth(getattr(req, "research_depth", None))
+            want_web = (getattr(req, "web_search", None) is True)
+            tavily_key = _resolve_tavily_key_for_req(req, request) if want_web else ""
+            if want_web and tavily_key:
+                tools = list(tools) + [_tavily_mcp_tool_spec()]
+                mapping = {**mapping, "search_web": {"name": "search_web", "kind": "tavily", "url": ""}}
             loop_guidance = guidance
-            stage_names = []
+            if want_web and not tavily_key:
+                loop_guidance = ((loop_guidance or "") + "\n\n[تنبيه: فعّل الباحث خيار «بحث في الشبكة» (Tavily) لكن مفتاح Tavily غير مضبوط في تبويب الخدمات؛ نبّهه بلطف عند الحاجة لمعلومة خارج المكتبة دون اختلاق.]").strip()
+            stage_names = [label for label, on in (
+                ("مراسٍ", getattr(req, "research_anchors", False)),
+                ("خطة", getattr(req, "plan_indexes", False)),
+                ("أدوات", getattr(req, "tools_manager", False)),
+                ("طباعة", getattr(req, "print_format", False)),
+                ("شبكة", want_web and bool(tavily_key)),
+                (f"إلى {enforced_death_max}هـ", bool(enforced_death_max)),
+                ({"brief": "مختصر", "medium": "متوسط", "detailed": "موسع"}.get(depth_norm or "", ""), bool(depth_norm)),
+            ) if on and label]
             plan_text = ""
-            if guidance is not None:
-                # النمط الموجّه: أدوات المغني الأربع تعمل فعلًا حول
-                # الحلقة — لجنة المراسي بنماذجها تعتمد مراسي تُحقن،
-                # والخطة والاستراتيجية يرسمهما نموذج الخادم، والطباعة
-                # مرور أخير على الإخراج. تعذّر مرحلة لا يُسقط البحث.
-                stage_names = [label for label, on in (
-                    ("مراسٍ", getattr(req, "research_anchors", False)),
-                    ("خطة", getattr(req, "plan_indexes", False)),
-                    ("أدوات", getattr(req, "tools_manager", False)),
-                    ("طباعة", getattr(req, "print_format", False))) if on]
+            _want_anchors = bool(getattr(req, "research_anchors", False))
+            _want_plan = bool(getattr(req, "plan_indexes", False))
+            _want_tools = bool(getattr(req, "tools_manager", False))
+            if _want_anchors or _want_plan or _want_tools:
+                # النمط الموجّه: أدوات المغني تعمل فعلًا حول الحلقة
                 jobs: Dict[str, Any] = {}
-                _want_plan = bool(getattr(req, "plan_indexes", False))
-                _want_tools = bool(getattr(req, "tools_manager", False))
                 # إذا كانت كلتا الدالتين الأصلية ولم تُبدّل في الاختبار ندمجهما في استدعاء LLM واحد سريع (1.10.953)
                 _use_combined = (
                     _want_plan and _want_tools
@@ -27246,7 +27421,7 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 _gx_tid = _current_trace_id()
                 with concurrent.futures.ThreadPoolExecutor(max_workers=3) as gx:
                     futs = {}
-                    if getattr(req, "research_anchors", False):
+                    if _want_anchors:
                         futs["anchors"] = gx.submit(
                             _with_trace(generate_anchor_panel, _gx_tid), question, key)
                     if _use_combined:
@@ -27304,9 +27479,9 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                         "الفروع وقاعدة التحقق قبل اعتماد أي نقل]:\n"
                         + tools_text)
                 if sections:
-                    loop_guidance = (guidance
+                    loop_guidance = ((loop_guidance or "")
                                      + "\n\n══ مواد التوجيه التنفيذية ══\n"
-                                     + "\n\n".join(sections))
+                                     + "\n\n".join(sections)).strip()
             if getattr(req, "print_format", False):
                 # صيغة الإحالة القياسية يجب أن يكتبها النموذج نفسه في
                 # جوابه حتى يقرأها ختم الطباعة الحتمي بعد الحلقة.
@@ -27330,6 +27505,12 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
                 "guidance": loop_guidance,
                 "temperature": float(req.temperature if req.temperature is not None else 0.2),
             }
+            if enforced_death_max:
+                loop_kw["enforced_death_max"] = enforced_death_max
+            if depth_norm:
+                loop_kw["research_depth"] = depth_norm
+            if want_web and tavily_key:
+                loop_kw["tavily_key"] = tavily_key
             if server_inst:
                 loop_kw["server_instructions"] = server_inst
             out = _mcp_model_loop(**loop_kw)
@@ -27409,12 +27590,36 @@ def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     base["model"] = model
     messages = [{"role": m.role, "content": m.content} for m in req.messages
                 if m.role in ("user", "assistant") and (m.content or "").strip()]
+    enforced_death_max = _parse_death_year(getattr(req, "death_max", None))
+    depth_norm = _normalize_research_depth(getattr(req, "research_depth", None))
+    want_web = (getattr(req, "web_search", None) is True)
+    tavily_key = _resolve_tavily_key_for_req(req, request) if want_web else ""
+    if want_web and tavily_key:
+        tools = list(tools) + [_tavily_mcp_tool_spec()]
+        mapping = {**mapping, "search_web": {"name": "search_web", "kind": "tavily", "url": ""}}
+    raw_guidance_parts = []
+    _g_extra = _mcp_guidance_system(req)
+    if _g_extra:
+        raw_guidance_parts.append(_g_extra)
+    if want_web and not tavily_key:
+        raw_guidance_parts.append("[تنبيه: فعّل الباحث خيار «بحث في الشبكة» (Tavily) لكن مفتاح Tavily غير مضبوط في تبويب الخدمات.]")
+    if getattr(req, "is_amendment", False):
+        raw_guidance_parts.append(_AMENDMENT_CRITICAL_VERIFY_RULE)
+    raw_guidance = "\n\n".join(raw_guidance_parts).strip() or None
     try:
-        out = _mcp_model_loop(
-            key=key, model=model, request=request, messages=messages,
-            tools=tools, mapping=mapping, thinking_level=req.thinking_level,
-            guidance=(_AMENDMENT_CRITICAL_VERIFY_RULE if getattr(req, "is_amendment", False) else None),
-            temperature=float(req.temperature if req.temperature is not None else 0.2))
+        raw_kw: Dict[str, Any] = {
+            "key": key, "model": model, "request": request, "messages": messages,
+            "tools": tools, "mapping": mapping, "thinking_level": req.thinking_level,
+            "guidance": raw_guidance,
+            "temperature": float(req.temperature if req.temperature is not None else 0.2),
+        }
+        if enforced_death_max:
+            raw_kw["enforced_death_max"] = enforced_death_max
+        if depth_norm:
+            raw_kw["research_depth"] = depth_norm
+        if want_web and tavily_key:
+            raw_kw["tavily_key"] = tavily_key
+        out = _mcp_model_loop(**raw_kw)
         audit_obj = _build_research_audit(
             out["text"],
             round_log=out.get("round_log"),
@@ -29501,15 +29706,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         "أضف هذا الطلب إلى بحثك وركّز عليه: اجعله محورًا حاضرًا في تحريرك ضمن الموضوعات المحددة الأخرى إن وُجدت، "
                         "فإن انفرد بلا موضوعات أخرى فهو محور التركيز الأول بعد صلب السؤال، واستحضر شواهده وكتبه الخادمة له ما أمكن.]"
                     )
-                # أداة بحث الويب (Tavily) بقرار الباحث في تخصيص بحثه — نفس توجيه
-                # البحث الحر تفعيلًا وتعطيلًا: مفعّلة تُجرى له وتنفع عند العجز،
-                # ومعطّلة يعتذر ويطلب تفعيلها من قسم «بحث في الويب» في التخصيص
+                _team_depth_guide = _research_depth_guidance(getattr(req, "research_depth", None))
+                if _team_depth_guide:
+                    system_instruction += "\n\n[" + _team_depth_guide + "]"
+                # أداة بحث الويب (Tavily) بقرار الباحث — نفس التوجيه في تخصيص البحث وقائمة الوكلاء
                 if req.web_search is True:
-                    _tav_key = ""
-                    try:
-                        _tav_key = (load_provider_keys(current_owner_id(request)).get("tavily") or "").strip()
-                    except Exception:
-                        _tav_key = ""
+                    _tav_key = _resolve_tavily_key_for_req(req, request)
                     if not _tav_key:
                         system_instruction += (
                             "\n[فعّل الباحث أداة بحث الويب (Tavily) في تخصيص بحثه لكن مفتاحها غير مضبوط في تبويب الخدمات، فلم يُبحث في الويب. "

@@ -660,11 +660,15 @@ class LibraryIndex:
 
         def _fetch_enc():
             out = []
+            if death_max is not None and int(death_max) < 1400:
+                return {"results": out}
             for eid in self._ENCYCLOPEDIA_IDS:  # حصة لكل موسوعة بترتيب الاعتماد، لا ترتيب BM25 وحده
-                r = self.search(topic, mode="phrase", book_ids=[eid], limit=2)
+                r = self.search(topic, mode="phrase", book_ids=[eid],
+                                death_max=death_max, include_alive=(death_max is None), limit=2)
                 if not r.get("results"):
                     for alt in aliases:
-                        r = self.search(alt, mode="phrase", book_ids=[eid], limit=2)
+                        r = self.search(alt, mode="phrase", book_ids=[eid],
+                                        death_max=death_max, include_alive=(death_max is None), limit=2)
                         if r.get("results"):
                             break
                 out.extend(r.get("results", []))
@@ -1969,12 +1973,13 @@ class LibraryIndex:
                         return True
                 return False
 
+            _alive_n = (death_max is None)
             r = self.search(eff_topic, mode="phrase", book_ids=book_ids,
-                            death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+                            death_max=death_max, include_alive=_alive_n, limit=max(16, cap * 5))
             if not _absorb(r.get("results")):
                 if len(picked) < cap:
                     rw = self.search(eff_topic, mode="words", book_ids=book_ids,
-                                     death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+                                     death_max=death_max, include_alive=_alive_n, limit=max(16, cap * 5))
                     if not picked and rw.get("results"):
                         mode_used = "words"
                     _absorb(rw.get("results"))
@@ -1982,7 +1987,7 @@ class LibraryIndex:
                     if len(picked) >= cap:
                         break
                     rr = self.search(rq, mode="words", book_ids=book_ids,
-                                     death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+                                     death_max=death_max, include_alive=_alive_n, limit=max(16, cap * 5))
                     if not picked and rr.get("results"):
                         mode_used = "words"
                     if _absorb(rr.get("results")):
@@ -2027,14 +2032,14 @@ class LibraryIndex:
                         return True
                 return False
 
-            r = self.search(cl_primary, mode="phrase", book_ids=auth_ids, limit=12)
+            r = self.search(cl_primary, mode="phrase", book_ids=auth_ids, death_max=death_max, limit=12)
             _absorb_m(r.get("results"))
             if len(candidates) < 3:
-                rw = self.search(cl_primary, mode="words", book_ids=auth_ids, limit=12)
+                rw = self.search(cl_primary, mode="words", book_ids=auth_ids, death_max=death_max, limit=12)
                 _absorb_m(rw.get("results"))
             if len(candidates) < 2:
                 for fb in cl_fallbacks[:4]:
-                    rf = self.search(fb, mode="words", book_ids=auth_ids, limit=12)
+                    rf = self.search(fb, mode="words", book_ids=auth_ids, death_max=death_max, limit=12)
                     if _absorb_m(rf.get("results")) or len(candidates) >= 3:
                         break
 
@@ -2071,14 +2076,14 @@ class LibraryIndex:
                         return True
                 return False
 
-            r = self.search(cl_primary, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+            r = self.search(cl_primary, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS), death_max=death_max, limit=16)
             _absorb_ks(r.get("results"))
             if len(picked_ks) < 3:
-                rw = self.search(cl_primary, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+                rw = self.search(cl_primary, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), death_max=death_max, limit=16)
                 _absorb_ks(rw.get("results"))
             if len(picked_ks) < 2:
                 for fb in cl_fallbacks[:4]:
-                    rf = self.search(fb, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+                    rf = self.search(fb, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), death_max=death_max, limit=16)
                     if _absorb_ks(rf.get("results")) or len(picked_ks) >= 3:
                         break
             return LibraryIndex._sort_khilaf_by_authority(picked_ks)[:4]
@@ -2113,14 +2118,14 @@ class LibraryIndex:
                         return True
                 return False
 
-            r = self.search(cl_primary, mode="phrase", book_ids=q_ids, limit=20)
+            r = self.search(cl_primary, mode="phrase", book_ids=q_ids, death_max=death_max, limit=20)
             _absorb_q(r.get("results"))
             if len(cands) < 4:
-                rw = self.search(cl_primary, mode="words", book_ids=q_ids, limit=20)
+                rw = self.search(cl_primary, mode="words", book_ids=q_ids, death_max=death_max, limit=20)
                 _absorb_q(rw.get("results"))
             if len(cands) < 3:
                 for fb in cl_fallbacks[:4]:
-                    rf = self.search(fb, mode="words", book_ids=q_ids, limit=20)
+                    rf = self.search(fb, mode="words", book_ids=q_ids, death_max=death_max, limit=20)
                     if _absorb_q(rf.get("results")) or len(cands) >= 5:
                         break
 
