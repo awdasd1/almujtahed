@@ -240,6 +240,10 @@ function renderGroupsTable() {
 
   tbody.innerHTML = agentGroups.map((group) => {
     const count = group.agents ? group.agents.length : 0;
+    const isMcpTeam = (group.dispatch_engine || '').toLowerCase() === 'mcp';
+    const engineBadge = isMcpTeam
+      ? `<span style="display:inline-flex;align-items:center;gap:4px;font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(16,185,129,0.12);color:#059669;border:1px solid rgba(16,185,129,0.35);margin-right:6px;">⚡ MCP المغني السريع</span>`
+      : '';
     return `
       <tr id="row_${group.id}">
         <td>
@@ -248,6 +252,7 @@ function renderGroupsTable() {
               <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 20h16a2 2 0 0 0 2-2V8a2 2 0 0 0-2-2h-7.93a2 2 0 0 1-1.66-.9l-.82-1.2A2 2 0 0 0 7.93 3H4a2 2 0 0 0-2 2v13c0 1.1.9 2 2 2Z"/></svg>
             </span>
             <span>${escapeHtml(group.name)}</span>
+            ${engineBadge}
           </div>
         </td>
         <td>
@@ -735,9 +740,13 @@ function renderAgentsGrid() {
           <span class="param-badge">حرارة: ${agent.temp ?? 0.2}</span>
           <span class="param-badge">Top-K: ${agent.topK ?? agent.top_k ?? 40}</span>
           <span class="param-badge">سياق: ${Number(contextVal).toLocaleString()}</span>
+          ${(agent.use_mcp || (currentGroup && (currentGroup.dispatch_engine || '').toLowerCase() === 'mcp' && !agent.is_director && agent.role !== 'director' && agent.role !== 'planner')) ? `
+          <span class="param-badge" style="color: #059669; border-color: rgba(16, 185, 129, 0.45); background: rgba(16, 185, 129, 0.08); font-weight: 700;">
+            ⚡ عدسة MCP المغني${Array.isArray(agent.mcp_tools) && agent.mcp_tools.length ? ` (${agent.mcp_tools.length} أدوات)` : ''}
+          </span>` : `
           <span class="param-badge" style="color: var(--accent-clay); border-color: var(--accent-clay);">
             استرجاع دلالي مباشر (${agent.topK ?? agent.top_k ?? 40} نص)
-          </span>
+          </span>`}
         </div>
 
         <!-- التوجيه التخصصي المحدد من المهندس -->

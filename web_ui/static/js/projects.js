@@ -2978,6 +2978,9 @@ async function applyStudioBlueprint() {
           desc: ag.desc || 'استخراج نصوص الشاملة',
           model: ag.model || 'google/gemini-2.5-flash',
           role: ag.role || ag.kind || '',
+          use_mcp: Boolean(ag.use_mcp || bp.subagents_group?.dispatch_engine === 'mcp'),
+          mcp_tools: Array.isArray(ag.mcp_tools) ? ag.mcp_tools : undefined,
+          max_rounds: ag.max_rounds || undefined,
           enabled: true,
           active: true,
           books: canonicalBooks,
@@ -3040,6 +3043,7 @@ async function applyStudioBlueprint() {
         id: targetGroupId,
         name: bp.subagents_group.name || `فريق: ${(bp.title || 'المشروع').slice(0, 20)}`,
         desc: bp.subagents_group.desc || 'مجموعة وكلاء مخصصة لهذا المشروع البحثي',
+        dispatch_engine: bp.subagents_group.dispatch_engine || 'mcp',
         research_profile: bp.research_profile || null,
         death_max: groupDeathMax,
         agents: mappedAgents
@@ -3319,6 +3323,9 @@ async function updateActiveProjectCardsFromBlueprint() {
         desc: ag.desc || 'استخراج نصوص الشاملة',
         model: ag.model || 'google/gemini-2.5-flash',
         role: ag.role || ag.kind || '',
+        use_mcp: Boolean(ag.use_mcp || bp.subagents_group?.dispatch_engine === 'mcp'),
+        mcp_tools: Array.isArray(ag.mcp_tools) ? ag.mcp_tools : undefined,
+        max_rounds: ag.max_rounds || undefined,
         enabled: true,
         active: true,
         books: canonicalBooks,
@@ -3352,6 +3359,7 @@ async function updateActiveProjectCardsFromBlueprint() {
         id: gid,
         name: bp.subagents_group.name || `فريق: ${(project.title || 'المشروع').slice(0, 20)}`,
         desc: bp.subagents_group.desc || 'مجموعة وكلاء مخصصة لهذا المشروع البحثي',
+        dispatch_engine: bp.subagents_group.dispatch_engine || 'mcp',
         research_profile: bp.research_profile || null,
         death_max: blueprintDeathMax(bp),
         agents: mappedAgents
@@ -3360,6 +3368,7 @@ async function updateActiveProjectCardsFromBlueprint() {
     } else {
       linkedGroup.name = bp.subagents_group.name || linkedGroup.name;
       linkedGroup.desc = bp.subagents_group.desc || linkedGroup.desc;
+      linkedGroup.dispatch_engine = bp.subagents_group.dispatch_engine || linkedGroup.dispatch_engine || 'mcp';
       linkedGroup.research_profile = bp.research_profile || linkedGroup.research_profile || null;
       linkedGroup.death_max = blueprintDeathMax(bp);
       linkedGroup.agents = mappedAgents;
@@ -3369,6 +3378,7 @@ async function updateActiveProjectCardsFromBlueprint() {
       id: gid,
       name: linkedGroup.name,
       desc: linkedGroup.desc,
+      dispatch_engine: linkedGroup.dispatch_engine || 'mcp',
       agents: mappedAgents
     };
 

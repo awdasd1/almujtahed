@@ -23800,6 +23800,164 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
     raise RuntimeError("تعذر إتمام الطلب إلى OpenRouter بعد محاولات ضبط سقف التوكن.")
 
 
+_MCP_SCOPED_SEARCH_TOOLS = frozenset({
+    "search_library", "search_headings", "search_batch", "survey_topic",
+})
+
+
+def _extract_agent_book_ids(books_list: Optional[List[Any]]) -> List[int]:
+    """استخراج أرقام الشاملة الرقمية (book_id) من نطاق كتب الوكيل (مثل '#2437 المغني' أو '2437')."""
+    out: List[int] = []
+    seen = set()
+    for raw in (books_list or []):
+        s = str(raw or "").strip()
+        if not s:
+            continue
+        m = re.match(r"^#?(\d{1,7})\b", s)
+        bid = int(m.group(1)) if m else None
+        if bid is None:
+            try:
+                resolved = shamela_local_mcp.resolve_book(s)
+                if resolved and resolved.get("status") == "ok" and resolved.get("book_id"):
+                    bid = int(resolved["book_id"])
+            except Exception:
+                bid = None
+        if bid and bid not in seen:
+            seen.add(bid)
+            out.append(bid)
+    return out
+
+
+def _select_scoped_mcp_tool_names(ag: Dict[str, Any], *, include_web: bool = False) -> List[str]:
+    """اختيار أدوات MCP المغني الأنسب لتخصص الوكيل تلقائيًا (عدسة MCP لكل وكيل ومشروع — 1.10.980).
+    إذا حدّد الوكيل أدوات صريحة في بطاقته (`mcp_tools` أو `tools`) تُحترم؛ وإلا يُستنتج التخصص من اسمه ووصفه."""
+    explicit = ag.get("mcp_tools") or (ag.get("tools") if ag.get("kind") == "mcp" else None) or []
+    explicit_names = [
+        str(t.get("name") if isinstance(t, dict) else t).strip()
+        for t in explicit
+        if (isinstance(t, dict) and t.get("name")) or (isinstance(t, str) and t.strip())
+    ]
+    if explicit_names:
+        names = list(dict.fromkeys(explicit_names))
+    else:
+        blob = " ".join(str(ag.get(k) or "") for k in ("name", "desc", "role", "system_prompt", "systemPrompt")).lower()
+        core = ["search_library", "search_headings", "read_pages_batch", "verify_batch"]
+        spec: List[str] = []
+        if any(w in blob for w in ("حديث", "علل", "تخريج الحديث", "تخريج الأحاديث", "الرجال", "إسناد", "اسناد", "جرح", "تعديل", "متن")):
+            spec.extend(["hadith_dossier", "hadith_sciences_dossier"])
+        if any(w in blob for w in ("آيات", "ايات", "تفسير", "قرآن", "قران", "سورة")):
+            spec.extend(["ayah_dossier", "tafsir_dossier"])
+        if any(w in blob for w in ("أصول", "اصول", "قواعد", "مقاصد", "فروق", "تخريج الفروع")):
+            spec.extend(["usul_dossier", "qawaid_dossier"])
+        if any(w in blob for w in ("عقيد", "فرق", "مقالات", "أشاعر", "ماتريد", "معتزل", "صفات", "إيمان")):
+            spec.extend(["aqeedah_dossier", "creed_issue"])
+        if any(w in blob for w in ("نوازل", "معاصر", "مجامع", "اقتصاد", "طبي", "مالي", "تمويل")):
+            spec.extend(["nawazil_dossier", "fiqh_dossier"])
+        if any(w in blob for w in ("لغة", "لغو", "معاجم", "مصطلح", "غريب", "نحو", "بلاغة")):
+            spec.extend(["word_dossier", "lugha_dossier"])
+        if any(w in blob for w in ("تاريخ", "سير", "تراجم", "حولي", "طبقات", "وفيات")):
+            spec.extend(["tarikh_dossier"])
+        if any(w in blob for w in ("فقه", "مذهب", "حنفي", "مالكي", "شافعي", "حنبلي", "ظاهري", "إجماع", "اجماع", "خلاف", "موسوعة", "مقارن")):
+            spec.append("fiqh_dossier")
+        if not spec:
+            spec.append("fiqh_dossier")
+        names = list(dict.fromkeys(spec + core))
+    if include_web and "search_web" not in names:
+        names.append("search_web")
+    return names
+
+
+def _inmemory_almoghni_mcp_tools(allowed_names: Optional[List[str]] = None, *, include_web: bool = False) -> Tuple[List[dict], Dict[str, dict]]:
+    """بناء كتالوج أدوات MCP المغني مباشرة في الذاكرة (Zero-HTTP Overhead) للوكلاء والمشاريع (1.10.980)."""
+    allow_set = {str(n).strip() for n in (allowed_names or []) if str(n).strip()}
+    catalog: List[dict] = []
+    mapping: Dict[str, dict] = {}
+    for tool in _mcp_protocol_tools():
+        name = str(tool.get("name") or "").strip()
+        if not name:
+            continue
+        if allow_set and name not in allow_set:
+            continue
+        schema = tool.get("inputSchema") if isinstance(tool.get("inputSchema"), dict) else {"type": "object", "properties": {}}
+        catalog.append({
+            "type": "function",
+            "function": {
+                "name": name,
+                "description": str(tool.get("description") or name)[:800],
+                "parameters": schema,
+            },
+        })
+        mapping[name] = {
+            "url": "",
+            "session": None,
+            "name": name,
+            "server": "المغني (MCP داخلي)",
+            "internal": True,
+        }
+    if include_web:
+        catalog.append({
+            "type": "function",
+            "function": {
+                "name": "search_web",
+                "description": "البحث الحي في شبكة الإنترنت عبر Tavily AI عند الحاجة لمصادر معاصرة أو دراسات أو توثيق خارج الشاملة.",
+                "parameters": {
+                    "type": "object",
+                    "properties": {
+                        "query": {"type": "string", "description": "عبارة البحث في الشبكة"},
+                        "max_results": {"type": "integer", "description": "عدد النتائج (1-8)", "default": 5},
+                    },
+                    "required": ["query"],
+                },
+            },
+        })
+        mapping["search_web"] = {"name": "search_web", "kind": "tavily", "url": ""}
+    return catalog, mapping
+
+
+def _harvest_mcp_result_citations(res_obj: Any, bucket: List[Dict[str, Any]], seen: set, limit: int = 80) -> None:
+    """استخلاص بطاقات الشواهد الموثقة (book_id, title, author, part, page, snippet) من مخرجات
+    أدوات MCP المغني لرفعها إلى witness_pool للختم التلقائي وتدقيق البحث."""
+    if not res_obj or len(bucket) >= limit:
+        return
+    if isinstance(res_obj, dict):
+        bid = res_obj.get("book_id")
+        pg = res_obj.get("page_num") if res_obj.get("page_num") is not None else res_obj.get("page")
+        if bid and pg is not None:
+            try:
+                bid_i = int(str(bid).lstrip("#"))
+            except Exception:
+                bid_i = 0
+            if bid_i:
+                part_v = res_obj.get("part") if res_obj.get("part") is not None else res_obj.get("vol")
+                key = (bid_i, str(part_v or ""), str(pg))
+                if key not in seen:
+                    seen.add(key)
+                    snip = str(res_obj.get("body") or res_obj.get("text") or res_obj.get("snippet") or res_obj.get("excerpt") or "").strip()
+                    bucket.append({
+                        "book_id": bid_i,
+                        "title": str(res_obj.get("title") or res_obj.get("book") or ""),
+                        "author": str(res_obj.get("author") or ""),
+                        "part_raw": part_v,
+                        "page_num_raw": pg,
+                        "snippet": snip[:1200],
+                    })
+                    if len(bucket) >= limit:
+                        return
+        for k, v in res_obj.items():
+            if k in ("blocked_by_death_max", "coverage", "zero_cells_documented"):
+                continue
+            if isinstance(v, (dict, list)):
+                _harvest_mcp_result_citations(v, bucket, seen, limit=limit)
+                if len(bucket) >= limit:
+                    return
+    elif isinstance(res_obj, list):
+        for item in res_obj:
+            if isinstance(item, (dict, list)):
+                _harvest_mcp_result_citations(item, bucket, seen, limit=limit)
+                if len(bucket) >= limit:
+                    return
+
+
 def _mcp_model_loop(*, key: str, model: str, request: Any,
                     messages: List[Dict[str, Any]], tools: List[dict],
                     mapping: Dict[str, dict], thinking_level: Any = None,
@@ -23809,15 +23967,17 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                     temperature: float = 0.2,
                     read_fn: Any = None,
                     enforced_death_max: Optional[int] = None,
+                    enforced_book_ids: Optional[List[int]] = None,
                     research_depth: Optional[str] = None,
-                    tavily_key: Optional[str] = None) -> Dict[str, Any]:
+                    tavily_key: Optional[str] = None,
+                    collect_citations: bool = False) -> Dict[str, Any]:
     """حلقة نموذج يقود أدوات MCP بنفسه.
     يمرر server_instructions القادم رسميًا من بروتوكول initialize لخادم MCP
     (مثل Claude Desktop وCursor)، ولا يضيف من توجيهات التطبيق شيئًا
     عند guidance=None (النمط المجرد).
-    يفرض سقف الوفاة enforced_death_max حتميًا على أدوات الشاملة، ويضبط
-    مستوى البحث research_depth (brief/medium/detailed)، وينفّذ أداة
-    search_web (Tavily) متى فُعّلت (1.10.977)."""
+    يفرض سقف الوفاة enforced_death_max ونطاق الكتب enforced_book_ids حتميًا
+    على أدوات الشاملة، ويضبط مستوى البحث research_depth (brief/medium/detailed)،
+    وينفّذ أداة search_web (Tavily) متى فُعّلت، ويلتقط الشواهد عند collect_citations=True (1.10.980)."""
 
     def _read(payload: dict) -> dict:
         return _openrouter_chat_read(key, payload)
@@ -23843,6 +24003,10 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     attach_reasoning(payload, model, thinking_level)
     trace: List[str] = []
     round_log: List[Dict[str, Any]] = []
+    collected_cites: List[Dict[str, Any]] = []
+    collected_seen: set = set()
+    _collect_lock = threading.Lock()
+    _scoped_ids = [int(b) for b in (enforced_book_ids or []) if isinstance(b, int) and b > 0]
     t0 = time.time()
     t_rnd = t0
     data = read(payload)
@@ -23871,6 +24035,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                 "trace": trace,
                 "round_log": round_log,
                 "elapsed_sec": round(max(0.0, now_t - t0), 1),
+                "citations": collected_cites,
             }
         dialog.append({"role": "assistant", "content": msg.get("content") or "",
                        "tool_calls": calls})
@@ -23888,6 +24053,14 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             if mapped:
                 mname = mapped["name"]
                 is_err = False
+                # فرض نطاق كتب الوكيل (enforced_book_ids) على أدوات البحث إن وُجد
+                if _scoped_ids and mapped.get("kind") != "tavily" and mname in _MCP_SCOPED_SEARCH_TOOLS:
+                    if mname == "search_batch" and isinstance(args.get("queries"), list):
+                        for _qi in args["queries"]:
+                            if isinstance(_qi, dict) and not _qi.get("book_ids"):
+                                _qi["book_ids"] = list(_scoped_ids)
+                    elif not args.get("book_ids"):
+                        args["book_ids"] = list(_scoped_ids)
                 # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة (البحث والدوسيهات وفتح الصفحات والتحقق)
                 _blocked_dm_resp = None
                 _blocked_dm_items: List[Dict[str, Any]] = []
@@ -23954,6 +24127,9 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                     f"تم استبعاد {_pruned_n + len(_blocked_dm_items)} مصدرًا يتجاوز عام {int(enforced_death_max)}هـ."
                                 )
                         if isinstance(_res_obj, dict):
+                            if collect_citations:
+                                with _collect_lock:
+                                    _harvest_mcp_result_citations(_res_obj, collected_cites, collected_seen, limit=80)
                             _cached_hit = bool(_res_obj.get("_cached") or _res_obj.get("cached"))
                             if _res_obj.get("texts_attached") is not None:
                                 _res_hint = f"{_res_obj.get('texts_attached')} نصًا مرفقًا"
@@ -24027,6 +24203,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         "trace": trace,
         "round_log": round_log,
         "elapsed_sec": round(max(0.0, now_t - t0), 1),
+        "citations": collected_cites,
     }
 
 
@@ -28532,6 +28709,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     _advisor_agents: List[Dict[str, Any]] = []
     _advisor_consult: Dict[str, Any] = {}
     _hadith_project = False
+    _is_scoped_mcp_team = False
     if req.agent_group:
         _disabled_agents = [
             {"name": str(d.get("name") or ""), "desc": str(d.get("desc") or "")}
@@ -28573,11 +28751,24 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                   f"({normalize_model_id(_planner_agent.get('model') or '')})", flush=True)
         active_agents = [a for a in _all_group_agents if not _is_director_agent(a)
                          and not _is_advisor_agent(a) and not _is_planner_agent(a)]
-        # 🧰 خيار الباحث «مدير الأدوات»: معطّلًا لا يعمل مدير الأدوات ولو
-        # كان عضوًا في المجموعة؛ ومفعّلًا بلا مدير فيها يُضاف الافتراضي
-        # جامع الشواهد الموثقة، فلا تخلو جولة اختاره صاحبها من حزم موثقة.
+        # ⚡ مسار MCP المغني السريع للوكلاء والمشاريع (Scoped MCP — 1.10.980):
+        # يعمل عندما تكون المجموعة مهيأة بـ dispatch_engine="mcp" (أو كل الوكلاء kind=="mcp" أو use_mcp).
+        _grp_engine = str((req.agent_group or {}).get("dispatch_engine") or "").strip().lower()
+        _is_scoped_mcp_team = bool(
+            _grp_engine in ("mcp", "scoped_mcp", "mcp_fast")
+            or (active_agents and all(
+                str(a.get("kind") or "").strip().lower() in ("mcp", "scoped_mcp") or bool(a.get("use_mcp"))
+                for a in active_agents
+            ))
+        )
+        # 🧰 خيار الباحث «مدير الأدوات»: في الفريق التقليدي يعمل حسب اختيار الباحث؛
+        # أما في فرق Scoped MCP فكل وكيل يمسك عدسة MCP المغني الخاصة به مباشرة.
         _tm_present = [a for a in active_agents if _is_tools_manager_agent(a)]
-        if not req.tools_manager:
+        if _is_scoped_mcp_team:
+            if _tm_present:
+                active_agents = [a for a in active_agents if not _is_tools_manager_agent(a)]
+            print(f"⚡ [Scoped MCP Team] تفعيل مسار MCP المغني المرن ({len(active_agents)} وكلاء بعدسات MCP متخصصة)", flush=True)
+        elif not req.tools_manager:
             if _tm_present:
                 active_agents = [a for a in active_agents if not _is_tools_manager_agent(a)]
                 print("🧰 [Tools Manager] عطّله الباحث: لن يعمل مدير الأدوات في هذه الجولة ولو كان في المجموعة", flush=True)
@@ -28771,6 +28962,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         and not is_direct_page_reading
         and not req.graph_only
         and not req.table_only
+        and not (is_parallel_dispatch and _is_scoped_mcp_team)
     ):
         retrieval_scopes = []
         _council_future = None
@@ -29105,35 +29297,111 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
 
         _last_harvested: List[str] = []
 
-        def _mcp_collector_report(ag: Dict[str, Any], topic: str) -> str:
-            """جامع من نوع MCP (النمط ٣): يستعلم بنموذجه عبر خادمه مباشرة
-            بدل فهارس الشاملة المحلية، ويعيد تقريره الموثق لمدير المشروع."""
+        def _mcp_collector_report(ag: Dict[str, Any], topic: str) -> Tuple[str, List[Dict[str, Any]]]:
+            """وكيل جمع يعمل عبر MCP (خارجي أو عدسة MCP المغني الداخلية — Scoped MCP 1.10.980).
+            في العدسة الداخلية: يُنفَّذ داخل الذاكرة مباشرة بلا HTTP، ويُقيَّد بنطاق كتب الوكيل
+            وسقف الوفاة (death_max) ومستوى البحث (research_depth) وأداة search_web إن فُعّلت،
+            مع التقاط الشواهد الموثقة لرفعها إلى المدير وتدقيق البحث."""
             url = str(ag.get("url") or "").strip()
-            chosen = [str(t.get("name") if isinstance(t, dict) else t)
-                      for t in (ag.get("tools") or [])]
-            tools, mapping = mcp_openai_tools([{
-                "name": ag.get("name") or url, "url": url,
-                "tools": [c for c in chosen if c]}])
+            ag_name_l = str(ag.get("name") or "وكيل MCP")
+            ag_desc_l = str(ag.get("desc") or "")
+            ag_books_l = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
+            is_external_mcp = bool(url and not _is_internal_mcp_url(url))
+            _tav_key_l = ""
+            if req.web_search is True:
+                try:
+                    _tav_key_l = (load_provider_keys(current_owner_id(request)).get("tavily") or "").strip()
+                except Exception:
+                    _tav_key_l = ""
+            if is_external_mcp:
+                chosen = [str(t.get("name") if isinstance(t, dict) else t)
+                          for t in (ag.get("tools") or [])]
+                tools, mapping = mcp_openai_tools([{
+                    "name": ag_name_l or url, "url": url,
+                    "tools": [c for c in chosen if c]}])
+                scoped_book_ids: List[int] = []
+                max_rnds = int(ag.get("max_rounds") or 6)
+            else:
+                want_tools = _select_scoped_mcp_tool_names(ag, include_web=bool(_tav_key_l))
+                tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
+                scoped_book_ids = _extract_agent_book_ids(ag_books_l)
+                _dm_depth = _normalize_research_depth(req.research_depth)
+                _default_rnds = 2 if _dm_depth == "brief" else (3 if _dm_depth == "medium" else 4)
+                max_rnds = max(2, min(int(ag.get("max_rounds") or _default_rnds), 6))
             if not tools:
-                return "تعذر فتح أدوات خادم MCP لهذا الوكيل الجامع."
-            sys_p = (
-                (ag.get("system_prompt") or ag.get("systemPrompt") or "")
-                + "\nأنت وكيل جمع متخصص: استعمل أدوات MCP المتاحة للبحث في "
-                  "موضوع المسألة، واجمع النصوص المؤثرة بنصها وإحالاتها كما "
-                  "ترجعها الأدوات حرفيًا، ثم أعد لمدير المشروع تقريرًا محررًا "
-                  "يبدأ ببطاقات أدلة مرقمة (الدعوى، الإحالة كما رجعت من "
-                  "الأدوات، النص الحرفي)، ثم تحرير مبني عليها. لا تكمل من "
-                  "ذاكرتك ما لم ترجعه الأدوات، وصرّح بما تعذر.")
+                return "تعذر فتح أدوات MCP لهذا الوكيل الجامع.", []
+            _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
+            _scope_note = ""
+            if scoped_book_ids:
+                _scope_preview = "، ".join(ag_books_l[:14])
+                _scope_note = (
+                    f"\nنطاق كتبك المخصص ({len(scoped_book_ids)} كتابًا، يُفرض تلقائيًا على أدوات البحث): "
+                    f"{_scope_preview}" + (" …" if len(ag_books_l) > 14 else "")
+                )
+            _dm_note = (
+                f"\nسقف الوفاة الزمني الإلزامي: لا يُعتدّ بأي كتاب توفي مؤلفه بعد عام {_eff_dm}هـ "
+                f"(مفروض حتميًا على الأدوات)."
+                if _eff_dm else ""
+            )
+            _depth_note = _research_depth_instruction(req.research_depth)
+            _sys_parts = [
+                f"أنت الوكيل التخصصي: «{ag_name_l}»." + (f" تخصصك: {ag_desc_l}." if ag_desc_l else ""),
+                str(ag.get("system_prompt") or ag.get("systemPrompt") or "").strip(),
+                (
+                    "منهج التنفيذ السريع والدقيق عبر MCP المغني (الزم هذه القواعد):\n"
+                    "١- في الجولة الأولى استدعِ أداة الدوسيه الأنسب لتخصصك (fiqh_dossier / hadith_dossier / usul_dossier / qawaid_dossier / ayah_dossier / aqeedah_dossier / nawazil_dossier / search_library)؛ ويمكنك استدعاء أداتين متكاملتين معًا بالتوازي في نفس الجولة.\n"
+                    "٢- لا تفتح جولة ثانية إلا إذا احتجت قراءة صفحة مبتورة أو إتمام نص عبر read_pages_batch، أو تخريج أحاديث المسألة في نداء واحد `hadith_dossier(texts=[...])`.\n"
+                    "٣- أنجز تقريرك في جولتين إلى ثلاث جولات كحد أقصى؛ ابدأه ببطاقات أدلة مرقمة تتضمن الإحالة الدقيقة كما أرجعتها الأداة (الكتاب، الجزء، الصفحة، والرابط الموثق `[الكتاب (ج-ص)](#almoghni-book/book_id/part/page)` إن وُجد)، ثم النص الحرفي، ثم التحرير التخصصي المركز.\n"
+                    "٤- لا تُكمل من الذاكرة شيئًا لم ترجعه الأدوات، ولا تنسب قولًا لمذهب إلا من مصادره أو كتب الخلاف المعتبرة، وصرّح بما لم تجده."
+                ),
+                _scope_note,
+                _dm_note,
+                _depth_note,
+            ]
+            sys_p = "\n\n".join(p for p in _sys_parts if p and p.strip())
+            _tr_l = _current_trace_id()
+            _t0_l = time.monotonic()
+            ag_m = normalize_model_id(ag.get("model") or "google/gemini-3.8-flash")
+            if _tr_l:
+                _trace_event(
+                    _tr_l, stage="agent", action="scoped_mcp_start",
+                    label=f"انطلاق وكيل MCP: {ag_name_l}",
+                    model=ag_m, detail=f"{len(tools)} أداة | سقف {max_rnds} جولات",
+                )
             out = _mcp_model_loop(
-                key=key,
-                model=normalize_model_id(ag.get("model") or "google/gemini-2.5-flash"),
+                key=api_key_to_use,
+                model=ag_m,
                 request=request,
                 messages=[{"role": "system", "content": sys_p},
-                          {"role": "user", "content": f"موضوع المسألة: {topic}"}],
-                tools=tools, mapping=mapping,
+                          {"role": "user", "content": f"موضوع المسألة البحثية:\n{topic}"}],
+                tools=tools,
+                mapping=mapping,
                 thinking_level=str(ag.get("thinking") or "").strip() or None,
-                guidance=None, max_rounds=12)
-            return out["text"] or "لم يرجع الوكيل الجامع نصًا من خادمه."
+                guidance=None,
+                server_instructions=None,
+                max_rounds=max_rnds,
+                temperature=float(ag.get("temperature") if ag.get("temperature") is not None else 0.2),
+                enforced_death_max=_eff_dm,
+                enforced_book_ids=scoped_book_ids or None,
+                research_depth=req.research_depth,
+                tavily_key=_tav_key_l or None,
+                collect_citations=True,
+            )
+            _cits_l = list(out.get("citations") or [])
+            if _tr_l:
+                _trace_event(
+                    _tr_l, stage="agent", action="scoped_mcp_done",
+                    label=f"اكتمال وكيل MCP: {ag_name_l} ({out.get('rounds', 0)} جولات، {len(_cits_l)} شاهدًا)",
+                    model=ag_m,
+                    latency_ms=(time.monotonic() - _t0_l) * 1000.0,
+                    detail="، ".join((out.get("trace") or [])[:6]),
+                )
+            print(
+                f"⚡ [Scoped MCP Agent] «{ag_name_l}» ({ag_m}) أنجز في {out.get('elapsed_sec', 0)}ث "
+                f"({out.get('rounds', 0)} جولات، {len(_cits_l)} شاهدًا، أدوات={out.get('trace') or []})",
+                flush=True,
+            )
+            return (out.get("text") or "لم يرجع الوكيل نصًا من أدوات MCP."), _cits_l
 
         def _subagent_reply_with_tools(ag_model: str, sub_sys: str, sub_user: str, ag_temp: float, ag_max_tokens: int, ag_thinking: str = None, is_manager: bool = False) -> str:
             # لا يستدعي هذا المسار إلا مدير الأدوات وبكتالوجه الداخلي وحده.
@@ -29313,17 +29581,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             _rest.append(_c)
                     cits = _first_pass + _rest
 
-            if (str(ag.get("kind") or "").strip().lower() == "mcp"
-                    and str(ag.get("url") or "").strip()):
-                # النمط ٣: الجامع يستعلم عبر خادمه MCP لا من فهارسنا المحلية
+            _ag_kind_l = str(ag.get("kind") or "").strip().lower()
+            _use_scoped_mcp = bool(
+                _is_scoped_mcp_team
+                or _ag_kind_l in ("mcp", "scoped_mcp")
+                or bool(ag.get("use_mcp"))
+            )
+            if _use_scoped_mcp:
+                # مسار MCP السريع للوكيل (عدسة MCP المغني الداخلية أو خادم MCP خارجي)
                 try:
-                    rep = _mcp_collector_report(ag, search_query)
+                    rep, mcp_cits = _mcp_collector_report(ag, search_query)
                 except Exception as exc:
-                    rep = f"تعذر جمع هذا الوكيل عبر MCP: {exc}"
+                    rep, mcp_cits = f"تعذر جمع هذا الوكيل عبر MCP: {exc}", []
                 return {
                     "name": ag_name, "desc": ag_desc, "model": ag_model,
-                    "books": [], "core_rank": ag.get("_core_rank", 99),
-                    "agent_index": idx, "citations": [], "report": rep,
+                    "books": ag_books, "core_rank": ag.get("_core_rank", 99),
+                    "agent_index": idx, "citations": mcp_cits, "report": rep,
                 }
 
             if not cits:
@@ -29608,7 +29881,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         # 📒 محرّر سجل الأدلة: طبقة تنظيمية واحدة قبل التوليف (لا مدير ثانٍ):
         # يحوّل بطاقات التقارير إلى سجل منظم يبني عليه المدير الواحد ترجيحه
         # وصياغته، فلا نسبة ولا درجة خارج سطر في السجل.
-        if req.agent_group and len(subagents_dossiers) >= 2:
+        # في مسار Scoped MCP السريع: تقارير الوكلاء رشيقة وموثقة بروابط MCP
+        # مباشرة، فنكتفي برفعها مباشرة للمدير إلا عند طلب خطة صريحة (توفير 40-90ث).
+        if req.agent_group and len(subagents_dossiers) >= 2 and not _is_scoped_mcp_team:
             _evidence_ledger = _build_evidence_ledger(
                 subagents_dossiers, search_query, str(req.model or ""), api_key_to_use)
             _mark("ledger")
@@ -29620,6 +29895,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     search_query, _evidence_ledger, subagents_dossiers,
                     normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
                 _mark("plan")
+        elif req.agent_group and _is_scoped_mcp_team and _planner_agent and req.plan_indexes:
+            _research_plan = _build_research_plan(
+                search_query, "", subagents_dossiers,
+                normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
+            _mark("plan")
 
         # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة
         seen_snippets = set()
@@ -39569,12 +39849,16 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
         '  "subagents_group": {\n'
         '    "name": "اسم مجموعة الوكلاء المخصصة لهذا المشروع",\n'
         '    "desc": "وصف وظيفة المجموعة",\n'
+        '    "dispatch_engine": "mcp",\n'
         '    "agents": [\n'
         '      {\n'
         '        "name": "اسم الوكيل المتخصص 1",\n'
         '        "desc": "دوره",\n'
         '        "model": "معرّف حرفي من جدول النماذج — الأسرع أولًا بلا fable/astro",\n'
         '        "thinking": "low",\n'
+        '        "use_mcp": true,\n'
+        '        "mcp_tools": ["fiqh_dossier", "search_library", "read_pages_batch", "verify_batch"],\n'
+        '        "max_rounds": 3,\n'
         '        "search_mode": "hybrid",\n'
         '        "extract_count": 80,\n'
         '        "context_tokens": 262144,\n'
@@ -39582,31 +39866,6 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
         '        "pool_size": 1500,\n'
         '        "top_k": 150,\n'
         '        "system_prompt": "التوجيه الحرفي للوكيل في استخراج نصوص المسألة"\n'
-        '      },\n'
-        '      {\n'
-        '        "name": "مدير الأدوات — جامع الشواهد الموثقة",\n'
-        '        "desc": "الوكيل الوحيد الممسك بأدوات المغني الداخلية المركّبة والتوثيقية: يجلب حزم الشواهد الموثقة ويغذي الفريق بها موسومة المصدر",\n'
-        '        "role": "tools_manager",\n'
-        '        "kind": "tools_manager",\n'
-        '        "model": "google/gemini-3.8-flash",\n'
-        '        "thinking": "low",\n'
-        '        "search_mode": "hybrid",\n'
-        '        "extract_count": 40,\n'
-        '        "context_tokens": 262144,\n'
-        '        "books": [],\n'
-        '        "pool_size": 250,\n'
-        '        "top_k": 40,\n'
-        '        "system_prompt": "أنت مدير الأدوات في هذا الفريق، والوكيل الوحيد الممسك بأدوات المغني الداخلية المركّبة والتوثيقية (research_evidence وlocate_in_book وقراءة الصفحات والمطابقة). مهمتك جلب حزم الشواهد الموثقة للمسألة لا تحليلها: حدّد عبارات التراث، واستدعِ research_evidence بنطاق كتب مغلق من كتب فريقك، وفي الكتب الضخمة استشر locate_in_book لتحديد مدى الباب ثم اقرأ داخله، وطابق كل نقل قبل إعادته. أعد لمدير المشروع حزمًا مرقمة: الدعوى، الإحالة (الكتاب، الجزء، الصفحة)، النص الحرفي، حالة المطابقة. لا تحليل ولا ترجيح ولا نقل إلا MATCH_EXACT أو MATCH_NORMALIZED، وما لم تجده صرّح بغيابه ولا تكمل من الذاكرة."\n'
-        '      },\n'
-        '      {\n'
-        '        "name": "عضو مجلس المستشارين — Gemini Argon",\n'
-        '        "desc": "عضو مجلس يصله السؤال كاملًا كإخوانه: تفكير للمدير فقط في أهم كتب مظانّ المسألة ومراسي البحث التراثية، بلا تقسيم فنون بين الأعضاء",\n'
-        '        "kind": "advisor",\n'
-        '        "model": "google/gemini-4-argon",\n'
-        '        "thinking": "medium",\n'
-        '        "extract_count": 0,\n'
-        '        "books": [],\n'
-        '        "system_prompt": "أنت عضو في مجلس مستشارين للمدير: تصلك المسألة كاملة كإخوانك بلا تقسيم فنون، ففكّر في مظانّها ومراسيها من جميع جوانبها ولا تستخرج نصوصًا."\n'
         '      }\n'
         '    ]\n'
         '  },\n'
@@ -39645,7 +39904,7 @@ async def architect_dialog_endpoint(req: ArchitectDialogRequest, request: Reques
         architect_system_prompt += _architect_agent_tuning_section()
         architect_system_prompt += _architect_adaptive_profile_section()
         architect_system_prompt += (
-            "ولازم في كل مخطط: وكيل واحد «مدير الأدوات — جامع الشواهد الموثقة» بحقل \"role\": \"tools_manager\" كما في مثال المخطط؛ لا مخطط بلا مدير أدوات، وهو وحده الممسك بأدوات المغني الداخلية المركّبة والتوثيقية، ولا وكيل غيره بأي أداة.\n"
+            "⚡ 【محرك عدسة MCP المغني الافتراضي للفرق (Scoped MCP — 1.10.980)】: اجعل `dispatch_engine: \"mcp\"` في `subagents_group` افتراضيًا لكل مشروع، وصمّم فريقًا رشيقًا مركزًا من 4 إلى 6 وكلاء متخصصين كحد مثالي (مع مدير المشروع)، وحدّد لكل وكيل `use_mcp: true` وأدوات MCP المناسبة لفنّه في `mcp_tools` (من: fiqh_dossier، hadith_dossier، hadith_sciences_dossier، usul_dossier، qawaid_dossier، ayah_dossier، tafsir_dossier، aqeedah_dossier، nawazil_dossier، word_dossier، lugha_dossier، tarikh_dossier، search_library، search_headings، read_pages_batch، verify_batch) مع `max_rounds: 3` ونطاق كتبه المحدد في `books` — فيعمل كل وكيل بعدسة MCP خاصة بمشروعه داخل المحرك الموحد بسرعة فائقة وتكلفة منخفضة، بلا حاجة إلى «مدير أدوات» مستقل ولا مجلس مستشارين ثقيل إلا إن طلب الباحث صراحةً الفريق الكلاسيكي.\n"
             "وممنوع منعًا باتًا في كل مخطط: «وكيل خطة البحث ومراجعته وفهرسته\" (planner) و«وكيل الطباعة والإخراج الأكاديمي» وأي وكيل مراسي بحث أو بحث دلالي؛ فرسم خطة البحث وفهارسها والطباعة المنسقة بالحواشي ومراسي البحث خيارات بحثية في نافذة المحادثة بيد الباحث وحده، لا أعضاء في أي فريق مشروع.\n"
             f"\nسياق الاستيعاب المعتمد لهذا المشروع: {resolve_context_tokens(req.context_tokens)} رمز. "
             "اجعل context_tokens في بطاقة المدير وكل وكيل بهذه القيمة إلا إذا طلب الباحث تغييرها، ولا تضع هذا الرقم في max_tokens لأن ذلك حد الإخراج لا حد الشواهد.\n"
