@@ -5822,6 +5822,7 @@ function buildChatAgentGroupPayload() {
       id: chosen.map(g => g.id).join(','),
       name: groupName,
       desc: chosen.map(g => g.desc || '').filter(Boolean).join(' \n'),
+      dispatch_engine: (chosen[0] && chosen[0].dispatch_engine) || null,
       death_max: chosen[0] && chosen[0].death_max != null ? Number(chosen[0].death_max)
         : (activeAgent.death_max != null ? Number(activeAgent.death_max) : null),
       research_profile: (chosen[0] && chosen[0].research_profile) || null,
@@ -5861,6 +5862,9 @@ function buildChatAgentGroupPayload() {
           role: agent.role || '',
           kind: agent.kind || '',
           url: agent.url || '',
+          use_mcp: !!agent.use_mcp,
+          mcp_tools: Array.isArray(agent.mcp_tools) ? agent.mcp_tools.slice() : [],
+          max_rounds: agent.max_rounds ? parseInt(agent.max_rounds, 10) : null,
           tools: (agent.tools || []).map(t => (t && typeof t === 'object') ? t.name : t).filter(Boolean),
           search_mode: agent.search_mode || ((agent.use_hybrid === false) ? 'semantic' : 'hybrid'),
           use_hybrid: agent.use_hybrid !== false,

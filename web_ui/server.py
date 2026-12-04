@@ -14898,6 +14898,33 @@ def run_rag_search(query: str, selected_books: Optional[List[str]] = None, pool_
                 "channel": "lexical",
             })
 
+    # حارس السقف الزمني داخل run_rag_search: يشمل نتائج Qdrant والبحث اللفظي والهجين حتميًا
+    _rag_dm = _parse_death_year(death_max)
+    if _rag_dm and candidates:
+        try:
+            _db_rdm = get_db()
+            _rdm_map: Dict[int, Any] = {}
+            if _db_rdm:
+                for _rr in _db_rdm.execute("SELECT book_id, main_author_death_hijri FROM books"):
+                    _rdm_map[int(_rr[0])] = _rr[1]
+            _kept_dm = []
+            for _cc in candidates:
+                try:
+                    _cbid = int(str(_cc.get("book_id") or "").lstrip("#"))
+                except Exception:
+                    _cbid = 0
+                _cd = _rdm_map.get(_cbid) if _cbid else None
+                if _cd is None:
+                    _cd = _parse_death_year(_cc.get("death"))
+                if _cd is not None and (_cd >= 9999 or _cd <= 0 or _cd > _rag_dm):
+                    continue
+                _kept_dm.append(_cc)
+            if len(_kept_dm) != len(candidates):
+                print(f"🛡 [RAG Era Guard] استُبعد {len(candidates) - len(_kept_dm)} شاهدًا يتجاوز سقف {int(_rag_dm)}هـ", flush=True)
+            candidates = _kept_dm
+        except Exception as _rdm_exc:
+            print(f"⚠ [RAG Era Guard] {_rdm_exc}")
+
     # استبعاد مواقع الفتاوى والمواقع المعاصرة عند البحث عن وقائع تاريخية
     contemporary_stop_words = ["سؤال وجواب", "فتاوى الشبكة", "فتاوى معاصرة", "يسألونك", "موقع الشيخ", "شبكة الألوكة", "صيد الفوائد", "الدرر السنية"]
     if is_eclipse_query or is_lunar_query or is_quake_query or is_plague_query or "تاريخ" in clean_q:
@@ -15848,7 +15875,8 @@ def _agent_madhhab(agent: Dict[str, Any]) -> Optional[str]:
 
 
 def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
-                               limit: int = 14) -> List[Dict[str, Any]]:
+                               limit: int = 14,
+                               death_max: Optional[int] = None) -> List[Dict[str, Any]]:
     """استرجاع موجّه داخل كتب طبقات المذهب نفسه من فهرس الضبط: بحث بمراسي
     المسألة في تلك الكتب حصرًا، ثم جلب الصفحات كاملة لا مقتطفات مبتورة.
 
@@ -15859,6 +15887,7 @@ def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
         data = library_search.madhhab_authorities(madhhab) or {}
     except Exception:
         return []
+    _tm_dm = _parse_death_year(death_max)
     books = []  # (book_id, title, author, layer)
     for layer in data.get("layers") or []:
         # طبقة الضبط الاصطلاحي ليست ميدان استرجاع أحكام: كتبها مداخل
@@ -15867,7 +15896,12 @@ def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
             continue
         for b in layer.get("books") or []:
             if b.get("book_id"):
-                books.append((int(b["book_id"]), b.get("title") or "",
+                _bid_i = int(b["book_id"])
+                if _tm_dm:
+                    _ok_dm, _ = _mcp_book_passes_death_max(_bid_i, _tm_dm)
+                    if not _ok_dm:
+                        continue
+                books.append((_bid_i, b.get("title") or "",
                               b.get("author") or "", layer.get("name") or ""))
     if not books:
         return []
@@ -23805,10 +23839,12 @@ _MCP_SCOPED_SEARCH_TOOLS = frozenset({
 })
 
 
-def _extract_agent_book_ids(books_list: Optional[List[Any]]) -> List[int]:
-    """استخراج أرقام الشاملة الرقمية (book_id) من نطاق كتب الوكيل (مثل '#2437 المغني' أو '2437')."""
+def _extract_agent_book_ids(books_list: Optional[List[Any]], *, death_max: Optional[int] = None) -> List[int]:
+    """استخراج أرقام الشاملة الرقمية (book_id) من نطاق كتب الوكيل (مثل '#2437 المغني' أو '2437')
+    مع استبعاد الكتب التي تتجاوز سقف الوفاة الزمني عند تحديده."""
     out: List[int] = []
     seen = set()
+    dm = _parse_death_year(death_max)
     for raw in (books_list or []):
         s = str(raw or "").strip()
         if not s:
@@ -23823,6 +23859,10 @@ def _extract_agent_book_ids(books_list: Optional[List[Any]]) -> List[int]:
             except Exception:
                 bid = None
         if bid and bid not in seen:
+            if dm:
+                _ok_dm, _ = _mcp_book_passes_death_max(bid, dm)
+                if not _ok_dm:
+                    continue
             seen.add(bid)
             out.append(bid)
     return out
@@ -23914,11 +23954,28 @@ def _inmemory_almoghni_mcp_tools(allowed_names: Optional[List[str]] = None, *, i
     return catalog, mapping
 
 
-def _harvest_mcp_result_citations(res_obj: Any, bucket: List[Dict[str, Any]], seen: set, limit: int = 80) -> None:
+def _harvest_mcp_result_citations(
+    res_obj: Any,
+    bucket: List[Dict[str, Any]],
+    seen: set,
+    limit: int = 80,
+    per_book_cap: int = 6,
+    _book_counts: Optional[Dict[int, int]] = None,
+) -> None:
     """استخلاص بطاقات الشواهد الموثقة (book_id, title, author, part, page, snippet) من مخرجات
-    أدوات MCP المغني لرفعها إلى witness_pool للختم التلقائي وتدقيق البحث."""
+    أدوات MCP المغني لرفعها إلى witness_pool للختم التلقائي وتدقيق البحث،
+    مع سقف توازن لكل كتاب (per_book_cap) لمنع استحواذ كتاب واحد على مراجع البحث."""
     if not res_obj or len(bucket) >= limit:
         return
+    if _book_counts is None:
+        _book_counts = {}
+        for _ex in bucket:
+            try:
+                _eb = int(str(_ex.get("book_id") or "").lstrip("#"))
+            except Exception:
+                _eb = 0
+            if _eb:
+                _book_counts[_eb] = _book_counts.get(_eb, 0) + 1
     if isinstance(res_obj, dict):
         bid = res_obj.get("book_id")
         pg = res_obj.get("page_num") if res_obj.get("page_num") is not None else res_obj.get("page")
@@ -23930,8 +23987,9 @@ def _harvest_mcp_result_citations(res_obj: Any, bucket: List[Dict[str, Any]], se
             if bid_i:
                 part_v = res_obj.get("part") if res_obj.get("part") is not None else res_obj.get("vol")
                 key = (bid_i, str(part_v or ""), str(pg))
-                if key not in seen:
+                if key not in seen and _book_counts.get(bid_i, 0) < per_book_cap:
                     seen.add(key)
+                    _book_counts[bid_i] = _book_counts.get(bid_i, 0) + 1
                     snip = str(res_obj.get("body") or res_obj.get("text") or res_obj.get("snippet") or res_obj.get("excerpt") or "").strip()
                     bucket.append({
                         "book_id": bid_i,
@@ -23939,7 +23997,7 @@ def _harvest_mcp_result_citations(res_obj: Any, bucket: List[Dict[str, Any]], se
                         "author": str(res_obj.get("author") or ""),
                         "part_raw": part_v,
                         "page_num_raw": pg,
-                        "snippet": snip[:1200],
+                        "snippet": snip[:2400],
                     })
                     if len(bucket) >= limit:
                         return
@@ -23947,13 +24005,13 @@ def _harvest_mcp_result_citations(res_obj: Any, bucket: List[Dict[str, Any]], se
             if k in ("blocked_by_death_max", "coverage", "zero_cells_documented"):
                 continue
             if isinstance(v, (dict, list)):
-                _harvest_mcp_result_citations(v, bucket, seen, limit=limit)
+                _harvest_mcp_result_citations(v, bucket, seen, limit=limit, per_book_cap=per_book_cap, _book_counts=_book_counts)
                 if len(bucket) >= limit:
                     return
     elif isinstance(res_obj, list):
         for item in res_obj:
             if isinstance(item, (dict, list)):
-                _harvest_mcp_result_citations(item, bucket, seen, limit=limit)
+                _harvest_mcp_result_citations(item, bucket, seen, limit=limit, per_book_cap=per_book_cap, _book_counts=_book_counts)
                 if len(bucket) >= limit:
                     return
 
@@ -29163,7 +29221,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 _madhhab_agents[_md] = _idx
         if _madhhab_agents and _anchors_for_target:
             def _fetch_target(_md):
-                _ps = _targeted_madhhab_passages(_md, _anchors_for_target)
+                _t_dm = _parse_death_year(req.death_max)
+                _ps = _targeted_madhhab_passages(_md, _anchors_for_target, death_max=_t_dm)
                 if not _ps:
                     # حد أدنى مذهبي مضمون: صفر الموجّه بالمراسي لا يعني صفر
                     # المذهب؛ جولة ثانية بمفردات المسألة القوية وأزواجها داخل
@@ -29171,7 +29230,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _toks = [w for w in re.findall(r"[\u0600-\u06FF]{3,}", search_query or "")]
                     _gen = ([" ".join(_toks[i:i + 2]) for i in range(max(0, len(_toks) - 1))]
                             + sorted(set(_toks), key=len, reverse=True)[:2])
-                    _ps = _targeted_madhhab_passages(_md, _anchors_for_target + _gen)
+                    _ps = _targeted_madhhab_passages(_md, _anchors_for_target + _gen, death_max=_t_dm)
                 return _md, _ps
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_madhhab_agents), 5)) as _tex:
                 for _md, _passages in _tex.map(_fetch_target, list(_madhhab_agents)):
@@ -29313,6 +29372,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _tav_key_l = (load_provider_keys(current_owner_id(request)).get("tavily") or "").strip()
                 except Exception:
                     _tav_key_l = ""
+            _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
             if is_external_mcp:
                 chosen = [str(t.get("name") if isinstance(t, dict) else t)
                           for t in (ag.get("tools") or [])]
@@ -29324,13 +29384,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             else:
                 want_tools = _select_scoped_mcp_tool_names(ag, include_web=bool(_tav_key_l))
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
-                scoped_book_ids = _extract_agent_book_ids(ag_books_l)
+                scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
                 _dm_depth = _normalize_research_depth(req.research_depth)
                 _default_rnds = 2 if _dm_depth == "brief" else (3 if _dm_depth == "medium" else 4)
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _default_rnds), 6))
             if not tools:
                 return "تعذر فتح أدوات MCP لهذا الوكيل الجامع.", []
-            _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
             _scope_note = ""
             if scoped_book_ids:
                 _scope_preview = "، ".join(ag_books_l[:14])
@@ -29340,7 +29399,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 )
             _dm_note = (
                 f"\nسقف الوفاة الزمني الإلزامي: لا يُعتدّ بأي كتاب توفي مؤلفه بعد عام {_eff_dm}هـ "
-                f"(مفروض حتميًا على الأدوات)."
+                f"(مفروض حتميًا على الأدوات؛ ويُحظر ذكر أو نسبة أي نقل لكتاب متأخر عن هذا العام)."
                 if _eff_dm else ""
             )
             _depth_note = _research_depth_instruction(req.research_depth)
@@ -29349,10 +29408,14 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 str(ag.get("system_prompt") or ag.get("systemPrompt") or "").strip(),
                 (
                     "منهج التنفيذ السريع والدقيق عبر MCP المغني (الزم هذه القواعد):\n"
-                    "١- في الجولة الأولى استدعِ أداة الدوسيه الأنسب لتخصصك (fiqh_dossier / hadith_dossier / usul_dossier / qawaid_dossier / ayah_dossier / aqeedah_dossier / nawazil_dossier / search_library)؛ ويمكنك استدعاء أداتين متكاملتين معًا بالتوازي في نفس الجولة.\n"
-                    "٢- لا تفتح جولة ثانية إلا إذا احتجت قراءة صفحة مبتورة أو إتمام نص عبر read_pages_batch، أو تخريج أحاديث المسألة في نداء واحد `hadith_dossier(texts=[...])`.\n"
-                    "٣- أنجز تقريرك في جولتين إلى ثلاث جولات كحد أقصى؛ ابدأه ببطاقات أدلة مرقمة تتضمن الإحالة الدقيقة كما أرجعتها الأداة (الكتاب، الجزء، الصفحة، والرابط الموثق `[الكتاب (ج-ص)](#almoghni-book/book_id/part/page)` إن وُجد)، ثم النص الحرفي، ثم التحرير التخصصي المركز.\n"
-                    "٤- لا تُكمل من الذاكرة شيئًا لم ترجعه الأدوات، ولا تنسب قولًا لمذهب إلا من مصادره أو كتب الخلاف المعتبرة، وصرّح بما لم تجده."
+                    "١- في الجولة الأولى استدعِ أداة الدوسيه الأنسب لتخصصك (fiqh_dossier / hadith_dossier / usul_dossier / qawaid_dossier / ayah_dossier / aqeedah_dossier / nawazil_dossier / word_dossier / search_library)؛ ويمكنك استدعاء أداتين متكاملتين معًا بالتوازي في نفس الجولة.\n"
+                    "٢- **إتمام النصوص المبتورة إلزامي**: إذا انتهت الصفحة التي تقرأها قبل تمام حديث أو قول فقهي مهم فاستدعِ فورًا في الجولة التالية `read_pages_batch` لقراءة الصفحة التالية (`page + 1`) معها؛ ويُمنع تمامًا تسليم نص مبتور أو كتابة «انقطع النص في نهاية الصفحة» قبل محاولة إتمامه.\n"
+                    "٣- **ضبط اللغة وأسباب الخلاف وتوازن المصادر**:\n"
+                    "   - الألفاظ اللغوية والاشتقاق تُؤخذ حصرًا من المعاجم وكتب الغريب (`word_dossier`: لسان العرب، القاموس المحيط، المصباح المنير، مقاييس اللغة، الصحاح، النهاية في غريب الحديث)؛ ويُمنع توثيق المعنى اللغوي من شروح الحديث والفقه (كالتمهيد والاستذكار).\n"
+                    "   - في أسباب الخلاف المقارن: استصحب أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد (#5841) و«الأوسط» لابن المنذر (#5653) متى وُجدت المسألة فيها.\n"
+                    "   - حافظ على التوازن بين مصادر المذهب الواحد (لا تستحوذ بكتاب واحد كالتجريد للقدوري على حساب المبسوط وبدائع الصنائع والهداية، بل وزّع بطاقاتك بعدل: 3–5 بطاقات كحد أقصى للكتاب الواحد ما دامت بدائله حاضرة).\n"
+                    "٤- أنجز تقريرك في جولتين إلى ثلاث جولات كحد أقصى؛ ابدأه ببطاقات أدلة مرقمة تتضمن الإحالة الدقيقة كما أرجعتها الأداة (الكتاب، الجزء، الصفحة، والرابط الموثق `[الكتاب (ج-ص)](#almoghni-book/book_id/part/page)` إن وُجد)، ثم النص الحرفي كاملًا، ثم التحرير التخصصي المركز.\n"
+                    "٥- لا تُكمل من الذاكرة شيئًا لم ترجعه الأدوات، ولا تنسب قولًا لمذهب إلا من مصادره أو كتب الخلاف المعتبرة، وصرّح بما لم تجده."
                 ),
                 _scope_note,
                 _dm_note,
@@ -29631,7 +29694,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     meta_tags.append("🔤 [قناة الاكتشاف: لفظية]")
                 tag_line = (" " + " ".join(meta_tags)) if meta_tags else ""
                 snippets_items.append(
-                    f"- الإحالة المعتمدة: {loc_str} | المصنف: {c['author']}{tag_line}:\n  {_full_page_snippet(c, cap=4200 if (c.get('targeted') or c.get('rebalance')) else 2600)}"
+                    f"- الإحالة المعتمدة: {loc_str} | المصنف: {c['author']}{tag_line}:\n  {_full_page_snippet(c, cap=5200 if (c.get('targeted') or c.get('rebalance')) else 3800)}"
                 )
             snippets_txt = "\n\n".join(snippets_items)
 
@@ -29901,14 +29964,57 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
             _mark("plan")
 
-        # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة
+        # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة (مع حارس الفترة الزمنية وتوازن المصادر)
         seen_snippets = set()
+        _merged_book_counts: Dict[int, int] = {}
+        _per_book_merge_cap = 8
         for d in subagents_dossiers:
             for c in d.get("citations", []):
                 h = c.get("snippet", "")[:100]
-                if h and h not in seen_snippets:
+                if h and h in seen_snippets:
+                    continue
+                if h:
                     seen_snippets.add(h)
-                    retrieved_citations.append(c)
+                try:
+                    _cbid_m = int(str(c.get("book_id") or "").lstrip("#"))
+                except Exception:
+                    _cbid_m = 0
+                if _cbid_m and _merged_book_counts.get(_cbid_m, 0) >= _per_book_merge_cap:
+                    continue
+                if _cbid_m:
+                    _merged_book_counts[_cbid_m] = _merged_book_counts.get(_cbid_m, 0) + 1
+                retrieved_citations.append(c)
+
+        # 🛡 حارس فترة الباحث الحتمي لمسار الفرق المتعددة وScoped MCP:
+        # يمنع تسرب أي شاهد بعد death_max أو قبل death_min (ككتب الشوكاني بعد 1000هـ)
+        if req.death_max or req.death_min:
+            try:
+                _db_hm = get_db()
+                _dm_map_m = {}
+                if _db_hm:
+                    for _rm in _db_hm.execute("SELECT book_id, main_author_death_hijri FROM books"):
+                        _dm_map_m[int(_rm[0])] = _rm[1]
+                _kept_m = []
+                for _cm in retrieved_citations:
+                    try:
+                        _bidm = int(str(_cm.get("book_id") or "").lstrip("#"))
+                    except Exception:
+                        _kept_m.append(_cm)
+                        continue
+                    _dmv = _dm_map_m.get(_bidm)
+                    _ok_m = True
+                    if _dmv is not None:
+                        if req.death_max and not (_dmv != 99999 and 0 < _dmv <= int(req.death_max)):
+                            _ok_m = False
+                        if req.death_min and _dmv < int(req.death_min):
+                            _ok_m = False
+                    if _ok_m:
+                        _kept_m.append(_cm)
+                    else:
+                        print(f"🛡 [Team Era Guard] حُجب شاهد خارج فترة الباحث: كتاب #{_bidm} (ت{_dmv}) والحدود من {req.death_min} إلى {req.death_max}", flush=True)
+                retrieved_citations = _kept_m
+            except Exception as _hgm_exc:
+                print(f"⚠ [Team Era Guard] {_hgm_exc}")
 
         print(f"✨ [Multi-Agent Parallel Dispatch] All {len(subagents_dossiers)} subagents finished. Total citations collected: {len(retrieved_citations)}")
         _failed_agents = [d for d in subagents_dossiers if d.get("failed")]
@@ -30048,6 +30154,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             + (f"7. تنبيه سقوط وكلاء: تعذّر تقرير الوكلاء الآتين رغم إعادة محاولتهم: {'؛ '.join(d.get('name', '') for d in _failed_agents)}. ابنِ أقسامهم على بطاقات الشواهد المرفقة في تقاريرهم البديلة أو بطاقات الخلاف والمقارنة، وصرّح في موضعه من متن البحث بسقوط تقرير الوكيل وبما بنيت عليه قسمه، ولا توهم اكتمال الفريق.\n" if _failed_agents else "")
             + (f"8. قرارات نطاق المستخدم (تُطاع حرفيًا ويُعلن أثرها): عطّل المستخدم قصدًا هؤلاء الوكلاء لأنه لا يحتاجهم في هذا البحث: {'؛ '.join(d['name'] for d in _disabled_agents)}. لا تطلب منهم شيئًا، ولا تعوّض أدوارهم من عندك ولا من تقارير غيرهم، ولا تنسب إليهم عملًا، وابنِ البحث على النطاق المقلّص كما هو. وصرّح في موضعه بأثر القرار على بنية البحث (نحو: بلا هيئة مناظرة في هذا البحث بقرار الباحث، أو عُرض قول بلا مقابله المناظر)، ولا توهم اكتمالًا ألغاه المستخدم بيده.\n" if _disabled_agents else "")
             + "9. متون الصحيحين والسنن والمسانيد والمصنفات تُستدعى من دواوينها الأصلية في بطاقات الفريق، لا من الشروح الناقلة (فتح الباري، شرح النووي على مسلم، عون المعبود، تحفة الأحوذي)؛ الشروح للتوجيه والجمع والتعليق لا بدلًا من المتن.\n"
+            + "10. ضبط التعريف اللغوي وأسباب الخلاف وتوازن المراجع: التعريفات اللغوية والاشتقاقات تُؤخذ حصرًا من المعاجم وكتب الغريب (لسان العرب، القاموس المحيط، المصباح المنير، مقاييس اللغة، النهاية في غريب الحديث) لا من شروح الحديث والفقه (كالتمهيد والاستذكار). وفي مبحث «أسباب الخلاف» أبرز نصوص أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد متى وردت في تقارير الفريق. ووازِنْ بين مصادر المذهب الواحد فلا يستحوذ كتاب واحد (كالتجريد للقدوري) على مراجع البحث بينما تتوفر أمهات المذهب الأخرى. وتجنب تمامًا إيراد نصوص مبتورة أو كتابة «انقطع النص في نهاية الصفحة» في المتن النهائي.\n"
+            + (f"11. حارس السقف الزمني الإلزامي (ت {int(_parse_death_year(req.death_max))}هـ): يُمنع منعًا باتًا ذكر أو إحالة أو الاستشهاد بأي كتاب أو عالم توفي بعد عام {int(_parse_death_year(req.death_max))}هـ (مثل الشوكاني في نيل الأوطار ت 1250هـ أو ابن عابدين ت 1252هـ أو الموسوعات المعاصرة) حتى لو ورد عرضًا في تقرير؛ احذفه فورًا والتزم بعلماء ما قبل {int(_parse_death_year(req.death_max))}هـ.\n" if _parse_death_year(req.death_max) else "")
         )
         _core_dossiers = [d for d in subagents_dossiers if d.get("core_rank", 99) < 99]
         if _core_dossiers:
