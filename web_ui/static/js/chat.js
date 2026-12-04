@@ -12805,7 +12805,9 @@ function _raRenderFootnotesTable(rows, filterKey) {
       ? '<span class="ra-tag-ok">✓ سليم</span>'
       : (r.status === 'mismatch'
         ? '<span class="ra-tag-err">⚠ يحتاج مراجعة</span>'
-        : '<span class="ra-tag-err">⚠ غير محلول</span>');
+        : (r.status === 'unstamped'
+          ? '<span class="ra-tag-err">⚠ بلا ختم/نص</span>'
+          : '<span class="ra-tag-err">⚠ غير محلول</span>'));
     const fnCell = r.fn
       ? `<button type="button" class="ra-jump-btn" onclick="jumpToAuditFootnote(${r.fn})" title="الانتقال إلى الحاشية في المتن">(${r.fn})</button>`
       : '—';
@@ -14784,6 +14786,20 @@ async function runLiveTraceDiagnosis() {
     status.textContent = `⏳ جارٍ تشخيص البحث وتحليل أرقام الرحلة عبر ${chosenModel}…`;
   }
   try {
+    // إرفاق محتوى الإجابة وتدقيقها مع طلب التشخيص ليرصد سقوط الأختام وتحيّز المصادر (1.10.979)
+    let _diagMsg = null;
+    try {
+      const _sess = (typeof getActiveChatSession === 'function')
+        ? getActiveChatSession()
+        : (Array.isArray(chatSessions) ? chatSessions.find((s) => s.id === activeSessionId) : null);
+      if (_sess && Array.isArray(_sess.messages)) {
+        if (_ltState.savedMsgIdx !== null && _sess.messages[_ltState.savedMsgIdx]) {
+          _diagMsg = _sess.messages[_ltState.savedMsgIdx];
+        } else if (snap.trace_id) {
+          _diagMsg = _sess.messages.find((m) => m && m.request_trace && m.request_trace.trace_id === snap.trace_id) || null;
+        }
+      }
+    } catch (_) {}
     const resp = await fetch('/api/chat/trace/diagnose', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -14791,6 +14807,8 @@ async function runLiveTraceDiagnosis() {
         trace_id: snap.trace_id || _ltState.activeTraceId || null,
         trace: snap,
         model: chosenModel,
+        content: (_diagMsg && _diagMsg.content) ? String(_diagMsg.content) : '',
+        research_audit: (_diagMsg && _diagMsg.research_audit) ? _diagMsg.research_audit : null,
       }),
     });
     const data = await resp.json();

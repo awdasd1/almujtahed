@@ -3001,6 +3001,14 @@ def _citation_title(raw: str):
     return text
 
 def _rewrite_citation_chunk(chunk: str) -> str:
+    # تطبيع أجزاء الشاملة النصية مثل «(الكتاب-174)» أو «(المقدمة-12)» أو «(الكتاب-174، 175)»
+    # إلى صيغة الصفحة القياسية «ص(174)» حتى يلتقطها _STAMP_LOCATOR وتُختم بزر تصفح (1.10.979).
+    chunk = re.sub(
+        r"\(\s*(?:الكتاب|المقدمة|المقدمه|الفهرس|الفهارس|ملحق|الملحق|التمهيد|الرسالة|الرساله|الجزء|المجلد|النص)\s*[-–—/／]\s*([0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,40})?\s*\)",
+        lambda m: f"ص({str(m.group(1)).translate(_EASTERN_DIGITS)})",
+        chunk,
+    )
+
     def inside(match):
         title = _citation_title(match.group("ibook"))
         loc = _locator_pair(match.group("ifirst"), match.group("isecond"))
@@ -3142,11 +3150,12 @@ _STAMP_LOCATOR = re.compile(
     r"|ص\s*\(\s*(?P<only_page>[0-9٠-٩۰-۹]{1,4})\s*\)"
     r"|،\s*(?P<comma_part>[0-9٠-٩۰-۹]{1,3})\s*،\s*(?P<comma_page>[0-9٠-٩۰-۹]{1,4})"
     # صيغ النماذج الشائعة خارج القالب القياسي: «ج2 ص413» و«(٢/٤١٣)»
-    # و«ص 837» المجردة ومدى «ص 84-85» — كانت تعمى عنها القواعد فتبقى
-    # الحاشية صامتة بلا ختم ولا تنبيه ولو حملت رقم الكتاب صريحًا.
+    # و«ص 837» المجردة ومدى «ص 84-85» و«(الكتاب-174)» لأجزاء الشاملة النصية —
+    # كانت تعمى عنها القواعد فتبقى الحاشية صامتة بلا ختم ولا تنبيه ولو حملت رقم الكتاب صريحًا.
     # و«(8/ 30، ترجمة 1805)» حاشية رجال بتعليق داخل القوس كانت تُسقط الختم.
     r"|ج\s*[:：]?\s*(?P<bpart>[0-9٠-٩۰-۹]{1,3})\s*[،,]?\s*ص\s*[:：]?\s*(?P<bpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?"
     r"|\(\s*(?P<spart>[0-9٠-٩۰-۹]{1,3})\s*/\s*(?P<spage>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
+    r"|\(\s*(?:الكتاب|المقدمة|المقدمه|الفهرس|الفهارس|ملحق|الملحق|التمهيد|الرسالة|الرساله|المجلد|الجزء|النص)\s*[-–—/／]\s*(?P<tpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,40})?\s*\)"
     r"|ص\s*[:：]?\s*(?P<ponly>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?)"
 )
 _SHAMELA_ID_TOKEN = re.compile(r"\[?#\s*(\d{1,7})\]?")
@@ -3178,7 +3187,8 @@ def _locator_parts(m) -> Tuple[str, str]:
                                  or g.get("bpart") or g.get("spart") or "")
     page = _plain_locator_number(g.get("only_page") or g.get("page")
                                  or g.get("comma_page") or g.get("bpage")
-                                 or g.get("spage") or g.get("ponly") or "")
+                                 or g.get("spage") or g.get("tpage")
+                                 or g.get("ponly") or "")
     return part, page
 _STAMP_LEAD = re.compile(
     r"^(?:و\s*)?(?:انظر|ينظر|راجع|قال في|جاء في|ذكره|نقله|رواه|اخرجه|أخرجه|كتاب|المصدر|المرجع|في|من|عند|ثم|او)\s*[:：]?\s*"
@@ -25127,9 +25137,54 @@ def _build_research_audit(
     mismatch_stamps = 0
     secondary_ed_stamps = 0
     dup_in_fn = 0
+    unstamped_cites = 0
+    unstamped_book_counts: Dict[str, int] = {}
+    unstamped_book_labels: Dict[str, str] = {}
+
+    def _extract_unstamped_segments(inner_html: str) -> List[Tuple[str, str, str]]:
+        """يكشف الإحالات النصية العارية داخل الحاشية التي لم تُختم بـ cit-src ولا cit-unresolved
+        (مثل «جواب الاعتراضات المصرية... (الكتاب-174)» عندما يفشل الختم وتُزال وسمة التحذير)."""
+        cleaned = re.sub(
+            r'<span\b[^>]*class="[^"]*(?:cit-src|cit-unresolved)[^"]*"[^>]*>[\s\S]*?</span>',
+            " ؛ ",
+            inner_html,
+            flags=re.I,
+        )
+        cleaned = re.sub(r"<sup\b[^>]*>[\s\S]*?</sup>", " ", cleaned, flags=re.I)
+        plain = html.unescape(re.sub(r"<[^>]+>", " ", cleaned))
+        plain = re.sub(r"\s+", " ", plain).strip()
+        if not plain or len(plain) < 6:
+            return []
+        found: List[Tuple[str, str, str]] = []
+        for seg in re.split(r"[؛;]", plain):
+            s = seg.strip(" .،,؛:")
+            if not s or len(s) < 6:
+                continue
+            # تجاهل تعليقات خالية من أي موضع صفحة أو إشارة مصدرية
+            m_loc = _STAMP_LOCATOR.search(s)
+            m_any_loc = m_loc or re.search(
+                r"\(\s*[^\d()]{2,24}\s*[-–—/／]\s*([0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,30})?\s*\)",
+                s,
+            )
+            has_lead = bool(re.match(r"^(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|نقله|ذكره|قال في)\b", s))
+            if not m_any_loc and not has_lead:
+                continue
+            part_s, page_s = ("", "")
+            title_s = s
+            if m_loc:
+                part_s, page_s = _locator_parts(m_loc)
+                title_s = s[:m_loc.start()].strip(" .،,؛:()")
+            elif m_any_loc:
+                page_s = _plain_locator_number(m_any_loc.group(1))
+                title_s = s[:m_any_loc.start()].strip(" .،,؛:()")
+            title_s = re.sub(r"^(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|نقله|ذكره|قال في)\s*[:：]?\s*", "", title_s).strip(" .،,؛:()")
+            if len(title_s) < 4:
+                title_s = s[:90]
+            found.append((title_s[:100], part_s, page_s))
+        return found
 
     def _scan_spans(fn_num: int, inner_html: str) -> None:
-        nonlocal total_stamps, pdf_stamps, mismatch_stamps, secondary_ed_stamps, dup_in_fn
+        nonlocal total_stamps, pdf_stamps, mismatch_stamps, secondary_ed_stamps, dup_in_fn, unstamped_cites
         tags = re.findall(r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>', inner_html, re.I)
         seen_in_li = set()
         for tg in tags:
@@ -25193,6 +25248,26 @@ def _build_research_audit(
                 "quote": "",
             })
 
+        # التقاط الإحالات العارية غير المختومة داخل الحاشية (1.10.979) — كانت تمر صامتة
+        # ويعطي المدقّق 100% رغم سقوط نصوص الكتاب من بطاقات الإحالة!
+        if fn_num > 0:
+            for u_title, u_part, u_page in _extract_unstamped_segments(inner_html):
+                unstamped_cites += 1
+                ukey = _stamp_title_key(u_title) or u_title
+                unstamped_book_counts[ukey] = unstamped_book_counts.get(ukey, 0) + 1
+                unstamped_book_labels.setdefault(ukey, u_title)
+                footnotes_table.append({
+                    "fn": fn_num,
+                    "book_id": 0,
+                    "book": u_title,
+                    "part": u_part,
+                    "page": u_page,
+                    "pdf": False,
+                    "canonical": False,
+                    "status": "unstamped",
+                    "quote": "إحالة نصية بلا ختم — لم يُربط نصها ببطاقة الشاملة",
+                })
+
     if lis:
         for fn_s, inner in lis:
             _scan_spans(int(fn_s), inner)
@@ -25221,9 +25296,23 @@ def _build_research_audit(
         for t in first_round_tools
     )
 
+    # احتساب الإحالات العارية غير المختومة ضمن إجمالي غير المحلولة (1.10.979)
+    total_cites = total_stamps + unstamped_cites + unresolved_eff
+    unresolved_eff_all = unresolved_eff + unstamped_cites
+
+    # دمج الكتب المختومة مع غير المختومة لكشف التحيّز/الهيمنة حتى لو سقط ختم الكتاب المهيمن
+    combined_book_counts: List[Tuple[str, int, int]] = []
+    for bid, cnt in book_counts.items():
+        combined_book_counts.append((book_titles.get(bid, f"كتاب #{bid}"), cnt, bid))
+    for ukey, cnt in unstamped_book_counts.items():
+        combined_book_counts.append((unstamped_book_labels.get(ukey, ukey), cnt, 0))
+    combined_book_counts.sort(key=lambda x: (-x[1], x[0]))
+    top_book_title, top_book_cnt, top_book_bid = combined_book_counts[0] if combined_book_counts else ("", 0, 0)
+    top_book_share = (top_book_cnt / max(1, total_stamps + unstamped_cites)) if top_book_cnt else 0.0
+
     # حساب الدرجات الخمس (0..100) بشفافية حتمية
-    denom = max(1, total_stamps + unresolved_eff)
-    if total_stamps == 0 and unresolved_eff == 0:
+    denom = max(1, total_stamps + unresolved_eff_all)
+    if total_stamps == 0 and unresolved_eff_all == 0:
         doc_score = 50
     else:
         doc_score = round(100 * (total_stamps / denom))
@@ -25231,24 +25320,24 @@ def _build_research_audit(
         doc_score = max(0, min(100, doc_score))
 
     ver_score = 100
-    if total_stamps == 0:
+    if total_stamps == 0 and unstamped_cites == 0:
         ver_score = 50
     else:
         ver_score -= min(60, mismatches_eff * 18)
-        ver_score -= min(20, unresolved_eff * 10)
+        ver_score -= min(25, unresolved_eff * 10 + unstamped_cites * 6)
         ver_score -= min(10, len(proc_phrases) * 5)
         ver_score = max(0, min(100, ver_score))
 
-    # تنوّع المصادر وتوحيد الطبعات
-    if unique_books == 0:
+    # تنوّع المصادر وتوحيد الطبعات وكشف التحيّز لكتاب واحد
+    if unique_books == 0 and not unstamped_book_counts:
         div_score = 40
     else:
-        top_share = (max(book_counts.values()) / max(1, total_stamps))
-        div_score = min(100, 45 + unique_books * 9)
-        if top_share > 0.55 and total_stamps >= 5:
-            div_score -= 18
-        elif top_share > 0.45 and total_stamps >= 6:
-            div_score -= 10
+        total_eff_cites = max(1, total_stamps + unstamped_cites)
+        div_score = min(100, 45 + (unique_books + len(unstamped_book_counts)) * 9)
+        if top_book_share > 0.45 and total_eff_cites >= 5:
+            div_score -= 22
+        elif top_book_share >= 0.25 and top_book_cnt >= 4 and total_eff_cites >= 6:
+            div_score -= 14
         div_score -= min(20, len(split_edition_works) * 10 + secondary_ed_stamps * 8)
         div_score = max(0, min(100, round(div_score)))
 
@@ -25287,17 +25376,32 @@ def _build_research_audit(
     successes: List[Dict[str, Any]] = []
     warnings: List[Dict[str, Any]] = []
 
-    if total_stamps > 0 and unresolved_eff == 0:
+    if total_stamps > 0 and unresolved_eff_all == 0:
         successes.append({
             "title": f"سلامة التوثيق والأختام 100% ({total_stamps}/{total_stamps})",
-            "detail": "جميع الإحالات في الحواشي مختومة بأزرار تصفح موثّقة من قاعدة الشاملة بلا أي مرجع غير محلول.",
+            "detail": "جميع الإحالات في الحواشي مختومة بأزرار تصفح موثّقة من قاعدة الشاملة بلا أي مرجع غير محلول أو ساقط الختم.",
         })
-    elif total_stamps > 0:
-        warnings.append({
-            "level": "error",
-            "title": f"توجد {unresolved_eff} إحالة غير محلولة في المكتبة",
-            "detail": "إحالات لم يثبت تطابقها في فهرس الشاملة؛ يُنصح بمراجعتها أو التحقق من طبعاتها.",
-        })
+    else:
+        if unstamped_cites > 0:
+            unstamped_fns = sorted({r["fn"] for r in footnotes_table if r["status"] == "unstamped" and r.get("fn")})
+            top_u_name = max(unstamped_book_counts.items(), key=lambda kv: kv[1])[0] if unstamped_book_counts else ""
+            top_u_label = unstamped_book_labels.get(top_u_name, "")
+            fn_list_txt = "، ".join(f"({n})" for n in unstamped_fns[:10])
+            warnings.append({
+                "level": "error",
+                "title": f"إحالات لم تُختم ولم تظهر نصوصها ({unstamped_cites} إحالة في الحواشي {fn_list_txt})",
+                "detail": (
+                    f"ظهرت {unstamped_cites} إحالة نصية عارية بلا بطاقة تصفح موثّقة"
+                    + (f" — أبرزها «{top_u_label}»" if top_u_label else "")
+                    + "؛ غالبًا بسبب صيغة موضع غير قياسية (مثل جزء نصي «الكتاب-ص») أو عدم تطابق عنوان الكتاب."
+                ),
+            })
+        if unresolved_eff > 0:
+            warnings.append({
+                "level": "error",
+                "title": f"توجد {unresolved_eff} إحالة غير محلولة في المكتبة",
+                "detail": "إحالات لم يثبت تطابقها في فهرس الشاملة؛ يُنصح بمراجعتها أو التحقق من طبعاتها.",
+            })
 
     if mismatches_eff == 0 and total_stamps > 0:
         successes.append({
@@ -25366,14 +25470,18 @@ def _build_research_audit(
             "title": f"استخدام طبعة بديلة في {secondary_ed_stamps} إحالة",
             "detail": "استُعملت طبعة ثانوية مع توفر طبعة معتمدة مصوّرة كاملة للعمل نفسه.",
         })
-    if book_counts and total_stamps >= 6:
-        top_bid, top_cnt = max(book_counts.items(), key=lambda kv: kv[1])
-        if (top_cnt / total_stamps) > 0.45:
-            warnings.append({
-                "level": "warn",
-                "title": f"هيمنة مصدر واحد ({round(top_cnt * 100 / total_stamps)}% من الإحالات)",
-                "detail": f"تركّزت {top_cnt} من أصل {total_stamps} إحالة على «{book_titles.get(top_bid, '')}»؛ يُستحب توسيع الأمهات.",
-            })
+    total_eff_cites_for_bias = total_stamps + unstamped_cites
+    if top_book_cnt >= 4 and total_eff_cites_for_bias >= 6 and top_book_share >= 0.25:
+        pct_bias = round(top_book_share * 100)
+        warnings.append({
+            "level": "warn",
+            "title": f"تحيّز/تركّز مرتفع على مصدر واحد ({pct_bias}% من الإحالات)",
+            "detail": (
+                f"استحوذ كتاب «{top_book_title}» على {top_book_cnt} من أصل {total_eff_cites_for_bias} إحالة "
+                + ("(ولم تُختم إحالاته بنص موثّق) " if top_book_bid == 0 else "")
+                + "مقارنة ببقية المصادر؛ يُستحب توزيع الإحالات على الأمهات المتنوعة بلا إفراط في كتاب واحد."
+            ),
+        })
     if rounds_count >= 5:
         warnings.append({
             "level": "warn",
@@ -25423,11 +25531,12 @@ def _build_research_audit(
     top_books = [
         {
             "book_id": bid,
-            "title": book_titles.get(bid, f"#{bid}"),
+            "title": btitle,
             "count": cnt,
-            "pdf": bid in pdf_ids,
+            "pdf": bool(bid and bid in pdf_ids),
+            "unstamped": (bid == 0),
         }
-        for bid, cnt in sorted(book_counts.items(), key=lambda kv: (-kv[1], kv[0]))[:10]
+        for btitle, cnt, bid in combined_book_counts[:10]
     ]
     categories = [
         {"name": cname, "count": cnt}
@@ -25448,11 +25557,15 @@ def _build_research_audit(
         "metrics": {
             "footnotes": len(lis),
             "stamps": total_stamps,
+            "unstamped": unstamped_cites,
             "unique_books": unique_books,
             "pdf_stamps": pdf_stamps,
             "pdf_pct": pdf_pct,
-            "unresolved": unresolved_eff,
+            "unresolved": unresolved_eff_all,
             "mismatches": mismatches_eff,
+            "top_book_title": top_book_title,
+            "top_book_count": top_book_cnt,
+            "top_book_share_pct": round(top_book_share * 100),
             "shifted_fixed": shifted_fixed,
             "reassigned": reassigned,
             "leads_adjusted": leads_adjusted,
@@ -26776,6 +26889,36 @@ async def api_chat_trace_diagnose(request: Request, payload: Dict[str, Any] = Bo
 
     model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
     digest = _trace_build_bottleneck_digest(trace_obj)
+    # إلحاق ملخص جودة التوثيق وتنوّع المصادر (إن أُرسل محتوى الإجابة أو ناتج التدقيق)
+    # حتى يرصد «تشخيص البحث» الإحالات ساقطة الختم والتحيّز لكتاب واحد (1.10.979).
+    ans_content = str(p.get("content") or "").strip()
+    audit_obj = p.get("research_audit") if isinstance(p.get("research_audit"), dict) else None
+    if ans_content:
+        try:
+            audit_obj = _build_research_audit(ans_content)
+        except Exception:
+            pass
+    if isinstance(audit_obj, dict):
+        _am = audit_obj.get("metrics") or {}
+        _as = audit_obj.get("scores") or {}
+        digest["citation_quality"] = {
+            "overall_score": _as.get("overall"),
+            "documentation_score": _as.get("documentation"),
+            "diversity_score": _as.get("diversity"),
+            "footnotes": _am.get("footnotes", 0),
+            "stamped": _am.get("stamps", 0),
+            "unstamped": _am.get("unstamped", 0),
+            "unresolved": _am.get("unresolved", 0),
+            "mismatches": _am.get("mismatches", 0),
+            "unique_books": _am.get("unique_books", 0),
+            "top_book_title": _am.get("top_book_title", ""),
+            "top_book_count": _am.get("top_book_count", 0),
+            "top_book_share_pct": _am.get("top_book_share_pct", 0),
+            "warnings": [
+                {"level": w.get("level"), "title": w.get("title"), "detail": w.get("detail")}
+                for w in (audit_obj.get("warnings") or [])[:6]
+            ],
+        }
     available_models_hint = [
         "google/gemini-4-neon (سريع جدًا ومتزن للبحث والأدوات)",
         "google/gemini-2.5-flash (فائق السرعة للأسئلة المباشرة والجولات الخفيفة)",
@@ -26785,11 +26928,12 @@ async def api_chat_trace_diagnose(request: Request, payload: Dict[str, Any] = Bo
     ]
 
     sys_prompt = (
-        "أنت مهندس أداء ومراقب رحلات طلبات دقيق في تطبيق «المغني» (تطبيق بحث شرعي يتصل بـ OpenRouter وأدوات الشاملة MCP).\n"
-        "مهمتك قراءة الأرقام الحقيقية لرحلة الطلب أدناه (بلا أي اختلاق أو مبالغة) وتحديد سبب التأخّر بدقة:\n"
+        "أنت مهندس أداء ومراقب رحلات طلبات وجودة توثيق دقيق في تطبيق «المغني» (تطبيق بحث شرعي يتصل بـ OpenRouter وأدوات الشاملة MCP).\n"
+        "مهمتك قراءة الأرقام الحقيقية لرحلة الطلب وجودة التوثيق أدناه (بلا أي اختلاق أو مبالغة) وتحديد علل الأداء والتوثيق معًا بدقة:\n"
         "- هل التأخر من نموذج معين (بطء استجابة أو إفراط توكنات تفكير أو كثرة جولات)؟\n"
         "- أم من خطوة/أداة MCP معينة (استعلام عام جدًا أو استدعاءات متكررة بلا كاش أو فشل أداة)؟\n"
         "- أم من صياغة سؤال البحث نفسه (اتساع السؤال أو عدم تحديد المصطلح التراثي أو المذهب)؟\n"
+        "- وإذا وُجد في citation_quality إحالات ساقطة الختم (unstamped > 0) أو تحيّز/تركّز مرتفع على كتاب واحد (top_book_share_pct >= 25%) أو تحذيرات توثيق: فاذكر ذلك صراحة في summary وbottlenecks وquick_tips مع خفض health_score بقدر الخلل، ولا تصف البحث بالسلامة التامة مع وجود حواشٍ بلا نصوص أو تحيّز مصدري.\n"
         "ثم قدّم 3 اقتراحات عملية محدّدة:\n"
         "1) اقتراح نموذج أسرع أو أنسب من النماذج الفعلية (أو الإبقاء عليه إن كان ممتازًا).\n"
         "2) اقتراح رفع مستوى التفكير (raise) أو خفضه (lower) أو إبقائه (keep) مع ذكر المستوى المقترح من المستويات المعتمدة في التطبيق فقط (low/medium/high/max).\n"

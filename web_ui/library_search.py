@@ -2750,8 +2750,44 @@ class LibraryIndex:
                 if not sections:
                     h = self.search_headings(phrases[0], mode="words", book_ids=ids, death_max=death_max, limit=int(per_school or 4))
                     sections = h.get("results", [])
-                p = self.search(phrases[0], mode="words", book_ids=ids, death_max=death_max, limit=int(per_school or 4))
-                passages = p.get("results", [])
+                _lim_sc = int(per_school or 4)
+                # نرفع سقف البحث المبدئي إلى 60 نتيجة لأن كتابًا مطوّلًا واحدًا (كبيان تلبيس الجهمية
+                # أو جواب الاعتراضات لابن تيمية) قد يحتل أول 15–35 نتيجة BM25 وحده ويحجب أمهات
+                # المتقدمين (السنة لعبد الله بن أحمد، الإبانة لابن بطة، التوحيد لابن خزيمة، الشريعة للآجري).
+                p = self.search(phrases[0], mode="words", book_ids=ids, death_max=death_max, limit=max(_lim_sc * 15, 60))
+                # منع هيمنة مؤلف واحد أو كتاب واحد على حصة المدرسة العقدية (1.10.979):
+                # اختيار نتيجة واحدة لكل مؤلف أولًا مع تفضيل تنوّع الطبقات، ثم استكمال بكتب مختلفة.
+                _raw_passages = p.get("results", [])
+                _picked_p, _seen_bk, _seen_au = [], set(), set()
+                for _item in _raw_passages:
+                    _bk = _item.get("book_id")
+                    _au = _normalize(_item.get("author") or "")
+                    if _bk in _seen_bk or (_au and _au in _seen_au):
+                        continue
+                    _seen_bk.add(_bk)
+                    if _au:
+                        _seen_au.add(_au)
+                    _picked_p.append(_item)
+                    if len(_picked_p) >= _lim_sc:
+                        break
+                if len(_picked_p) < _lim_sc:
+                    for _item in _raw_passages:
+                        _bk = _item.get("book_id")
+                        if _bk in _seen_bk:
+                            continue
+                        _seen_bk.add(_bk)
+                        _picked_p.append(_item)
+                        if len(_picked_p) >= _lim_sc:
+                            break
+                if len(_picked_p) < _lim_sc:
+                    _have_keys = {(_x.get("book_id"), _x.get("page_id")) for _x in _picked_p}
+                    for _item in _raw_passages:
+                        if (_item.get("book_id"), _item.get("page_id")) not in _have_keys:
+                            _picked_p.append(_item)
+                            _have_keys.add((_item.get("book_id"), _item.get("page_id")))
+                            if len(_picked_p) >= _lim_sc:
+                                break
+                passages = _picked_p
                 if not sections and passages:
                     # حصاد عنوان الباب الحاكم من فهرس كتاب كل مقطع (من طبقة الشاملة)،
                     # بشرط ملاءمته لألفاظ المسألة حتى لا يدخل عناوين أبواب مجاورة.

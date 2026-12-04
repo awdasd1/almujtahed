@@ -1685,8 +1685,11 @@ def _format_markdown_citation(title: Any, part: Any, page_num: Any, book_id: Any
     bid = str(book_id or "").strip().lstrip("#")
     if not t or not bid or not pg:
         return ""
-    p_clean = p if (p and p != "None") else "0"
-    loc = f"({p}-{pg})" if (p and p != "None") else f"(ص {pg})"
+    # أجزاء الشاملة النصية («الكتاب»، «المقدمة»، «الفهارس»، «ملحق») ليست رقم مجلد؛
+    # عرضها كـ(الكتاب-174) يكسر قواعد الختم القياسية، فتُطبع ص (174) مع حفظ رقم الصفحة
+    _p_is_num = bool(p and re.fullmatch(r"[0-9٠-٩۰-۹]{1,3}", p))
+    p_clean = p if _p_is_num else "0"
+    loc = f"({p}-{pg})" if _p_is_num else f"(ص {pg})"
     return f"[{t} {loc}](#almoghni-book/{bid}/{p_clean}/{pg})"
 
 
@@ -1716,7 +1719,8 @@ def _format_ready_citation(title: Any, author: Any, part: Any, page_num: Any, bo
     p = str(part or "").strip()
     pg = str(page_num or "").strip()
     bid = str(book_id or "").strip().lstrip("#")
-    if p and p != "None":
+    _p_is_num = bool(p and re.fullmatch(r"[0-9٠-٩۰-۹]{1,3}", p))
+    if _p_is_num:
         loc = f"({p}-{pg})" if pg else f"({p})"
     else:
         loc = f"ص ({pg})" if pg else ""
@@ -3714,8 +3718,10 @@ def _citation_payload(card: Dict[str, Any], page: Dict[str, Any]) -> Dict[str, A
     death = (card or {}).get("death_year")
     part = (page or {}).get("part")
     page_num = (page or {}).get("page_num")
-    if part not in (None, "", "None") and str(part).strip() and page_num not in (None, ""):
-        locator = f"({part}-{page_num})"
+    _p_s = str(part or "").strip()
+    _p_is_num = bool(_p_s and re.fullmatch(r"[0-9٠-٩۰-۹]{1,3}", _p_s))
+    if _p_is_num and page_num not in (None, ""):
+        locator = f"({_p_s}-{page_num})"
     elif page_num not in (None, ""):
         locator = f"ص ({page_num})"
     else:
