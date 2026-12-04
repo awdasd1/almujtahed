@@ -2937,15 +2937,22 @@ def canonical_citation_label(title: str, part: Any, page: Any, volume_count: Any
 
 def _approved_citation_label(citation: dict) -> str:
     """إحالة معتمدة للنموذج تتصدرها علامة رقم الشاملة الفريد إن وُجدت."""
-    label = (citation or {}).get("citation_label") or canonical_citation_label(
-        (citation or {}).get("title"),
-        (citation or {}).get("vol"),
-        (citation or {}).get("page"),
-        (citation or {}).get("volume_count"),
-        (citation or {}).get("book_id"),
-        (citation or {}).get("author"),
+    c = citation or {}
+    part_val = c.get("vol") if c.get("vol") not in (None, "") else c.get("part_raw")
+    if part_val in (None, ""):
+        part_val = c.get("part")
+    page_val = c.get("page") if c.get("page") not in (None, "") else c.get("page_num_raw")
+    if page_val in (None, ""):
+        page_val = c.get("page_num")
+    label = c.get("citation_label") or canonical_citation_label(
+        c.get("title"),
+        part_val,
+        page_val,
+        c.get("volume_count"),
+        c.get("book_id"),
+        c.get("author"),
     )
-    book_id = _book_id_value((citation or {}).get("book_id"))
+    book_id = _book_id_value(c.get("book_id"))
     return f"#{book_id} {label}".strip() if book_id else label
 
 _EASTERN_DIGITS = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
@@ -23988,21 +23995,24 @@ def _harvest_mcp_result_citations(
                 part_v = res_obj.get("part") if res_obj.get("part") is not None else res_obj.get("vol")
                 key = (bid_i, str(part_v or ""), str(pg))
                 if key not in seen and _book_counts.get(bid_i, 0) < per_book_cap:
-                    seen.add(key)
-                    _book_counts[bid_i] = _book_counts.get(bid_i, 0) + 1
                     snip = str(res_obj.get("body") or res_obj.get("text") or res_obj.get("snippet") or res_obj.get("excerpt") or "").strip()
-                    bucket.append({
-                        "book_id": bid_i,
-                        "title": str(res_obj.get("title") or res_obj.get("book") or ""),
-                        "author": str(res_obj.get("author") or ""),
-                        "part_raw": part_v,
-                        "page_num_raw": pg,
-                        "snippet": snip[:2400],
-                    })
-                    if len(bucket) >= limit:
-                        return
+                    if len(snip) >= 25:
+                        seen.add(key)
+                        _book_counts[bid_i] = _book_counts.get(bid_i, 0) + 1
+                        bucket.append({
+                            "book_id": bid_i,
+                            "title": str(res_obj.get("title") or res_obj.get("book") or ""),
+                            "author": str(res_obj.get("author") or ""),
+                            "vol": part_v,
+                            "page": pg,
+                            "part_raw": part_v,
+                            "page_num_raw": pg,
+                            "snippet": snip[:2400],
+                        })
+                        if len(bucket) >= limit:
+                            return
         for k, v in res_obj.items():
-            if k in ("blocked_by_death_max", "coverage", "zero_cells_documented"):
+            if k in ("blocked_by_death_max", "coverage", "zero_cells_documented", "lexicon_headings"):
                 continue
             if isinstance(v, (dict, list)):
                 _harvest_mcp_result_citations(v, bucket, seen, limit=limit, per_book_cap=per_book_cap, _book_counts=_book_counts)
@@ -24241,10 +24251,46 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
               f"({now_t - t0:.0f}ث تراكمي)", flush=True)
         payload["messages"] = dialog
         data = read(payload)
-    payload["tool_choice"] = "none"
-    payload["messages"] = dialog
-    data = read(payload)
-    text = (((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+    # إغلاق اضطراري نظيف بعد استنفاد جولات الأدوات:
+    # نُحذِف tools/tool_choice ونضيف رسالة user صريحة تطلب كتابة التقرير النهائي من نتائج الأدوات
+    # (لأن كثيرًا من نماذج OpenRouter كـ Gemini/Claude ترجع نصًا فارغًا عند إرسال tool_choice="none"
+    # وآخر رسالة في الحوار role=tool أو عند بقاء تعريف tools في الطلب).
+    dialog.append({
+        "role": "user",
+        "content": (
+            "انتهت جولات استدعاء الأدوات. حرّر الآن تقريرك التخصصي الكامل فورًا بناءً على النصوص "
+            "والشواهد التي أرجعتها الأدوات أعلاه حصرًا، مع ذكر الإحالة الدقيقة لكل شاهد (رقم الكتاب والجزء والصفحة كما وردت). "
+            "لا تطلب أي أداة جديدة."
+        ),
+    })
+    _close_payload = {
+        k: v for k, v in payload.items()
+        if k not in ("tools", "tool_choice")
+    }
+    _close_payload["messages"] = dialog
+    _close_payload["max_tokens"] = max(int(_close_payload.get("max_tokens") or 0), 8192)
+    data = read(_close_payload)
+    _close_msg = ((data.get("choices") or [{}])[0].get("message") or {})
+    text = (_close_msg.get("content") or "").strip()
+    if not text and _close_msg.get("reasoning"):
+        text = str(_close_msg.get("reasoning") or "").strip()
+    if not text:
+        # محاولة أخيرة: تحويل سجل tool_calls إلى ملخص user/assistant نصي خالص لبعض المزودين الصارمين
+        _flat_dialog: List[Dict[str, Any]] = []
+        for _dm in dialog:
+            _r = _dm.get("role")
+            if _r == "tool":
+                _flat_dialog.append({"role": "user", "content": f"نتيجة أداة MCP:\n{str(_dm.get('content') or '')[:14000]}"})
+            elif _r == "assistant" and _dm.get("tool_calls"):
+                if (_dm.get("content") or "").strip():
+                    _flat_dialog.append({"role": "assistant", "content": _dm.get("content")})
+            else:
+                _flat_dialog.append(_dm)
+        _close_payload["messages"] = _flat_dialog
+        _close_payload.pop("reasoning", None)
+        data = read(_close_payload)
+        _close_msg2 = ((data.get("choices") or [{}])[0].get("message") or {})
+        text = (_close_msg2.get("content") or "").strip()
     now_t = time.time()
     round_log.append({
         "round": eff_max_rounds + 1,
@@ -29412,10 +29458,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "١- في الجولة الأولى استدعِ أداة الدوسيه الأنسب لتخصصك (fiqh_dossier / hadith_dossier / usul_dossier / qawaid_dossier / ayah_dossier / aqeedah_dossier / nawazil_dossier / word_dossier / search_library)؛ ويمكنك استدعاء أداتين متكاملتين معًا بالتوازي في نفس الجولة.\n"
                     "٢- **إتمام النصوص المبتورة إلزامي**: إذا انتهت الصفحة التي تقرأها قبل تمام حديث أو قول فقهي مهم فاستدعِ فورًا في الجولة التالية `read_pages_batch` لقراءة الصفحة التالية (`page + 1`) معها؛ ويُمنع تمامًا تسليم نص مبتور أو كتابة «انقطع النص في نهاية الصفحة» قبل محاولة إتمامه.\n"
                     "٣- **ضبط اللغة وأسباب الخلاف وتوازن المصادر**:\n"
-                    "   - الألفاظ اللغوية والاشتقاق تُؤخذ حصرًا من المعاجم وكتب الغريب (`word_dossier`: لسان العرب، القاموس المحيط، المصباح المنير، مقاييس اللغة، الصحاح، النهاية في غريب الحديث)؛ ويُمنع توثيق المعنى اللغوي من شروح الحديث والفقه (كالتمهيد والاستذكار).\n"
+                    "   - **الألفاظ اللغوية والاشتقاق (صارم)**: عند استدعاء `word_dossier` مرّر **المصطلح الفقهي نفسه** (مثل «التثويب» لا الجذر العام «ثوب» الذي يلتقط معاني اللباس!)، ولا تقتبس من كتب اللغة إلا النصوص التي تفسر المصطلح في سياق المسألة مباشرةً (لسان العرب، القاموس المحيط، المصباح المنير، مقاييس اللغة، الصحاح، النهاية في غريب الحديث، تهذيب اللغة، الغريبين). **يُحظر حشو أسماء معاجم أو شواهد لمعانٍ أخرى للمادة (كالثوب واللباس) لا علاقة لها بمصطلح المسألة**، ويُمنع توثيق المعنى اللغوي من شروح الحديث والفقه (كالتمهيد والاستذكار).\n"
                     "   - في أسباب الخلاف المقارن: استصحب أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد (#5841) و«الأوسط» لابن المنذر (#5653) متى وُجدت المسألة فيها.\n"
                     "   - حافظ على التوازن بين مصادر المذهب الواحد (لا تستحوذ بكتاب واحد كالتجريد للقدوري على حساب المبسوط وبدائع الصنائع والهداية، بل وزّع بطاقاتك بعدل: 3–5 بطاقات كحد أقصى للكتاب الواحد ما دامت بدائله حاضرة).\n"
-                    "٤- أنجز تقريرك في جولتين إلى ثلاث جولات كحد أقصى؛ ابدأه ببطاقات أدلة مرقمة تتضمن الإحالة الدقيقة كما أرجعتها الأداة (الكتاب، الجزء، الصفحة، والرابط الموثق `[الكتاب (ج-ص)](#almoghni-book/book_id/part/page)` إن وُجد)، ثم النص الحرفي كاملًا، ثم التحرير التخصصي المركز.\n"
+                    "٤- **انضباط الإحالة والجزء والصفحة**: أنجز تقريرك في جولتين إلى ثلاث جولات كحد أقصى؛ انسخ رقم الكتاب (#) والجزء والصفحة حرفيًا كما أرجعتها الأداة (الطبعة المعتمدة في الشاملة) ولا تُخمّن أبدًا رقم جزء أو صفحة من ذاكرتك أو من طبعة أخرى! ابدأ التقرير ببطاقات أدلة مرقمة تتضمن الإحالة الدقيقة (`#book_id الكتاب (ج-ص)`) ثم النص الحرفي كاملًا ثم التحرير التخصصي المركز.\n"
                     "٥- لا تُكمل من الذاكرة شيئًا لم ترجعه الأدوات، ولا تنسب قولًا لمذهب إلا من مصادره أو كتب الخلاف المعتبرة، وصرّح بما لم تجده."
                 ),
                 _scope_note,
@@ -30159,7 +30205,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             + (f"7. تنبيه سقوط وكلاء: تعذّر تقرير الوكلاء الآتين رغم إعادة محاولتهم: {'؛ '.join(d.get('name', '') for d in _failed_agents)}. ابنِ أقسامهم على بطاقات الشواهد المرفقة في تقاريرهم البديلة أو بطاقات الخلاف والمقارنة، وصرّح في موضعه من متن البحث بسقوط تقرير الوكيل وبما بنيت عليه قسمه، ولا توهم اكتمال الفريق.\n" if _failed_agents else "")
             + (f"8. قرارات نطاق المستخدم (تُطاع حرفيًا ويُعلن أثرها): عطّل المستخدم قصدًا هؤلاء الوكلاء لأنه لا يحتاجهم في هذا البحث: {'؛ '.join(d['name'] for d in _disabled_agents)}. لا تطلب منهم شيئًا، ولا تعوّض أدوارهم من عندك ولا من تقارير غيرهم، ولا تنسب إليهم عملًا، وابنِ البحث على النطاق المقلّص كما هو. وصرّح في موضعه بأثر القرار على بنية البحث (نحو: بلا هيئة مناظرة في هذا البحث بقرار الباحث، أو عُرض قول بلا مقابله المناظر)، ولا توهم اكتمالًا ألغاه المستخدم بيده.\n" if _disabled_agents else "")
             + "9. متون الصحيحين والسنن والمسانيد والمصنفات تُستدعى من دواوينها الأصلية في بطاقات الفريق، لا من الشروح الناقلة (فتح الباري، شرح النووي على مسلم، عون المعبود، تحفة الأحوذي)؛ الشروح للتوجيه والجمع والتعليق لا بدلًا من المتن.\n"
-            + "10. ضبط التعريف اللغوي وأسباب الخلاف وتوازن المراجع: التعريفات اللغوية والاشتقاقات تُؤخذ حصرًا من المعاجم وكتب الغريب (لسان العرب، القاموس المحيط، المصباح المنير، مقاييس اللغة، النهاية في غريب الحديث) لا من شروح الحديث والفقه (كالتمهيد والاستذكار). وفي مبحث «أسباب الخلاف» أبرز نصوص أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد متى وردت في تقارير الفريق. ووازِنْ بين مصادر المذهب الواحد فلا يستحوذ كتاب واحد (كالتجريد للقدوري) على مراجع البحث بينما تتوفر أمهات المذهب الأخرى. وتجنب تمامًا إيراد نصوص مبتورة أو كتابة «انقطع النص في نهاية الصفحة» في المتن النهائي.\n"
+            + "10. ضبط التعريف اللغوي وأسباب الخلاف وتوازن المراجع ودقة الإحالات: (أ) التعريفات اللغوية والاشتقاقات تُؤخذ حصرًا من المعاجم وكتب الغريب التي تفسر مصطلح المسألة مباشرة؛ ويُحظر حشو أسماء معاجم أو شواهد تتكلم عن معنى آخر للمادة لا علاقة له بالمسألة (كالثوب واللباس في مسألة التثويب)، ويُحظر سرد قوائم كتب خالية من الشاهد. (ب) التزم التزامًا حرفيًا بأرقام الأجزاء والصفحات الواردة في سطور «الإحالة المعتمدة» وتقارير الوكلاء (فهي طبعات الشاملة المحققة)، ويُمنع منعًا باتًا تخمين رقم جزء أو صفحة من الذاكرة أو من طبعة أخرى! وأي شاهد غير وثيق الصلة بموضوع المسألة يُستبعد فورًا ولا يُحال إليه. (ج) في «أسباب الخلاف» أبرز نصوص أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد متى وردت. (د) وازِنْ بين مصادر المذهب الواحد فلا يستحوذ كتاب واحد على مراجع البحث، وتجنب إيراد نصوص مبتورة أو كتابة «انقطع النص».\n"
             + (f"11. حارس السقف الزمني الإلزامي (ت {int(_parse_death_year(req.death_max))}هـ): يُمنع منعًا باتًا ذكر أو إحالة أو الاستشهاد بأي كتاب أو عالم توفي بعد عام {int(_parse_death_year(req.death_max))}هـ (مثل الشوكاني في نيل الأوطار ت 1250هـ أو ابن عابدين ت 1252هـ أو الموسوعات المعاصرة) حتى لو ورد عرضًا في تقرير؛ احذفه فورًا والتزم بعلماء ما قبل {int(_parse_death_year(req.death_max))}هـ.\n" if _parse_death_year(req.death_max) else "")
         )
         _core_dossiers = [d for d in subagents_dossiers if d.get("core_rank", 99) < 99]
@@ -30324,7 +30370,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             f"{citations_text}\n"
             f"🔴 [تعليمات معالجة الشواهد للنموذج الأساسي]:\n"
             f"1. أنت النموذج الأساسي المحلل والمحقق؛ مهمتك معالجة الشواهد والإجابة بأسلوب تحريري علمي رصين في فقرات، بلا جداول ماركداون.\n"
-            f"2. استوعب كـافـة الشواهد والمقاطع المستخرجة أعلاه (جميع الشواهد من 1 إلى {len(retrieved_citations)}) دون استبعاد أي شاهد وثيق الصلة.\n"
+            f"2. استوعب الشواهد الوثيقة الصلة بالمسألة أعلاه بتمييز علمي دقيق، و**استبعد أي شاهد غير متعلق بموضوع المسألة** (مثل نصوص معاجم في معنى مختلف للكلمة أو نصوص وردت عرضًا) ولا تحل إليه ولا تحشُ به المتن. و**انسخ الإحالة (رقم الكتاب والجزء والصفحة) حرفيًا من سطر «الإحالة المعتمدة»** دون تغيير أو تخمين من الذاكرة.\n"
             f"3. في المتن رقم الإحالة المرتفع وحده: <sup><small>(١)</small></sup>. يُمنع ذكر اسم الكتاب أو المؤلف أو الجزء أو الصفحة في المتن. كل نقل في حاشية بسطر مستقل بعد المتن، وهي التوثيق الوحيد بالإخراج القياسي: اسم الكتاب للمؤلف (جزء-صفحة)، ولذي الجزء الواحد: اسم الكتاب للمؤلف ص (صفحة). لا تُنشئ بعد الحواشي قائمة مصادر ومراجع.\n"
             f"4. كُتب التاريخ الإسلامي مؤلفة بنظام الحوليات؛ إذا كانت المسألة تاريخية فرقم السنة يُذكر في مطلع الحولية وقد استخرجته لك المنظومة آلياً في [رأس الحولية الحاكمة] فأثبته صراحة في متن الجواب.\n"
             f"5. هذه المقاطع أعلاه موثقة ومستخرجة فعلياً من أمهات المصادر، فاعتمدها في إجابتك.\n"
@@ -31489,6 +31535,18 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         reply_text, witness_rows, api_key=api_key_to_use,
                         lens=_research_lens)
                     reply_text = _realign_citation_stamps(reply_text)
+                    try:
+                        reply_text, _ctx_vstats = _verify_and_repair_footnote_context(reply_text)
+                        if _ctx_vstats.get("shifted_fixed") or _ctx_vstats.get("reassigned") or _ctx_vstats.get("mismatches"):
+                            print(
+                                f"🔎 [Footnote Context Verify] فُحص {_ctx_vstats.get('checked')} | "
+                                f"صُحّح ±1: {_ctx_vstats.get('shifted_fixed')} | "
+                                f"أُعيد توجيه: {_ctx_vstats.get('reassigned')} | "
+                                f"تضارب موسوم: {_ctx_vstats.get('mismatches')}",
+                                flush=True,
+                            )
+                    except Exception as _cv_err:
+                        print(f"🔎 [Footnote Context Verify] {_cv_err}", flush=True)
                     try:
                         _pkg_ledger = _tools_package_ledger(subagents_dossiers)
                         _attach_package_audit(_gate_stats, _pkg_ledger, reply_text)
