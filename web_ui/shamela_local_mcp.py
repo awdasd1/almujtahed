@@ -2037,7 +2037,7 @@ def _school_dossier_with_texts(
     import library_search
     idx = library_search.get_index()
     d = getattr(idx, idx_method_name)(topic, death_max=death_max, per_school=int(per_school or 3))
-    cap_start = 10 if brief else 16
+    cap_start = 14 if brief else 24
     _lead_b = 3500 if brief else 6500
     _rest_b = 1400 if brief else 2800
 
@@ -2087,55 +2087,98 @@ def _school_dossier_with_texts(
 
 
 def aqeedah_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
-    """دوسيه العقيدة والمذاهب والفرق بالنصوص (1.10.965): أمهات السلف، وتحرير العقيدة والردود، والمقالات والفرق."""
+    """دوسيه العقيدة المتقدم بالنصوص (1.10.975): التوحيد وأصول السنة والسلف، الأسماء والصفات، الردود على الطوائف (الجهمية والفلاسفة والملاحدة والأشاعرة والمعتزلة والرافضة)، الملل والنحل والفرق، وشروح أحاديث العقائد وتخريجاتها."""
     steps = (
-        "AQEEDAH DOSSIER READY (السلف وأصول السنة، تحرير العقيدة والردود، المقالات والفرق). "
+        "ADVANCED AQEEDAH DOSSIER READY (السلف وأصول السنة والتوحيد، الأسماء والصفات، الردود على الطوائف والملاحدة والفلاسفة والأشاعرة والمعتزلة والجهمية، الملل والنحل والفرق، شروح أحاديث العقائد وتخريجاتها). "
         "Before writing your final answer: "
         "(1) Verify ANY cited hadith via hadith_dossier(texts=[...]) in ONE batch call; "
-        "(2) Open continuing theological discussions via read_pages_batch(scope='section') if needed; "
-        "(3) Distinguish accurately between مذهب السلف وأهل السنة and مقالات الفرق المخالفة with unified PDF editions."
+        "(2) Open continuing theological debates via read_pages_batch(scope='section') if needed; "
+        "(3) Distinguish accurately between مذهب السلف وأهل السنة and مقالات الفرق المخالفة with verbatim citation_markdown links."
     )
     return _school_dossier_with_texts("aqeedah", "dossier_aqeedah", topic, steps, per_school, death_max, brief)
 
 
 def qawaid_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
-    """دوسيه القواعد الفقهية والأشباه والنظائر والفروق والمقاصد بالنصوص (1.10.965)."""
+    """دوسيه القواعد الفقهية والأشباه والنظائر والفروق وتخريج الفروع على الأصول والمقاصد بالنصوص (1.10.975)."""
     steps = (
-        "QAWAID FIQHIYYAH DOSSIER READY (الأشباه والنظائر، قواعد ابن رجب والفروق وإيضاح المسالك، المقاصد). "
+        "ADVANCED QAWAID & MAQASID DOSSIER READY (الأشباه والنظائر، قواعد ابن رجب والفروق وإيضاح المسالك، تخريج الفروع على الأصول، المقاصد). "
         "Before writing your final answer: "
-        "(1) Cover صياغة القاعدة، أصلها وأدلتها، شروطها، استثناءاتها، وفروعها التطبيقية عبر المذاهب؛ "
+        "(1) Cover صياغة القاعدة، أصلها وأدلتها، شروطها، استثناءاتها، الفروق الفقهية، وتخريج الفروع على الأصول عبر المذاهب؛ "
         "(2) Verify any proof hadith via hadith_dossier(texts=[...]) in ONE batch call."
     )
     return _school_dossier_with_texts("qawaid", "dossier_qawaid", topic, steps, per_school, death_max, brief)
 
 
 def tafsir_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
-    """دوسيه التفسير الموضوعي وأقوال المفسرين وآيات الأحكام بالنصوص (1.10.965)."""
+    """دوسيه التفسير المتقدم بالنصوص (1.10.975): المأثور والرواية، اللغوي والبلاغي والإعرابي (البحر المحيط، التحرير والتنوير، الكشاف، الدر المصون...)، التحليلي وعلوم القرآن، وآيات الأحكام والناسخ والمنسوخ."""
     steps = (
-        "TAFSIR DOSSIER READY (المأثور والرواية، التحليلي واللغوي والبياني، آيات الأحكام والترجيح). "
+        "ADVANCED TAFSIR DOSSIER READY (المأثور والرواية، اللغوي والبلاغي والإعرابي، التحليلي وعلوم القرآن، آيات الأحكام والناسخ والمنسوخ). "
         "Before writing your final answer: "
         "(1) If discussing a specific verse, pair with ayah_dossier(surah, ayah) if needed; "
-        "(2) Verify any cited hadith/athar from الصحيحين والسنن via hadith_dossier(texts=[...]) in ONE batch call."
+        "(2) Integrate المأثور والرواية with الإعراب والبلاغة (أبو حيان، ابن عاشور، الزمخشري، السمين الحلبي) وأحكام القرآن؛ "
+        "(3) Verify any cited hadith/athar from الصحيحين والسنن via hadith_dossier(texts=[...]) in ONE batch call."
     )
     return _school_dossier_with_texts("tafsir", "dossier_tafsir", topic, steps, per_school, death_max, brief)
 
 
+def hadith_sciences_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه علوم الحديث المتقدم بالنصوص (1.10.975): الشروح، التخريج والعلل والزوائد، أحاديث الأحكام، الأطراف والجوامع، والمصطلح والجرح والتعديل."""
+    steps = (
+        "ADVANCED HADITH SCIENCES DOSSIER READY (شروح الحديث، التخريج والعلل والزوائد، أحاديث الأحكام، الأطراف والجوامع، المصطلح والجرح والتعديل). "
+        "Before writing your final answer: "
+        "(1) For specific hadith texts/numbers, ALSO call hadith_dossier(texts=[...]) to verify exact wording from الصحيحان والسنن; "
+        "(2) Distinguish clearly between كلام الأئمة المتقدمين في العلل والرجال (أحمد، البخاري، ابن أبي حاتم، الدارقطني) وتحريرات الحفاظ (ابن حجر، الذهبي، المزي، السخاوي، العراقي)."
+    )
+    return _school_dossier_with_texts("hadith_sciences", "dossier_hadith_sciences", topic, steps, per_school, death_max, brief)
+
+
+def lugha_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه اللغة والأدب المتقدم بالنصوص (1.10.975): الأصول الأربعة (أدب الكاتب، الكامل، البيان والتبيين، الأمالي)، البلاغة والبيان والبديع، النحو والصرف، المعاجم الكبرى، والدواوين والمعلقات والشواهد."""
+    steps = (
+        "ADVANCED LUGHA & ADAB DOSSIER READY (الأصول الأربعة للأدب واللغة، البلاغة والبيان والبديع والنقد، النحو والصرف والتركيب، المعاجم الكبرى وفقه اللغة، الدواوين والمعلقات والشروح والشواهد). "
+        "Before writing your final answer: "
+        "(1) Pair with word_dossier(word=...) when analyzing a single root/lexical term; "
+        "(2) Document exact linguistic witnesses (الشواهد) from خزانة الأدب وشروح المعلقات والحماسة والمغني مع citation_markdown."
+    )
+    return _school_dossier_with_texts("lugha", "dossier_lugha", topic, steps, per_school, death_max, brief)
+
+
+def tarikh_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه التاريخ والتراجم والطبقات ونقد المرويات بالنصوص (1.10.975): المقدمات وأصول التاريخ (ابن خلدون، السخاوي)، الحوليات والسيرة، التراجم والطبقات، ونقد التاريخ والإخباريين."""
+    steps = (
+        "ADVANCED TARIKH & TABAQAT DOSSIER READY (المقدمات وأصول التاريخ، الحوليات والتواريخ والسيرة، التراجم والطبقات، نقد التاريخ ومروياته والإخباريين). "
+        "Before writing your final answer: "
+        "(1) Cross-check historical narrations against نقد الإخباريين والرواة (العواصم من القواصم، صحيح وضعيف الطبري، ميزان الاعتدال، لسان الميزان، الجرح والتعديل) — never present weak/fabricated historical reports as established fact; "
+        "(2) Cite exact volumes/pages via citation_markdown."
+    )
+    return _school_dossier_with_texts("tarikh", "dossier_tarikh", topic, steps, per_school, death_max, brief)
+
+
 def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief: bool = False,
                  discipline: str = "fiqh") -> Dict[str, Any]:
-    """ملف موضوع شرعي بالنصوص: الفقه (`fiqh`)، أصول الفقه (`usul`)، العقيدة (`aqeedah`)،
-    القواعد الفقهية (`qawaid`)، أو التفسير الموضوعي (`tafsir`)."""
+    """ملف موضوع شرعي أو معرفي بالنصوص: الفقه (`fiqh`)، أصول الفقه (`usul`)، العقيدة (`aqeedah`)،
+    القواعد الفقهية (`qawaid`)، التفسير (`tafsir`)، علوم الحديث (`hadith_sciences`)، اللغة والأدب (`lugha`)، أو التاريخ والتراجم (`tarikh`)."""
     disc = str(discipline or "fiqh").strip().lower()
     if disc in ("usul", "usul_al_fiqh", "أصول", "اصول", "أصول الفقه"):
         return usul_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                             death_max=death_max, brief=brief)
-    if disc in ("aqeedah", "creed", "عقيدة", "العقيدة", "الفرق"):
+    if disc in ("aqeedah", "creed", "عقيدة", "العقيدة", "الفرق", "التوحيد"):
         return aqeedah_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                                death_max=death_max, brief=brief)
-    if disc in ("qawaid", "قواعد", "القواعد", "القواعد الفقهية", "مقاصد"):
+    if disc in ("qawaid", "قواعد", "القواعد", "القواعد الفقهية", "مقاصد", "المقاصد"):
         return qawaid_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                               death_max=death_max, brief=brief)
     if disc in ("tafsir", "تفسير", "التفسير"):
         return tafsir_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
+    if disc in ("hadith_sciences", "hadith_science", "sunnah", "علوم الحديث", "الحديث", "المصطلح", "الشروح", "العلل"):
+        return hadith_sciences_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                                       death_max=death_max, brief=brief)
+    if disc in ("lugha", "adab", "balagha", "nahw", "لغة", "اللغة", "الأدب", "البلاغة", "النحو"):
+        return lugha_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                             death_max=death_max, brief=brief)
+    if disc in ("tarikh", "history", "sira", "tabaqat", "تاريخ", "التاريخ", "التراجم", "الطبقات", "السيرة"):
+        return tarikh_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                               death_max=death_max, brief=brief)
     per_cell = int(per_cell or 2)
     _cache_key = (clean_arabic_text(topic or ""), per_cell, death_max, bool(brief))
@@ -2793,7 +2836,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
-                    "discipline": {"type": "string", "enum": ["fiqh", "usul", "aqeedah", "qawaid", "tafsir"], "description": "'fiqh' (فقه)، 'usul' (أصول الفقه)، 'aqeedah' (العقيدة والفرق)، 'qawaid' (القواعد الفقهية والمقاصد)، أو 'tafsir' (التفسير الموضوعي)"},
+                    "discipline": {"type": "string", "enum": ["fiqh", "usul", "aqeedah", "qawaid", "tafsir", "hadith_sciences", "lugha", "tarikh"], "description": "'fiqh' (فقه)، 'usul' (أصول الفقه)، 'aqeedah' (العقيدة والتوحيد والفرق والردود)، 'qawaid' (القواعد الفقهية والفروق والمقاصد وتخريج الفروع)، 'tafsir' (التفسير المأثور واللغوي والبلاغي وأحكام القرآن)، 'hadith_sciences' (علوم الحديث: الشروح والتخريج والأحكام والأطراف والمصطلح والعلل)، 'lugha' (اللغة والأدب والبلاغة والنحو والمعاجم والمعلقات والشواهد)، أو 'tarikh' (التاريخ والمقدمات والحوليات والتراجم والطبقات ونقد المرويات)"},
                     "per_cell": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean", "description": "مخرجات نحيفة للاستكشاف السريع: نصوص مرفقة أقل وأقصر"}
@@ -2806,7 +2849,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "aqeedah_dossier",
-            "description": "DOSSIER OF AN AQEEDAH / CREED / SECTS ISSUE (دوسيه العقيدة والمذاهب والفرق) — START HERE for ANY creed, theology, attributes, qadar, or sects question. Returns verbatim texts (±1 page context) from PDF-prioritized authorities across: السلف وأصول السنة (خلق أفعال العباد، الرد على الجهمية للدارمي، الإبانة، اللالكائي، الشريعة للآجري، التوحيد لابن خزيمة)، تحرير العقيدة والردود (شرح الطحاوية، مجموع الفتاوى، الصواعق المرسلة، شفاء العليل، درء التعارض، منهاج السنة)، والمقالات والفرق (مقالات الإسلاميين، الفصل لابن حزم، الملل والنحل).",
+            "description": "DOSSIER OF ADVANCED AQEEDAH, TAWHEED, ASMA & SIFAT, REFUTATIONS & SECTS (دوسيه العقيدة المتقدم) — START HERE for ANY creed, tawheed, names/attributes, refutations of sects/philosophers/atheists/Ash'aris/Mu'tazila/Jahmiyya, or hadith-of-creed question. Returns verbatim texts (±1 page context) across 5 axes: السلف وأصول السنة والتوحيد (كتاب التوحيد، فتح المجيد، الطحاوية، الواسطية، البخاري، اللالكائي، الآجري، عبد الله بن أحمد، الخلال، الإبانة الكبرى، البربهاري، الإيمان)، الأسماء والصفات (التدمرية، الحموية، ابن منده، ابن خزيمة، النعوت، البيهقي، الدارقطني، العلو، اجتماع الجيوش، النونية)، الردود على الطوائف (الدارمي، أحمد، درء التعارض، بيان تلبيس الجهمية، الرد على المنطقيين، منهاج السنة، الجواب الصحيح، الصواعق المرسلة، شفاء العليل، الانتصار للعمراني، تهافت الفلاسفة)، الملل والنحل والفرق، وشروح أحاديث العقائد وتخريجاتها.",
             "parameters": {
                 "type": "object",
                 "properties": {
@@ -2840,11 +2883,62 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "tafsir_dossier",
-            "description": "DOSSIER OF THEMATIC TAFSIR & EXEGETICAL OPINIONS (دوسيه التفسير الموضوعي وأقوال المفسرين) — START HERE for thematic Quranic exegesis or comparing mufassirun opinions across a topic (for a specific verse by number, also use ayah_dossier). Returns verbatim texts (±1 page context) from PDF-prioritized authorities across: المأثور والرواية (ابن كثير، الطبري، البغوي، ابن أبي حاتم، الدر المنثور)، التحليلي والبياني (ابن عطية، القرطبي، ابن عاشور، الألوسي، البحر المحيط، الكشاف، الرازي)، وآيات الأحكام (أضواء البيان، السعدي، فتح القدير، الجصاص، ابن العربي).",
+            "description": "DOSSIER OF ADVANCED TAFSIR & QURANIC SCIENCES (دوسيه التفسير المتقدم) — START HERE for thematic Quranic exegesis or comparing mufassirun opinions across a topic (for a specific verse by number, also use ayah_dossier). Returns verbatim texts (±1 page context) across 4 axes: المأثور والرواية (الطبري، ابن كثير، البغوي، ابن أبي حاتم، الدر المنثور، عبد الرزاق، ابن المنذر)، اللغوي والبلاغي والإعرابي (البحر المحيط لأبي حيان، التحرير والتنوير، الكشاف، المحرر الوجيز، الدر المصون، إعراب النحاس، الفراء، الزجاج، روح المعاني، أبو السعود، نظم الدرر)، التحليلي وعلوم القرآن (الرازي، زاد المسير، الماوردي، ابن جزي، البرهان، الإتقان)، وآيات الأحكام والناسخ والمنسوخ (القرطبي، ابن العربي، الجصاص، الكيا الهراسي، الشافعي، ابن الفرس، أضواء البيان، فتح القدير).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string", "description": "الموضوع التفسيري أو اللفظ القرآني"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "hadith_sciences_dossier",
+            "description": "DOSSIER OF HADITH SCIENCES (دوسيه علوم الحديث المتقدم) — START HERE for hadith commentaries, ilal, ahkam hadiths, atraf, mustalah, or rijal/jarh wa ta'dil topics (pair with hadith_dossier for verbatim takhrij of specific hadith texts). Returns verbatim texts (±1 page context) across 5 axes: شروح الحديث (فتح الباري، عمدة القاري، إرشاد الساري، شرح النووي، إكمال المعلم، المفهم، التمهيد، الاستذكار، عون المعبود، تحفة الأحوذي، مغلطاي، مشكل ومعاني الآثار)، التخريج والعلل والزوائد (التلخيص الحبير، نصب الراية، البدر المنير، إرواء الغليل، علل الدارقطني وابن أبي حاتم وأحمد، مجمع الزوائد، المطالب العالية)، أحاديث الأحكام (نيل الأوطار، سبل السلام، إحكام الأحكام، طرح التثريب، عمدة الأحكام، المحرر)، الأطراف والجوامع (تحفة الأشراف، إتحاف المهرة، جامع الأصول، جمع الفوائد، كنز العمال)، والمصطلح والجرح والتعديل (ابن الصلاح، النكت، فتح المغيث، تدريب الراوي، نزهة النظر، الكفاية، شرح علل الترمذي، تهذيب الكمال، تهذيب التهذيب، ميزان ولسان الميزان، الجرح والتعديل، الكامل لابن عدي، التاريخ الكبير).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "الموضوع الحديثي أو المصطلح أو الراوي أو العلة"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "lugha_dossier",
+            "description": "DOSSIER OF ARABIC LANGUAGE, BALAGHA, NAHW & CLASSICAL LITERATURE (دوسيه اللغة والأدب المتقدم) — START HERE for Arabic rhetoric (البيان والمعاني والبديع), grammar/morphology (النحو والصرف والتركيب), classical literature, poetic witnesses (الشواهد), mu'allaqat, or major lexicons. Returns verbatim texts (±1 page context) across 5 axes: الأصول الأربعة للأدب واللغة (أدب الكاتب لابن قتيبة، الكامل للمبرد، البيان والتبيين للجاحظ، أمالي القالي)، البلاغة والبيان والبديع (دلائل الإعجاز، أسرار البلاغة، مفتاح العلوم، الإيضاح، المثل السائر، الصناعتين، العمدة، خزانة ابن حجة، معاهد التنصيص)، النحو والصرف والتركيب (كتاب سيبويه، المقتضب، الأصول لابن السراج، الخصائص، شرح المفصل، شافية الرضي، مغني اللبيب، ابن عقيل، الأشموني، همع الهوامع)، المعاجم الكبرى وفقه اللغة (العين، التهذيب، الصحاح، المقاييس، المحكم، لسان العرب، القاموس، تاج العروس، المصباح، الأساس، المفردات، النهاية، فقه اللغة، المزهر)، والدواوين والمعلقات والشواهد (خزانة الأدب للبغدادي، شرح شواهد المغني، المعلقات السبع، القصائد العشر، المفضليات، الأصمعيات، الحماسة، المتنبي، العقد الفريد، عيون الأخبار، صبح الأعشى).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "الموضوع اللغوي أو البلاغي أو النحوي أو الأدبي أو الشاهد الشعري"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "tarikh_dossier",
+            "description": "DOSSIER OF ISLAMIC HISTORY, BIOGRAPHIES, TABAQAT & HISTORICAL CRITICISM (دوسيه التاريخ والتراجم والطبقات ونقد المرويات) — START HERE for historical events, historiography, biographies (التراجم والطبقات), or critical verification of historical narrations. Returns verbatim texts (±1 page context) across 4 axes: المقدمات وأصول التاريخ (تاريخ ومقدمة ابن خلدون، الإعلان بالتوبيخ للسخاوي)، الحوليات والتواريخ والسيرة (الطبري، البداية والنهاية، الكامل، تاريخ الإسلام، المنتظم، خليفة بن خياط، سيرة ابن هشام، الروض الأنف، فتوح البلدان، أنساب الأشراف، تاريخ بغداد ودمشق، شذرات الذهب، النجوم الزاهرة، السلوك، بدائع الزهور)، التراجم والطبقات (الطبقات الكبرى لابن سعد، سير أعلام النبلاء، الإصابة، الاستيعاب، أسد الغابة، حلية الأولياء، وفيات الأعيان، الوافي، الأعلام، طبقات الشافعية والحنابلة والحنفية والمالكية)، ونقد التاريخ ومروياته والإخباريين (العواصم من القواصم، صحيح وضعيف الطبري، منهاج السنة، ميزان ولسان الميزان، تهذيب الكمال، الكامل لابن عدي، الضعفاء للعقيلي، تاريخ ابن معين، الجرح والتعديل).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "الحدث التاريخي أو العَلَم المترجَم أو المسألة التاريخية"},
                     "per_school": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean"}
@@ -3114,6 +3208,7 @@ INTERNAL_SEARCH_TOOL_NAMES = frozenset({
     "trace_hadith", "search_library", "search_headings", "search_batch",
     "survey_topic", "dossier_topic", "ayah_dossier", "word_dossier",
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
     "hadith_dossier", "ayah_loci", "attestations",
     "hadith_loci", "qawaid_search", "creed_search", "fiqh_topics",
     "fiqh_topic_locations", "creed_issue", "lugha_search", "tarikh_search",
@@ -4051,7 +4146,8 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
     result = _execute_mcp_tool_impl(name, args or {})
     if name in ("ayah_dossier", "word_dossier", "fiqh_dossier", "usul_dossier",
-                "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier", "hadith_dossier") \
+                "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+                "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "hadith_dossier") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -4145,6 +4241,18 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                               death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "tafsir_dossier":
         return tafsir_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "hadith_sciences_dossier":
+        return hadith_sciences_dossier(topic=args.get("topic", ""),
+                                       per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                                       death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "lugha_dossier":
+        return lugha_dossier(topic=args.get("topic", ""),
+                             per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                             death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "tarikh_dossier":
+        return tarikh_dossier(topic=args.get("topic", ""),
                               per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                               death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "hadith_dossier":

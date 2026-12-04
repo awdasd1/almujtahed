@@ -4575,6 +4575,89 @@ class McpSearchUpgradeTests(unittest.TestCase):
             slm.get_page = orig_get_page
             slm._DOSSIER_CACHE.clear()
 
+    def test_six_advanced_discipline_dossiers_1_10_975(self):
+        """عقد الدوسيهات المتقدمة للفنون الستة الكبرى بالكتب الأصلية (1.10.975):
+        1) العقيدة (5 محاور: التوحيد والسلف، الأسماء والصفات، الردود على الطوائف، الملل والنحل، شروح أحاديث العقائد).
+        2) علوم الحديث (5 محاور: الشروح، التخريج والعلل، أحاديث الأحكام، الأطراف، المصطلح والجرح والتعديل).
+        3) أصول الفقه والقواعد والفروق والمقاصد (أركان الأصول الأربعة وشروحها + تخريج الفروع والقواعد والفروق).
+        4) التفسير (4 محاور: المأثور، اللغوي والبلاغي والإعرابي، التحليلي وعلوم القرآن، آيات الأحكام).
+        5) اللغة والأدب (5 محاور: الأصول الأربعة، البلاغة والبيان والبديع، النحو والصرف، المعاجم، الدواوين والمعلقات والشواهد).
+        6) التاريخ والتراجم والطبقات (4 محاور: المقدمات وأصول التاريخ، الحوليات والسيرة، التراجم والطبقات، نقد المرويات والإخباريين)."""
+        import csv
+        from pathlib import Path
+        import library_search as ls
+        import shamela_local_mcp as slm
+        import server as srv
+
+        # التحقق من أن جميع أرقام الكتب المسجّلة في الدوسيهات الستة موجودة فعلًا في كتالوج الشاملة books.csv
+        books_csv = Path(ls.__file__).resolve().parent / "static" / "data" / "books.csv"
+        with open(books_csv, encoding="utf-8-sig") as f:
+            valid_ids = {int(r["book_id"]) for r in csv.DictReader(f) if str(r.get("book_id") or "").isdigit()}
+
+        all_maps = {
+            "aqeedah": ls.LibraryIndex._AQEEDAH_SCHOOLS,
+            "hadith_sciences": ls.LibraryIndex._HADITH_SCIENCES_SCHOOLS,
+            "usul": ls.LibraryIndex._USUL_SCHOOLS,
+            "qawaid": ls.LibraryIndex._QAWAID_SCHOOLS,
+            "tafsir": ls.LibraryIndex._TAFSIR_SCHOOLS,
+            "lugha": ls.LibraryIndex._LUGHA_SCHOOLS,
+            "tarikh": ls.LibraryIndex._TARIKH_SCHOOLS,
+        }
+        for name, smap in all_maps.items():
+            for axis, bids in smap.items():
+                self.assertTrue(bids, f"{name}/{axis} فارغ")
+                missing = [b for b in bids if b not in valid_ids]
+                self.assertEqual(missing, [], f"أرقام كتب غير موجودة في books.csv داخل {name}/{axis}: {missing}")
+
+        # التحقق من المحاور الرئيسية المطلوبة في كل فن
+        self.assertEqual(set(ls.LibraryIndex._AQEEDAH_SCHOOLS.keys()), {
+            "السلف_وأصول_السنة", "الأسماء_والصفات", "الردود_على_الطوائف",
+            "الملل_والنحل_والفرق", "شروح_أحاديث_العقائد_وتخريجاتها",
+        })
+        self.assertEqual(set(ls.LibraryIndex._HADITH_SCIENCES_SCHOOLS.keys()), {
+            "شروح_الحديث", "التخريج_والعلل_والزوائد", "أحاديث_الأحكام",
+            "الأطراف_والجوامع", "المصطلح_والجرح_والتعديل",
+        })
+        self.assertEqual(set(ls.LibraryIndex._TAFSIR_SCHOOLS.keys()), {
+            "المأثور_والرواية", "اللغوي_والبلاغي_والإعرابي",
+            "التحليلي_والاستنباطي_وعلوم_القرآن", "آيات_الأحكام_والترجيح",
+        })
+        self.assertEqual(set(ls.LibraryIndex._LUGHA_SCHOOLS.keys()), {
+            "الأصول_الأربعة_للأدب_واللغة", "البلاغة_والبيان_والبديع_والنقد",
+            "النحو_والصرف_والتركيب", "المعاجم_الكبرى_وفقه_اللغة",
+            "الدواوين_والمعلقات_والشروح_والشواهد",
+        })
+        self.assertEqual(set(ls.LibraryIndex._TARIKH_SCHOOLS.keys()), {
+            "المقدمات_وأصول_التاريخ", "الحوليات_والتواريخ_والسيرة",
+            "التراجم_والطبقات", "نقد_التاريخ_ومروياته_والإخباريين",
+        })
+
+        # التحقق من أركان الأصول الأربعة والأصول اللغوية الأربعة وابن خلدون وأبي حيان وابن عاشور
+        for bid in (2872, 2185, 2617, 1866):
+            self.assertIn(bid, ls.LibraryIndex._USUL_SCHOOLS["المتكلمون_والشافعية"])
+        for bid in (6248, 3008, 3868, 3270):
+            self.assertIn(bid, ls.LibraryIndex._LUGHA_SCHOOLS["الأصول_الأربعة_للأدب_واللغة"])
+        for bid in (6083, 3514, 6111, 3225):
+            self.assertIn(bid, ls.LibraryIndex._TAFSIR_SCHOOLS["اللغوي_والبلاغي_والإعرابي"])
+        for bid in (4569, 32):
+            self.assertIn(bid, ls.LibraryIndex._TARIKH_SCHOOLS["المقدمات_وأصول_التاريخ"])
+
+        # التحقق من تسجيل الأدوات وتوجيه fiqh_dossier(discipline=...) لكل التخصصات الثمانية
+        for fn_name in ("dossier_hadith_sciences", "dossier_lugha", "dossier_tarikh"):
+            self.assertTrue(hasattr(ls.LibraryIndex, fn_name))
+        spec_names = {t["function"]["name"] for t in slm.SHAMELA_MCP_TOOLS_SPEC}
+        for tname in ("aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+                      "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier"):
+            self.assertIn(tname, spec_names)
+            self.assertTrue(hasattr(slm, tname))
+            self.assertIn(tname, srv._MCP_INDEX_DEPENDENT_TOOLS)
+        fiqh_disc_enum = next(
+            t["function"]["parameters"]["properties"]["discipline"]["enum"]
+            for t in slm.SHAMELA_MCP_TOOLS_SPEC if t["function"]["name"] == "fiqh_dossier"
+        )
+        for d in ("fiqh", "usul", "aqeedah", "qawaid", "tafsir", "hadith_sciences", "lugha", "tarikh"):
+            self.assertIn(d, fiqh_disc_enum)
+
 
 if __name__ == "__main__":
     unittest.main()

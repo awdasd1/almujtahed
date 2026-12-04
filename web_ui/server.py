@@ -11576,7 +11576,7 @@ ALMOGHNI_MCP_GUIDE = (
     "ALMOGHNI SHAMELA LIBRARY MCP — MANDATORY CORE RULES:\n"
     "1. NEVER ANSWER FROM MEMORY FIRST: For ANY Islamic, Arabic, fiqh, hadith, tafsir, creed, usul, language, or history question — even short, well-known, or general ones, and even if the user does not mention sources or Shamela — CALL THE MATCHING TOOL FIRST before writing a single word of the answer.\n"
     "2. DOSSIER FIRST:\n"
-    "   - Fiqh / Usul / Aqeedah / Qawaid / Thematic Tafsir → fiqh_dossier(topic=..., discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir') (direct aliases: usul_dossier, aqeedah_dossier, qawaid_dossier, tafsir_dossier). Specific verse by number → ayah_dossier. Word / semantics → word_dossier.\n"
+    "   - Fiqh / Usul / Aqeedah / Qawaid / Thematic Tafsir / Hadith Sciences / Lugha & Adab / Tarikh & Tabaqat → fiqh_dossier(topic=..., discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'|'hadith_sciences'|'lugha'|'tarikh') (direct aliases: usul_dossier, aqeedah_dossier, qawaid_dossier, tafsir_dossier, hadith_sciences_dossier, lugha_dossier, tarikh_dossier). Specific verse by number → ayah_dossier. Single word / root semantics → word_dossier.\n"
     "   - Any hadith (asked directly OR cited as evidence in a fiqh/creed answer) → hadith_dossier (pass `text` for one OR `texts: [...]` up to 6 hadiths in ONE parallel batch call; returns identity + primary_sources verbatim texts, numbers, and citation_markdown from الصحيحان والسنن).\n"
     "   - General/topical/history/book-scoped search → search_library or search_batch (supports categories/book_ids).\n"
     "3. MANDATORY PRIMARY HADITH TAKHRIJ IN ONE BATCH CALL (لا تخريج بالواسطة أبدًا): NEVER cite or paraphrase a hadith from memory or secondhand from a fiqh book, and NEVER prefer a contemporary takhrij book over الصحيحان/السنن when the hadith is in the primary collections. For ALL main proof hadiths in a fiqh or creed answer, pass them together in ONE call `hadith_dossier(texts=[...])` (up to 6 hadiths executed in parallel) to verify exact wording and numbers directly from الصحيحان/السنن (primary_sources) before delivering.\n"
@@ -11839,6 +11839,7 @@ _MCP_CURATED_SURFACE = (
 _MCP_INDEX_DEPENDENT_TOOLS = frozenset({
     "search_library", "search_batch", "search_headings", "survey_topic",
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
     "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "qawaid_search", "tarikh_search", "attestations",
     "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
@@ -23909,6 +23910,9 @@ _PLAN_TOOL_AR_LABELS = {
     "aqeedah_dossier": "ملف المسألة العقدية ومذاهب السلف والفرق",
     "qawaid_dossier": "ملف القواعد الفقهية والمقاصد",
     "tafsir_dossier": "ملف التفسير الموضوعي وأقوال المفسرين",
+    "hadith_sciences_dossier": "ملف علوم الحديث والشروح والتخريج والعلل والمصطلح",
+    "lugha_dossier": "ملف اللغة والأدب والبلاغة والنحو والمعاجم والشواهد",
+    "tarikh_dossier": "ملف التاريخ والحوليات والتراجم والطبقات ونقد المرويات",
     "hadith_dossier": "تخريج الحديث من أصوله",
     "ayah_dossier": "ملف الآية والتفاسير",
     "word_dossier": "المعاجم وغريب الألفاظ",
@@ -24861,7 +24865,8 @@ def _build_research_audit(
     first_round_tools = list((rounds[0].get("tools") or [])) if rounds else []
     started_with_dossier = any(
         t in ("fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier",
-              "tafsir_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
+              "tafsir_dossier", "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
+              "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
         for t in first_round_tools
     )
 
