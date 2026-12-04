@@ -1693,7 +1693,43 @@ def normalize_model_id(m: str) -> str:
 
 OPENROUTER_REASONING: Dict[str, Optional[dict]] = {}
 OPENROUTER_MAX_OUTPUT: Dict[str, int] = {}
+OPENROUTER_PRICING: Dict[str, Tuple[float, float]] = {}
 _EFFORT_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
+
+
+def _resolve_usage_cost_usd(model_id: str, usage: Optional[dict]) -> Tuple[float, bool]:
+    """استخراج كلفة استدعاء OpenRouter بالدولار (1.10.972):
+    يعتمد الكلفة الفعلية الواردة من usage.cost أولًا، وإن غابت يحسبها من تسعيرة
+    النموذج في كتالوج OpenRouter (OPENROUTER_PRICING) مع وسمها كتقديرية."""
+    u = usage if isinstance(usage, dict) else {}
+    for k in ("cost", "total_cost"):
+        val = u.get(k)
+        if isinstance(val, (int, float)) and val >= 0:
+            return round(float(val), 6), False
+        if isinstance(val, str):
+            try:
+                fval = float(val)
+                if fval >= 0:
+                    return round(fval, 6), False
+            except Exception:
+                pass
+    pt = max(0, int(u.get("prompt_tokens") or 0))
+    ct = max(0, int(u.get("completion_tokens") or 0))
+    if pt <= 0 and ct <= 0:
+        return 0.0, False
+    mid = str(model_id or "").strip()
+    norm = normalize_model_id(mid) if mid else ""
+    rates = OPENROUTER_PRICING.get(mid) or OPENROUTER_PRICING.get(norm)
+    if not rates and norm:
+        bare = norm.split("/")[-1]
+        for k, v in OPENROUTER_PRICING.items():
+            if k.split("/")[-1] == bare:
+                rates = v
+                break
+    if rates and (rates[0] > 0 or rates[1] > 0):
+        est = pt * float(rates[0]) + ct * float(rates[1])
+        return round(max(0.0, est), 6), True
+    return 0.0, False
 
 
 def remember_model_max_output(model_id: str, top_provider: Any = None, fallback: int = 0) -> Optional[int]:
@@ -2186,12 +2222,14 @@ def call_openrouter_raw(
         _pt = int(_u.get("prompt_tokens") or 0)
         _ct = int(_u.get("completion_tokens") or 0)
         _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+        _cost_usd, _cost_est = _resolve_usage_cost_usd(resolved_model, _u)
         _trace_event(
             _tr_id, stage="openrouter", action="llm_response",
             label=f"عودة الرد من OpenRouter ({resolved_model})",
             model=resolved_model,
             latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
             prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+            cost_usd=_cost_usd, cost_estimated=_cost_est,
         )
     choice = resp_data.get("choices", [{}])[0]
     msg_obj = choice.get("message", {})
@@ -23421,6 +23459,7 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
                     _pt = int(_u.get("prompt_tokens") or 0)
                     _ct = int(_u.get("completion_tokens") or 0)
                     _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                    _cost_usd, _cost_est = _resolve_usage_cost_usd(model_id, _u)
                     _ch0 = (out_json.get("choices") or [{}])[0]
                     _tc_n = len(((_ch0.get("message") or {}).get("tool_calls")) or [])
                     _act_det = f"طلب {_tc_n} أداة MCP" if _tc_n else "إخراج النص النهائي"
@@ -23430,6 +23469,7 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
                         model=model_id,
                         latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
                         prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                        cost_usd=_cost_usd, cost_estimated=_cost_est,
                         detail=_act_det,
                     )
                 return out_json
@@ -25796,6 +25836,8 @@ def _trace_start(
             "completion_tokens": 0,
             "reasoning_tokens": 0,
             "total_tokens": 0,
+            "cost_usd": 0.0,
+            "cost_estimated": False,
             "openrouter_ms": 0,
             "mcp_ms": 0,
             "finalize_ms": 0,
@@ -25841,6 +25883,8 @@ def _trace_event(
     prompt_tokens: int = 0,
     completion_tokens: int = 0,
     reasoning_tokens: int = 0,
+    cost_usd: float = 0.0,
+    cost_estimated: bool = False,
     cached: bool = False,
     error: bool = False,
     detail: str = "",
@@ -25880,6 +25924,7 @@ def _trace_event(
         ct = max(0, int(completion_tokens or 0))
         rt = max(0, int(reasoning_tokens or 0))
         tot_tok = pt + ct
+        c_usd = max(0.0, float(cost_usd or 0.0))
 
         if action == "llm_response":
             tots["llm_calls"] += 1
@@ -25888,6 +25933,10 @@ def _trace_event(
             tots["completion_tokens"] += ct
             tots["reasoning_tokens"] += rt
             tots["total_tokens"] += tot_tok
+            if c_usd > 0:
+                tots["cost_usd"] = round(float(tots.get("cost_usd") or 0.0) + c_usd, 6)
+                if cost_estimated:
+                    tots["cost_estimated"] = True
         elif action == "mcp_done":
             tots["mcp_calls"] += 1
             tots["mcp_ms"] += lat
@@ -25916,6 +25965,9 @@ def _trace_event(
             "reasoning_tokens": rt,
             "total_tokens": tot_tok,
             "cum_tokens": int(tots["total_tokens"]),
+            "cost_usd": round(c_usd, 6) if c_usd > 0 else 0.0,
+            "cum_cost_usd": round(float(tots.get("cost_usd") or 0.0), 6),
+            "cost_estimated": bool(cost_estimated),
             "cached": bool(cached),
             "error": bool(error),
             "detail": str(detail or "")[:240],
@@ -28593,6 +28645,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _pt = int(_u.get("prompt_tokens") or 0)
                         _ct = int(_u.get("completion_tokens") or 0)
                         _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                        _c_usd, _c_est = _resolve_usage_cost_usd(_m_r, _u)
                         _tcn = len((((out_j.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or [])
                         _trace_event(
                             _tr, stage="openrouter", action="llm_response",
@@ -28600,6 +28653,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             model=_m_r,
                             latency_ms=(time.monotonic() - _t0_r) * 1000.0,
                             prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                            cost_usd=_c_usd, cost_estimated=_c_est,
                         )
                     return out_j
                 except Exception as _exc_r:
@@ -29723,6 +29777,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             _pt = int(_u.get("prompt_tokens") or 0)
                             _ct = int(_u.get("completion_tokens") or 0)
                             _rt = int(((_u.get("completion_tokens_details") or {}).get("reasoning_tokens")) or 0)
+                            _c_usd, _c_est = _resolve_usage_cost_usd(_m_d, _u)
                             _tcn = len((((out_j.get("choices") or [{}])[0].get("message") or {}).get("tool_calls")) or [])
                             _trace_event(
                                 _tr, stage="openrouter", action="llm_response",
@@ -29730,6 +29785,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                 model=_m_d,
                                 latency_ms=(time.monotonic() - _t0_d) * 1000.0,
                                 prompt_tokens=_pt, completion_tokens=_ct, reasoning_tokens=_rt,
+                                cost_usd=_c_usd, cost_estimated=_c_est,
                             )
                         return out_j
                     except Exception as _exc_d:
@@ -31191,6 +31247,9 @@ def _parse_openrouter_model(m: dict) -> dict:
     pricing = m.get("pricing") or {}
     prompt_token = float(pricing.get("prompt") or 0.0)
     comp_token = float(pricing.get("completion") or 0.0)
+    _mid_p = str(m.get("id") or "").strip()
+    if _mid_p and (prompt_token > 0 or comp_token > 0):
+        OPENROUTER_PRICING[_mid_p] = (prompt_token, comp_token)
     benchmarks = m.get("benchmarks") or {}
     art_analysis = benchmarks.get("artificial_analysis") or {}
     outputs = [str(item) for item in ((m.get("architecture") or {}).get("output_modalities") or []) if str(item or "").strip()]
@@ -31246,6 +31305,8 @@ def _fetch_openrouter_models(key: str) -> dict:
                 OPENROUTER_REASONING[slug] = OPENROUTER_REASONING.get(model_id)
                 if model_id in OPENROUTER_MAX_OUTPUT:
                     OPENROUTER_MAX_OUTPUT[slug] = OPENROUTER_MAX_OUTPUT[model_id]
+                if model_id in OPENROUTER_PRICING:
+                    OPENROUTER_PRICING[slug] = OPENROUTER_PRICING[model_id]
             current = by_id.get(model_id)
             if current:
                 merged: List[str] = []

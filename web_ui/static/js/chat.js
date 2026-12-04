@@ -13930,6 +13930,49 @@ function _ltFmtClock(ms) {
   return `${String(mins).padStart(2, '0')}:${secs}`;
 }
 
+function _ltLookupModelPricing(modelId) {
+  const mid = String(modelId || '').trim();
+  if (!mid || !Array.isArray(window.openrouterModelsList)) return null;
+  const bare = mid.split('/').pop();
+  const rec = window.openrouterModelsList.find((m) => m && (m.id === mid || m.canonical_slug === mid))
+    || window.openrouterModelsList.find((m) => m && String(m.id || '').split('/').pop() === bare);
+  if (!rec || !rec.pricing) return null;
+  const pTok = Number(rec.pricing.prompt_per_token ?? (Number(rec.pricing.prompt_per_1m || 0) / 1e6)) || 0;
+  const cTok = Number(rec.pricing.completion_per_token ?? (Number(rec.pricing.completion_per_1m || 0) / 1e6)) || 0;
+  if (pTok <= 0 && cTok <= 0) return null;
+  return { pTok, cTok };
+}
+
+function _ltComputeTraceCost(snap) {
+  const tots = (snap && snap.totals) || {};
+  const direct = Number(tots.cost_usd || 0);
+  if (direct > 0) {
+    return { usd: direct, estimated: !!tots.cost_estimated };
+  }
+  // احتياط للرحلات المحفوظة قبل 1.10.972 أو عند غياب usage.cost: تقدير من تسعيرة OpenRouter بالواجهة
+  const evs = Array.isArray(snap && snap.events) ? snap.events : [];
+  let sum = 0;
+  for (const ev of evs) {
+    if (!ev || ev.action !== 'llm_response') continue;
+    const evCost = Number(ev.cost_usd || 0);
+    if (evCost > 0) {
+      sum += evCost;
+      continue;
+    }
+    const rates = _ltLookupModelPricing(ev.model || snap.current_model);
+    if (rates) {
+      sum += (Number(ev.prompt_tokens) || 0) * rates.pTok + (Number(ev.completion_tokens) || 0) * rates.cTok;
+    }
+  }
+  if (sum <= 0 && ((Number(tots.prompt_tokens) || 0) > 0 || (Number(tots.completion_tokens) || 0) > 0)) {
+    const rates = _ltLookupModelPricing(snap && snap.current_model);
+    if (rates) {
+      sum = (Number(tots.prompt_tokens) || 0) * rates.pTok + (Number(tots.completion_tokens) || 0) * rates.cTok;
+    }
+  }
+  return { usd: sum > 0 ? Number(sum.toFixed(6)) : 0, estimated: sum > 0 };
+}
+
 function _ltEscape(s) {
   return String(s == null ? '' : s)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;')
@@ -14172,6 +14215,7 @@ function _ltRenderSnapshot(snap) {
   const curStepEl = document.getElementById('ltCurrentStep');
   const callsEl = document.getElementById('ltCallsCounter');
   const toksEl = document.getElementById('ltTokensCounter');
+  const costEl = document.getElementById('ltCostCounter');
 
   if (dot) {
     dot.classList.remove('is-done', 'is-err');
@@ -14213,6 +14257,25 @@ function _ltRenderSnapshot(snap) {
     const pt = Number(tots.prompt_tokens) || 0;
     const ct = Number(tots.completion_tokens) || 0;
     toksEl.textContent = totTok ? `${totTok.toLocaleString()} (${pt.toLocaleString()}↑ / ${ct.toLocaleString()}↓)` : 'بانتظار رد OpenRouter…';
+  }
+  if (costEl) {
+    const cInfo = _ltComputeTraceCost(snap);
+    if (cInfo.usd > 0) {
+      const usdTxt = cInfo.usd >= 0.01 ? `$${cInfo.usd.toFixed(4)}` : (cInfo.usd >= 0.0001 ? `$${cInfo.usd.toFixed(4)}` : '< $0.0001');
+      const sarVal = cInfo.usd * 3.75;
+      const sarTxt = sarVal >= 0.01 ? `${sarVal.toFixed(2)} ر.س` : `${sarVal.toFixed(4)} ر.س`;
+      const estTag = cInfo.estimated ? ' <span class="lt-cost-sub">(تقديري)</span>' : '';
+      costEl.innerHTML = `${usdTxt} · ${sarTxt}${estTag}`;
+      costEl.title = cInfo.estimated
+        ? 'كلفة تقديرية محسوبة من تسعيرة النموذج في OpenRouter وعدد التوكنات المرصودة'
+        : 'الكلفة الفعلية المرصودة من OpenRouter لهذه الرحلة';
+    } else if ((Number(tots.total_tokens) || 0) > 0) {
+      costEl.textContent = '$0.0000 · 0.00 ر.س';
+      costEl.title = 'لم تتوفر تسعيرة لهذا النموذج أو النموذج مجاني/محلي';
+    } else {
+      costEl.textContent = 'بانتظار رد OpenRouter…';
+      costEl.title = '';
+    }
   }
 
   // تحديث خريطة المحطات الـ 5

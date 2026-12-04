@@ -4381,6 +4381,51 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertNotIn("_raRenderAll(", chat_js)
         self.assertIn("if (_raState.audit) _raRenderAuditData(_raState.audit, msg);", chat_js)
 
+    def test_trace_cost_card_1_10_972(self):
+        """عقد كرت كلفة البحث داخل نافذة متابعة الطلب في الوقت الفعلي (1.10.972):
+        - `_resolve_usage_cost_usd` يستخرج الكلفة الفعلية من usage.cost أو يقدّرها من OPENROUTER_PRICING.
+        - `_trace_event` يجمع cost_usd في totals ويسجلها في الحدث.
+        - الواجهة تعرض كرت `ltCostCounter` مباشرة بعد كرت `ltTokensCounter` بالدولار والريال."""
+        import server as srv
+        from pathlib import Path
+
+        self.assertTrue(hasattr(srv, "_resolve_usage_cost_usd"))
+        # 1) كلفة فعلية مباشرة من OpenRouter
+        c1, est1 = srv._resolve_usage_cost_usd("anthropic/claude-sonnet-5.5", {"cost": 0.0185, "prompt_tokens": 1000, "completion_tokens": 500})
+        self.assertAlmostEqual(c1, 0.0185, places=5)
+        self.assertFalse(est1)
+
+        # 2) تقدير من OPENROUTER_PRICING عند غياب usage.cost
+        srv.OPENROUTER_PRICING["test/sample-fast"] = (0.000001, 0.000004)
+        c2, est2 = srv._resolve_usage_cost_usd("test/sample-fast", {"prompt_tokens": 2000, "completion_tokens": 500})
+        self.assertAlmostEqual(c2, 0.004, places=5)
+        self.assertTrue(est2)
+
+        # 3) تجميع الكلفة في _trace_event
+        tid = "tr-cost-972"
+        srv._trace_start(tid, mode="mcp_direct", model="anthropic/claude-sonnet-5.5", question="اختبار كلفة البحث")
+        srv._trace_event(tid, stage="openrouter", action="llm_response", label="جولة 1",
+                         model="anthropic/claude-sonnet-5.5", latency_ms=900,
+                         prompt_tokens=1000, completion_tokens=300, cost_usd=0.012, cost_estimated=False)
+        srv._trace_event(tid, stage="openrouter", action="llm_response", label="جولة 2",
+                         model="anthropic/claude-sonnet-5.5", latency_ms=800,
+                         prompt_tokens=1500, completion_tokens=400, cost_usd=0.015, cost_estimated=False)
+        snap = srv._trace_snapshot(tid)
+        self.assertAlmostEqual(snap["totals"]["cost_usd"], 0.027, places=5)
+        self.assertFalse(snap["totals"]["cost_estimated"])
+
+        # 4) موضع الكرت بعد كرت التوكنات في index.html وحسابه في chat.js
+        root = Path(srv.__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        pos_tok = idx_html.find('id="ltTokensCounter"')
+        pos_cost = idx_html.find('id="ltCostCounter"')
+        self.assertGreater(pos_tok, 0)
+        self.assertGreater(pos_cost, pos_tok, "يجب أن يظهر كرت كلفة البحث بعد كرت إجمالي التوكنات المرصودة")
+
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("_ltComputeTraceCost", chat_js)
+        self.assertIn("ltCostCounter", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -12773,7 +12773,7 @@ html[data-visual-lab="on"] .compare-msg {
 }
 .lt-active-strip {
   display: grid;
-  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
   gap: 10px;
   margin-bottom: 12px;
 }
@@ -12789,6 +12789,8 @@ html[data-visual-lab="on"] .compare-msg {
 .lt-active-lbl { font-size: 11px; opacity: 0.72; font-weight: 700; }
 .lt-active-val { font-size: 13.5px; font-weight: 800; }
 .lt-ltr-val { direction: ltr; text-align: right; unicode-bidi: plaintext; color: var(--accent-primary, #9a7424); }
+.lt-cost-val { color: #15803d; font-variant-numeric: tabular-nums; }
+.lt-cost-sub { font-size: 11px; font-weight: 600; opacity: 0.75; }
 .lt-pipeline {
   display: flex;
   align-items: center;
