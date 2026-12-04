@@ -23828,6 +23828,9 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
                         OPENROUTER_MAX_OUTPUT[normalize_model_id(model_id)] = new_cap
                     cur_payload["max_tokens"] = new_cap
                     continue
+            if exc.code in (429, 500, 502, 503, 504, 524) and _attempt < 2:
+                time.sleep(1.5 * (_attempt + 1))
+                continue
             if _tr_id:
                 _trace_event(
                     _tr_id, stage="openrouter", action="llm_error",
@@ -23838,6 +23841,22 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
                 )
             raise RuntimeError(
                 f"خطأ المزود ({exc.code}): {detail or exc.reason}") from exc
+        except Exception as _net_exc:
+            # أخطاء الشبكة اللحظية (IncompleteRead, RemoteDisconnected, ConnectionReset, Timeout, JSONDecodeError):
+            # نعيد المحاولة حتى مرتين بدل إسقاط الوكيل فورًا
+            if _attempt < 2:
+                print(f"🔁 [OpenRouter Retry] محاولة {_attempt + 2}/3 للنموذج {model_id} بعد خطأ عابر: {type(_net_exc).__name__}: {_net_exc}", flush=True)
+                time.sleep(1.5 * (_attempt + 1))
+                continue
+            if _tr_id:
+                _trace_event(
+                    _tr_id, stage="openrouter", action="llm_error",
+                    label=f"خطأ اتصال OpenRouter ({type(_net_exc).__name__})",
+                    model=model_id, error=True,
+                    latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+                    detail=str(_net_exc)[:200],
+                )
+            raise
     raise RuntimeError("تعذر إتمام الطلب إلى OpenRouter بعد محاولات ضبط سقف التوكن.")
 
 
@@ -24293,6 +24312,20 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         data = read(_close_payload)
         _close_msg2 = ((data.get("choices") or [{}])[0].get("message") or {})
         text = (_close_msg2.get("content") or "").strip()
+    if not text and collected_cites:
+        # خط دفاع أخير حتمي: إذا بقي النص فارغًا بعد محاولتَي الإغلاق،
+        # نُنسّق بطاقات الأدلة الموثّقة مباشرةً من collected_cites بـ #book_id (الجزء-الصفحة)
+        # حتى لا يصل للمدير أبدًا نص «لم يرجع الوكيل نصًا» بينما الشواهد موجودة!
+        _fb_cards = [
+            "### بطاقات الأدلة المستخرجة مباشرة من أدوات MCP (إغلاق إنقاذي آلي):",
+        ]
+        for _ci, _cc in enumerate(collected_cites[:45], 1):
+            _lbl = _approved_citation_label(_cc)
+            _auth = str(_cc.get("author") or "").strip()
+            _auth_s = f" | المصنف: {_auth}" if _auth else ""
+            _sn = str(_cc.get("snippet") or "").strip()[:1400]
+            _fb_cards.append(f"{_ci}. **الإحالة المعتمدة:** {_lbl}{_auth_s}\n   - النص: {_sn}")
+        text = "\n\n".join(_fb_cards)
     now_t = time.time()
     round_log.append({
         "round": eff_max_rounds + 1,
@@ -29701,18 +29734,30 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             )
             if _use_scoped_mcp:
                 # مسار MCP السريع للوكيل (عدسة MCP المغني الداخلية أو خادم MCP خارجي)
+                # مع إعادة محاولة مرة واحدة عند سقوط الشبكة أو المزوّد
                 _mcp_failed = False
-                try:
-                    rep, mcp_cits = _mcp_collector_report(ag, search_query)
-                except Exception as exc:
-                    _mcp_failed = True
-                    print(f"❌ [Scoped MCP Agent Error] «{ag_name}»: {type(exc).__name__}: {exc}", flush=True)
-                    rep, mcp_cits = f"تعذر جمع هذا الوكيل عبر MCP: {exc}", []
+                _mcp_fail_reason = ""
+                rep, mcp_cits = "", []
+                for _mcp_try in range(2):
+                    try:
+                        rep, mcp_cits = _mcp_collector_report(ag, search_query)
+                        _mcp_failed = False
+                        _mcp_fail_reason = ""
+                        break
+                    except Exception as exc:
+                        _mcp_failed = True
+                        _mcp_fail_reason = f"{type(exc).__name__}: {exc}"
+                        print(f"❌ [Scoped MCP Agent Error] (محاولة {_mcp_try + 1}/2) «{ag_name}»: {_mcp_fail_reason}", flush=True)
+                        if _mcp_try == 0:
+                            time.sleep(2.0)
+                        else:
+                            rep, mcp_cits = f"تعذر جمع هذا الوكيل عبر MCP: {exc}", []
                 return {
                     "name": ag_name, "desc": ag_desc, "model": ag_model,
                     "books": ag_books, "core_rank": ag.get("_core_rank", 99),
                     "agent_index": idx, "citations": mcp_cits, "report": rep,
                     "failed": _mcp_failed,
+                    "fail_reason": _mcp_fail_reason,
                 }
 
             if not cits:
