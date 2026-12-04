@@ -2234,8 +2234,8 @@ def call_openrouter_raw(
     choice = resp_data.get("choices", [{}])[0]
     msg_obj = choice.get("message", {})
     content = (msg_obj.get("content") or "").strip()
-    if not content and msg_obj.get("reasoning"):
-        content = msg_obj.get("reasoning").strip()
+    # لا نسرّب حقل reasoning (مسودة التفكير الإنجليزية) بدل المحتوى الفارغ أبدًا؛
+    # تركه فارغًا يسمح لمسار الإنقاذ بإعادة المحاولة بلا تفكير أو التحويل لنموذج احتياطي.
     return content
 
 class ChatMessage(BaseModel):
@@ -24086,7 +24086,11 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         if not calls:
             text = (msg.get("content") or "").strip()
             if not text and msg.get("reasoning"):
-                text = str(msg.get("reasoning") or "").strip()
+                # النموذج استهلك الرموز في التفكير الداخلي وأرجع content فارغًا؛ نعيد المحاولة بلا تفكير
+                _retry_p = {k: v for k, v in payload.items() if k != "reasoning"}
+                _retry_p["max_tokens"] = max(int(_retry_p.get("max_tokens") or 0), 8192)
+                _retry_d = read(_retry_p)
+                text = (((_retry_d.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
             now_t = time.time()
             round_log.append({
                 "round": rnd,
@@ -24272,8 +24276,6 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     data = read(_close_payload)
     _close_msg = ((data.get("choices") or [{}])[0].get("message") or {})
     text = (_close_msg.get("content") or "").strip()
-    if not text and _close_msg.get("reasoning"):
-        text = str(_close_msg.get("reasoning") or "").strip()
     if not text:
         # محاولة أخيرة: تحويل سجل tool_calls إلى ملخص user/assistant نصي خالص لبعض المزودين الصارمين
         _flat_dialog: List[Dict[str, Any]] = []
@@ -30790,10 +30792,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         raise
 
                 def _finish(msg_obj: dict) -> str:
-                    content = (msg_obj.get("content") or "").strip()
-                    if not content and msg_obj.get("reasoning"):
-                        content = str(msg_obj.get("reasoning") or "").strip()
-                    return content
+                    # لا يُسرَّب حقل reasoning (التفكير الداخلي الإنجليزي مثل Gemini Carbon) كجواب
+                    # نهائي للباحث أبدًا؛ إذا عاد content فارغًا يُعامل كفراغ حقيقي ليُعاد التوليف
+                    # بلا معلمة تفكير أو يُحوَّل إلى نموذج التوليف الاحتياطي.
+                    return (msg_obj.get("content") or "").strip()
 
                 try:
                     resp_data = _read(payload)
