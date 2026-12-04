@@ -426,11 +426,109 @@ class LibraryIndex:
                      "شافعي": ["الفقه الشافعي"], "حنبلي": ["الفقه الحنبلي"],
                      "ظاهري/فقه عام": ["الفقه العام"]}
     _ENCYCLOPEDIA_IDS = [4278, 417, 7747, 7560]  # الكويتية، جمال عبد الناصر (المصرية)، الموسوعة الفقهية، التويجري
-    # أمهات شروح الحديث وكتب الخلاف العالي الجامعة للأقوال والاعتراضات وتعقّب الإجماعات
-    # مرتّبةً بأولوية الاعتماد العلمي (يتصدرها فتح الباري وشرح النووي والمغني وبداية المجتهد،
+    # أمهات شروح الحديث وكتب الخلاف العالي والإجماع الجامعة للأقوال والاعتراضات وتعقّب الإجماعات
+    # مرتّبةً بأولوية الاعتماد العلمي (يتصدرها فتح الباري وشرح النووي والمغني وبداية المجتهد
+    # والاستذكار والإشراف والأوسط، ثم كتب الإجماع والخلاف المقارن من فريق تحرير الفقه المقارن،
     # ويكون طرح التثريب احتياطيًا أخيرًا لا يتقدّم الأمهات العظمى أبدًا):
-    _KHILAF_SHURUH_IDS = [1455, 1473, 2437, 5841, 1478, 8155, 5653, 1113, 3998]
+    _KHILAF_SHURUH_IDS = [
+        1455,  # فتح الباري بشرح البخاري - ط السلفية
+        1473,  # شرح النووي على مسلم
+        2437,  # المغني لابن قدامة - ت التركي
+        5841,  # بداية المجتهد ونهاية المقتصد لابن رشد
+        1478,  # الاستذكار لابن عبد البر
+        8155,  # الإشراف على مذاهب العلماء لابن المنذر
+        5653,  # الأوسط في السنن والإجماع والاختلاف لابن المنذر
+        4973,  # الإفصاح عن معاني الصحاح لابن هبيرة
+        8516,  # الإجماع لابن المنذر
+        4591,  # مراتب الإجماع لابن حزم
+        1669,  # اختلاف الفقهاء للمروزي
+        5414,  # التجريد للقدوري
+        1378,  # عيون الأدلة لابن القصار
+        5068,  # الإشراف على نكت مسائل الخلاف للقاضي عبد الوهاب
+        8252,  # الخلافيات للبيهقي
+        2127,  # الحاوي الكبير للماوردي
+        1113,  # نيل الأوطار للشوكاني
+        7163,  # موسوعة الإجماع في الفقه الإسلامي
+        3998,  # طرح التثريب للعراقي (احتياطي أخير)
+    ]
     _KHILAF_RANK = {bid: i for i, bid in enumerate(_KHILAF_SHURUH_IDS)}
+
+    # خريطة الطبقات الثلاث (المتقدمون · المتوسطون · المتأخرون) في كل مذهب (1.10.974 —
+    # مستمدة من «فريق تحرير الفقه المقارن — مضبوط بالطبقات والنماذج» وفهرس ضبط المذاهب)
+    _MADHHAB_TIER_IDS = {
+        "حنفي": (
+            ("المتقدمون", (8220, 5414, 1852)),
+            ("المتوسطون", (2874, 4404, 5844)),
+            ("المتأخرون", (4548, 5072, 5790, 5775)),
+        ),
+        "مالكي": (
+            ("المتقدمون", (566, 222, 1477, 1478, 5846)),
+            ("المتوسطون", (5841, 1476, 5774, 549)),
+            ("المتأخرون", (86, 5768, 5770, 5776, 5773)),
+        ),
+        "شافعي": (
+            ("المتقدمون", (1446, 2127, 4399)),
+            ("المتوسطون", (1618, 4487)),
+            ("المتأخرون", (4288, 1704)),
+        ),
+        "حنبلي": (
+            ("المتقدمون", (1671, 4196, 5572, 2437)),
+            ("المتوسطون", (4396, 4453, 2561, 188, 5828, 5772)),
+            ("المتأخرون", (2595, 5000, 5589, 5792, 2182)),
+        ),
+        "ظاهري/فقه عام": (
+            ("المتقدمون", (738, 3794, 4591, 2187, 2273)),
+            ("المتوسطون", (222, 1477, 1478, 2437, 5841, 1618)),
+            ("المتأخرون", (1113,)),
+        ),
+    }
+
+    # شريحة تفسير آيات الأحكام وأمهات التفسير والناسخ والمنسوخ (16 كتابًا من فريق تحرير الفقه المقارن)
+    _AYAT_AHKAM_IDS = [
+        5614,  # تفسير القرطبي = الجامع لأحكام القرآن
+        1306,  # أحكام القرآن لابن العربي
+        6074,  # أحكام القرآن للجصاص
+        6075,  # أحكام القرآن للكيا الهراسي
+        1690,  # أحكام القرآن للشافعي - جمع البيهقي
+        8301,  # أحكام القرآن لابن الفرس
+        1234,  # الإكليل في استنباط التنزيل للسيوطي
+        2839,  # تفسير الطبري جامع البيان
+        1346,  # تفسير ابن كثير
+        3111,  # تفسير ابن أبي حاتم
+        4724,  # الدر المنثور للسيوطي
+        6118,  # مفاتيح الغيب للرازي
+        6104,  # زاد المسير لابن الجوزي
+        6112,  # تفسير الخازن
+        4824,  # الناسخ والمنسوخ للنحاس
+        1617,  # نواسخ القرآن لابن الجوزي
+    ]
+
+    # شريحة القواعد الفقهية والأصولية وتخريج الفروع على الأصول والمقاصد والفروق
+    # (37 كتابًا مضبوطًا من وكيل الأصول والقواعد والمقاصد والفروق وتخريج الفروع)
+    _QAWAID_USUL_SUBAXES = (
+        ("تخريج الفروع على الأصول", (2177, 8433, 2174, 3019)),
+        ("القواعد الفقهية والفروق والأشباه", (5466, 28, 5757, 5832, 1453, 3090, 1622, 8304, 5754, 5526, 5545, 5604)),
+        ("المقاصد والتعليل والفتوى", (4281, 3075, 5423, 5059, 5833, 5439, 8366)),
+        ("أمهات أصول الفقه", (5758, 4283, 1866, 3942, 2872, 2192, 8184, 5965, 5046, 8172, 2582, 3935, 2194, 3229, 3410)),
+    )
+    _QAWAID_USUL_MAQASID_IDS = [
+        bid for _axis, _bids in _QAWAID_USUL_SUBAXES for bid in _bids
+    ]
+
+    @classmethod
+    def _book_tier_for_madhhab(cls, madhhab_label: str, book_id: int, author_death=None) -> str:
+        """تحديد طبقة الكتاب المذهبية (المتقدمون / المتوسطون / المتأخرون) بدقة من الخريطة أو سنة الوفاة."""
+        tiers = (getattr(cls, "_MADHHAB_TIER_IDS", None) or {}).get(madhhab_label) or ()
+        for tier_name, bids in tiers:
+            if book_id in bids:
+                return tier_name
+        if isinstance(author_death, int):
+            if author_death <= 550:
+                return "المتقدمون"
+            if author_death <= 900:
+                return "المتوسطون"
+            return "المتأخرون"
+        return ""
 
     @staticmethod
     def _prefer_pdf_editions(hits: list) -> list:
@@ -725,10 +823,14 @@ class LibraryIndex:
 
             hits = LibraryIndex._prefer_pdf_editions(hits)
 
-            # استخلاص أمهات المذهب من الضربة الموحدة أولًا
-            auth_ids = self._authority_ids_for_madhhab(madhhab)
-            auth_set = set(int(x) for x in (auth_ids or []))
-            picked_auth, seen_a = [], set()
+            # استخلاص أمهات المذهب من الضربة الموحدة أولًا مع تغطية الطبقات الثلاث (المتقدمون · المتوسطون · المتأخرون)
+            auth_ids = list(self._authority_ids_for_madhhab(madhhab) or [])
+            for _tname, _tbids in (getattr(LibraryIndex, "_MADHHAB_TIER_IDS", {}).get(madhhab) or ()):
+                for _tb in _tbids:
+                    if int(_tb) not in auth_ids:
+                        auth_ids.append(int(_tb))
+            auth_set = set(int(x) for x in auth_ids)
+            auth_candidates, seen_a = [], set()
             if auth_set:
                 for h in hits:
                     try:
@@ -741,20 +843,44 @@ class LibraryIndex:
                     if ek in seen_a:
                         continue
                     seen_a.add(ek)
-                    picked_auth.append(h)
-                    if len(picked_auth) >= 4:
-                        break
+                    _tier = LibraryIndex._book_tier_for_madhhab(madhhab, bid_i, h.get("author_death_hijri"))
+                    if _tier:
+                        h["tier"] = _tier
+                    auth_candidates.append(h)
                 # خط رجعة: إن لم تكفِ الضربة الموحدة لجلب 2 من أمهات المذهب نستكمل باستعلام الأمهات فقط
-                if len(picked_auth) < 2:
+                if len(auth_candidates) < 2:
                     _, extra_auth = _fetch_madhhab_auth(madhhab)
                     for h in extra_auth or []:
                         ek = self._edition_key(h)
                         if ek in seen_a:
                             continue
                         seen_a.add(ek)
+                        try:
+                            _ebid = int(h.get("book_id") or 0)
+                        except Exception:
+                            _ebid = 0
+                        _tier = LibraryIndex._book_tier_for_madhhab(madhhab, _ebid, h.get("author_death_hijri"))
+                        if _tier:
+                            h["tier"] = _tier
+                        auth_candidates.append(h)
+
+            # اختيار متوازن يقدّم ممثّلًا من كل طبقة متاحة (المتقدمون → المتوسطون → المتأخرون) ثم يستكمل حتى 4
+            picked_auth = []
+            _used_cand = set()
+            for _want_tier in ("المتقدمون", "المتوسطون", "المتأخرون"):
+                for _idx_c, h in enumerate(auth_candidates):
+                    if _idx_c in _used_cand:
+                        continue
+                    if h.get("tier") == _want_tier:
                         picked_auth.append(h)
-                        if len(picked_auth) >= 4:
-                            break
+                        _used_cand.add(_idx_c)
+                        break
+            for _idx_c, h in enumerate(auth_candidates):
+                if len(picked_auth) >= 4:
+                    break
+                if _idx_c not in _used_cand:
+                    picked_auth.append(h)
+                    _used_cand.add(_idx_c)
 
             # توزيع النتائج في الذاكرة على الطبقات الزمنية الأربع بلا تكرار طبعات
             per_layer = {lname: [] for lname, _dmin, _emax in active_layers}
@@ -784,6 +910,113 @@ class LibraryIndex:
             }
             return madhhab, picked_auth, cells_out
 
+        def _fetch_ayat_ahkam():
+            """شريحة تفسير آيات الأحكام وأمهات التفسير والناسخ والمنسوخ (16 كتابًا من فريق تحرير الفقه المقارن)."""
+            ayat_ids = list(getattr(self, "_AYAT_AHKAM_IDS", LibraryIndex._AYAT_AHKAM_IDS) or [])
+            if not ayat_ids:
+                return []
+            order_rank = {bid: i for i, bid in enumerate(ayat_ids)}
+            picked_ay, seen_ay = [], set()
+
+            def _absorb_ay(hits):
+                ranked = sorted(
+                    LibraryIndex._prefer_pdf_editions(hits or []),
+                    key=lambda h: (order_rank.get(int(h.get("book_id") or 0), 999), -(float(h.get("score") or 0))),
+                )
+                for h in ranked:
+                    ek = self._edition_key(h)
+                    if ek in seen_ay:
+                        continue
+                    seen_ay.add(ek)
+                    picked_ay.append(h)
+                    if len(picked_ay) >= 4:
+                        return True
+                return False
+
+            r_ay = self.search(eff_topic, mode="phrase", book_ids=ayat_ids,
+                               death_max=death_max, limit=18)
+            if not _absorb_ay(r_ay.get("results")):
+                if len(picked_ay) < 3:
+                    rw = self.search(eff_topic, mode="words", book_ids=ayat_ids,
+                                     death_max=death_max, limit=18)
+                    _absorb_ay(rw.get("results"))
+                for rq in relaxed_qs[:2]:
+                    if len(picked_ay) >= 3:
+                        break
+                    rr = self.search(rq, mode="words", book_ids=ayat_ids,
+                                     death_max=death_max, limit=18)
+                    if _absorb_ay(rr.get("results")):
+                        break
+            return picked_ay[:4]
+
+        def _fetch_qawaid_usul_maqasid():
+            """شريحة القواعد الفقهية والأصولية وتخريج الفروع على الأصول والمقاصد والفروق
+            (37 كتابًا من فريق تحرير الفقه المقارن، بتمثيل متوازن للمحاور الأربعة)."""
+            subaxes = getattr(self, "_QAWAID_USUL_SUBAXES", LibraryIndex._QAWAID_USUL_SUBAXES) or ()
+            qm_ids = list(getattr(self, "_QAWAID_USUL_MAQASID_IDS", LibraryIndex._QAWAID_USUL_MAQASID_IDS) or [])
+            if not qm_ids:
+                return []
+            bid_to_axis = {}
+            order_rank = {}
+            _rk = 0
+            for axis_name, bids in subaxes:
+                for b in bids:
+                    if b not in bid_to_axis:
+                        bid_to_axis[b] = axis_name
+                        order_rank[b] = _rk
+                        _rk += 1
+
+            cands, seen_q = [], set()
+
+            def _absorb_q(hits):
+                for h in LibraryIndex._prefer_pdf_editions(hits or []):
+                    ek = self._edition_key(h)
+                    if ek in seen_q:
+                        continue
+                    seen_q.add(ek)
+                    try:
+                        bid_i = int(h.get("book_id") or 0)
+                    except Exception:
+                        bid_i = 0
+                    ax = bid_to_axis.get(bid_i, "")
+                    if ax:
+                        h["sub_axis"] = ax
+                    cands.append(h)
+
+            r_q = self.search(eff_topic, mode="phrase", book_ids=qm_ids,
+                              death_max=death_max, limit=24)
+            _absorb_q(r_q.get("results"))
+            if len(cands) < 4:
+                rw = self.search(eff_topic, mode="words", book_ids=qm_ids,
+                                 death_max=death_max, limit=24)
+                _absorb_q(rw.get("results"))
+            if len(cands) < 3:
+                for rq in relaxed_qs[:2]:
+                    rr = self.search(rq, mode="words", book_ids=qm_ids,
+                                     death_max=death_max, limit=24)
+                    _absorb_q(rr.get("results"))
+                    if len(cands) >= 4:
+                        break
+
+            # ترتيب حسب أولوية الكتاب ثم التقاط ممثّل واحد من كل محور فرعي أولًا (تخريج/قواعد/مقاصد/أصول)
+            cands.sort(key=lambda h: (order_rank.get(int(h.get("book_id") or 0), 999), -(float(h.get("score") or 0))))
+            picked_q, used_q = [], set()
+            for axis_name, _bids in subaxes:
+                for i_c, h in enumerate(cands):
+                    if i_c in used_q:
+                        continue
+                    if h.get("sub_axis") == axis_name:
+                        picked_q.append(h)
+                        used_q.add(i_c)
+                        break
+            for i_c, h in enumerate(cands):
+                if len(picked_q) >= 6:
+                    break
+                if i_c not in used_q:
+                    picked_q.append(h)
+                    used_q.add(i_c)
+            return picked_q[:6]
+
         import concurrent.futures as _cf
         active_layers = []
         for lname, dmin, dmax in self._DOSSIER_LAYERS:
@@ -794,11 +1027,13 @@ class LibraryIndex:
                 eff_max = death_max if dmax is None else min(dmax, death_max)
             active_layers.append((lname, dmin, eff_max))
 
-        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (5 استعلامات مذاهب موحدة بدل 10-20!)
-        with _cf.ThreadPoolExecutor(max_workers=6) as _ex:
+        # تنفيذ كل استعلامات الملف الفقهي بالتوازي الداخلي (المذاهب الخمسة + الخلاف والإجماع + آيات الأحكام + القواعد والأصول وتخريج الفروع والمقاصد + الموسوعات + العناوين)
+        with _cf.ThreadPoolExecutor(max_workers=8) as _ex:
             fut_enc = _ex.submit(_fetch_enc)
             fut_heads = _ex.submit(_fetch_heads)
             fut_ks = _ex.submit(_fetch_khilaf_shuruh)
+            fut_ayat = _ex.submit(_fetch_ayat_ahkam)
+            fut_qm = _ex.submit(_fetch_qawaid_usul_maqasid)
             fut_unified = [
                 _ex.submit(_fetch_madhhab_unified, madhhab, cats, active_layers)
                 for madhhab, cats in self._MADHHAB_CATS.items()
@@ -806,6 +1041,8 @@ class LibraryIndex:
             enc = fut_enc.result()
             heads = fut_heads.result()
             khilaf_and_shuruh = fut_ks.result()
+            ayat_al_ahkam = fut_ayat.result()
+            qawaid_usul_maqasid = fut_qm.result()
             key_authorities = {}
             cell_map = {}
             for fu in fut_unified:
@@ -830,13 +1067,17 @@ class LibraryIndex:
                 "topic_aliases": aliases,
                 "khilaf_and_shuruh": khilaf_and_shuruh,
                 "key_authorities": key_authorities,
+                "ayat_al_ahkam": ayat_al_ahkam,
+                "qawaid_usul_maqasid": qawaid_usul_maqasid,
                 "encyclopedia_entries": enc.get("results", []),
                 "headings": heads.get("results", []),
                 "layers": layers_out,
                 "coverage": {"cells_total": total_cells, "cells_filled": filled,
                              "zero_cells_documented": zeros,
-                             "scope": "مذاهب أهل السنة: الأربعة + الظاهرية/الفقه العام + شروح الحديث وكتب الخلاف العالي؛ بلا سقف معاصر إلا بسقف الباحث"},
-                "note": "ابدأ بشريحة khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، نيل الأوطار) وأمهات كل مذهب في key_authorities، واقرأ بقية المواضع دفعةً واحدة بـread_pages_batch (ويدعم scope='section' لفتح الفصل كاملًا)، وخرّج كل حديث رئيسي بـhadith_dossier بالتوازي في جولة واحدة، وطابق نقولك بـverify_batch."}
+                             "ayat_al_ahkam_hits": len(ayat_al_ahkam),
+                             "qawaid_usul_maqasid_hits": len(qawaid_usul_maqasid),
+                             "scope": "مذاهب أهل السنة بطبقاتها (المتقدمون · المتوسطون · المتأخرون) + شروح الحديث وكتب الإجماع والخلاف العالي + تفسير آيات الأحكام + القواعد الفقهية والأصولية وتخريج الفروع على الأصول والمقاصد + الموسوعات الفقهية؛ وبحث مفتوح على كامل المكتبة بلا حصر"},
+                "note": "ابدأ بشريحة khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، الأوسط، الإفصاح، الإجماع) وأمهات كل مذهب المصنّفة بالطبقات الثلاث (المتقدمون/المتوسطون/المتأخرون) في key_authorities، واستفد من ayat_al_ahkam (تفسير آيات الأحكام) وqawaid_usul_maqasid (تخريج الفروع والقواعد والفروق والمقاصد والأصول) والمقارنة المرجعية (encyclopedia_entries)، وخرّج كل حديث رئيسي بـhadith_dossier بالتوازي، وطابق نقولك بـverify_batch."}
 
     # ---------- ملف موضوع أصولي (دوسيه أصول الفقه عبر المدارس الأربع) ----------
     # أمهات أصول الفقه الموثقة من الكتالوج (بتفضيل الطبعات ذات المصور الكامل pdf_ondisk=1)
@@ -1034,13 +1275,26 @@ class LibraryIndex:
         ],
         "المالكية_والحنابلة_والفروق": [
             28,    # قواعد ابن رجب - ط ركائز [PDF]
+            5466,  # قواعد ابن رجب - ت مشهور
             8304,  # إيضاح المسالك إلى قواعد الإمام مالك - ت الغرياني [PDF]
+            5526,  # شرح المنهج المنتخب إلى قواعد المذهب للمنجور
             1622,  # الفروق للقرافي (أنوار البروق)
+            5545,  # الفروق للسامري
+            5604,  # الفروق الفقهية للدمشقي
+        ],
+        "تخريج_الفروع_على_الأصول": [
+            2177,  # تخريج الفروع على الأصول للزنجاني
+            8433,  # مفتاح الوصول إلى بناء الفروع على الأصول للتلمساني
+            2174,  # التمهيد في تخريج الفروع على الأصول للإسنوي
+            3019,  # القواعد والفوائد الأصولية لابن اللحام
         ],
         "المقاصد_والموسوعات": [
             5423,  # إعلام الموقعين عن رب العالمين - ت مشهور [PDF]
             2984,  # الوجيز في إيضاح قواعد الفقه الكلية [PDF]
             4281,  # الموافقات للشاطبي
+            5833,  # الاعتصام للشاطبي
+            5439,  # شفاء الغليل للغزالي
+            5059,  # الإحكام في تمييز الفتاوى عن الأحكام للقرافي
             5296,  # مقاصد الشريعة الإسلامية لابن عاشور
             5172,  # موسوعة القواعد الفقهية للبورنو
         ],
@@ -1065,11 +1319,19 @@ class LibraryIndex:
             6104,  # زاد المسير لابن الجوزي
         ],
         "آيات_الأحكام_والترجيح": [
+            5614,  # الجامع لأحكام القرآن للقرطبي [PDF]
+            1306,  # أحكام القرآن لابن العربي
+            6074,  # أحكام القرآن للجصاص ت قمحاوي
+            6075,  # أحكام القرآن للكيا الهراسي
+            1690,  # أحكام القرآن للشافعي - جمع البيهقي
+            8301,  # أحكام القرآن لابن الفرس
+            1234,  # الإكليل في استنباط التنزيل للسيوطي
             5606,  # أضواء البيان - ط عطاءات العلم [PDF]
             37,    # تفسير السعدي = تيسير الكريم الرحمن [PDF]
             6107,  # فتح القدير للشوكاني
             2603,  # أحكام القرآن للجصاص
-            1306,  # أحكام القرآن لابن العربي
+            4824,  # الناسخ والمنسوخ للنحاس
+            1617,  # نواسخ القرآن لابن الجوزي
         ],
     }
 

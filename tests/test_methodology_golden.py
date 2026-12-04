@@ -4470,6 +4470,111 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("🩺 تشخيص البحث واقتراح التحسين", chat_js)
         self.assertNotIn("🩺 تشخيص التأخّر", chat_js)
 
+    def test_fiqh_dossier_tiered_comparative_corpus_1_10_974(self):
+        """عقد ترقية دوسيه الفقه بكتب فريق تحرير الفقه المقارن (1.10.974):
+        - الطبقات الثلاث (المتقدمون · المتوسطون · المتأخرون) في كل مذهب مع وسم `tier` في `key_authorities`.
+        - شريحة تفسير آيات الأحكام (`ayat_al_ahkam` — 16 كتابًا).
+        - شريحة القواعد الفقهية والأصولية وتخريج الفروع على الأصول والمقاصد (`qawaid_usul_maqasid` — 37 كتابًا بوسم `sub_axis`).
+        - توسيع شريحة الإجماع والخلاف العالي (`_KHILAF_SHURUH_IDS`) مع إرفاق النصوص في `fiqh_dossier`."""
+        import library_search as ls
+        import shamela_local_mcp as slm
+
+        # 1) ثوابت الطبقات وآيات الأحكام والقواعد/تخريج الفروع/المقاصد والخلاف والإجماع
+        tiers = ls.LibraryIndex._MADHHAB_TIER_IDS
+        for mh in ("حنفي", "مالكي", "شافعي", "حنبلي", "ظاهري/فقه عام"):
+            self.assertIn(mh, tiers)
+            names = [t[0] for t in tiers[mh]]
+            self.assertEqual(names, ["المتقدمون", "المتوسطون", "المتأخرون"])
+
+        self.assertGreaterEqual(len(ls.LibraryIndex._AYAT_AHKAM_IDS), 16)
+        for bid in (5614, 1306, 6074, 6075, 1690, 8301, 1234):
+            self.assertIn(bid, ls.LibraryIndex._AYAT_AHKAM_IDS)
+
+        self.assertGreaterEqual(len(ls.LibraryIndex._QAWAID_USUL_MAQASID_IDS), 35)
+        for bid in (2177, 8433, 2174, 3019, 5466, 5757, 4281, 3075, 1622, 5423):
+            self.assertIn(bid, ls.LibraryIndex._QAWAID_USUL_MAQASID_IDS)
+
+        for bid in (1455, 1473, 2437, 5841, 4973, 8516, 4591, 1669, 5414, 1378, 5068, 8252, 2127, 7163):
+            self.assertIn(bid, ls.LibraryIndex._KHILAF_SHURUH_IDS)
+        # طرح التثريب يظل احتياطيًا أخيرًا لا يتقدّم الأمهات
+        self.assertEqual(ls.LibraryIndex._KHILAF_SHURUH_IDS[-1], 3998)
+
+        # 2) dossier_topic يوسم الطبقات الثلاث ويعيد ayat_al_ahkam وqawaid_usul_maqasid
+        class _FakeCompIdx:
+            _DOSSIER_LAYERS = ls.LibraryIndex._DOSSIER_LAYERS
+            _MADHHAB_CATS = {"حنبلي": ["الفقه الحنبلي"]}
+            _ENCYCLOPEDIA_IDS = [4278]
+            _KHILAF_SHURUH_IDS = ls.LibraryIndex._KHILAF_SHURUH_IDS
+            _KHILAF_RANK = ls.LibraryIndex._KHILAF_RANK
+            _AYAT_AHKAM_IDS = ls.LibraryIndex._AYAT_AHKAM_IDS
+            _QAWAID_USUL_SUBAXES = ls.LibraryIndex._QAWAID_USUL_SUBAXES
+            _QAWAID_USUL_MAQASID_IDS = ls.LibraryIndex._QAWAID_USUL_MAQASID_IDS
+            _edition_key = staticmethod(ls.LibraryIndex._edition_key)
+            _prefer_pdf_editions = staticmethod(ls.LibraryIndex._prefer_pdf_editions)
+            _sort_khilaf_by_authority = classmethod(ls.LibraryIndex._sort_khilaf_by_authority.__func__)
+            def _authority_ids_for_madhhab(self, m):
+                return [2437, 5772, 5792, 2561]
+            def search_headings(self, *a, **kw):
+                return {"results": []}
+            def search(self, query, mode="phrase", categories=None, book_ids=None, **kw):
+                if categories == ["الفقه الحنبلي"]:
+                    return {"results": [
+                        {"book_id": 5792, "title": "كشاف القناع", "author": "البهوتي", "author_death_hijri": 1051, "part": "3", "page_num": 150, "score": 12.0},
+                        {"book_id": 2437, "title": "المغني لابن قدامة", "author": "ابن قدامة", "author_death_hijri": 620, "part": "4", "page_num": 44, "score": 11.0},
+                        {"book_id": 5772, "title": "الإنصاف للمرداوي", "author": "المرداوي", "author_death_hijri": 885, "part": "4", "page_num": 337, "score": 10.5},
+                    ]}
+                if book_ids and 5614 in book_ids:
+                    return {"results": [
+                        {"book_id": 5614, "title": "تفسير القرطبي", "author": "القرطبي", "author_death_hijri": 671, "part": "3", "page_num": 356, "score": 15.0},
+                        {"book_id": 6074, "title": "أحكام القرآن للجصاص", "author": "الجصاص", "author_death_hijri": 370, "part": "2", "page_num": 190, "score": 14.0},
+                    ]}
+                if book_ids and 2177 in book_ids:
+                    return {"results": [
+                        {"book_id": 2177, "title": "تخريج الفروع على الأصول للزنجاني", "author": "الزنجاني", "author_death_hijri": 656, "part": "1", "page_num": 142, "score": 13.0},
+                        {"book_id": 4281, "title": "الموافقات للشاطبي", "author": "الشاطبي", "author_death_hijri": 790, "part": "2", "page_num": 88, "score": 12.0},
+                        {"book_id": 5466, "title": "قواعد ابن رجب", "author": "ابن رجب", "author_death_hijri": 795, "part": "1", "page_num": 201, "score": 11.5},
+                    ]}
+                return {"results": []}
+
+        fake_idx = _FakeCompIdx()
+        fake_idx.dossier_topic = ls.LibraryIndex.dossier_topic.__get__(fake_idx, _FakeCompIdx)
+        res = fake_idx.dossier_topic("بيع العينة", per_cell=2)
+        ka = res["key_authorities"]["حنبلي"]
+        self.assertEqual([h.get("tier") for h in ka[:3]], ["المتقدمون", "المتوسطون", "المتأخرون"],
+                         f"يجب ترتيب key_authorities بتغطية المتقدمين ثم المتوسطين ثم المتأخرين: {ka}")
+        self.assertEqual(len(res.get("ayat_al_ahkam") or []), 2)
+        qm = res.get("qawaid_usul_maqasid") or []
+        self.assertEqual(len(qm), 3)
+        axes = {h.get("sub_axis") for h in qm}
+        self.assertIn("تخريج الفروع على الأصول", axes)
+        self.assertIn("المقاصد والتعليل والفتوى", axes)
+        self.assertIn("القواعد الفقهية والفروق والأشباه", axes)
+
+        # 3) fiqh_dossier يرفق نصوص ayat_al_ahkam وqawaid_usul_maqasid والطبقتين الأوليين في key_authorities
+        orig_get_idx = ls.get_index
+        orig_get_page = slm.get_page
+        try:
+            slm._DOSSIER_CACHE.clear()
+            ls.get_index = lambda: fake_idx
+            slm.get_page = lambda bid, page_num, part=None: {
+                "book": {"book_id": bid, "title": f"كتاب {bid}"},
+                "page": {
+                    "part": part or "1",
+                    "page_num": page_num,
+                    "body": f"نص تجريبي موثق للكتاب {bid} صفحة {page_num} حول بيع العينة وأحكامه.",
+                },
+            }
+            dout = slm.fiqh_dossier("بيع العينة", per_cell=2, brief=False)
+            self.assertTrue(dout["ayat_al_ahkam"][0].get("text"), "لم يُرفق نص تفسير آيات الأحكام")
+            self.assertTrue(dout["qawaid_usul_maqasid"][0].get("text"), "لم يُرفق نص القواعد وتخريج الفروع والمقاصد")
+            self.assertTrue(dout["key_authorities"]["حنبلي"][0].get("text"))
+            self.assertTrue(dout["key_authorities"]["حنبلي"][1].get("text"),
+                            "يجب إرفاق نص المرجع الثاني (طبقة أخرى) في key_authorities")
+        finally:
+            ls.get_index = orig_get_idx
+            slm.get_page = orig_get_page
+            slm._DOSSIER_CACHE.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

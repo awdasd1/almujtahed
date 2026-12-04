@@ -2148,10 +2148,12 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
     import library_search
     idx = library_search.get_index()
     d = idx.dossier_topic(topic, per_cell=int(per_cell or 2), death_max=death_max)
-    cap_start = 16 if brief else 30
+    cap_start = 22 if brief else 40
     _enc_b = 900 if brief else 2200
     _cell_b = 900 if brief else 1800
     _auth_b = 5000 if brief else 10000
+    _auth2_b = 2200 if brief else 4200
+    _aux_b = 1200 if brief else 2600
 
     # جمع مهام قراءة الصفحات بترتيب الأولوية ثم تنفيذها دفعةً واحدة بالتوازي (_attach_texts_parallel)
     plan: List[tuple] = []
@@ -2168,19 +2170,28 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
         seen_ids.add(rid)
         plan.append((row, budget))
 
-    # أولوية قصوى (1): شريحة كتب الخلاف العالي وشروح الحديث الجامعة مرتّبة بأولوية الأمهات
-    # (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف)؛
+    # أولوية قصوى (1): شريحة كتب الخلاف العالي والإجماع وشروح الحديث الجامعة مرتّبة بأولوية الأمهات
+    # (فتح الباري، شرح النووي، المغني، بداية المجتهد، الاستذكار، الإشراف، الأوسط، الإفصاح، الإجماع)؛
     # وتُعطى الكتب الاحتياطية المتأخرة مثل طرح التثريب (3998) سقفًا محدودًا حتى لا تطغى على الأمهات
     khilaf_rows = d.get("khilaf_and_shuruh") or []
     for _kr in khilaf_rows[:(4 if brief else 6)]:
         _kb = 3000 if int(_kr.get("book_id") or 0) == 3998 else _auth_b
         _enqueue(_kr, _kb)
-    # أولوية قصوى (2): إرفاق نص كامل (حتى 10000 حرف) من أمهات كل مذهب (المغني، الإنصاف، المجموع، البدائع، المدونة، المحلى)
-    # حتى لا ينقطع كلام المؤلف بعد حكاية قول المخالف قبل رده وترجيحه.
+    # أولوية قصوى (2): إرفاق نصوص أمهات كل مذهب بتمثيل الطبقات (المتقدمون · المتوسطون · المتأخرون):
+    # أعلى أمّ بميزانية كاملة (10000 حرف) + مرجع ثانٍ من طبقة أخرى في المذهب (4200 حرف) لبيان استقرار المذهب أو تحوله
     key_auth = d.get("key_authorities") or {}
     for mh_rows in key_auth.values():
         if mh_rows:
             _enqueue(mh_rows[0], _auth_b)
+            if len(mh_rows) > 1:
+                _enqueue(mh_rows[1], _auth2_b)
+    # أولوية (3): تفسير آيات الأحكام (القرطبي، ابن العربي، الجصاص، الكيا الهراسي، الشافعي، ابن الفرس...)
+    for _ay in (d.get("ayat_al_ahkam") or [])[:(2 if brief else 3)]:
+        _enqueue(_ay, _aux_b)
+    # أولوية (4): القواعد الفقهية والأصولية وتخريج الفروع على الأصول والمقاصد والفروق
+    for _qm in (d.get("qawaid_usul_maqasid") or [])[:(2 if brief else 4)]:
+        _enqueue(_qm, _aux_b)
+    # أولوية (5): المقارنة المرجعية (الموسوعة الفقهية الكويتية والموسوعات)
     for _er in (d.get("encyclopedia_entries") or []):
         _enqueue(_er, _enc_b)
     # إرفاق موزع على الطبقات: نص مضمون من كل طبقة أولًا حتى لا تنحصر النصوص
@@ -2202,10 +2213,12 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
     d["texts_attached"] = _attach_texts_parallel(plan, max_workers=8)
     if brief:
         # تقليم الحقول: النحيف يبقي مفاتيح الاستدلال والنص فقط
-        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id", "text", "citation", "citation_markdown", "mode", "heading", "snippet")
+        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id", "text", "citation", "citation_markdown", "mode", "heading", "snippet", "tier", "sub_axis")
         def _trim(rows):
             return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
         d["khilaf_and_shuruh"] = _trim(d.get("khilaf_and_shuruh"))
+        d["ayat_al_ahkam"] = _trim(d.get("ayat_al_ahkam"))
+        d["qawaid_usul_maqasid"] = _trim(d.get("qawaid_usul_maqasid"))
         d["encyclopedia_entries"] = _trim(d.get("encyclopedia_entries"))
         d["headings"] = _trim(d.get("headings"))
         d["key_authorities"] = {mk: _trim(mv) for mk, mv in key_auth.items()}
@@ -2215,13 +2228,13 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
     _stamp_markdown_citations(d)
     _attach_quotes(d, [w for w in re.split(r"\s+", topic or "") if len(w) >= 3])
     mandatory_steps = (
-        "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH + KHILAF/SHURUH texts (see khilaf_and_shuruh + key_authorities), NOT primary hadith takhrij. "
+        "CRITICAL — DO NOT STOP HERE: This dossier returns FIQH + KHILAF/IJMA/SHURUH (`khilaf_and_shuruh`) + TIERED MADHHAB AUTHORITIES (`key_authorities`: المتقدمون/المتوسطون/المتأخرون) + AYAT AL-AHKAM (`ayat_al_ahkam`) + QAWAID/USUL/TAKHRIJ/MAQASID (`qawaid_usul_maqasid`) + REFERENCE ENCYCLOPEDIAS (`encyclopedia_entries`), NOT primary hadith takhrij. "
         "Before writing your final answer: "
         "(1) Call hadith_dossier(texts=[...]) IN ONE BATCH CALL (or parallel calls) for ALL main proof hadiths you plan to cite (e.g. from الصحيحان/السنن) — NEVER quote or attribute a hadith or its number from memory or secondhand from fiqh books, and NEVER cite a contemporary takhrij book before الصحيحان/السنن; "
-        "(2) Read khilaf_and_shuruh (فتح الباري، شرح النووي، المغني، بداية المجتهد، الإشراف، نيل الأوطار) AND key_authorities to capture ALL positions (including التخيير/الظاهرية/تعقّب الإجماع), opening full chapters if needed via read_pages_batch(scope='section'); "
+        "(2) Synthesize across `khilaf_and_shuruh`, tiered `key_authorities` (distinguishing المتقدمون / المتوسطون / المتأخرون in each madhhab), `ayat_al_ahkam` (قرآن الأحكام), `qawaid_usul_maqasid` (تخريج الفروع على الأصول، القواعد والفروق، والمقاصد), and `encyclopedia_entries`, opening full chapters via read_pages_batch(scope='section') if needed; "
         "(3) Attribute every view to its actual speaker (OWN VIEW vs REPORTED VIEW), END EVERY source-based paragraph/bullet with the EXACT `citation_markdown` link from the tool output ([Title (part-page)](#almoghni-book/book_id/part/page)) — NEVER bare unlinked citations — and check verbatim quotes with verify_batch."
     )
-    d["note"] = (d.get("note") or "") + " أُرفقت نصوص شروح الحديث وكتب الخلاف العالي (khilaf_and_shuruh) وأمهات المذاهب (key_authorities) مع رابط citation_markdown الجاهز بالطبعة والرقم؛ استدعِ hadith_dossier(texts=[...]) لتخريج كل الأحاديث الرئيسية دفعة واحدة، وانسخ citation_markdown حرفيًا في كل فقرة."
+    d["note"] = (d.get("note") or "") + " أُرفقت نصوص شروح الحديث والإجماع والخلاف العالي (khilaf_and_shuruh) وأمهات المذاهب بالطبقات الثلاث المتقدمون/المتوسطون/المتأخرون (key_authorities) وتفسير آيات الأحكام (ayat_al_ahkam) والقواعد والأصول وتخريج الفروع والمقاصد (qawaid_usul_maqasid) مع رابط citation_markdown الجاهز بالطبعة والرقم؛ استدعِ hadith_dossier(texts=[...]) لتخريج كل الأحاديث الرئيسية دفعة واحدة، وانسخ citation_markdown حرفيًا في كل فقرة."
     _out = {"mandatory_next_steps": mandatory_steps, "notice": _MCP_TOOL_NOTICE, **d}
     with _DOSSIER_CACHE_LOCK:
         _DOSSIER_CACHE[_cache_key] = _copy.deepcopy(_out)
@@ -2775,7 +2788,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
         "type": "function",
         "function": {
             "name": "fiqh_dossier",
-            "description": "DOSSIER OF A FIQH OR USUL AL-FIQH ISSUE (ملف موضوع فقهي أو أصولي) — START HERE before answering from memory for ANY fiqh or usul al-fiqh question. Use discipline='fiqh' (default) for fiqh rulings (returns khilaf_and_shuruh + key_authorities across madhhabs + Kuwaiti Encyclopedia), OR discipline='usul' for Usul al-Fiqh issues (returns primary Usul authorities across the 4 schools: المتكلمون والشافعية [الرسالة، البرهان، المستصفى، المحصول، الإحكام للآمدي، البحر المحيط، الإبهاج]، الحنفية [الفصول، أصول السرخسي، كشف الأسرار]، الحنابلة [العدة، التمهيد، روضة الناظر، شرح الكوكب المنير]، المالكية والظاهرية والمقاصد [الإحكام لابن حزم، الموافقات، إرشاد الفحول]). NEVER cite hadiths secondhand: follow up with hadith_dossier(texts=[...]) in ONE batch call and read_pages_batch if needed.",
+            "description": "DOSSIER OF A FIQH OR USUL AL-FIQH ISSUE (ملف موضوع فقهي أو أصولي) — START HERE before answering from memory for ANY fiqh or usul al-fiqh question. Use discipline='fiqh' (default) for fiqh rulings: returns khilaf_and_shuruh (شروح الحديث والإجماع والخلاف العالي) + tiered key_authorities (المتقدمون · المتوسطون · المتأخرون in every madhhab) + ayat_al_ahkam (تفسير آيات الأحكام) + qawaid_usul_maqasid (تخريج الفروع على الأصول والقواعد والفروق والمقاصد والأصول) + encyclopedia_entries (الموسوعة الفقهية الكويتية) + open 4-layer library coverage; OR discipline='usul' for Usul al-Fiqh issues across the 4 schools. NEVER cite hadiths secondhand: follow up with hadith_dossier(texts=[...]) in ONE batch call and read_pages_batch if needed.",
             "parameters": {
                 "type": "object",
                 "properties": {
