@@ -4658,6 +4658,118 @@ class McpSearchUpgradeTests(unittest.TestCase):
         for d in ("fiqh", "usul", "aqeedah", "qawaid", "tafsir", "hadith_sciences", "lugha", "tarikh"):
             self.assertIn(d, fiqh_disc_enum)
 
+    def test_nawazil_contemporary_dossier_1_10_976(self):
+        """عقد دوسيه الأبحاث المعاصرة والنوازل والقرارات المجمعية مع طبقات مقارنة وتخريجات من دوسيه الفقه (1.10.976):
+        1) المحاور المعاصرة الأربعة: قرارات المجامع والهيئات الشرعية، الأبحاث الاقتصادية والمالية، الأبحاث الطبية والحيوية، المؤلفات المتخصصة والأبحاث العلمية.
+        2) التحقق من وجود جميع أرقام الكتب في books.csv.
+        3) جسر المقارنة والتخريج من دوسيه الفقه: fiqh_comparative_layers (طبقات المذاهب) + fiqh_takhrij (khilaf_and_shuruh + qawaid_usul_maqasid).
+        4) تسجيل nawazil_dossier ودمجه في fiqh_dossier(discipline='nawazil') وserver.py."""
+        import csv
+        from pathlib import Path
+        import library_search as ls
+        import shamela_local_mcp as slm
+        import server as srv
+
+        books_csv = Path(ls.__file__).resolve().parent / "static" / "data" / "books.csv"
+        with open(books_csv, encoding="utf-8-sig") as f:
+            valid_ids = {int(r["book_id"]) for r in csv.DictReader(f) if str(r.get("book_id") or "").isdigit()}
+
+        self.assertEqual(set(ls.LibraryIndex._NAWAZIL_SCHOOLS.keys()), {
+            "قرارات_المجامع_والهيئات_الشرعية",
+            "الأبحاث_الاقتصادية_والمعاملات_المالية",
+            "الأبحاث_الطبية_والحيوية",
+            "المؤلفات_المتخصصة_والأبحاث_العلمية",
+        })
+        for axis, bids in ls.LibraryIndex._NAWAZIL_SCHOOLS.items():
+            self.assertTrue(bids, f"nawazil/{axis} فارغ")
+            missing = [b for b in bids if b not in valid_ids]
+            self.assertEqual(missing, [], f"أرقام كتب غير موجودة في books.csv داخل nawazil/{axis}: {missing}")
+        missing_extra = [b for b in ls.LibraryIndex._NAWAZIL_TAKHRIJ_EXTRA_IDS if b not in valid_ids]
+        self.assertEqual(missing_extra, [])
+
+        # التحقق من أبرز المراجع المجمعية والاقتصادية والطبية والمتخصصة
+        for bid in (2973, 5848, 2986, 5857, 2961):
+            self.assertIn(bid, ls.LibraryIndex._NAWAZIL_SCHOOLS["قرارات_المجامع_والهيئات_الشرعية"])
+        for bid in (5130, 1022, 1360, 4521, 5427, 1744):
+            self.assertIn(bid, ls.LibraryIndex._NAWAZIL_SCHOOLS["الأبحاث_الاقتصادية_والمعاملات_المالية"])
+        for bid in (660, 3951, 5441, 5849):
+            self.assertIn(bid, ls.LibraryIndex._NAWAZIL_SCHOOLS["الأبحاث_الطبية_والحيوية"])
+        for bid in (364, 4278, 3931, 1576, 4564, 5710):
+            self.assertIn(bid, ls.LibraryIndex._NAWAZIL_SCHOOLS["المؤلفات_المتخصصة_والأبحاث_العلمية"])
+
+        # التسجيل في MCP وserver.py
+        self.assertTrue(hasattr(ls.LibraryIndex, "dossier_nawazil"))
+        self.assertTrue(hasattr(slm, "nawazil_dossier"))
+        spec_names = {t["function"]["name"] for t in slm.SHAMELA_MCP_TOOLS_SPEC}
+        self.assertIn("nawazil_dossier", spec_names)
+        self.assertIn("nawazil_dossier", slm.INTERNAL_SEARCH_TOOL_NAMES)
+        self.assertIn("nawazil_dossier", srv._MCP_INDEX_DEPENDENT_TOOLS)
+        self.assertIn("nawazil_dossier", srv._PLAN_TOOL_AR_LABELS)
+        self.assertIn("nawazil_dossier", srv.ALMOGHNI_MCP_GUIDE)
+        fiqh_disc_enum = next(
+            t["function"]["parameters"]["properties"]["discipline"]["enum"]
+            for t in slm.SHAMELA_MCP_TOOLS_SPEC if t["function"]["name"] == "fiqh_dossier"
+        )
+        self.assertIn("nawazil", fiqh_disc_enum)
+
+        # اختبار وظيفي محكوم ببيانات محاكاة للتأكد من بناء الطبقات المقارنة والتخريج وإرفاق النصوص وcitation_markdown
+        fake_hits = {
+            2973: {"book_id": 2973, "title": "مجلة مجمع الفقه الإسلامي", "author": "مجموعة من المؤلفين", "part": "1", "page_num": 120, "score": 9.5},
+            5130: {"book_id": 5130, "title": "المعاملات المالية أصالة ومعاصرة", "author": "دبيان الدبيان", "part": "3", "page_num": 44, "score": 9.2},
+            3951: {"book_id": 3951, "title": "أحكام الجراحة الطبية والآثار المترتبة عليها", "author": "الشنقيطي", "part": "1", "page_num": 88, "score": 8.8},
+            364:  {"book_id": 364,  "title": "الفقه الإسلامي وأدلته للزحيلي", "author": "وهبة الزحيلي", "part": "5", "page_num": 210, "score": 8.7},
+            1852: {"book_id": 1852, "title": "المبسوط للسرخسي", "author": "السرخسي", "author_death_hijri": 483, "part": "13", "page_num": 30, "score": 8.0},
+            5844: {"book_id": 5844, "title": "فتح القدير للكمال بن الهمام", "author": "ابن الهمام", "author_death_hijri": 861, "part": "6", "page_num": 11, "score": 7.9},
+            2437: {"book_id": 2437, "title": "المغني لابن قدامة", "author": "ابن قدامة", "author_death_hijri": 620, "part": "4", "page_num": 55, "score": 8.4},
+            5103: {"book_id": 5103, "title": "التخريج عند الفقهاء والأصوليين", "author": "يعقوب الباحسين", "part": "1", "page_num": 90, "score": 7.7},
+            4281: {"book_id": 4281, "title": "الموافقات", "author": "الشاطبي", "author_death_hijri": 790, "part": "2", "page_num": 18, "score": 7.6},
+        }
+
+        class _StubIdx(ls.LibraryIndex):
+            def __init__(self):
+                pass
+            def search(self, query, mode="phrase", book_ids=None, **kwargs):
+                bset = set(book_ids or [])
+                rows = [dict(h) for bid, h in fake_hits.items() if (not bset or bid in bset)]
+                return {"results": rows}
+            def search_headings(self, query, **kwargs):
+                return {"results": [{"book_id": 2973, "title": "مجلة مجمع الفقه الإسلامي", "part": "1", "page_num": 120, "heading": "قرار التأمين"}]}
+
+        orig_get_index = ls.get_index
+        orig_get_page = slm.get_page
+        try:
+            slm._DOSSIER_CACHE.clear()
+            ls.get_index = lambda: _StubIdx()
+            slm.get_page = lambda book, page_num, part=None: {
+                "book": {"book_id": int(book), "title": f"كتاب {book}"},
+                "page": {
+                    "part": str(part or "1"),
+                    "page_num": int(page_num),
+                    "body": f"نص فقهي موثق في مسألة التأمين التجاري والتخريج الفقهي من كتاب {book} صفحة {page_num}.",
+                },
+            }
+            out = slm.fiqh_dossier(topic="التأمين التجاري", discipline="nawazil", brief=True)
+            self.assertEqual(out.get("status"), "ok")
+            self.assertEqual(out.get("discipline"), "nawazil")
+            self.assertGreaterEqual(out.get("texts_attached", 0), 5)
+            self.assertIn("قرارات_المجامع_والهيئات_الشرعية", out.get("schools") or {})
+            self.assertIn("الأبحاث_الاقتصادية_والمعاملات_المالية", out.get("schools") or {})
+            self.assertIn("حنفي", out.get("fiqh_comparative_layers") or {})
+            hanafi_tiers = {h.get("tier") for h in out["fiqh_comparative_layers"]["حنفي"]}
+            self.assertIn("المتقدمون", hanafi_tiers)
+            self.assertIn("المتوسطون", hanafi_tiers)
+            takhrij = out.get("fiqh_takhrij") or {}
+            self.assertTrue(takhrij.get("khilaf_and_shuruh"))
+            self.assertTrue(takhrij.get("qawaid_usul_maqasid"))
+            sub_axes = {h.get("sub_axis") for h in takhrij["qawaid_usul_maqasid"]}
+            self.assertTrue(any("التخريج" in (ax or "") or "المقاصد" in (ax or "") for ax in sub_axes))
+            majami_hit = out["schools"]["قرارات_المجامع_والهيئات_الشرعية"]["hits"][0]
+            self.assertIn("#almoghni-book/2973/", majami_hit.get("citation_markdown", ""))
+        finally:
+            ls.get_index = orig_get_index
+            slm.get_page = orig_get_page
+            slm._DOSSIER_CACHE.clear()
+
 
 if __name__ == "__main__":
     unittest.main()

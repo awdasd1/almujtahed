@@ -2154,10 +2154,155 @@ def tarikh_dossier(topic: str, per_school: int = 3, death_max: int = None, brief
     return _school_dossier_with_texts("tarikh", "dossier_tarikh", topic, steps, per_school, death_max, brief)
 
 
+def nawazil_dossier(
+    topic: str,
+    per_school: int = 3,
+    death_max: int = None,
+    brief: bool = False,
+    classical_query: str = None,
+    focus: str = None,
+) -> Dict[str, Any]:
+    """دوسيه الأبحاث المعاصرة والنوازل والقرارات المجمعية مع طبقات مقارنة وتخريجات من دوسيه الفقه (1.10.976):
+    يجمع بالنصوص الكاملة وروابط citation_markdown المحاور المعاصرة الأربعة (قرارات المجامع والهيئات الشرعية،
+    الأبحاث الاقتصادية والمالية، الأبحاث الطبية والحيوية، المؤلفات المتخصصة والأبحاث العلمية)
+    مقرونةً بطبقات المقارنة المذهبية (المتقدمون · المتوسطون · المتأخرون) وشريحة التخريج الفقهي
+    والأصولي والمقاصدي (khilaf_and_shuruh + qawaid_usul_maqasid) من دوسيه الفقه."""
+    _focus_norm = str(focus or "").strip().lower()
+    _cl_norm = clean_arabic_text(classical_query or "")
+    _cache_key = ("nawazil", clean_arabic_text(topic or ""), int(per_school or 3), death_max, bool(brief), _cl_norm, _focus_norm)
+    with _DOSSIER_CACHE_LOCK:
+        _cached = _DOSSIER_CACHE.get(_cache_key)
+        if _cached is not None:
+            _DOSSIER_CACHE.move_to_end(_cache_key)
+            return _copy.deepcopy(_cached)
+
+    import library_search
+    idx = library_search.get_index()
+    d = idx.dossier_nawazil(
+        topic,
+        death_max=death_max,
+        per_school=int(per_school or 3),
+        classical_query=classical_query,
+    )
+    cap_start = 18 if brief else 36
+    _lead_b = 3400 if brief else 6500
+    _rest_b = 1400 if brief else 2800
+    _fiqh_b = 1800 if brief else 3600
+    _takhrij_b = 1400 if brief else 2800
+
+    plan: List[tuple] = []
+    seen_ids: set = set()
+
+    def _enqueue(row: Any, budget: int, win: int = 0) -> None:
+        if len(plan) >= cap_start or not isinstance(row, dict):
+            return
+        if row.get("text") or not (row.get("book_id") and row.get("page_num")):
+            return
+        rid = id(row)
+        if rid in seen_ids:
+            return
+        seen_ids.add(rid)
+        plan.append((row, budget, win) if win > 0 else (row, budget))
+
+    # ترتيب أولوية المحاور المعاصرة بحسب التخصص المطلوب إن حُدد (focus)
+    _focus_axis_map = {
+        "majami": "قرارات_المجامع_والهيئات_الشرعية",
+        "مجامع": "قرارات_المجامع_والهيئات_الشرعية",
+        "هيئات": "قرارات_المجامع_والهيئات_الشرعية",
+        "economic": "الأبحاث_الاقتصادية_والمعاملات_المالية",
+        "finance": "الأبحاث_الاقتصادية_والمعاملات_المالية",
+        "اقتصادية": "الأبحاث_الاقتصادية_والمعاملات_المالية",
+        "مالية": "الأبحاث_الاقتصادية_والمعاملات_المالية",
+        "medical": "الأبحاث_الطبية_والحيوية",
+        "طبية": "الأبحاث_الطبية_والحيوية",
+        "طب": "الأبحاث_الطبية_والحيوية",
+        "specialized": "المؤلفات_المتخصصة_والأبحاث_العلمية",
+        "علمية": "المؤلفات_المتخصصة_والأبحاث_العلمية",
+    }
+    preferred_axis = _focus_axis_map.get(_focus_norm)
+    schools = d.get("schools") or {}
+    school_order = list(schools.keys())
+    if preferred_axis and preferred_axis in school_order:
+        school_order.remove(preferred_axis)
+        school_order.insert(0, preferred_axis)
+
+    # (1) أعلى مرجع في كل محور معاصر بنافذة ±1 صفحة مجاورة لاستيعاب قرار المجمع أو تحرير البحث
+    for sname in school_order:
+        hits = (schools.get(sname) or {}).get("hits") or []
+        if hits:
+            _enqueue(hits[0], _lead_b, 0 if brief else 1)
+
+    # (2) مرجع ثانٍ من كل محور معاصر لتغطية التنوع بين المجامع والكتب المتخصصة
+    for sname in school_order:
+        hits = (schools.get(sname) or {}).get("hits") or []
+        if len(hits) > 1:
+            _enqueue(hits[1], _rest_b)
+
+    # (3) شريحة الطبقات المقارنة من دوسيه الفقه (المذاهب الخمسة: المتقدمون · المتوسطون · المتأخرون)
+    fiqh_layers = d.get("fiqh_comparative_layers") or {}
+    for mh_rows in fiqh_layers.values():
+        if mh_rows:
+            _enqueue(mh_rows[0], _fiqh_b)
+    if not brief:
+        for mh_rows in fiqh_layers.values():
+            if len(mh_rows) > 1:
+                _enqueue(mh_rows[1], _takhrij_b)
+
+    # (4) شريحة التخريج الفقهي والأصولي والمقاصدي وكتب الخلاف العالي من دوسيه الفقه
+    fiqh_takhrij = d.get("fiqh_takhrij") or {}
+    for q_row in (fiqh_takhrij.get("qawaid_usul_maqasid") or [])[:(2 if brief else 4)]:
+        _enqueue(q_row, _takhrij_b)
+    for k_row in (fiqh_takhrij.get("khilaf_and_shuruh") or [])[:(2 if brief else 3)]:
+        _enqueue(k_row, _fiqh_b)
+
+    # (5) استكمال بقية مراجع المحاور المعاصرة المتاحة ضمن الميزانية
+    for rnd in range(2, max(3, int(per_school or 3))):
+        for sname in school_order:
+            hits = (schools.get(sname) or {}).get("hits") or []
+            if rnd < len(hits):
+                _enqueue(hits[rnd], _rest_b)
+
+    d["texts_attached"] = _attach_texts_parallel(plan, max_workers=8)
+    if brief:
+        keep = ("book_id", "title", "author", "author_death_hijri", "part", "page_num", "page_id",
+                "text", "citation", "citation_markdown", "mode", "heading", "snippet", "has_pdf",
+                "tier", "sub_axis")
+        def _trim(rows):
+            return [{k: h[k] for k in keep if k in h} for h in (rows or [])]
+        d["headings"] = _trim(d.get("headings"))
+        for sdata in schools.values():
+            if isinstance(sdata, dict):
+                sdata["hits"] = _trim(sdata.get("hits"))
+        d["fiqh_comparative_layers"] = {mk: _trim(mv) for mk, mv in fiqh_layers.items()}
+        d["fiqh_takhrij"] = {
+            "khilaf_and_shuruh": _trim(fiqh_takhrij.get("khilaf_and_shuruh")),
+            "qawaid_usul_maqasid": _trim(fiqh_takhrij.get("qawaid_usul_maqasid")),
+        }
+
+    _stamp_markdown_citations(d)
+    _q_terms = [w for w in re.split(r"\s+", (topic or "") + " " + (classical_query or "")) if len(w) >= 3]
+    _attach_quotes(d, _q_terms)
+    mandatory_steps = (
+        "CONTEMPORARY RESEARCH & NAWAZIL DOSSIER READY (قرارات المجامع والهيئات الشرعية، الأبحاث الاقتصادية والمالية، "
+        "الأبحاث الطبية والحيوية، المؤلفات المتخصصة والأبحاث العلمية + طبقات المقارنة المذهبية والتخريج من دوسيه الفقه). "
+        "Before writing your final answer: "
+        "(1) Present precise تصوير النازلة المعاصرة (economic/medical/institutional reality) then cite exact resolutions & studies from `schools` (مجلة مجمع الفقه الإسلامي، أبحاث هيئة كبار العلماء، اللجنة الدائمة، الدبيان، العثماني، الشنقيطي، بكر أبو زيد، الزحيلي...) with verbatim `citation_markdown` links; "
+        "(2) Build the التكييف الفقهي والتخريج المقارن using `fiqh_comparative_layers` (distinguishing المتقدمون / المتوسطون / المتأخرون across the madhhabs) and `fiqh_takhrij` (`khilaf_and_shuruh` + `qawaid_usul_maqasid` for القواعد والأصول وتخريج الفروع والمقاصد); if the contemporary term needs deeper classical mapping, pass `classical_query` or open continuing pages via read_pages_batch(scope='section'); "
+        "(3) Verify ANY cited proof hadith via hadith_dossier(texts=[...]) in ONE batch call — NEVER quote hadiths from memory or secondhand."
+    )
+    _out = {"mandatory_next_steps": mandatory_steps, "notice": _MCP_TOOL_NOTICE, **d}
+    with _DOSSIER_CACHE_LOCK:
+        _DOSSIER_CACHE[_cache_key] = _copy.deepcopy(_out)
+        while len(_DOSSIER_CACHE) > _DOSSIER_CACHE_CAP:
+            _DOSSIER_CACHE.popitem(last=False)
+    return _out
+
+
 def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief: bool = False,
                  discipline: str = "fiqh") -> Dict[str, Any]:
     """ملف موضوع شرعي أو معرفي بالنصوص: الفقه (`fiqh`)، أصول الفقه (`usul`)، العقيدة (`aqeedah`)،
-    القواعد الفقهية (`qawaid`)، التفسير (`tafsir`)، علوم الحديث (`hadith_sciences`)، اللغة والأدب (`lugha`)، أو التاريخ والتراجم (`tarikh`)."""
+    القواعد الفقهية (`qawaid`)، التفسير (`tafsir`)، علوم الحديث (`hadith_sciences`)، اللغة والأدب (`lugha`)،
+    التاريخ والتراجم (`tarikh`)، أو الأبحاث المعاصرة والنوازل (`nawazil`)."""
     disc = str(discipline or "fiqh").strip().lower()
     if disc in ("usul", "usul_al_fiqh", "أصول", "اصول", "أصول الفقه"):
         return usul_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
@@ -2180,6 +2325,11 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
     if disc in ("tarikh", "history", "sira", "tabaqat", "تاريخ", "التاريخ", "التراجم", "الطبقات", "السيرة"):
         return tarikh_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                               death_max=death_max, brief=brief)
+    if disc in ("nawazil", "contemporary", "modern", "economic", "finance", "medical", "majami",
+                "نوازل", "النوازل", "معاصرة", "المعاصرة", "الأبحاث المعاصرة", "اقتصادية", "مالية", "طبية", "مجامع"):
+        return nawazil_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                               death_max=death_max, brief=brief,
+                               focus=disc if disc in ("economic", "finance", "medical", "majami", "اقتصادية", "مالية", "طبية", "مجامع") else None)
     per_cell = int(per_cell or 2)
     _cache_key = (clean_arabic_text(topic or ""), per_cell, death_max, bool(brief))
     with _DOSSIER_CACHE_LOCK:
@@ -2836,7 +2986,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string"},
-                    "discipline": {"type": "string", "enum": ["fiqh", "usul", "aqeedah", "qawaid", "tafsir", "hadith_sciences", "lugha", "tarikh"], "description": "'fiqh' (فقه)، 'usul' (أصول الفقه)، 'aqeedah' (العقيدة والتوحيد والفرق والردود)، 'qawaid' (القواعد الفقهية والفروق والمقاصد وتخريج الفروع)، 'tafsir' (التفسير المأثور واللغوي والبلاغي وأحكام القرآن)، 'hadith_sciences' (علوم الحديث: الشروح والتخريج والأحكام والأطراف والمصطلح والعلل)، 'lugha' (اللغة والأدب والبلاغة والنحو والمعاجم والمعلقات والشواهد)، أو 'tarikh' (التاريخ والمقدمات والحوليات والتراجم والطبقات ونقد المرويات)"},
+                    "discipline": {"type": "string", "enum": ["fiqh", "usul", "aqeedah", "qawaid", "tafsir", "hadith_sciences", "lugha", "tarikh", "nawazil"], "description": "'fiqh' (فقه)، 'usul' (أصول الفقه)، 'aqeedah' (العقيدة والتوحيد والفرق والردود)، 'qawaid' (القواعد الفقهية والفروق والمقاصد وتخريج الفروع)، 'tafsir' (التفسير المأثور واللغوي والبلاغي وأحكام القرآن)، 'hadith_sciences' (علوم الحديث: الشروح والتخريج والأحكام والأطراف والمصطلح والعلل)، 'lugha' (اللغة والأدب والبلاغة والنحو والمعاجم والمعلقات والشواهد)، 'tarikh' (التاريخ والمقدمات والحوليات والتراجم والطبقات ونقد المرويات)، أو 'nawazil' (الأبحاث المعاصرة والنوازل الاقتصادية والطبية وقرارات المجامع الفقهية مع طبقات مقارنة وتخريجات من دوسيه الفقه)"},
                     "per_cell": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean", "description": "مخرجات نحيفة للاستكشاف السريع: نصوص مرفقة أقل وأقصر"}
@@ -2939,6 +3089,25 @@ SHAMELA_MCP_TOOLS_SPEC = [
                 "type": "object",
                 "properties": {
                     "topic": {"type": "string", "description": "الحدث التاريخي أو العَلَم المترجَم أو المسألة التاريخية"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "nawazil_dossier",
+            "description": "DOSSIER OF CONTEMPORARY RESEARCH, ECONOMIC & MEDICAL NAWAZIL, FIQH ACADEMY RESOLUTIONS + CLASSICAL FIQH TAKHRIJ BRIDGE (دوسيه الأبحاث المعاصرة والنوازل) — START HERE for ANY contemporary issue: Islamic finance/economics (البنوك الإسلامية، الأسهم، التأمين، التورق، البطاقات الائتمانية، المرابحة، العملات، التمويل، الصكوك), medical bioethics (نقل الأعضاء، موت الدماغ، الجراحة والتجميل، المفطرات الطبية، التلقيح الصناعي، الأوبئة), Fiqh Academy & Fatwa Council resolutions (مجلة مجمع الفقه الإسلامي، أبحاث هيئة كبار العلماء، فتاوى اللجنة الدائمة، مجلة البحوث الإسلامية، دار الإفتاء، الفتاوى الكويتية), and specialized contemporary studies (المعاملات المالية للدبيان، بحوث تقي العثماني، أحكام الجراحة للشنقيطي، فقه النوازل لبكر أبو زيد، الفقه الإسلامي وأدلته للزحيلي، الموسوعة الفقهية الكويتية، مجموع فتاوى ابن باز وابن عثيمين، مجلات الجامعات المحكمة). UNIQUELY returns BOTH: (A) verbatim texts (±1 page context) from all 4 contemporary axes, AND (B) comparative classical madhhab layers (`fiqh_comparative_layers`: المتقدمون · المتوسطون · المتأخرون across the 5 madhhabs) + fiqh/usul/qawaid/maqasid takhrij (`fiqh_takhrij`: khilaf_and_shuruh + qawaid_usul_maqasid) bridged directly from fiqh_dossier! Optional `classical_query` maps modern terms to classical fiqh equivalents, and optional `focus` ('majami'|'economic'|'medical'|'specialized') prioritizes the target axis.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "النازلة المعاصرة أو المسألة الاقتصادية أو الطبية أو قرار المجمع الفقهي"},
+                    "classical_query": {"type": "string", "description": "اختياري: مصطلح التكييف الفقهي التراثي المقابل للنازلة لتوسيع طبقات المقارنة والتخريج من دوسيه الفقه (مثل: 'الضمان الكفالة الحوالة' للبطاقة الائتمانية)"},
+                    "focus": {"type": "string", "enum": ["general", "majami", "economic", "medical", "specialized"], "description": "اختياري: محور التخصص المفضّل في توزيع الميزانية النصية"},
                     "per_school": {"type": "integer"},
                     "death_max": {"type": "integer"},
                     "brief": {"type": "boolean"}
@@ -3208,7 +3377,7 @@ INTERNAL_SEARCH_TOOL_NAMES = frozenset({
     "trace_hadith", "search_library", "search_headings", "search_batch",
     "survey_topic", "dossier_topic", "ayah_dossier", "word_dossier",
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
-    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
+    "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
     "hadith_dossier", "ayah_loci", "attestations",
     "hadith_loci", "qawaid_search", "creed_search", "fiqh_topics",
     "fiqh_topic_locations", "creed_issue", "lugha_search", "tarikh_search",
@@ -4147,7 +4316,7 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     result = _execute_mcp_tool_impl(name, args or {})
     if name in ("ayah_dossier", "word_dossier", "fiqh_dossier", "usul_dossier",
                 "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
-                "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "hadith_dossier") \
+                "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier", "hadith_dossier") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -4255,6 +4424,12 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return tarikh_dossier(topic=args.get("topic", ""),
                               per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                               death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "nawazil_dossier":
+        return nawazil_dossier(topic=args.get("topic", ""),
+                               per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                               death_max=args.get("death_max"), brief=bool(args.get("brief")),
+                               classical_query=args.get("classical_query"),
+                               focus=args.get("focus"))
     elif name == "hadith_dossier":
         return hadith_dossier(
             text=args.get("text") or args.get("query") or args.get("hadith") or "",

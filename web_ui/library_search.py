@@ -1601,6 +1601,130 @@ class LibraryIndex:
         ],
     }
 
+    # ── دوسيه الأبحاث المعاصرة والنوازل والقرارات المجمعية (1.10.976) ──
+    # أربعة محاور معاصرة (المجامع والهيئات الشرعية، الاقتصاد والمالية، الطب والحيويات، المؤلفات المتخصصة والأبحاث العلمية)
+    # تُدمج مع طبقات المقارنة المذهبية والتخريجات الأصولية والقواعدية من دوسيه الفقه (fiqh_dossier)
+    _NAWAZIL_SCHOOLS = {
+        "قرارات_المجامع_والهيئات_الشرعية": [
+            2973,  # مجلة مجمع الفقه الإسلامي (أبحاث وقرارات وتوصيات المجمع الفقهي الدولي)
+            5848,  # أبحاث هيئة كبار العلماء [PDF]
+            2986,  # فتاوى اللجنة الدائمة للبحوث العلمية والإفتاء - المجموعة الأولى
+            5857,  # فتاوى اللجنة الدائمة للبحوث العلمية والإفتاء - المجموعة الثانية
+            2961,  # مجلة البحوث الإسلامية (هيئة كبار العلماء والإفتاء)
+            7926,  # المجامع الفقهية وأثرها في الاجتهاد المعاصر
+            412,   # فتاوى دار الإفتاء المصرية
+            639,   # الدرر البهية من الفتاوى الكويتية
+            1472,  # فتاوى إسلامية
+            6485,  # فتاوى الشبكة الإسلامية
+        ],
+        "الأبحاث_الاقتصادية_والمعاملات_المالية": [
+            5130,  # المعاملات المالية أصالة ومعاصرة لدبيان الدبيان [PDF]
+            1022,  # فقه الهندسة المالية الإسلامية لمرضي العنزي [PDF]
+            1445,  # أحكام عقود التمويل في الفقه الإسلامي لعبد الله المعيدي [PDF]
+            1065,  # الشامل في زكاة الأسهم واستثمار أموال الزكاة للمرزوقي [PDF]
+            1124,  # ربط الديون والالتزامات الآجلة بالذهب أو الفضة أو بسلة من العملات للمرزوقي [PDF]
+            1126,  # شركات العقد في الشرع الإسلامي للمرزوقي [PDF]
+            1215,  # الاتجار في العملات عبر وسائل الاتصال الحديثة للمرزوقي [PDF]
+            6784,  # تغير الأجل وأثره في الديون لمرضي العنزي [PDF]
+            443,   # جواب الاستفتاء عن حقيقة الربا - آثار المعلمي [PDF]
+            540,   # القواعد والضوابط الفقهية في الضمان المالي للهاجري [PDF]
+            1360,  # بحوث في قضايا فقهية معاصرة لمحمد تقي العثماني
+            1417,  # الفتاوى الاقتصادية
+            1269,  # يسألونك عن المعاملات المالية المعاصرة لحسام الدين عفانة
+            4521,  # عقود التأمين حقيقتها وحكمها لحمد الحماد
+            4552,  # شرعية المعاملات التي تقوم بها البنوك الإسلامية المعاصرة
+            5427,  # التورق المصرفي لرياض آل رشود
+            5138,  # الأسهم - حكمها وآثارها لصالح السلطان
+            7349,  # أحكام الاكتتاب في الشركات المساهمة لحسان السيف
+            7370,  # زكاة الأسهم والسندات والورق النقدي لصالح السدلان
+            4669,  # بيع المرابحة للآمر بالشراء لحسام الدين عفانة
+            1744,  # بطاقة الائتمان لبكر أبو زيد
+            7632,  # أنظمة الدفع الإلكتروني المعاصر غير الائتماني في الفقه الإسلامي
+            7665,  # فقه المعاملات المعاصرة
+            902,   # فقه المعاملات
+            2609,  # فقه المعاملات لعبد العزيز عزام
+            3325,  # فقه التاجر المسلم لحسام الدين عفانة
+            1525,  # الاقتصاد الإسلامي
+            3722,  # خصائص ومقومات الاقتصاد الإسلامي
+            4312,  # الإسلام والتوازن الاقتصادي بين الأفراد والدول
+            5743,  # الفتاوى الذهبية في بيع وشراء الذهب لابن عثيمين
+        ],
+        "الأبحاث_الطبية_والحيوية": [
+            660,   # أثر تطور المعارف الطبية على تغير الفتوى والقضاء لحاتم الحاج [PDF]
+            3951,  # أحكام الجراحة الطبية والآثار المترتبة عليها لمحمد المختار الشنقيطي
+            5441,  # المفطرات الطبية المعاصرة دراسة فقهية طبية مقارنة للكندي
+            5849,  # فتاوى الطب والمرضى
+            836,   # الأحكام الشرعية المتعلقة بالوباء والطاعون والأوبئة المعاصرة [PDF]
+            966,   # الأحكام الفقهية المتعلقة بالأجزاء الزائدة والمنفصلة والمبتورة
+            7072,  # فتاوى عاجلة لمنسوبي الصحة لابن باز
+            610,   # موسوعة صناعة الحلال [PDF]
+            7115,  # رسالة في الدماء الطبيعية للنساء لابن عثيمين
+            8476,  # ذوو الاحتياجات الخاصة في ضوء القرآن والسنة
+            2973,  # مجلة مجمع الفقه الإسلامي (أبحاث وقرارات طبية: موت الدماغ، زرع الأعضاء، التلقيح، الجينوم)
+            5848,  # أبحاث هيئة كبار العلماء (نقل الأعضاء، التشريح، القضايا الطبية) [PDF]
+        ],
+        "المؤلفات_المتخصصة_والأبحاث_العلمية": [
+            364,   # الفقه الإسلامي وأدلته لوهبة الزحيلي [PDF]
+            4278,  # الموسوعة الفقهية الكويتية [PDF]
+            3931,  # فقه النوازل لبكر أبو زيد
+            1576,  # بحوث لبعض النوازل الفقهية المعاصرة (30 جزءاً)
+            4564,  # مجموع فتاوى ورسائل ابن عثيمين [PDF]
+            3883,  # الشرح الممتع على زاد المستقنع لابن عثيمين [PDF]
+            5710,  # مجموع فتاوى ومقالات متنوعة لابن باز
+            2996,  # فتاوى ورسائل الشيخ محمد بن إبراهيم آل الشيخ
+            1090,  # مجلة جامعة أم القرى لعلوم الشريعة واللغة العربية
+            1788,  # مجلة الجامعة الإسلامية بالمدينة المنورة
+            881,   # فقه النوازل في العبادات لخالد المشيقح
+            5329,  # نوازل الزكاة لعبد الله الغفيلي
+            6764,  # فقه الصيام ومستجداته المعاصرة لفضل مراد [PDF]
+            8248,  # المقدمة في فقه العصر لفضل مراد
+            5424,  # فقه النوازل للأقليات المسلمة لمحمد يسري إبراهيم
+            5188,  # المسائل الفقهية المستجدة في النكاح مع بيان ما أخذ به القانون
+            74,    # إبرام عقود النكاح عبر وسائل الاتصالات الحديثة
+            288,   # مدونة أحكام الوقف الفقهية [PDF]
+            740,   # الآراء الفقهية المعاصرة المحكوم عليها بالشذوذ في العبادات [PDF]
+            7809,  # نتائج البحوث وخواتيم الكتب
+            3560,  # التشريع الجنائي الإسلامي مقارنا بالقانون الوضعي لعبد القادر عودة
+            3633,  # الجنايات في الفقه الإسلامي دراسة مقارنة بالقانون للشاذلي
+            3087,  # أحكام الأحوال الشخصية في الشريعة الإسلامية لخلاف
+            6037,  # نظام الإثبات في الفقه الإسلامي
+            3078,  # مجموع فتاوى صالح الفوزان
+            6239,  # موقع الإسلام سؤال وجواب
+        ],
+    }
+
+    # جسر التكييف الفقهي التلقائي لربط المصطلحات المعاصرة بأصولها التراثية في دوسيه الفقه
+    # كل قيمة عبارة عن قائمة عبارات فقهية تراثية قصيرة تُجرّب بالتتابع (لتجنّب AND الصارم لعدة مصطلحات في صفحة واحدة)
+    _NAWAZIL_CLASSICAL_BRIDGES = (
+        (("التأمين", "التامين"), ("الغرر القمار", "بيع الغرر", "الضمان الكفالة", "العاقلة")),
+        (("بطاقة الائتمان", "البطاقات الائتمانية", "البطاقة الائتمانية"), ("الكفالة الضمان", "الحوالة الضمان", "القرض المنفعة")),
+        (("التورق المصرفي", "التورق المنظم", "التورق"), ("بيع العينة", "التورق", "بيوع الآجال")),
+        (("المرابحة للآمر", "المرابحة المصرفية", "المرابحة"), ("بيع المرابحة", "الوعد الملزم", "بيع ما لا يملك")),
+        (("الأسهم", "الاسهم", "الشركات المساهمة", "الاكتتاب", "الصكوك"), ("الشركة المضاربة", "شركة العنان", "القراض")),
+        (("العملات الرقمية", "العملات المشفرة", "البتكوين", "النقود الورقية", "التضخم", "ربط الديون"), ("بيع الصرف", "الفلوس القرض", "رخص السعر")),
+        (("التوريق", "بيع الدين", "خصم الأوراق", "الكمبيالة"), ("بيع الدين", "الحوالة", "السفتجة")),
+        (("الشرط الجزائي", "غرامة التأخير"), ("الشرط الجزائي", "بيع العربون", "الشرط في البيع")),
+        (("الملكية الفكرية", "حقوق التأليف", "حقوق النشر", "الاسم التجاري"), ("المنافع الأموال", "الاعتياض عن الحقوق")),
+        (("التجارة الإلكترونية", "الاتصالات الحديثة", "التعاقد الإلكتروني"), ("التعاقد بالكتابة", "مجلس العقد")),
+        (("نقل الأعضاء", "زراعة الأعضاء", "زرع الأعضاء", "التبرع بالأعضاء"), ("التداوي الاضطرار", "كسر عظم الميت", "الانتفاع بآدمي")),
+        (("موت الدماغ", "الموت الدماغي", "أجهزة الإنعاش"), ("علامات الموت", "التداوي المريض", "المحتضر")),
+        (("التلقيح الصناعي", "أطفال الأنابيب", "الاستنساخ", "تأجير الأرحام"), ("إلحاق النسب", "الاستلحاق", "العزل الجنين")),
+        (("الإجهاض", "إسقاط الجنين", "الجنين المشوه"), ("إسقاط الجنين", "الإجهاض", "غرة الجنين")),
+        (("جراحة التجميل", "عمليات التجميل", "الجراحة الطبية"), ("تغيير خلق الله", "التداوي الجراحة", "الوشم والنمص")),
+        (("المفطرات الطبية", "الإبر المغذية", "بخاخ الربو", "المنظار", "التخدير"), ("الحقنة الصائم", "السعوط المفطرات", "الواصل إلى الجوف")),
+        (("الوباء", "كورونا", "الجائحة", "الحجر الصحي"), ("الطاعون الوباء", "وضع الجوائح")),
+    )
+
+    # كتب تأصيل التخريج والقواعد التطبيقية المضافة لشريحة التخريج المعاصر
+    _NAWAZIL_TAKHRIJ_EXTRA_IDS = (
+        5103,  # التخريج عند الفقهاء والأصوليين ليعقوب الباحسين [PDF]
+        5864,  # القواعد الفقهية وتطبيقاتها في المذاهب الأربعة لمحمد الزحيلي [PDF]
+        2190,  # شرح القواعد الفقهية لأحمد الزرقا [PDF]
+        2984,  # الوجيز في إيضاح قواعد الفقه الكلية للبورنو [PDF]
+        5172,  # موسوعة القواعد الفقهية للبورنو
+        5296,  # مقاصد الشريعة الإسلامية لابن عاشور
+    )
+
     def _dossier_by_schools(self, topic, schools_map, heading_cats, discipline, death_max=None, per_school=3):
         """محرك الدوسيه المتخصص المتوازي للعقيدة والقواعد والتفسير (1.10.965)."""
         import concurrent.futures as _cf
@@ -1755,6 +1879,341 @@ class LibraryIndex:
             "tarikh",
             death_max=death_max, per_school=per_school,
         )
+
+    def dossier_nawazil(self, topic, death_max=None, per_school=3, classical_query=None):
+        """دوسيه الأبحاث المعاصرة والنوازل والقرارات المجمعية مع طبقات مقارنة وتخريجات من دوسيه الفقه (1.10.976):
+        يجمع في ضربة متوازية واحدة المحاور الأربعة المعاصرة (قرارات المجامع والهيئات الشرعية،
+        الأبحاث الاقتصادية والمالية، الأبحاث الطبية والحيوية، والمؤلفات المتخصصة والأبحاث العلمية)
+        مع جسر تأصيلي من دوسيه الفقه: طبقات المذاهب المقارنة (المتقدمون · المتوسطون · المتأخرون)
+        وشريحة التخريج (كتب الخلاف العالي + القواعد الفقهية وتخريج الفروع على الأصول والمقاصد)."""
+        import concurrent.futures as _cf
+
+        cap = max(1, min(int(per_school or 3), 6))
+        eff_topic = (topic or "").strip()
+        if not eff_topic:
+            return {"status": "error", "message": "empty topic"}
+
+        _stop = {
+            "في", "من", "على", "عن", "إلى", "الى", "مع", "ما", "هل", "حكم", "مسألة", "مسالة",
+            "بحث", "أبحاث", "ابحاث", "معاصرة", "المعاصرة", "المعاصر", "فقه", "النوازل", "نازلة",
+            "بالتفصيل", "شرح", "تحرير", "بيان", "ذكر", "دراسة", "فقهية", "شرعية", "قرارات", "المجامع",
+        }
+
+        def _build_relaxed(q_str):
+            toks = [w for w in (q_str or "").split() if w.strip()]
+            core = [w for w in toks if w not in _stop]
+            rqs = []
+            if 2 <= len(core) < len(toks):
+                rqs.append(" ".join(core))
+                toks = core
+            cur = list(toks)
+            while len(cur) > 2:
+                cur = cur[:-1]
+                qs = " ".join(cur)
+                if qs not in rqs and qs != q_str:
+                    rqs.append(qs)
+            return rqs
+
+        relaxed_qs = _build_relaxed(eff_topic)
+        if len(eff_topic.split()) >= 7 and relaxed_qs:
+            eff_topic = relaxed_qs[0]
+
+        # تحديد استعلام التأصيل التراثي: المعطى صراحة أو تلقائيًا من جسر التكييف الفقهي عند الحاجة
+        explicit_cl = (classical_query or "").strip()
+        auto_bridges = ()
+        for triggers, bridge_terms in self._NAWAZIL_CLASSICAL_BRIDGES:
+            if any(tr in eff_topic for tr in triggers):
+                auto_bridges = bridge_terms
+                break
+        cl_primary = explicit_cl or eff_topic
+        cl_relaxed = _build_relaxed(cl_primary)
+        cl_fallbacks = []
+        if explicit_cl:
+            # تجزئة الاستعلام الصريح إذا كان متعدد الكلمات (مثل "التورق بيع العينة" → "بيع العينة"، "التورق")
+            _cl_toks = [w for w in explicit_cl.split() if len(w) >= 3]
+            if len(_cl_toks) >= 3:
+                for i in range(len(_cl_toks) - 1):
+                    _pair = f"{_cl_toks[i]} {_cl_toks[i+1]}"
+                    if _pair not in cl_fallbacks and _pair != cl_primary:
+                        cl_fallbacks.append(_pair)
+        for _bt in auto_bridges:
+            if _bt not in cl_fallbacks and _bt != cl_primary:
+                cl_fallbacks.append(_bt)
+        if explicit_cl and eff_topic != explicit_cl and eff_topic not in cl_fallbacks:
+            cl_fallbacks.append(eff_topic)
+        for rq in cl_relaxed[:2]:
+            if rq not in cl_fallbacks and rq != cl_primary:
+                cl_fallbacks.append(rq)
+        if explicit_cl:
+            for _tok in [w for w in explicit_cl.split() if len(w) >= 4]:
+                if _tok not in cl_fallbacks and _tok != cl_primary:
+                    cl_fallbacks.append(_tok)
+
+        def _fetch_school(school_name, book_ids):
+            order_rank = {bid: i for i, bid in enumerate(book_ids)}
+            picked, seen = [], set()
+            mode_used = "phrase"
+
+            def _absorb(hits):
+                ranked = sorted(
+                    LibraryIndex._prefer_pdf_editions(hits or []),
+                    key=lambda h: (order_rank.get(int(h.get("book_id") or 0), 999), -(float(h.get("score") or 0))),
+                )
+                for h in ranked:
+                    ek = self._edition_key(h)
+                    if ek in seen:
+                        continue
+                    seen.add(ek)
+                    picked.append(h)
+                    if len(picked) >= cap:
+                        return True
+                return False
+
+            r = self.search(eff_topic, mode="phrase", book_ids=book_ids,
+                            death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+            if not _absorb(r.get("results")):
+                if len(picked) < cap:
+                    rw = self.search(eff_topic, mode="words", book_ids=book_ids,
+                                     death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+                    if not picked and rw.get("results"):
+                        mode_used = "words"
+                    _absorb(rw.get("results"))
+                for rq in relaxed_qs[:2]:
+                    if len(picked) >= cap:
+                        break
+                    rr = self.search(rq, mode="words", book_ids=book_ids,
+                                     death_max=death_max, include_alive=True, limit=max(16, cap * 5))
+                    if not picked and rr.get("results"):
+                        mode_used = "words"
+                    if _absorb(rr.get("results")):
+                        break
+            return school_name, mode_used, picked
+
+        def _fetch_headings():
+            cats = ["مسائل فقهية", "الفتاوى", "الفقه العام", "الجوامع"]
+            h = self.search_headings(eff_topic, categories=cats,
+                                     death_max=death_max, limit=18)
+            if not (h.get("results")) and relaxed_qs:
+                h = self.search_headings(relaxed_qs[0], categories=cats,
+                                         death_max=death_max, limit=18)
+            return h
+
+        # ── شريحة الطبقات المقارنة من دوسيه الفقه (المذاهب الخمسة × المتقدمون/المتوسطون/المتأخرون) ──
+        def _fetch_madhhab_layer(madhhab):
+            auth_ids = list(self._authority_ids_for_madhhab(madhhab) or [])
+            for _tname, _tbids in (getattr(LibraryIndex, "_MADHHAB_TIER_IDS", {}).get(madhhab) or ()):
+                for _tb in _tbids:
+                    if int(_tb) not in auth_ids:
+                        auth_ids.append(int(_tb))
+            if not auth_ids:
+                return madhhab, []
+            candidates, seen = [], set()
+
+            def _absorb_m(hits):
+                for h in LibraryIndex._prefer_pdf_editions(hits or []):
+                    ek = self._edition_key(h)
+                    if ek in seen:
+                        continue
+                    seen.add(ek)
+                    try:
+                        bid_i = int(h.get("book_id") or 0)
+                    except Exception:
+                        bid_i = 0
+                    tier = LibraryIndex._book_tier_for_madhhab(madhhab, bid_i, h.get("author_death_hijri"))
+                    if tier:
+                        h["tier"] = tier
+                    candidates.append(h)
+                    if len(candidates) >= 8:
+                        return True
+                return False
+
+            r = self.search(cl_primary, mode="phrase", book_ids=auth_ids, limit=12)
+            _absorb_m(r.get("results"))
+            if len(candidates) < 3:
+                rw = self.search(cl_primary, mode="words", book_ids=auth_ids, limit=12)
+                _absorb_m(rw.get("results"))
+            if len(candidates) < 2:
+                for fb in cl_fallbacks[:4]:
+                    rf = self.search(fb, mode="words", book_ids=auth_ids, limit=12)
+                    if _absorb_m(rf.get("results")) or len(candidates) >= 3:
+                        break
+
+            # انتقاء ممثّل من كل طبقة متاحة (المتقدمون → المتوسطون → المتأخرون) بحد أقصى 3 للمذهب
+            picked, used_idx = [], set()
+            for tname in ("المتقدمون", "المتوسطون", "المتأخرون"):
+                for ci, h in enumerate(candidates):
+                    if ci in used_idx:
+                        continue
+                    if h.get("tier") == tname:
+                        picked.append(h)
+                        used_idx.add(ci)
+                        break
+            for ci, h in enumerate(candidates):
+                if len(picked) >= 3:
+                    break
+                if ci not in used_idx:
+                    picked.append(h)
+                    used_idx.add(ci)
+            return madhhab, picked[:3]
+
+        # ── شريحة الخلاف العالي والشروح من دوسيه الفقه ──
+        def _fetch_khilaf():
+            picked_ks, seen_ks = [], set()
+
+            def _absorb_ks(hits):
+                for h in LibraryIndex._prefer_pdf_editions(hits or []):
+                    ek = self._edition_key(h)
+                    if ek in seen_ks:
+                        continue
+                    seen_ks.add(ek)
+                    picked_ks.append(h)
+                    if len(picked_ks) >= 6:
+                        return True
+                return False
+
+            r = self.search(cl_primary, mode="phrase", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+            _absorb_ks(r.get("results"))
+            if len(picked_ks) < 3:
+                rw = self.search(cl_primary, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+                _absorb_ks(rw.get("results"))
+            if len(picked_ks) < 2:
+                for fb in cl_fallbacks[:4]:
+                    rf = self.search(fb, mode="words", book_ids=list(self._KHILAF_SHURUH_IDS), limit=16)
+                    if _absorb_ks(rf.get("results")) or len(picked_ks) >= 3:
+                        break
+            return LibraryIndex._sort_khilaf_by_authority(picked_ks)[:4]
+
+        # ── شريحة التخريج الفقهي والأصولي والمقاصدي والقواعد من دوسيه الفقه ──
+        def _fetch_takhrij_qawaid():
+            q_ids = list(self._QAWAID_USUL_MAQASID_IDS) + [
+                b for b in self._NAWAZIL_TAKHRIJ_EXTRA_IDS if b not in self._QAWAID_USUL_MAQASID_IDS
+            ]
+            axis_by_bid = {}
+            for ax_name, ax_bids in self._QAWAID_USUL_SUBAXES:
+                for _b in ax_bids:
+                    axis_by_bid[_b] = ax_name
+            for _b in self._NAWAZIL_TAKHRIJ_EXTRA_IDS:
+                axis_by_bid.setdefault(_b, "تأصيل التخريج والقواعد التطبيقية")
+
+            cands, seen_q = [], set()
+
+            def _absorb_q(hits):
+                for h in LibraryIndex._prefer_pdf_editions(hits or []):
+                    ek = self._edition_key(h)
+                    if ek in seen_q:
+                        continue
+                    seen_q.add(ek)
+                    try:
+                        bid_i = int(h.get("book_id") or 0)
+                    except Exception:
+                        bid_i = 0
+                    h["sub_axis"] = axis_by_bid.get(bid_i, "القواعد والأصول والتخريج")
+                    cands.append(h)
+                    if len(cands) >= 12:
+                        return True
+                return False
+
+            r = self.search(cl_primary, mode="phrase", book_ids=q_ids, limit=20)
+            _absorb_q(r.get("results"))
+            if len(cands) < 4:
+                rw = self.search(cl_primary, mode="words", book_ids=q_ids, limit=20)
+                _absorb_q(rw.get("results"))
+            if len(cands) < 3:
+                for fb in cl_fallbacks[:4]:
+                    rf = self.search(fb, mode="words", book_ids=q_ids, limit=20)
+                    if _absorb_q(rf.get("results")) or len(cands) >= 5:
+                        break
+
+            # تمثيل متوازن عبر المحاور الفرعية (تخريج الفروع، القواعد، المقاصد، الأصول، التأصيل التطبيقي)
+            picked, used_i = [], set()
+            for ax_target in (
+                "تخريج الفروع على الأصول",
+                "تأصيل التخريج والقواعد التطبيقية",
+                "القواعد الفقهية والفروق والأشباه",
+                "المقاصد والتعليل والفتوى",
+                "أمهات أصول الفقه",
+            ):
+                for ci, h in enumerate(cands):
+                    if ci in used_i:
+                        continue
+                    if h.get("sub_axis") == ax_target:
+                        picked.append(h)
+                        used_i.add(ci)
+                        break
+            for ci, h in enumerate(cands):
+                if len(picked) >= 5:
+                    break
+                if ci not in used_i:
+                    picked.append(h)
+                    used_i.add(ci)
+            return picked[:5]
+
+        madhhab_list = list(self._MADHHAB_CATS.keys())
+        with _cf.ThreadPoolExecutor(max_workers=len(self._NAWAZIL_SCHOOLS) + len(madhhab_list) + 3) as _ex:
+            fut_heads = _ex.submit(_fetch_headings)
+            fut_schools = [
+                _ex.submit(_fetch_school, sname, bids)
+                for sname, bids in self._NAWAZIL_SCHOOLS.items()
+            ]
+            fut_madhahib = [
+                _ex.submit(_fetch_madhhab_layer, m)
+                for m in madhhab_list
+            ]
+            fut_khilaf = _ex.submit(_fetch_khilaf)
+            fut_qawaid = _ex.submit(_fetch_takhrij_qawaid)
+
+            heads = fut_heads.result()
+            schools_out = {}
+            filled = 0
+            zeros = []
+            for fs in fut_schools:
+                sname, mode_used, picked = fs.result()
+                schools_out[sname] = {"mode": mode_used if picked else None, "hits": picked}
+                if picked:
+                    filled += 1
+                else:
+                    zeros.append(sname)
+
+            fiqh_comparative_layers = {}
+            madhahib_filled = 0
+            for fm in fut_madhahib:
+                m_name, m_hits = fm.result()
+                fiqh_comparative_layers[m_name] = m_hits
+                if m_hits:
+                    madhahib_filled += 1
+
+            khilaf_rows = fut_khilaf.result()
+            qawaid_rows = fut_qawaid.result()
+
+        return {
+            "status": "ok",
+            "discipline": "nawazil",
+            "topic": topic,
+            "classical_query_used": explicit_cl or (f"{eff_topic} [+ جسر: {' · '.join(auto_bridges)}]" if auto_bridges else eff_topic),
+            "death_max": death_max,
+            "schools": schools_out,
+            "fiqh_comparative_layers": fiqh_comparative_layers,
+            "fiqh_takhrij": {
+                "khilaf_and_shuruh": khilaf_rows,
+                "qawaid_usul_maqasid": qawaid_rows,
+            },
+            "headings": heads.get("results", []),
+            "coverage": {
+                "schools_total": len(self._NAWAZIL_SCHOOLS),
+                "schools_filled": filled,
+                "zero_schools_documented": zeros,
+                "fiqh_madhahib_compared": madhahib_filled,
+                "fiqh_khilaf_hits": len(khilaf_rows),
+                "fiqh_takhrij_qawaid_hits": len(qawaid_rows),
+                "headings": len(heads.get("results", [])),
+            },
+            "note": (
+                "دوسيه الأبحاث المعاصرة والنوازل: يجمع المحاور الأربعة المعاصرة (قرارات المجامع والهيئات الشرعية، "
+                "الأبحاث الاقتصادية والمالية، الأبحاث الطبية والحيوية، المؤلفات المتخصصة والأبحاث العلمية) "
+                "مع طبقات مقارنة مذهبية من دوسيه الفقه (fiqh_comparative_layers: المتقدمون · المتوسطون · المتأخرون) "
+                "وشريحة التخريج الفقهي والأصولي والمقاصدي (fiqh_takhrij: khilaf_and_shuruh + qawaid_usul_maqasid)."
+            ),
+        }
 
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
     def ayah_loci(self, surah, ayah, kind="all", limit=40):
