@@ -27163,9 +27163,15 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
     الأربعة، وموجّهًا بها إن فُعّلت. لا وكلاء ولا استرجاع محلي."""
     entries_in = [e for e in (req.mcp_direct or []) if isinstance(e, dict)]
+    _mcp_group_names = []
+    for _e in entries_in:
+        _gn = str(_e.get("group_name") or "").strip()
+        if _gn and _gn not in _mcp_group_names:
+            _mcp_group_names.append(_gn)
+    _mcp_agent_group = " + ".join(_mcp_group_names) if _mcp_group_names else None
     base = {"model": req.model or "unknown", "provider": req.provider or "openrouter",
             "thinking_level": req.thinking_level, "thinking_effort": None,
-            "agent_group": None, "witnesses": [], "raw_mcp": True,
+            "agent_group": _mcp_agent_group, "witnesses": [], "raw_mcp": True,
             "mcp_direct": True, "tool_trace": []}
     key = owner_openrouter_key(request, req.api_key)
     if not key:

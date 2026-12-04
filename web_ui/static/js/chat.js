@@ -4209,7 +4209,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   const freeMode = isFreeChatScenario();
   const customMode = chatScenario === 'custom';
   const mcpDirectInfo = (freeMode || customMode)
-    ? { entries: [], hasOthers: true } : buildMcpDirectEntries();
+    ? { entries: [], hasOthers: true, groupNames: [] } : buildMcpDirectEntries();
   const useMcpDirect = mcpDirectInfo.entries.length > 0 && !mcpDirectInfo.hasOthers;
   const soloShamelaRaw = !freeMode && !customMode && !useMcpDirect
     && isSoloShamelaMcpRawRequest(assignedGroupPayload, mcpPayload);
@@ -4262,7 +4262,10 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     : (executionThinking === 'high' ? 'عالي · أعمق · أعلى تكلفة' : 'متوسط · متزن · متوسط التكلفة');
   let typingMessage = `جارٍ الاستدلال واستدعاء نصوص الشاملة عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» (${escapeHtml(thinkingPhrase)} · ${hybridModeName})...`;
   if (useMcpDirect) {
-    typingMessage = `🔌 MCP مباشر: كل خادم يقوده نموذجه المحدد — «<strong>${escapeHtml(mcpDirectInfo.entries.map(e => e.name).join('، '))}</strong>»...`;
+    const mcpGrpNames = (mcpDirectInfo.groupNames && mcpDirectInfo.groupNames.length)
+      ? ` — مجموعة «<strong>${escapeHtml(mcpDirectInfo.groupNames.join('، '))}</strong>»`
+      : '';
+    typingMessage = `🔌 MCP مباشر${mcpGrpNames}: كل خادم يقوده نموذجه المحدد — «<strong>${escapeHtml(mcpDirectInfo.entries.map(e => e.name).join('، '))}</strong>»...`;
   } else if (soloShamelaRaw) {
     typingMessage = `🔌 MCP خام مباشر: «<strong>${escapeHtml(modelDisplayName)}</strong>» يقود أدوات الشاملة بنفسه — بلا وكلاء ولا استرجاع مسبق...`;
   } else if (assignedGroupPayload && activeAgent) {
@@ -4388,12 +4391,24 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
     if (typeof detachLiveTraceInline === 'function') detachLiveTraceInline(liveTraceId, data.request_trace || null);
     typingBubble.remove();
 
+    const mcpDirectGroupLabel = (() => {
+      const fromServer = (data.agent_group && String(data.agent_group).trim()) || '';
+      const fromGroups = (mcpDirectInfo && Array.isArray(mcpDirectInfo.groupNames) && mcpDirectInfo.groupNames.length)
+        ? mcpDirectInfo.groupNames.join(' + ')
+        : '';
+      const fromServers = (mcpDirectInfo && Array.isArray(mcpDirectInfo.entries) && mcpDirectInfo.entries.length)
+        ? [...new Set(mcpDirectInfo.entries.map(e => e.name).filter(Boolean))].join(' + ')
+        : '';
+      const chosenName = fromServer || fromGroups || fromServers;
+      if (!chosenName) return '🔌 MCP مباشر';
+      return chosenName.includes('MCP مباشر') ? chosenName : `${chosenName} · 🔌 MCP مباشر`;
+    })();
     const replyMessage = {
       role: 'assistant',
       content: data.reply || 'عذراً، لم أتلقَّ استجابة واضحة من الخادم.',
       model: data.model || selectedModel,
       provider: data.provider || activeProvider,
-      agent_group: data.free_mode ? '💬 بحث حر' : (customMode ? '🔎 بحث مخصص' : (data.mcp_direct ? '🔌 MCP مباشر' : (data.raw_mcp ? 'MCP خام مباشر' : (data.agent_group || [assignedGroupPayload ? assignedGroupPayload.name : '', mcpPayload.map(item => item.name).join(' + ')].filter(Boolean).join(' + ') || null)))),
+      agent_group: data.free_mode ? '💬 بحث حر' : (customMode ? '🔎 بحث مخصص' : (data.mcp_direct ? mcpDirectGroupLabel : (data.raw_mcp ? 'MCP خام مباشر' : (data.agent_group || [assignedGroupPayload ? assignedGroupPayload.name : '', mcpPayload.map(item => item.name).join(' + ')].filter(Boolean).join(' + ') || null)))),
       free_mode: !!data.free_mode,
       custom_mode: customMode,
       duration_ms: durationMs,
@@ -6143,19 +6158,22 @@ function isInternalMcpUrl(url) {
 // المختارة — لا خط فريق. مجردًا بلا توجيه ما لم تُفعّل الأدوات الأربعة.
 function buildMcpDirectEntries() {
   const useSources = document.getElementById('chatUseAgentGroupCheckbox')?.checked;
-  if (!useSources) return { entries: [], hasOthers: false };
+  if (!useSources) return { entries: [], hasOthers: false, groupNames: [] };
   const groups = readChatAgentGroups();
   const selected = new Set(readSelectedChatGroupIds(groups));
   const entries = [];
+  const groupNames = [];
   let hasOthers = false;
   groups.filter(g => selected.has(g.id)).forEach(grp => {
     // وكلاء MCP لا يمرّون بـagentsChosenInGroup — تستبعدهم عمدًا لأنهم
     // ليسوا وكلاء فريق؛ مشاركتهم بعضويتهم في المجموعة المحددة وتمكينهم،
     // وفروعهم المختارة من toolsChosenInMcp (كـbuildChatMcpPayload).
+    let addedForGroup = false;
     (grp.agents || []).forEach(agent => {
       if (String(agent.kind || '').toLowerCase() === 'mcp' && agent.url && agent.enabled !== false) {
         entries.push({
           name: agent.name,
+          group_name: grp.name || '',
           url: agent.url,
           internal: isInternalMcpUrl(agent.url),
           model: agent.model || '',
@@ -6163,13 +6181,17 @@ function buildMcpDirectEntries() {
           context: agent.context_tokens || agent.contextTokens || 1048576,
           tools: toolsChosenInMcp(agent).map(t => t.name).filter(Boolean)
         });
+        addedForGroup = true;
       }
     });
+    if (addedForGroup && grp.name && !groupNames.includes(grp.name)) {
+      groupNames.push(grp.name);
+    }
     agentsChosenInGroup(grp).forEach(agent => {
       if (agent.enabled !== false && agent.active !== false) hasOthers = true;
     });
   });
-  return { entries, hasOthers };
+  return { entries, hasOthers, groupNames };
 }
 
 function buildChatMcpPayload() {
@@ -14561,8 +14583,8 @@ function _ltRenderDiagnosis(diag) {
   _ltState.lastDiagnosis = diag || null;
 
   if (!diag || typeof diag !== 'object' || !diag.parsed_ok) {
-    if (btn) btn.textContent = '🩺 تشخيص التأخّر واقتراح التحسين';
-    body.innerHTML = '<div class="ra-critique-empty">اضغط <b>«🩺 تشخيص التأخّر واقتراح التحسين»</b> ليراجع <b>Gemini 4 Neon</b> أو <b>Muse Wonder</b> أرقام الرحلة ويحدد مصدر التأخّر بدقة (نموذج معيّن أو خطوة MCP أو التفكير أو الصياغة) مع اقتراحات قابلة للتطبيق فورًا.</div>';
+    if (btn) btn.textContent = '🩺 تشخيص البحث واقتراح التحسين';
+    body.innerHTML = '<div class="ra-critique-empty">اضغط <b>«🩺 تشخيص البحث واقتراح التحسين»</b> ليراجع <b>Gemini 4 Neon</b> أو <b>Muse Wonder</b> أرقام الرحلة ويحدد مصدر التأخّر بدقة (نموذج معيّن أو خطوة MCP أو التفكير أو الصياغة) مع اقتراحات قابلة للتطبيق فورًا.</div>';
     return;
   }
 
@@ -14686,7 +14708,7 @@ async function runLiveTraceDiagnosis() {
   if (btn) btn.disabled = true;
   if (status) {
     status.style.display = '';
-    status.textContent = `⏳ جارٍ تحليل أرقام الرحلة ورصد مصادر التأخّر عبر ${chosenModel}…`;
+    status.textContent = `⏳ جارٍ تشخيص البحث وتحليل أرقام الرحلة عبر ${chosenModel}…`;
   }
   try {
     const resp = await fetch('/api/chat/trace/diagnose', {

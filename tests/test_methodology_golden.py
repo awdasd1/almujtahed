@@ -4426,6 +4426,50 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("_ltComputeTraceCost", chat_js)
         self.assertIn("ltCostCounter", chat_js)
 
+    def test_mcp_direct_group_name_and_research_diag_label_1_10_973(self):
+        """عقد تحديد اسم المجموعة في وضع MCP مباشر وتسمية «تشخيص البحث» (1.10.973):
+        - `_mcp_direct_chat_sync` يعيد `agent_group` مشتقًا من `group_name` لعناصر `mcp_direct`.
+        - `buildMcpDirectEntries` يمرّر `group_name` و`groupNames` ويعرضها في شارة المجموعة بعد الإجابة.
+        - استبدال «تشخيص التأخّر» بعبارة «تشخيص البحث» في الواجهة."""
+        import server as srv
+        from pathlib import Path
+        from types import SimpleNamespace
+
+        # 1) الخادم يرجع agent_group الفعلي لـ mcp_direct حتى في الحالات المبكرة
+        dummy_req = SimpleNamespace(
+            mcp_direct=[
+                {"name": "داخلي", "group_name": "مجموعة أصول الفقه", "url": "http://127.0.0.1:8085/mcp"},
+                {"name": "تفسير", "group_name": "مجموعة أصول الفقه", "url": "http://127.0.0.1:8085/mcp"},
+                {"name": "حديث", "group_name": "مجموعة التخريج", "url": "http://127.0.0.1:8085/mcp"},
+            ],
+            model="anthropic/claude-sonnet-5.5",
+            provider="openrouter",
+            thinking_level="medium",
+            api_key="",
+            messages=[],
+        )
+        dummy_http = SimpleNamespace(headers={}, cookies={}, state=SimpleNamespace())
+        old_key_fn = srv.owner_openrouter_key
+        try:
+            srv.owner_openrouter_key = lambda *a, **k: ""
+            out = srv._mcp_direct_chat_sync(dummy_req, dummy_http)
+        finally:
+            srv.owner_openrouter_key = old_key_fn
+        self.assertEqual(out.get("agent_group"), "مجموعة أصول الفقه + مجموعة التخريج")
+
+        # 2) الواجهة تمرّر group_name وتبني mcpDirectGroupLabel وتستخدم «تشخيص البحث» بدل «تشخيص التأخّر»
+        root = Path(srv.__file__).resolve().parent
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
+        chat_js = (root / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+
+        self.assertIn("group_name: grp.name || ''", chat_js)
+        self.assertIn("mcpDirectGroupLabel", chat_js)
+        self.assertIn("🩺 تشخيص البحث", idx_html)
+        self.assertIn("🩺 تشخيص البحث واقتراح التحسين", idx_html)
+        self.assertNotIn("تشخيص التأخّر", idx_html)
+        self.assertIn("🩺 تشخيص البحث واقتراح التحسين", chat_js)
+        self.assertNotIn("🩺 تشخيص التأخّر", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()
