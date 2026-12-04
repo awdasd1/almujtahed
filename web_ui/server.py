@@ -28990,6 +28990,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         )
 
     anchor_prefetch = None
+    _council_future = None
     # عدد الشواهد الذي اختاره المستخدم في الأعلى: أقصى ما يصل إلى النموذج وقائمة المصادر.
     witness_limit = 200
     if req.witness_limit:
