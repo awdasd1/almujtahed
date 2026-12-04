@@ -1309,15 +1309,17 @@ def _full_text_around(body: str, anchor_norm: str, budget: int = 2400) -> str:
     return body[start:start + int(budget or 2400)].strip()
 
 
-def ayah_dossier(surah: int, ayah: int, per_era: int = 5, per_source_chars: int = 2400, brief: bool = False) -> Dict[str, Any]:
+def ayah_dossier(surah: int, ayah: int, per_era: int = 5, per_source_chars: int = 2400, brief: bool = False,
+                 death_max: int = None) -> Dict[str, Any]:
     """ملف آية طبقي: مواضعها في التفاسير مطوية بحسب الكتاب، موزعة على أربع طبقات
     عصر، مع مقتطف معاينة من صفحة كل مصدر واستخراج آلي أولي لقائلي السلف.
-    brief: مخرجات نحيفة للاستكشاف السريع (مقتطفات أقصر)."""
+    brief: مخرجات نحيفة للاستكشاف السريع (مقتطفات أقصر).
+    death_max: سقف وفاة المفسّر هجريًا (يستبعد كل ما بعده)."""
     if brief:
         per_source_chars = min(int(per_source_chars or 2400), 900)
     import library_search
     idx = library_search.get_index()
-    loc = idx.ayah_loci(int(surah), int(ayah), kind="tafsir", limit=400)
+    loc = idx.ayah_loci(int(surah), int(ayah), kind="tafsir", limit=400, death_max=death_max)
     if loc.get("status") != "ok":
         return loc
     books: List[Dict[str, Any]] = []
@@ -1325,16 +1327,21 @@ def ayah_dossier(surah: int, ayah: int, per_era: int = 5, per_source_chars: int 
     for h in loc["loci"]:
         if h["book_id"] in seen_books:
             continue
+        if death_max is not None and not idx._passes(int(h["book_id"]), death_max, None, None, False):
+            continue
         seen_books.add(h["book_id"])
         books.append(h)
     anchor = _ayah_text(surah, ayah)
     layers: Dict[str, List[Dict[str, Any]]] = {}
     sayers: Dict[str, int] = {}
     for era_name, lo, hi in _ERAS:
+        if death_max is not None and lo > int(death_max):
+            continue
+        eff_hi = min(hi, int(death_max)) if death_max is not None else hi
         picked = []
         for h in books:
             d = h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998
-            if not (lo <= d <= hi) or len(picked) >= int(per_era or 5):
+            if not (lo <= d <= eff_hi) or len(picked) >= int(per_era or 5):
                 continue
             gp = get_page(h["book_id"], h["page_num"], h["part"]) if h.get("page_num") else {}
             page = gp.get("page") or {}
@@ -1363,10 +1370,14 @@ def ayah_dossier(surah: int, ayah: int, per_era: int = 5, per_source_chars: int 
         layers[era_name] = picked
     top_sayers = sorted(sayers.items(), key=lambda kv: -kv[1])[:14]
     _res = {"status": "ok", "surah": int(surah), "ayah": int(ayah),
+            "death_max": death_max,
             "ayah_text": _ayah_text(surah, ayah), "layers": layers,
             "salaf_sayers_auto": [{"name": n, "mentions": c} for n, c in top_sayers],
             "coverage": {**loc.get("coverage", {}), "tafsir_books_deduped": len(books)},
-            "note": "ملف طبقي من فهرس الآيات: المقتطفات من متن الصفحة لا من حاشية المحقق؛ قائلو السلف استخراج آلي يُتحقق منه بالقراءة."}
+            "note": (
+                "ملف طبقي من فهرس الآيات: المقتطفات من متن الصفحة لا من حاشية المحقق؛ قائلو السلف استخراج آلي يُتحقق منه بالقراءة."
+                + (f" تم تقييد جميع التفاسير بالمتوفين حتى عام {int(death_max)}هـ فقط." if death_max is not None else "")
+            )}
     _attach_quotes(_res, [w for w in re.split(r"\s+", re.sub(r"[﴿﴾]", " ", anchor or "")) if len(w) >= 3][:6])
     return _res
 
@@ -1403,21 +1414,27 @@ def _grader_of(sentence: str, book_author: str = "", book_title: str = "") -> Di
 
 
 def _hadith_dossier_single(text: str = "", limit: int = 8, brief: bool = False,
-                           query: str = "", hadith: str = "") -> Dict[str, Any]:
+                           query: str = "", hadith: str = "",
+                           death_max: int = None) -> Dict[str, Any]:
     """ملف حديث واحد: مواضع المتن مجمعة (أصول/شروح/تخريج) + أحكام مستخرجة آليًا من
-    صفحات كتب التخريج والشروح عندنا، موسومة بأنها آلية تُقرأ في سياقها."""
+    صفحات كتب التخريج والشروح عندنا، موسومة بأنها آلية تُقرأ في سياقها.
+    death_max: سقف وفاة المؤلف هجريًا (يقصر جميع الأصول والشروح والتخريج والأحكام عليه)."""
     text = (text or query or hadith or "").strip()
     import library_search
     idx = library_search.get_index()
-    loci = idx.hadith_loci(text, limit=int(limit or 8))
+    loci = idx.hadith_loci(text, limit=int(limit or 8), death_max=death_max)
     cats = ["التخريج والأطراف", "شروح الحديث", "العلل والسؤالات الحديثية", "كتب السنة", "علوم الحديث"]
-    cand = idx.search(text, mode="words", categories=cats, limit=24)
+    cand = idx.search(text, mode="words", categories=cats, death_max=death_max, limit=24)
     # صفحات مرشحة: نتائج البحث + مواضع الأصول والشروح والتخريج
     page_meta: Dict[int, Dict[str, Any]] = {}
     for h in cand.get("results", []):
+        if death_max is not None and not idx._passes(int(h["book_id"]), death_max, None, None, False):
+            continue
         page_meta.setdefault(h["page_id"], h)
     for grp in (loci.get("groups") or {}).values():
         for h in grp:
+            if death_max is not None and h.get("book_id") and not idx._passes(int(h["book_id"]), death_max, None, None, False):
+                continue
             if h["page_id"] not in page_meta:
                 m = idx.meta.get(h["book_id"], {})
                 page_meta[h["page_id"]] = {**h, "author": m.get("author")}
@@ -1431,6 +1448,8 @@ def _hadith_dossier_single(text: str = "", limit: int = 8, brief: bool = False,
             cand_pairs = {(h.get("book_id"), pid) for pid, h in page_meta.items() if h.get("book_id")}
             rows_g = []
             for bid, pid in list(cand_pairs)[:40]:
+                if death_max is not None and not idx._passes(int(bid), death_max, None, None, False):
+                    continue
                 rows_g.extend(con.execute(
                     "SELECT book_id, page_id, part, page_num, sentence FROM page_gradings WHERE book_id=? AND page_id BETWEEN ? AND ?",
                     (bid, pid - 3, pid + 3)))
@@ -1441,6 +1460,8 @@ def _hadith_dossier_single(text: str = "", limit: int = 8, brief: bool = False,
             for bid, pid, gpart, gpnum, sent in rows_g:
                 if len(gradings) >= 12:
                     break
+                if death_max is not None and not idx._passes(int(bid), death_max, None, None, False):
+                    continue
                 key = clean_arabic_text(sent)[:80]
                 if key in seen_sent:
                     continue
@@ -1584,13 +1605,19 @@ def _hadith_dossier_single(text: str = "", limit: int = 8, brief: bool = False,
                 _ident["number"] = _oh["hadith_number"]
                 break
     _res = {"notice": _MCP_TOOL_NOTICE,
-            "status": "ok", "text": text, "identity": _ident,
+            "status": "ok", "text": text, "death_max": death_max, "identity": _ident,
             "primary_sources": [h for h in (groups.get("أصول") or []) if h.get("text") or h.get("from_ladder")][:4],
             "loci_groups": groups,
             "original_texts_attached": attached,
             "gradings_auto": gradings,
             "gradings_index": "hadith_gradings.db" if os.path.exists(gdb) else "unavailable (تعدين مباشر)",
-            "note": "انقل لفظ الحديث ورقمه من primary_sources ومجموعة «أصول» (الصحيحين والسنن) المرفقة مباشرة بعد تعريفه (identity)، ولا تُخرّج بالواسطة من كتب الفقه ولا تخمّن أرقام الأحاديث من الذاكرة. انسخ citation_markdown لكل موضع حرفيًا."}
+            "note": (
+                "انقل لفظ الحديث ورقمه من primary_sources ومجموعة «أصول» (الصحيحين والسنن) المرفقة مباشرة بعد تعريفه (identity)، ولا تُخرّج بالواسطة من كتب الفقه ولا تخمّن أرقام الأحاديث من الذاكرة. انسخ citation_markdown لكل موضع حرفيًا."
+                + (
+                    f" قيد زمني إلزامي: تم قصر كل الأصول والشروح والتخريج والأحكام على المؤلفين المتوفين حتى عام {int(death_max)}هـ فقط؛ يُمنع الاستشهاد أو النقل عن أي شارح أو مخرّج بعد عام {int(death_max)}هـ ولو من الذاكرة."
+                    if death_max is not None else ""
+                )
+            )}
     _stamp_markdown_citations(_res)
     _attach_quotes(_res, [w for w in re.split(r"\s+", clean_arabic_text(text)) if len(w) >= 4][:6])
     return _res
@@ -1598,35 +1625,45 @@ def _hadith_dossier_single(text: str = "", limit: int = 8, brief: bool = False,
 
 def hadith_dossier(text: str = "", limit: int = 8, brief: bool = False,
                    query: str = "", hadith: str = "",
-                   texts: Optional[List[str]] = None) -> Dict[str, Any]:
+                   texts: Optional[List[str]] = None,
+                   death_max: int = None) -> Dict[str, Any]:
     """ملف حديث مفرد أو دفعي متوازٍ:
     - عند تمرير `texts=[...]` (حتى 6 أحاديث): يُنفَّذ تخريجها كلها بالتوازي في استدعاء واحد
       ويعود في `items` مع `notice` و`citation_markdown` لكل حديث.
     - عند تمرير `text` مفردًا: يعود بملف الحديث الواحد مباشرةً كالسابق.
+    - عند تمرير `death_max`: يُلزم تصفية جميع المصادر والأحكام حتى ذلك العام الهجري فقط.
     """
     if texts and isinstance(texts, (list, tuple)):
         clean_list = [str(t or "").strip() for t in texts if str(t or "").strip()][:6]
         if len(clean_list) == 1 and not (text or query or hadith):
-            return _hadith_dossier_single(clean_list[0], limit=limit, brief=brief)
+            _kw = {"limit": limit, "brief": brief}
+            if death_max is not None:
+                _kw["death_max"] = death_max
+            return _hadith_dossier_single(clean_list[0], **_kw)
         if clean_list:
             from concurrent.futures import ThreadPoolExecutor as _TPE_H
+            _kw_b = {"limit": int(limit or 8), "brief": bool(brief)}
+            if death_max is not None:
+                _kw_b["death_max"] = death_max
             with _TPE_H(max_workers=min(4, len(clean_list))) as _ex_h:
                 items = list(_ex_h.map(
-                    lambda q: _hadith_dossier_single(q, limit=int(limit or 8), brief=bool(brief)),
+                    lambda q: _hadith_dossier_single(q, **_kw_b),
                     clean_list,
                 ))
             return {
                 "notice": _MCP_TOOL_NOTICE,
                 "status": "ok",
                 "mode": "batch",
+                "death_max": death_max,
                 "count": len(items),
                 "items": items,
                 "note": (
                     f"تم تخريج {len(items)} أحاديث بالتوازي من الصحيحين والسنن؛ "
                     "انقل المتون والأرقام من primary_sources واختم كل فقرة برابط citation_markdown الجاهز."
+                    + (f" جميع المصادر مقيدة بسقف وفاة {int(death_max)}هـ." if death_max is not None else "")
                 ),
             }
-    return _hadith_dossier_single(text=text, limit=limit, brief=brief, query=query, hadith=hadith)
+    return _hadith_dossier_single(text=text, limit=limit, brief=brief, query=query, hadith=hadith, death_max=death_max)
 
 
 _MCP_TOOL_NOTICE = (
@@ -1923,15 +1960,20 @@ def get_pack_slice(pack_id: str, field: str = None, offset: int = 0, limit: int 
     return {"status": "ok", "pack_id": str(pack_id), "field": field, "value": val}
 
 
-def word_dossier(word: str, limit: int = 12, brief: bool = False) -> Dict[str, Any]:
+def word_dossier(word: str, limit: int = 12, brief: bool = False, death_max: int = None) -> Dict[str, Any]:
     """ملف لفظ: مواد المعاجم وكتب الغريب بالوفيات مع نص مادة كل مصدر من صفحته."""
     import library_search
     idx = library_search.get_index()
-    d = idx.lugha_search(word, limit=int(limit or 12))
+    d = idx.lugha_search(word, limit=int(limit or 12), death_max=death_max)
     cap = [4 if brief else int(limit or 12)]
     _attach_texts(d.get("passages_by_death", []), 900 if brief else 1800, cap)
     _attach_quotes(d, [word])
-    d["note"] = (d.get("note") or "") + " النصوص مرفقة من صفحات المصادر للقراءة المباشرة؛ النقل المعتمد من الصفحة كاملة."
+    d["death_max"] = death_max
+    d["note"] = (
+        (d.get("note") or "")
+        + " النصوص مرفقة من صفحات المصادر للقراءة المباشرة؛ النقل المعتمد من الصفحة كاملة."
+        + (f" تم تقييد جميع المعاجم بالمتوفين حتى عام {int(death_max)}هـ فقط." if death_max is not None else "")
+    )
     return d
 
 
@@ -2955,6 +2997,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
                     "surah": {"type": "integer"},
                     "ayah": {"type": "integer"},
                     "per_era": {"type": "integer"},
+                    "death_max": {"type": "integer", "description": "سقف وفاة المفسّر هجريًا (اختياري)"},
                     "brief": {"type": "boolean", "description": "مقتطفات أقصر للاستكشاف السريع"}
                 },
                 "required": ["surah", "ayah"]
@@ -2971,6 +3014,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
                 "properties": {
                     "word": {"type": "string"},
                     "limit": {"type": "integer"},
+                    "death_max": {"type": "integer", "description": "سقف وفاة مؤلف المعجم هجريًا (اختياري)"},
                     "brief": {"type": "boolean"}
                 },
                 "required": ["word"]
@@ -3131,6 +3175,7 @@ SHAMELA_MCP_TOOLS_SPEC = [
                         "description": "قائمة حتى 6 أحاديث لتخريجها كلها بالتوازي في استدعاء واحد (بدل 6 استدعاءات منفصلة)"
                     },
                     "limit": {"type": "integer"},
+                    "death_max": {"type": "integer", "description": "سقف وفاة المؤلف هجريًا (اختياري؛ يقصر الأصول والشروح والتخريج والأحكام عليه)"},
                     "brief": {"type": "boolean"}
                 }
             }
@@ -4388,10 +4433,12 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return ayah_dossier(surah=int(args.get("surah") or 0), ayah=int(args.get("ayah") or 0),
                             per_era=int(args.get("per_era") or 5),
                             per_source_chars=int(args.get("per_source_chars") or 2400),
-                            brief=bool(args.get("brief")))
+                            brief=bool(args.get("brief")),
+                            death_max=args.get("death_max"))
     elif name == "word_dossier":
         return word_dossier(word=args.get("word", ""), limit=int(args.get("limit") or 12),
-                            brief=bool(args.get("brief")))
+                            brief=bool(args.get("brief")),
+                            death_max=args.get("death_max"))
     elif name == "fiqh_dossier":
         return fiqh_dossier(topic=args.get("topic", ""), per_cell=args.get("per_cell"),
                             death_max=args.get("death_max"), brief=bool(args.get("brief")),
@@ -4436,6 +4483,7 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             limit=int(args.get("limit") or 8),
             brief=bool(args.get("brief")),
             texts=args.get("texts") if isinstance(args.get("texts"), list) else None,
+            death_max=args.get("death_max"),
         )
     elif name == "get_pack_slice":
         return get_pack_slice(pack_id=args.get("pack_id", ""), field=args.get("field"),

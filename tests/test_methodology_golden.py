@@ -4867,6 +4867,126 @@ class McpSearchUpgradeTests(unittest.TestCase):
             srv._mcp_dispatch = orig_dispatch
             srv._tavily_search_sync = orig_tavily
 
+    def test_strict_death_max_enforcement_all_tools_1_10_978(self):
+        """الإصدار 1.10.978: فرض حتمي صارم لسقف الوفاة (المصادر إلى عام) عبر كل الأدوات:
+        - hadith_dossier / ayah_dossier / word_dossier / creed_issue / madhhab_authorities
+        - منع فتح أو قراءة أو فهرسة أو التحقق من كتب بعد السقف في read_pages_batch / get_page / get_book_toc
+        - إصلاح _death_passes في shamela_search لحالة death==0 أو معاصر
+        - الطبقة البعدية _prune_mcp_result_by_death_max"""
+        import sys, os
+        sys.path.insert(0, os.path.join(ROOT, "web_ui"))
+        import server as srv
+        import shamela_search as ss
+        import library_search as ls
+        import shamela_local_mcp as slm
+
+        # 1) فحص _death_passes في shamela_search (بما في ذلك death==0 ومعاصر و99999)
+        self.assertTrue(ss._death_passes(256, death_max=300))
+        self.assertTrue(ss._death_passes(300, death_max=300))
+        self.assertFalse(ss._death_passes(301, death_max=300))
+        self.assertFalse(ss._death_passes(804, death_max=300))
+        self.assertFalse(ss._death_passes(804, death_max=300, include_alive=True))
+        self.assertFalse(ss._death_passes(0, death_max=300))
+        self.assertFalse(ss._death_passes("0", death_max=300))
+        self.assertFalse(ss._death_passes(None, death_max=300))
+        self.assertFalse(ss._death_passes(99999, death_max=300))
+        self.assertTrue(ss._death_passes(0, death_max=300, include_alive=True))
+        self.assertTrue(ss._death_passes(0, death_max=None))
+
+        # 2) شمول _MCP_DEATH_MAX_TOOLS لكل الدوسيهات والأدوات البحثية
+        for tool_name in (
+            "hadith_dossier", "ayah_dossier", "word_dossier", "fiqh_dossier",
+            "hadith_loci", "ayah_loci", "attestations", "lugha_search",
+            "creed_issue", "madhhab_authorities", "authority_books",
+        ):
+            self.assertIn(tool_name, srv._MCP_DEATH_MAX_TOOLS)
+
+        # 3) فحص madhhab_authorities مع death_max=300 (يستبعد كل ما بعد 300هـ)
+        ma300 = ls.madhhab_authorities("الحنبلي", death_max=300)
+        self.assertEqual(ma300.get("status"), "ok")
+        self.assertEqual(ma300.get("death_max"), 300)
+        for lyr in (ma300.get("layers") or []):
+            for bk in (lyr.get("books") or []):
+                d = bk.get("death") or bk.get("author_death_hijri")
+                self.assertIsNotNone(d)
+                self.assertLessEqual(int(d), 300)
+
+        # 4) فحص حارس القراءة والفتح _enforce_mcp_call_death_max (محاكاة البخاري 256هـ vs ابن الملقن 804هـ)
+        orig_lookup = srv._mcp_book_death_hijri
+        try:
+            def fake_death_lookup(bref):
+                s = str(bref or "").strip().lstrip("#")
+                return {"1228": 256, "1481": 261, "4946": 804, "9999": 0}.get(s)
+
+            srv._mcp_book_death_hijri = fake_death_lookup
+
+            # أ) read_pages_batch لكتاب واحد بعد السقف (#4946 ت 804هـ) -> حجب كامل فوري
+            a1, blocked_resp, blocked_items = srv._enforce_mcp_call_death_max(
+                "read_pages_batch", {"items": [{"book": "4946", "page_num": 105, "part": "9"}]}, 300
+            )
+            self.assertIsNotNone(blocked_resp)
+            self.assertEqual(blocked_resp.get("status"), "blocked_by_death_max")
+            self.assertEqual(len(blocked_items), 1)
+            self.assertEqual(a1["items"], [])
+
+            # ب) read_pages_batch مختلط (البخاري 256هـ + ابن الملقن 804هـ + معاصر 0) -> يبقي البخاري فقط
+            a2, blocked_resp2, blocked_items2 = srv._enforce_mcp_call_death_max(
+                "read_pages_batch",
+                {"items": [
+                    {"book": "1228", "page_num": 10},
+                    {"book": "4946", "page_num": 105},
+                    {"book": "9999", "page_num": 1},
+                ]},
+                300,
+            )
+            self.assertIsNone(blocked_resp2)
+            self.assertEqual([x["book"] for x in a2["items"]], ["1228"])
+            self.assertEqual(len(blocked_items2), 2)
+
+            # ج) get_page / get_book_toc لكتاب بعد السقف -> حجب فوري
+            _, blk_toc, _ = srv._enforce_mcp_call_death_max("get_book_toc", {"book": "4946"}, 300)
+            self.assertIsNotNone(blk_toc)
+            self.assertEqual(blk_toc.get("status"), "blocked_by_death_max")
+
+            # د) hadith_dossier -> يحقن death_max=300
+            a_hd, blk_hd, _ = srv._enforce_mcp_call_death_max(
+                "hadith_dossier", {"text": "إن الله خلق آدم على صورته"}, 300
+            )
+            self.assertIsNone(blk_hd)
+            self.assertEqual(a_hd.get("death_max"), 300)
+
+            # هـ) الطبقة البعدية _prune_mcp_result_by_death_max تحذف أي مصدر متأخر متسرب
+            raw_res = {
+                "status": "ok",
+                "loci_groups": {
+                    "أصول": [
+                        {"book_id": 1228, "title": "صحيح البخاري", "author_death_hijri": 256},
+                        {"book_id": 1481, "title": "صحيح مسلم", "author_death_hijri": 261},
+                    ],
+                    "شروح": [
+                        {"book_id": 4946, "title": "التوضيح لشرح الجامع الصحيح", "author_death_hijri": 804},
+                    ],
+                },
+                "gradings_auto": [
+                    {"book_id": 4946, "title": "التوضيح", "author_death_hijri": 804, "verdict": "صحيح"},
+                ],
+            }
+            pruned, dropped_n = srv._prune_mcp_result_by_death_max(raw_res, 300)
+            self.assertEqual(dropped_n, 2)
+            self.assertEqual(len(pruned["loci_groups"]["أصول"]), 2)
+            self.assertEqual(len(pruned["loci_groups"]["شروح"]), 0)
+            self.assertEqual(len(pruned["gradings_auto"]), 0)
+        finally:
+            srv._mcp_book_death_hijri = orig_lookup
+
+        # 5) التأكد من وجود death_max في تواقيع الدوسيهات الأساسية
+        import inspect
+        for fn in (slm.hadith_dossier, slm._hadith_dossier_single, slm.ayah_dossier, slm.word_dossier):
+            self.assertIn("death_max", inspect.signature(fn).parameters)
+        for meth in ("hadith_loci", "ayah_loci", "attestations", "qawaid_search",
+                     "creed_search", "creed_issue", "lugha_search", "tarikh_search", "fiqh_topic_locations"):
+            self.assertIn("death_max", inspect.signature(getattr(ls.LibraryIndex, meth)).parameters)
+
 
 if __name__ == "__main__":
     unittest.main()

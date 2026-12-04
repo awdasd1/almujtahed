@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.10.978 (نسخة تجريبية)
+
+- **إحكام الالتزام الحتمي بالسقف الزمني («المصادر إلى عام») عبر جميع أدوات MCP والدوسيهات ومسار القراءة وفريق الوكلاء** (`web_ui/server.py`، `web_ui/shamela_local_mcp.py`، `web_ui/library_search.py`، و`web_ui/shamela_search.py`):
+  - **إضافة `death_max` وتطبيقه الصارم في جميع أدوات الدوسيهات والفهارس** التي كانت لا تفلتر به سابقًا: `hadith_dossier` (بما يشمل سلّم الأصول والصحيحين والشروح والتخريج وقاعدة `hadith_gradings.db`)، `ayah_dossier`، `word_dossier`، `hadith_loci`، `ayah_loci` (في الفهرسين FTS وLucene)، `attestations`، `creed_issue`، `creed_search`، `qawaid_search`، `lugha_search`، `tarikh_search`، `fiqh_topic_locations`، `madhhab_authorities`، و`authority_books`.
+  - **حارس فتح وقراءة الكتب الحتمي داخل حلقة MCP (`_enforce_mcp_call_death_max`) + التصفية البعدية (`_prune_mcp_result_by_death_max`):** يحجب تلقائيًا أي محاولة لقراءة أو فهرسة أو التحقق من كتاب توفي مؤلفه بعد العام المحدد (أو بلا سنة وفاة) عبر `read_pages_batch` و`verify_batch` و`get_page` و`get_page_range` و`get_book_toc` و`search_in_book`، ويستبعد أي مصدر متأخر قبل وصوله للنموذج مع تشديد توجيه عدم النقل عن المتأخرين ولو من الذاكرة.
+  - **إصلاح مرشح `death == 0` والمعاصرين في `web_ui/shamela_search.py` (`_death_passes`)** وتطبيقه في البحث العادي وبحث العناوين، ومنع طمس `death_max` المختار من الباحث في مسار فريق الوكلاء عندما تكون المجموعة بلا سقف.
+
 ## 1.10.977 (نسخة تجريبية)
 
 - إضافة **ثلاثة خيارات بحثية جديدة ومضبوطة ضبطًا تامًا** داخل قائمة **«تحديد الوكلاء وفروع MCP»** بجانب خيارات مراسي البحث والطباعة والخطة ومدير الأدوات (`web_ui/templates/index.html`، `web_ui/static/css/claude_theme.css`، `web_ui/static/js/chat.js`، `web_ui/server.py`، و`web_ui/library_search.py`):

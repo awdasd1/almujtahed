@@ -290,11 +290,11 @@ class LibraryIndex:
             return False
         d = m["death"]
         if death_max is not None or death_min is not None:
-            if not d or d == 99999:
-                return include_alive
-            if death_max is not None and d > death_max:
+            if not d or int(d) <= 0 or int(d) >= 9999:
+                return bool(include_alive)
+            if death_max is not None and int(d) > int(death_max):
                 return False
-            if death_min is not None and d < death_min:
+            if death_min is not None and int(d) < int(death_min):
                 return False
         return True
 
@@ -2221,7 +2221,7 @@ class LibraryIndex:
         }
 
     # ---------- فهرس الآيات (يقرأ ayah_index.db) ----------
-    def ayah_loci(self, surah, ayah, kind="all", limit=40):
+    def ayah_loci(self, surah, ayah, kind="all", limit=40, death_max=None):
         """مواضع آية في التفاسير مرتبة بوفاة المفسر، واستشهاداتها في المكتبة."""
         db_path = os.path.join(self.fts_dir, "ayah_index.db")
         if not os.path.exists(db_path):
@@ -2243,6 +2243,8 @@ class LibraryIndex:
             return {"status": "error", "message": f"تعذر فهرس الآيات: {exc}"}
         out, seen_pg = [], set()
         for bid, pid, part, pnum, k in rows:
+            if death_max is not None and not self._passes(bid, death_max, None, None, False):
+                continue
             pk = (bid, part, pnum, k)
             if pk in seen_pg:
                 continue
@@ -2254,13 +2256,15 @@ class LibraryIndex:
         _krank = {"tafsir": 0, "tafsir_incipit": 1, "tafsir_seq": 1, "tafsir_ctx": 2, "citation": 3}
         out.sort(key=lambda h: (_krank.get(h["kind"], 1), h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998))
         return {"status": "ok", "surah": int(surah), "ayah": int(ayah),
+                "death_max": death_max,
                 "loci": out[: int(limit or 40)],
-                "coverage": {"total_loci": len(rows), "tafsir_books_with_locus": total_tafsir_books,
+                "coverage": {"total_loci": len(out) if death_max is not None else len(rows),
+                             "tafsir_books_with_locus": len({h["book_id"] for h in out}) if death_max is not None else total_tafsir_books,
                              "tafsir_books_total": 273,
                              "note": "المواضع من مراسي ﴿﴾ (tafsir) ومن مطلع الآية في التفاسير الخالية منها (tafsir_incipit) ومن ملء تسلسلي بين مرساين (tafsir_seq)؛ وtafsir_ctx موضع سياقي لآية قصيرة أو مكررة اللفظ أُسند لصفحة أقرب مرسى في سورتها بلا مطابقة نصية — اقرأ الصفحة ولا تنقل منه كشاهد نصي."}}
 
     # ---------- نسب عبارة (أقدم القائلين) ----------
-    def attestations(self, phrases, limit_works=12):
+    def attestations(self, phrases, limit_works=12, death_max=None):
         """من قال هذه العبارة وأقدمهم: بحث عباري، طيّ طبعات، ترتيب بالوفيات."""
         phrases = [p for p in (phrases or []) if p and str(p).strip()][:4]
         if not phrases:
@@ -2268,7 +2272,7 @@ class LibraryIndex:
         works, cent = {}, {}
         scanned_books = set()
         for ph in phrases:
-            r = self.search(ph, mode="phrase", limit=240)
+            r = self.search(ph, mode="phrase", death_max=death_max, limit=240)
             for h in r.get("results", []):
                 scanned_books.add(h["book_id"])
                 key = self._edition_key(h)
@@ -2284,7 +2288,7 @@ class LibraryIndex:
         _front = ("مقدمة", "مدخل", "تمهيد", "تقديم", "دراسة")
         body_first = [h for h in ordered if not any(w in str(h.get("part") or "") for w in _front)]
         front_n = len(ordered) - len(body_first)
-        return {"status": "ok", "phrases": phrases,
+        return {"status": "ok", "phrases": phrases, "death_max": death_max,
                 "earliest": (body_first or ordered)[: int(limit_works or 12)],
                 "coverage": {"works_found": len(ordered), "books_with_hits": len(scanned_books),
                              "front_matter_excluded_from_earliest": front_n,
@@ -2294,7 +2298,7 @@ class LibraryIndex:
     # ---------- مواضع حديث بأصناف كتب الحديث ----------
     _SAHIHAYN_IDS = [1228, 1481]  # صحيح البخاري ن عطاءات العلم + صحيح مسلم ت عبد الباقي (موحّدة كاملة المصوّر 1.10.951)
 
-    def hadith_loci(self, text, limit=20):
+    def hadith_loci(self, text, limit=20, death_max=None):
         cats = [("أصول", ["كتب السنة"]), ("شروح", ["شروح الحديث"]),
                 ("تخريج", ["التخريج والأطراف", "العلل والسؤالات الحديثية"])]
         groups, seen = {}, set()
@@ -2308,6 +2312,8 @@ class LibraryIndex:
             ladder_rows = []
             for hit in (tr.get("found") or []):
                 bid = hit.get("book_id")
+                if bid and death_max is not None and not self._passes(int(bid), death_max, None, None, False):
+                    continue
                 m = self.meta.get(int(bid), {}) if bid else {}
                 row = {
                     "book_id": bid, "title": hit.get("title") or m.get("title"),
@@ -2327,17 +2333,20 @@ class LibraryIndex:
 
         # حصة إلزامية للصحيحين عبر FTS السريع: لا يغرق البخاري أو مسلم تحت المستخرجات والشروح
         # عندما يبحث المستخدم بصيغة وصفية أو اسم راوٍ (مثل «ابن بحينة سجود السهو» أو «عمران بن حصين الخرباق»)
-        sahih_ids = list(getattr(self, "_SAHIHAYN_IDS", []) or [])
+        sahih_ids = [
+            sid for sid in (getattr(self, "_SAHIHAYN_IDS", []) or [])
+            if death_max is None or self._passes(int(sid), death_max, None, None, False)
+        ]
         if sahih_ids:
             existing_titles = " ".join(str(r.get("title") or "") for r in (groups.get("أصول") or []))
             has_bukhari = "صحيح البخاري" in existing_titles
             has_muslim = "صحيح مسلم" in existing_titles
             if not (has_bukhari and has_muslim):
                 s_hits = []
-                r_sp = self.search(text, mode="phrase", book_ids=sahih_ids, limit=8)
+                r_sp = self.search(text, mode="phrase", book_ids=sahih_ids, death_max=death_max, limit=8)
                 s_hits.extend(r_sp.get("results") or [])
                 if len(s_hits) < 2:
-                    r_sw = self.search(text, mode="words", book_ids=sahih_ids, limit=8)
+                    r_sw = self.search(text, mode="words", book_ids=sahih_ids, death_max=death_max, limit=8)
                     s_hits.extend(r_sw.get("results") or [])
                 if len(s_hits) < 2:
                     # تخفيف ذكي: نجرّب أولًا الجمع بين الكلمة المميزة للراوي وجذر كلمة الموضوع (مثل: بحينة + سجد عند «ابن بحينة سجود السهو»)
@@ -2359,7 +2368,7 @@ class LibraryIndex:
                     for cand_q in cands_q:
                         if not cand_q or cand_q == text:
                             continue
-                        r_sc = self.search(cand_q, mode="words", book_ids=sahih_ids, limit=18)
+                        r_sc = self.search(cand_q, mode="words", book_ids=sahih_ids, death_max=death_max, limit=18)
                         if r_sc.get("results"):
                             s_hits.extend(r_sc.get("results") or [])
                             break
@@ -2402,9 +2411,9 @@ class LibraryIndex:
         for label, cs in cats:
             if label == "أصول" and groups.get("أصول") and any(r.get("from_ladder") for r in groups["أصول"]):
                 continue  # السلّم عرّف الأصول؛ لا تخلط معها ضجيج FTS
-            r = self.search(text, mode="phrase", categories=cs, limit=int(limit or 20))
+            r = self.search(text, mode="phrase", categories=cs, death_max=death_max, limit=int(limit or 20))
             if not r.get("results"):
-                r = self.search(text, mode="words", categories=cs, limit=int(limit or 20))
+                r = self.search(text, mode="words", categories=cs, death_max=death_max, limit=int(limit or 20))
             rows, seen_works = list(groups.get(label) or []), set()
             for existing_row in rows:
                 st0 = re.split(r"\s+-\s+|\s+ت\s+|\s+ط\s+", existing_row.get("title") or "")[0].strip()
@@ -2437,29 +2446,31 @@ class LibraryIndex:
             groups[label] = rows
         note = ("تعريف الحديث من سلّم الأصول ثم مواضع الشروح والتخريج. "
                 "مرشحات لا حكم؛ الدرجة من كتب التخريج مقروءة على صفحاتها.")
+        if death_max is not None:
+            note += f" تم قصر جميع الأصول والشروح والتخريج على المؤلفين المتوفين حتى عام {int(death_max)}هـ فقط."
         if identity.get("famous") or identity.get("work"):
             note = (f"عُرّف الحديث في {identity.get('famous') or identity.get('work')}"
                     + (f" رقم ({identity['number']})" if identity.get("number") else "")
                     + f" — طبقة «{identity.get('tier') or ''}». " + note)
-        return {"status": "ok", "text": text, "identity": identity, "groups": groups,
+        return {"status": "ok", "text": text, "death_max": death_max, "identity": identity, "groups": groups,
                 "editions_collapsed": collapsed, "note": note}
 
     # ---------- فهرس قواعد وأشباه (عناوين) ----------
-    def qawaid_search(self, query, limit=15):
+    def qawaid_search(self, query, limit=15, death_max=None):
         cats = ["علوم الفقه والقواعد الفقهية", "أصول الفقه", "الفقه العام"]
-        heads = self.search_headings(query, mode="words", categories=cats, limit=int(limit or 15))
-        att = self.attestations([query], limit_works=5) if len((query or "").split()) >= 2 else None
-        return {"status": "ok", "query": query, "headings": heads.get("results", []),
+        heads = self.search_headings(query, mode="words", categories=cats, death_max=death_max, limit=int(limit or 15))
+        att = self.attestations([query], limit_works=5, death_max=death_max) if len((query or "").split()) >= 2 else None
+        return {"status": "ok", "query": query, "death_max": death_max, "headings": heads.get("results", []),
                 "attestation_earliest": (att or {}).get("earliest"),
                 "coverage": (att or {}).get("coverage"),
                 "note": "عناوين كتب القواعد والأشباه والفروق أولًا؛ اقرأ موضع القاعدة وطابق قبل النقل."}
 
     # ---------- مركّب مسائل عقدية ----------
-    def creed_search(self, query, limit=12):
+    def creed_search(self, query, limit=12, death_max=None):
         cats = ["العقيدة", "الفرق والردود"]
-        heads = self.search_headings(query, mode="words", categories=cats, limit=int(limit or 12))
-        hits = self.search(query, mode="words", categories=cats, limit=int(limit or 12))
-        return {"status": "ok", "query": query, "headings": heads.get("results", []),
+        heads = self.search_headings(query, mode="words", categories=cats, death_max=death_max, limit=int(limit or 12))
+        hits = self.search(query, mode="words", categories=cats, death_max=death_max, limit=int(limit or 12))
+        return {"status": "ok", "query": query, "death_max": death_max, "headings": heads.get("results", []),
                 "passages": hits.get("results", []), "coverage": hits.get("coverage"),
                 "note": "كتب العقيدة والمقالات بنصوص أصحابها؛ انسب كل قول لقائله بعد قراءة الصفحة، وفرّق بين قول المدرسة ونقل خصومها عنها."}
 
@@ -2544,7 +2555,7 @@ class LibraryIndex:
                 "topics": out, "seed_total": len(self._FIQH_TOPICS),
                 "note": "شجرة موضوعات منسّقة تنمو؛ المواضع التفصيلية بـfiqh_topic_locations، ولكل موضوع غير مفهرس استعمل dossier_topic."}
 
-    def fiqh_topic_locations(self, topic, madhhab=None, per_madhhab=6):
+    def fiqh_topic_locations(self, topic, madhhab=None, per_madhhab=6, death_max=None):
         """مواضع موضوع فقهي موسومة بالمذهب من عناوين أبواب كتب المذاهب نفسها."""
         item, _ = self._match_seed(topic, self._FIQH_TOPICS)
         if not item:
@@ -2558,18 +2569,19 @@ class LibraryIndex:
                 continue
             locs = []
             for ph in phrases:
-                h = self.search_headings(ph, mode="phrase", categories=cats, limit=int(per_madhhab or 6))
+                h = self.search_headings(ph, mode="phrase", categories=cats, death_max=death_max, limit=int(per_madhhab or 6))
                 locs = h.get("results", [])
                 if locs:
                     break
             if not locs:
-                h = self.search_headings(phrases[0], mode="words", categories=cats, limit=int(per_madhhab or 6))
+                h = self.search_headings(phrases[0], mode="words", categories=cats, death_max=death_max, limit=int(per_madhhab or 6))
                 locs = h.get("results", [])
             groups[mh] = [{"book_id": x["book_id"], "title": x["title"], "author": x["author"],
                            "author_death_hijri": x["author_death_hijri"], "part": x["part"],
                            "page_num": x["page_num"], "page_id": x["page_id"], "heading": x["snippet"]}
                           for x in locs]
         return {"status": "ok", "topic_id": iid, "topic": title, "phrases": phrases,
+                "death_max": death_max,
                 "locations_by_madhhab": groups,
                 "coverage": {k: len(v) for k, v in groups.items()},
                 "note": "مواضع من عناوين أبواب كتب كل مذهب؛ اقرأ الصفحة وطابق قبل النقل، والشجرة تنمو موضوعًا موضوعًا."}
@@ -2699,7 +2711,7 @@ class LibraryIndex:
         self._creed_corpora_cache = corpora
         return corpora
 
-    def creed_issue(self, issue, per_school=4):
+    def creed_issue(self, issue, per_school=4, death_max=None):
         """مسألة عقدية مفهرسة: أقسامها من كتب كل مدرسة (بذرة مسائل منسّقة وأشهر
         كتب المدارس)، مع عدّاد لكل مدرسة وفصل بين قول المدرسة من كتبها ونقل المقالات عنها."""
         q = _normalize(issue or "")
@@ -2716,8 +2728,8 @@ class LibraryIndex:
                 if score > best_score:
                     best, best_score = (iid, title, phrases), score
         if not best or best_score < 0.34:
-            fb = self.creed_search(issue, limit=10)
-            return {"status": "not_indexed", "query": issue,
+            fb = self.creed_search(issue, limit=10, death_max=death_max)
+            return {"status": "not_indexed", "query": issue, "death_max": death_max,
                     "indexed_issues": [t for _, t, _ in self._CREED_ISSUES],
                     "fallback": fb,
                     "note": "هذه المسألة ليست في البذرة المفهرسة بعد؛ هذه نتائج بحث العقيدة العام، ويمكن طلب إضافتها للبذرة."}
@@ -2726,17 +2738,19 @@ class LibraryIndex:
         by_school = {}
         for school, _, _ in self._CREED_SCHOOLS:
             ids = corpora.get(school) or []
+            if death_max is not None:
+                ids = [b for b in ids if self._passes(b, death_max, None, None, False)]
             sections, passages = [], []
             if ids:
                 for ph in phrases:
-                    h = self.search_headings(ph, mode="phrase", book_ids=ids, limit=int(per_school or 4))
+                    h = self.search_headings(ph, mode="phrase", book_ids=ids, death_max=death_max, limit=int(per_school or 4))
                     sections = h.get("results", [])
                     if sections:
                         break
                 if not sections:
-                    h = self.search_headings(phrases[0], mode="words", book_ids=ids, limit=int(per_school or 4))
+                    h = self.search_headings(phrases[0], mode="words", book_ids=ids, death_max=death_max, limit=int(per_school or 4))
                     sections = h.get("results", [])
-                p = self.search(phrases[0], mode="words", book_ids=ids, limit=int(per_school or 4))
+                p = self.search(phrases[0], mode="words", book_ids=ids, death_max=death_max, limit=int(per_school or 4))
                 passages = p.get("results", [])
                 if not sections and passages:
                     # حصاد عنوان الباب الحاكم من فهرس كتاب كل مقطع (من طبقة الشاملة)،
@@ -2789,18 +2803,18 @@ class LibraryIndex:
                 break
         return ordered
 
-    def lugha_search(self, word, limit=16):
+    def lugha_search(self, word, limit=16, death_max=None):
         cats = ["كتب اللغة", "الغريب والمعاجم"]
-        heads = self.search_headings(word, mode="words", categories=cats, limit=int(limit or 12))
+        heads = self.search_headings(word, mode="words", categories=cats, death_max=death_max, limit=int(limit or 12))
         # تجميع واسع ثم تنويع بحسب العمل: بلا ذلك لا تبلغ مادة العين/الصحاح القصيرة
         # أعلى BM25 بين آلاف الصفحات الحاوية للفظ (bench12: لم يظهرا أصلًا).
         # والصيغة المعرّفة بأل تُبحث أيضًا: مادة الصحاح لا تحمل «قرء» مجردًا قط.
         lim = max(int(limit or 12) * 6, 60)
-        hits = self.search(word, mode="words", categories=cats, limit=lim)
+        hits = self.search(word, mode="words", categories=cats, death_max=death_max, limit=lim)
         pool = list(hits.get("results", []))
         w = (word or "").strip()
         if w and not w.startswith("ال") and " " not in w:
-            hits2 = self.search("ال" + w, mode="words", categories=cats, limit=lim)
+            hits2 = self.search("ال" + w, mode="words", categories=cats, death_max=death_max, limit=lim)
             have = {(h["book_id"], h["page_id"]) for h in pool}
             pool.extend(h for h in hits2.get("results", []) if (h["book_id"], h["page_id"]) not in have)
         in_pool = {(h["book_id"], h["page_id"]) for h in pool}
@@ -2809,7 +2823,7 @@ class LibraryIndex:
             if (hd["book_id"], hd["page_id"]) not in in_pool:
                 pool.append({**hd, "snippet": hd.get("snippet") or hd.get("heading") or "", "via_heading": True})
         ordered = self._diverse_order(pool, int(limit or 12), per_work=1)
-        return {"status": "ok", "word": word, "lexicon_headings": heads.get("results", []),
+        return {"status": "ok", "word": word, "death_max": death_max, "lexicon_headings": heads.get("results", []),
                 "passages_by_death": ordered, "coverage": hits.get("coverage"),
                 "note": "مواد المعاجم وكتب الغريب مرتبة بوفيات أصحابها؛ مادة اللفظ في المعجم تُقرأ في صفحتها كاملة، فقد يبدأ الشاهد قبل موضع المطابقة."}
 
@@ -2967,13 +2981,13 @@ class LibraryIndex:
                 break
         return total if seen and total > 0 else None
 
-    def tarikh_search(self, query, limit=12):
+    def tarikh_search(self, query, limit=12, death_max=None):
         cats = ["التاريخ", "السيرة النبوية", "التراجم والطبقات", "البلدان والرحلات"]
-        heads = self.search_headings(query, mode="words", categories=cats, limit=int(limit or 12))
+        heads = self.search_headings(query, mode="words", categories=cats, death_max=death_max, limit=int(limit or 12))
         # تجميع واسع ثم تنويع بحسب العمل: بلا ذلك تخنق قصة مشهورة واحدة
         # (كسوف يوم موت إبراهيم في عشرات كتب السيرة وطبعاتها) أخبارَ الحوليات المؤرخة (bench13).
         pool_limit = max(int(limit or 12) * 10, 240)
-        hits = self.search(query, mode="words", categories=cats, limit=pool_limit)
+        hits = self.search(query, mode="words", categories=cats, death_max=death_max, limit=pool_limit)
         pool = list(hits.get("results", []))
         for h in pool:
             yc = self._year_context(h["book_id"], h["page_id"])
@@ -3117,10 +3131,10 @@ class ShamelaLuceneIndex(LibraryIndex):
         return shamela_search.survey(
             term, death_max=death_max, categories=categories, include_alive=include_alive)
 
-    def ayah_loci(self, surah, ayah, kind="all", limit=40):
+    def ayah_loci(self, surah, ayah, kind="all", limit=40, death_max=None):
         db_path = os.path.join(self.fts_dir, "ayah_index.db")
         if os.path.exists(db_path):
-            return super().ayah_loci(surah, ayah, kind=kind, limit=limit)
+            return super().ayah_loci(surah, ayah, kind=kind, limit=limit, death_max=death_max)
         # بحث مباشر بنص الآية في التفاسير عبر فهرس الشاملة عند غياب ayah_index.db
         try:
             s_i, a_i = int(surah), int(ayah)
@@ -3160,13 +3174,15 @@ class ShamelaLuceneIndex(LibraryIndex):
             return {"status": "unavailable", "message": "تعذر استخراج نص الآية للبحث المباشر."}
         phrase = " ".join(words[:5]) if len(words) >= 3 else " ".join(words)
         cats = ["التفسير", "علوم القرآن وأصول التفسير"] if kind == "tafsir" else None
-        r = self.search(phrase, mode="phrase", categories=cats, limit=max(int(limit or 40), 40))
+        r = self.search(phrase, mode="phrase", categories=cats, death_max=death_max, limit=max(int(limit or 40), 40))
         if not r.get("results") and len(words) > 3:
-            r = self.search(" ".join(words[:3]), mode="words", categories=cats, limit=max(int(limit or 40), 40))
+            r = self.search(" ".join(words[:3]), mode="words", categories=cats, death_max=death_max, limit=max(int(limit or 40), 40))
         out, seen_books = [], set()
         for h in r.get("results") or []:
             bid = h.get("book_id")
             if bid in seen_books:
+                continue
+            if death_max is not None and not self._passes(int(bid), death_max, None, None, False):
                 continue
             seen_books.add(bid)
             out.append({
@@ -3178,7 +3194,7 @@ class ShamelaLuceneIndex(LibraryIndex):
             })
         out.sort(key=lambda h: h["author_death_hijri"] if h["author_death_hijri"] and h["author_death_hijri"] != 99999 else 99998)
         return {
-            "status": "ok", "surah": s_i, "ayah": a_i, "ayah_query": phrase,
+            "status": "ok", "surah": s_i, "ayah": a_i, "ayah_query": phrase, "death_max": death_max,
             "loci": out[: int(limit or 40)],
             "coverage": {"total_loci": len(out), "tafsir_books_with_locus": len(out),
                          "backend": "shamela_lucene",
@@ -3356,7 +3372,53 @@ _MADHHAB_ALIASES = {
 }
 
 
-def madhhab_authorities(madhhab: str):
+def _filter_authority_payload_by_death_max(payload: dict, death_max):
+    """تصفية طبقات وكتب المرجعيات المذهبية والعلمية بحيث لا تتجاوز سقف الوفاة المحدد."""
+    if death_max is None:
+        return payload
+    try:
+        dm = int(death_max)
+    except Exception:
+        return payload
+    import copy as _cp
+    out = _cp.deepcopy(payload)
+    meta = {}
+    try:
+        meta = get_index().meta or {}
+    except Exception:
+        meta = {}
+
+    def _book_ok(b: dict) -> bool:
+        d = b.get("death") or b.get("author_death_hijri") or b.get("death_hijri")
+        if not d and b.get("book_id") is not None:
+            try:
+                d = (meta.get(int(b["book_id"])) or {}).get("death")
+            except Exception:
+                d = None
+        try:
+            di = int(d)
+        except Exception:
+            return False
+        return 0 < di <= dm and di < 9999
+
+    if isinstance(out.get("layers"), list):
+        new_layers = []
+        for lyr in out["layers"]:
+            if not isinstance(lyr, dict):
+                continue
+            lyr_cp = dict(lyr)
+            if isinstance(lyr_cp.get("books"), list):
+                lyr_cp["books"] = [b for b in lyr_cp["books"] if isinstance(b, dict) and _book_ok(b)]
+            if lyr_cp.get("books"):
+                new_layers.append(lyr_cp)
+        out["layers"] = new_layers
+    if isinstance(out.get("books"), list):
+        out["books"] = [b for b in out["books"] if isinstance(b, dict) and _book_ok(b)]
+    out["death_max"] = dm
+    return out
+
+
+def madhhab_authorities(madhhab: str, death_max=None):
     """خريطة ضبط مذهب: طبقات الكتب المعتمدة + الاصطلاح + قواعد الترجيح، بمصادر موثّقة."""
     data = _load_madhhab_authority()
     madahib = data.get("madahib") or {}
@@ -3380,7 +3442,7 @@ def madhhab_authorities(madhhab: str):
     out = {"status": "ok", "madhhab": key, "discipline": data.get("discipline"),
            "gaps": data.get("gaps")}
     out.update(madahib[key])
-    return out
+    return _filter_authority_payload_by_death_max(out, death_max)
 
 
 _DISCIPLINE_BOOKS_CACHE = None
@@ -3405,7 +3467,7 @@ _AUTHORITY_KIND_ALIASES = {
 }
 
 
-def authority_books(kind: str):
+def authority_books(kind: str, death_max=None):
     """فهرس ضبط: كتب الإجماع / أسباب الخلاف / الخلاف العالي، بطبقات ومبادئ موثّقة."""
     data = _load_discipline_books()
     sections = data.get("sections") or {}
@@ -3422,7 +3484,7 @@ def authority_books(kind: str):
                 "message": "اطلب ijma للإجماع أو asbab لأسباب الخلاف أو khilaf للخلاف العالي."}
     out = {"status": "ok", "kind": key, "discipline": data.get("discipline")}
     out.update(sections[key])
-    return out
+    return _filter_authority_payload_by_death_max(out, death_max)
 
 
 def ijma_book_ids():
@@ -3471,9 +3533,9 @@ def _shamela_bridge(name: str, args: dict):
 
 def execute_library_tool(name: str, args: dict):
     if name == "madhhab_authorities":
-        return madhhab_authorities((args or {}).get("madhhab", ""))
+        return madhhab_authorities((args or {}).get("madhhab", ""), death_max=(args or {}).get("death_max"))
     if name == "authority_books":
-        return authority_books((args or {}).get("kind", ""))
+        return authority_books((args or {}).get("kind", ""), death_max=(args or {}).get("death_max"))
     st = index_status()
     if not st["available"]:
         return {"status": "unavailable",
@@ -3501,24 +3563,32 @@ def execute_library_tool(name: str, args: dict):
                                  death_max=a.get("death_max"))
     if name == "ayah_loci":
         return idx.ayah_loci(a.get("surah"), a.get("ayah"), kind=a.get("kind", "all"),
-                             limit=int(a.get("limit") or 40))
+                             limit=int(a.get("limit") or 40), death_max=a.get("death_max"))
     if name == "attestations":
-        return idx.attestations(a.get("phrases") or [], limit_works=int(a.get("limit_works") or 12))
+        return idx.attestations(a.get("phrases") or [], limit_works=int(a.get("limit_works") or 12),
+                                death_max=a.get("death_max"))
     if name == "hadith_loci":
-        return idx.hadith_loci(a.get("text", ""), limit=int(a.get("limit") or 20))
+        return idx.hadith_loci(a.get("text", ""), limit=int(a.get("limit") or 20),
+                               death_max=a.get("death_max"))
     if name == "qawaid_search":
-        return idx.qawaid_search(a.get("query", ""), limit=int(a.get("limit") or 15))
+        return idx.qawaid_search(a.get("query", ""), limit=int(a.get("limit") or 15),
+                                 death_max=a.get("death_max"))
     if name == "creed_search":
-        return idx.creed_search(a.get("query", ""), limit=int(a.get("limit") or 12))
+        return idx.creed_search(a.get("query", ""), limit=int(a.get("limit") or 12),
+                                death_max=a.get("death_max"))
     if name == "tarikh_search":
-        return idx.tarikh_search(a.get("query", ""), limit=int(a.get("limit") or 12))
+        return idx.tarikh_search(a.get("query", ""), limit=int(a.get("limit") or 12),
+                                 death_max=a.get("death_max"))
     if name == "lugha_search":
-        return idx.lugha_search(a.get("word", ""), limit=int(a.get("limit") or 12))
+        return idx.lugha_search(a.get("word", ""), limit=int(a.get("limit") or 12),
+                                death_max=a.get("death_max"))
     if name == "creed_issue":
-        return idx.creed_issue(a.get("issue", ""), per_school=int(a.get("per_school") or 4))
+        return idx.creed_issue(a.get("issue", ""), per_school=int(a.get("per_school") or 4),
+                               death_max=a.get("death_max"))
     if name == "fiqh_topics":
         return idx.fiqh_topics(a.get("query", ""))
     if name == "fiqh_topic_locations":
         return idx.fiqh_topic_locations(a.get("topic", ""), madhhab=a.get("madhhab"),
-                                        per_madhhab=int(a.get("per_madhhab") or 6))
+                                        per_madhhab=int(a.get("per_madhhab") or 6),
+                                        death_max=a.get("death_max"))
     return {"status": "error", "message": f"unknown tool {name}"}

@@ -753,6 +753,24 @@ def _scholarly_rerank(rows, requested_categories=None, include_alive=False, limi
     return picked[:int(limit)]
 
 
+def _death_passes(death_raw, death_max=None, death_min=None, include_alive=False):
+    """فحص صارم لسنة وفاة المؤلف:
+    - عند عدم تحديد أي حد زمني (death_max و death_min كلاهما None): يمر الكل.
+    - إذا كانت سنة الوفاة مجهولة أو معاصرة (None أو 0 أو >= 9999): لا يمر إلا عند include_alive=True.
+    - إذا كانت سنة الوفاة معروفة (1..9998): يُلزم التقيد بسقف death_max وحد death_min دائمًا."""
+    if death_max is None and death_min is None:
+        return True
+    s = str(death_raw if death_raw is not None else "").strip()
+    d = int(s) if s.isdigit() else 99999
+    if d <= 0 or d >= 9999:
+        return bool(include_alive)
+    if death_max is not None and d > int(death_max):
+        return False
+    if death_min is not None and d < int(death_min):
+        return False
+    return True
+
+
 def _resolve_scope_book_ids(book_ids=None, categories=None, death_max=None,
                             death_min=None, include_alive=False):
     """ترجمة فلاتر التصنيف وسقف الوفاة إلى قائمة book_ids قبل استعلام Lucene
@@ -771,11 +789,7 @@ def _resolve_scope_book_ids(book_ids=None, categories=None, death_max=None,
             continue
         if cat_set and (m.get("category") or "") not in cat_set:
             continue
-        d_raw = m.get("death")
-        d = int(d_raw) if str(d_raw or "").isdigit() else 99999
-        if death_max is not None and d > int(death_max) and not include_alive:
-            continue
-        if death_min is not None and d < int(death_min):
+        if not _death_passes(m.get("death"), death_max=death_max, death_min=death_min, include_alive=include_alive):
             continue
         out.append(bid)
     return out
@@ -939,14 +953,8 @@ def _search_local(query, mode="phrase", death_max=None, death_min=None, categori
             continue
         meta = _book_meta(our_id)
         death = meta.get("death")
-        if death_max is not None:
-            d = int(death) if str(death or "").isdigit() else 99999
-            if d > int(death_max) and not include_alive:
-                continue
-        if death_min is not None:
-            d = int(death) if str(death or "").isdigit() else 99999
-            if d < int(death_min):
-                continue
+        if not _death_passes(death, death_max=death_max, death_min=death_min, include_alive=include_alive):
+            continue
         if categories:
             if (meta.get("category") or "") not in categories:
                 continue
@@ -1087,6 +1095,8 @@ def _search_headings_local(query, mode="phrase", death_max=None, death_min=None,
         meta = _book_meta(our_id)
         cat = meta.get("category") or ""
         if req_cats and cat not in req_cats:
+            continue
+        if not _death_passes(meta.get("death"), death_max=death_max, death_min=death_min, include_alive=include_alive):
             continue
         seq = _title_page_table(tid).get(ttid, 0)
         if seq <= 0:

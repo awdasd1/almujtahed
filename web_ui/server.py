@@ -23405,9 +23405,182 @@ def _is_solo_shamela_mcp_raw_request(req: "ChatRequest") -> bool:
 _MCP_DEATH_MAX_TOOLS = frozenset({
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
+    "hadith_dossier", "ayah_dossier", "word_dossier",
     "search_library", "search_batch", "search_headings", "survey_topic", "dossier_topic",
+    "hadith_loci", "ayah_loci", "attestations", "lugha_search", "fiqh_topic_locations",
     "creed_issue", "creed_search", "qawaid_search", "tarikh_search",
+    "madhhab_authorities", "authority_books",
 })
+
+_MCP_SINGLE_BOOK_TOOLS = frozenset({
+    "get_page", "get_page_range", "get_book_toc", "search_in_book",
+    "get_issue_heading", "verify_quote", "get_book_coverage",
+})
+
+
+def _mcp_book_death_hijri(book_ref: Any) -> Optional[int]:
+    """استخراج سنة وفاة مؤلف الكتاب الهجرية من فهرس المكتبة (بالمعرف أو الاسم)."""
+    if book_ref is None:
+        return None
+    bid: Optional[int] = None
+    s = str(book_ref).strip().lstrip("#")
+    if s.isdigit():
+        bid = int(s)
+    else:
+        try:
+            r = shamela_local_mcp.resolve_book(s)
+            if isinstance(r, dict) and r.get("book_id") is not None and str(r.get("book_id")).isdigit():
+                bid = int(r["book_id"])
+            elif isinstance(r, dict) and r.get("author_death_hijri") is not None:
+                return _parse_death_year(r.get("author_death_hijri"))
+        except Exception:
+            pass
+    if bid is not None:
+        try:
+            import library_search as _ls
+            m = (_ls.get_index().meta or {}).get(bid)
+            if isinstance(m, dict):
+                return _parse_death_year(m.get("death"))
+        except Exception:
+            pass
+        try:
+            bmeta = shamela_local_mcp._book_meta_by_id(bid) if hasattr(shamela_local_mcp, "_book_meta_by_id") else None
+            if isinstance(bmeta, dict):
+                return _parse_death_year(bmeta.get("death") or bmeta.get("author_death_hijri"))
+        except Exception:
+            pass
+    return None
+
+
+def _mcp_book_passes_death_max(book_ref: Any, death_max: int) -> Tuple[bool, Optional[int]]:
+    """يتحقق هل مؤلف الكتاب متوفى في سنة <= death_max (ويستبعد المجهولين والمعاصرين)."""
+    d = _mcp_book_death_hijri(book_ref)
+    if d is None or d <= 0 or d >= 9999:
+        return False, d
+    return (d <= int(death_max)), d
+
+
+def _enforce_mcp_call_death_max(
+    mname: str, args: Dict[str, Any], enforced_death_max: Optional[int]
+) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
+    """فرض سقف الوفاة enforced_death_max حتميًا قبل تنفيذ أداة MCP:
+    - يفرض death_max و include_alive=False على كل أدوات البحث والدوسيهات والمرجعيات.
+    - يمنع فتح أو قراءة أو فهرسة أو التحقق من أي كتاب توفي مؤلفه بعد enforced_death_max
+      في read_pages_batch و verify_batch و get_page و get_page_range و get_book_toc وغيرها.
+    يعيد: (args_بعد_التعديل, رد_الحجب_الفوري_أو_None, قائمة_العناصر_المحجوبة)."""
+    if not enforced_death_max:
+        return args, None, []
+    dm = int(enforced_death_max)
+    blocked: List[Dict[str, Any]] = []
+    if mname in _MCP_DEATH_MAX_TOOLS:
+        _cur_dm = _parse_death_year(args.get("death_max"))
+        args["death_max"] = min(_cur_dm, dm) if _cur_dm else dm
+        if "include_alive" in args:
+            args["include_alive"] = False
+        if mname == "search_batch" and isinstance(args.get("queries"), list):
+            for _qi in args["queries"]:
+                if isinstance(_qi, dict):
+                    _qdm = _parse_death_year(_qi.get("death_max"))
+                    _qi["death_max"] = min(_qdm, dm) if _qdm else dm
+                    if "include_alive" in _qi:
+                        _qi["include_alive"] = False
+        return args, None, blocked
+
+    if mname == "read_pages_batch" and isinstance(args.get("items"), list):
+        kept = []
+        for it in args["items"]:
+            if not isinstance(it, dict):
+                continue
+            bref = it.get("book") or it.get("book_id")
+            ok, d = _mcp_book_passes_death_max(bref, dm)
+            if ok:
+                kept.append(it)
+            else:
+                blocked.append({"book": bref, "author_death_hijri": d, "reason": f"يتجاوز السقف الزمني {dm}هـ"})
+        args["items"] = kept
+        if blocked and not kept:
+            return args, {
+                "status": "blocked_by_death_max",
+                "death_max": dm,
+                "blocked": blocked,
+                "message": f"حُجبت جميع الكتب المطلوبة لأن مؤلفيها توفوا بعد عام {dm}هـ (أو لا سنة وفاة محددة ضمن السقف). التزم فقط بكتب المتوفين حتى عام {dm}هـ.",
+            }, blocked
+        return args, None, blocked
+
+    if mname == "verify_batch" and isinstance(args.get("citations"), list):
+        kept = []
+        for it in args["citations"]:
+            if not isinstance(it, dict):
+                continue
+            bref = it.get("book") or it.get("book_id")
+            ok, d = _mcp_book_passes_death_max(bref, dm)
+            if ok:
+                kept.append(it)
+            else:
+                blocked.append({"book": bref, "author_death_hijri": d, "reason": f"يتجاوز السقف الزمني {dm}هـ"})
+        args["citations"] = kept
+        if blocked and not kept:
+            return args, {
+                "status": "blocked_by_death_max",
+                "death_max": dm,
+                "blocked": blocked,
+                "message": f"حُجبت جميع الاقتباسات لأن كتبها بعد السقف الزمني {dm}هـ.",
+            }, blocked
+        return args, None, blocked
+
+    if mname in _MCP_SINGLE_BOOK_TOOLS:
+        bref = args.get("book") or args.get("book_id")
+        if bref is not None:
+            ok, d = _mcp_book_passes_death_max(bref, dm)
+            if not ok:
+                blocked.append({"book": bref, "author_death_hijri": d, "reason": f"يتجاوز السقف الزمني {dm}هـ"})
+                return args, {
+                    "status": "blocked_by_death_max",
+                    "death_max": dm,
+                    "book": bref,
+                    "author_death_hijri": d,
+                    "message": f"حُجب الكتاب ({bref}) لأن وفاة مؤلفه ({d or 'غير محددة'}) تتجاوز السقف الزمني المحدد ({dm}هـ). يُمنع فتحه أو الاستشهاد به.",
+                }, blocked
+    return args, None, blocked
+
+
+def _prune_mcp_result_by_death_max(obj: Any, enforced_death_max: Optional[int]) -> Tuple[Any, int]:
+    """طبقة أمان بعدية على نتيجة أي أداة MCP: تستبعد أي عنصر كتاب (في أي قائمة)
+    تتجاوز سنة وفاة مؤلفه enforced_death_max قبل أن يراه النموذج."""
+    if not enforced_death_max:
+        return obj, 0
+    dm = int(enforced_death_max)
+    dropped = [0]
+
+    def _item_violates(d: dict) -> bool:
+        has_book_marker = ("book_id" in d) or ("author_death_hijri" in d)
+        if not has_book_marker:
+            return False
+        # لا تحجب الكائن الجذري الذي يصف النتيجة كلها بل العناصر التي تمثل مصدرًا/كتابًا
+        if "status" in d and any(k in d for k in ("results", "loci_groups", "layers", "groups", "items", "passages_by_death", "by_school")):
+            return False
+        death_val = _parse_death_year(d.get("author_death_hijri") or d.get("death"))
+        if death_val is None and d.get("book_id") is not None:
+            death_val = _mcp_book_death_hijri(d.get("book_id"))
+        if death_val is None or death_val <= 0 or death_val >= 9999:
+            return True
+        return death_val > dm
+
+    def _walk(node: Any) -> Any:
+        if isinstance(node, list):
+            out = []
+            for x in node:
+                if isinstance(x, dict) and _item_violates(x):
+                    dropped[0] += 1
+                    continue
+                out.append(_walk(x))
+            return out
+        if isinstance(node, dict):
+            return {k: _walk(v) for k, v in node.items()}
+        return node
+
+    cleaned = _walk(obj)
+    return cleaned, dropped[0]
 
 _MCP_BRIEF_CAPABLE_TOOLS = frozenset({
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
@@ -23523,9 +23696,12 @@ def _mcp_guidance_system(req: "ChatRequest") -> str:
     _dmax = _parse_death_year(getattr(req, "death_max", None))
     if _dmax:
         parts.append(
-            f"تحديد الطبقة الزمنية (المصادر إلى عام {_dmax}هـ — ملزم): "
-            f"اقصر البحث والاستشهاد والاعتماد على العلماء المتوفين سنة {_dmax}هـ فما قبلها حصرًا، "
-            f"ومرّر `death_max={_dmax}` في أدوات البحث، واستبعد أي كتاب أو عالم توفي بعد عام {_dmax}هـ استبعادًا تامًا."
+            f"تحديد الطبقة الزمنية (المصادر إلى عام {_dmax}هـ — قيد حتمي ملزم لا يُخترق): "
+            f"اقصر البحث والنقل والاستشهاد والشرح والتخريج على العلماء المتوفين سنة {_dmax}هـ فما قبلها حصرًا، "
+            f"ومرّر `death_max={_dmax}` في جميع الأدوات. "
+            f"يُمنع منعًا باتًّا ذكر أو نقل أو الاستعانة بأي عالم أو كتاب توفي مؤلفه بعد عام {_dmax}هـ — لا من الأدوات ولا من ذاكرتك "
+            f"(ولا تذكر شروحًا أو مصنفات متأخرة بعد {_dmax}هـ أصلًا). "
+            f"وإن لم تتوافر شروح متأخرة ضمن طبقة {_dmax}هـ فاذكر ذلك بوضوح واكتفِ بشواهد ونصوص الطبقة المحددة (≤ {_dmax}هـ) فقط."
         )
     if getattr(req, "web_search", None) is True:
         parts.append(
@@ -23702,15 +23878,13 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             if mapped:
                 mname = mapped["name"]
                 is_err = False
-                # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة عند تفعيل «المصادر إلى عام»
-                if enforced_death_max and mname in _MCP_DEATH_MAX_TOOLS:
-                    _cur_dm = _parse_death_year(args.get("death_max"))
-                    args["death_max"] = min(_cur_dm, int(enforced_death_max)) if _cur_dm else int(enforced_death_max)
-                    if mname == "search_batch" and isinstance(args.get("queries"), list):
-                        for _qi in args["queries"]:
-                            if isinstance(_qi, dict):
-                                _qdm = _parse_death_year(_qi.get("death_max"))
-                                _qi["death_max"] = min(_qdm, int(enforced_death_max)) if _qdm else int(enforced_death_max)
+                # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة (البحث والدوسيهات وفتح الصفحات والتحقق)
+                _blocked_dm_resp = None
+                _blocked_dm_items: List[Dict[str, Any]] = []
+                if enforced_death_max and mapped.get("kind") != "tavily":
+                    args, _blocked_dm_resp, _blocked_dm_items = _enforce_mcp_call_death_max(
+                        mname, args, int(enforced_death_max)
+                    )
                 # ضبط وضع الاختصار التلقائي على الدوسيهات في مستوى «مختصر» للحفاظ على التوكنات
                 if depth_norm == "brief" and mname in _MCP_BRIEF_CAPABLE_TOOLS:
                     args["brief"] = True
@@ -23727,7 +23901,10 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                 _cached_hit = False
                 _res_hint = ""
                 try:
-                    if mapped.get("kind") == "tavily":
+                    if _blocked_dm_resp is not None:
+                        _res_hint = f"حُجب بالسقف الزمني ({int(enforced_death_max)}هـ)"
+                        content = json.dumps(_blocked_dm_resp, ensure_ascii=False)
+                    elif mapped.get("kind") == "tavily":
                         _tkey = (tavily_key or "").strip()
                         if not _tkey:
                             is_err = True
@@ -23758,6 +23935,14 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                                 mname, args)
                     else:
                         _res_obj = _mcp_dispatch(mname, args, request)
+                        if enforced_death_max and isinstance(_res_obj, dict):
+                            _res_obj, _pruned_n = _prune_mcp_result_by_death_max(_res_obj, int(enforced_death_max))
+                            if _blocked_dm_items:
+                                _res_obj["blocked_by_death_max"] = _blocked_dm_items
+                            if _pruned_n or _blocked_dm_items:
+                                _res_obj["death_max_guard"] = (
+                                    f"تم استبعاد {_pruned_n + len(_blocked_dm_items)} مصدرًا يتجاوز عام {int(enforced_death_max)}هـ."
+                                )
                         if isinstance(_res_obj, dict):
                             _cached_hit = bool(_res_obj.get("_cached") or _res_obj.get("cached"))
                             if _res_obj.get("texts_attached") is not None:
@@ -28275,9 +28460,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     pass
             _grp = req.agent_group or {}
             _rp = _grp.get("research_profile") if isinstance(_grp.get("research_profile"), dict) else {}
+            _user_dm = _parse_death_year(req.death_max)
+            _grp_dm = None
             if "death_max" in _grp or (isinstance(_rp, dict) and "death_max" in _rp):
                 _src = _grp.get("death_max") if "death_max" in _grp else _rp.get("death_max")
-                req.death_max = _parse_death_year(_src)
+                _grp_dm = _parse_death_year(_src)
+            if _user_dm and _grp_dm:
+                req.death_max = min(_user_dm, _grp_dm)
+            elif _user_dm:
+                req.death_max = _user_dm
+            elif _grp_dm is not None:
+                req.death_max = _grp_dm
             print(f"👑 [Group Director] القيادة لمدير المجموعة «{_group_director.get('name')}» "
                   f"بنموذج {req.model} وتفكير {req.thinking_level} — عُطّلت سلطة نموذج المحادثة وأدواتها لهذا الطلب"
                   + (f" — سقف الوفاة {_parse_death_year(req.death_max)}هـ" if _parse_death_year(req.death_max) else " — بلا سقف وفاة"),
