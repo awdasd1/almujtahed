@@ -3625,6 +3625,61 @@ def stamp_citation_sources(text: str, rows: List[dict]) -> str:
     for book_id in known_ids:
         if book_id and book_id != "None":
             stamped = re.sub(rf"\[?#\s*{re.escape(book_id)}\]?\s+(?=[\u0600-\u06FF])", "", stamped)
+    # 1.10.990: ختم تخريجات الحديث التي ورد فيها «حديث رقم (NNN)» + اسم كتاب موجود في
+    # الشواهد ولكن نسي النموذج إلحاق (الجزء-الصفحة) في ذيل الحاشية (كالسنن والبيهقي والبخاري).
+    if prepared and ("حديث" in stamped or "برقم" in stamped):
+        _hd_re = re.compile(r"(?:حديث\s+رقم|برقم|رقم)\s*\(\s*([0-9٠-٩۰-۹]{1,5})\s*\)")
+        def _stamp_hadith_li(m_li: re.Match) -> str:
+            li_full = m_li.group(0)
+            if 'class="cit-src"' in li_full or "cit-src" in li_full:
+                return li_full
+            plain = re.sub(r"<[^>]+>", " ", li_full)
+            m_num = _hd_re.search(plain)
+            if not m_num:
+                return li_full
+            h_num = _plain_locator_number(m_num.group(1))
+            plain_key = _stamp_title_key(plain)
+            best_item = None
+            best_sc = 0
+            for item in prepared:
+                tk = item["key"]
+                if not tk or len(tk) < 4:
+                    continue
+                t_words = [w for w in tk.split() if len(w) >= 3 and w not in _STAMP_GENERIC_WORDS and w not in _STAMP_EDITION_WORDS]
+                if not t_words:
+                    continue
+                overlap = sum(1 for w in t_words if w in plain_key)
+                if overlap < min(2, len(t_words)):
+                    continue
+                sc = overlap * 10
+                snip_ascii = _plain_locator_number(str(item["row"].get("snippet") or ""))
+                if h_num and h_num in re.findall(r"\d+", snip_ascii):
+                    sc += 50
+                p_val = item["page"] or _plain_locator_number(item["row"].get("page_num_raw"))
+                if sc > best_sc and p_val:
+                    best_sc = sc
+                    best_item = item
+            if not best_item:
+                return li_full
+            row = best_item["row"]
+            part_v = best_item["part"] or _plain_locator_number(row.get("part_raw") or row.get("vol"))
+            page_v = best_item["page"] or _plain_locator_number(row.get("page_num_raw"))
+            attrs = (
+                f'data-book="{html.escape(str(row.get("title") or ""), quote=True)}" '
+                f'data-rel-path="{html.escape(str(row.get("rel_path") or ""), quote=True)}" '
+                f'data-book-id="{html.escape(str(row.get("book_id") or ""), quote=True)}" '
+                f'data-part="{html.escape(part_v, quote=True)}" '
+                f'data-page="{html.escape(page_v, quote=True)}" '
+                f'data-quote="{html.escape(str(row.get("snippet") or "")[:120], quote=True)}"'
+            )
+            loc_disp = canonical_locator(part_v, page_v)
+            return re.sub(
+                r"(\s*\.\s*)?</li>$",
+                f' <span class="cit-src" {attrs}>{html.escape(loc_disp)}</span>.</li>',
+                li_full,
+                count=1,
+            )
+        stamped = re.sub(r"<li\b[^>]*>[\s\S]*?</li>", _stamp_hadith_li, stamped, flags=re.I)
     return stamped
 
 
@@ -16047,10 +16102,20 @@ def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
 
 
 def _finish_targeted(ranked, meta, madhhab: str, limit: int) -> List[Dict[str, Any]]:
-    # مفاضلة على مرحلتين: أفضل صفحة من كل كتاب أولًا (تغطية الطبقات)، ثم
-    # إكمال الحد ببقية المرشحين بسقف ثلاث صفحات للكتاب الواحد.
+    # مفاضلة متوازنة على ثلاث مراحل (1.10.990):
+    # ١) أفضل صفحة من كل طبقة مختلفة أولًا (ضمان تمثيل طبقات المذهب كافة: المتون ← الشروح ← المعتمد)
+    # ٢) أفضل صفحة من كل كتاب متبقٍ داخل الطبقات
+    # ٣) إكمال الحد بسقف صفحتين للكتاب (8 للمحلى لأنه مصدر فروع الظاهرية الوحيد) منعًا لهيمنة كتاب واحد كـ«التجريد».
     ordered: List[Dict[str, Any]] = []
     seen_books = set()
+    seen_layers = set()
+    for slot in ranked:
+        b = int(slot["hit"].get("book_id"))
+        lay = str((meta.get(b) or (b, "", "", ""))[3] or "").strip()
+        if lay and lay not in seen_layers and b not in seen_books:
+            seen_layers.add(lay)
+            seen_books.add(b)
+            ordered.append(slot)
     for slot in ranked:
         b = int(slot["hit"].get("book_id"))
         if b not in seen_books:
@@ -16071,7 +16136,7 @@ def _finish_targeted(ranked, meta, madhhab: str, limit: int) -> List[Dict[str, A
         bid = int(hit.get("book_id"))
         # المحلى استثناء بنيوي: مصدر فروع الظاهرية الوحيد (كتب داود غير
         # موجودة)، فسقفه أوسع وإلا جُوّع وكيله بسقف الكتب المتكافئة.
-        _cap = 8 if (bid == 738 and "ظاهري" in (madhhab or "")) else 3
+        _cap = 8 if (bid == 738 and "ظاهري" in (madhhab or "")) else 2
         if per_book.get(bid, 0) >= _cap:
             continue
         part = hit.get("part")
@@ -17018,6 +17083,19 @@ def _build_evidence_ledger_deterministic(
     _ids: List[int] = []
     _seen_ids = set()
     _book_locs: Dict[int, List[str]] = {}
+    _book_layers: Dict[int, str] = {}
+    try:
+        import library_search as _ls_lay
+        for _md_k in ("الحنفي", "المالكي", "الشافعي", "الحنبلي", "الظاهري"):
+            _md_d = _ls_lay.madhhab_authorities(_md_k) or {}
+            for _ly in (_md_d.get("layers") or []):
+                _ly_n = str(_ly.get("name") or "").strip()
+                for _bk in (_ly.get("books") or []):
+                    _bk_id = _book_id_value(_bk.get("book_id"))
+                    if _bk_id and _ly_n and _bk_id not in _book_layers:
+                        _book_layers[_bk_id] = f"{_md_k} — {_ly_n}"
+    except Exception:
+        pass
     for d in dossiers:
         for _cc in (d.get("citations") or []):
             if not isinstance(_cc, dict):
@@ -17028,12 +17106,15 @@ def _build_evidence_ledger_deterministic(
             if _bi not in _seen_ids:
                 _seen_ids.add(_bi)
                 _ids.append(_bi)
+            if _cc.get("authority_layer") and _bi not in _book_layers:
+                _m_lbl = str(_cc.get("madhhab") or "").strip()
+                _book_layers[_bi] = f"{_m_lbl + ' — ' if _m_lbl else ''}{_cc['authority_layer']}"
             _vp = _plain_locator_number(_cc.get("part_raw") if _cc.get("part_raw") not in (None, "") else _cc.get("vol"))
             _pp = _plain_locator_number(_cc.get("page_num_raw") if _cc.get("page_num_raw") is not None else _cc.get("page"))
             if _pp:
                 _loc = f"({_vp}-{_pp})" if _vp else f"ص ({_pp})"
                 _lst = _book_locs.setdefault(_bi, [])
-                if _loc not in _lst and len(_lst) < 6:
+                if _loc not in _lst and len(_lst) < 4:
                     _lst.append(_loc)
         for m in re.finditer(r"#(\d{1,7})\b", _ledger_cards_part(str(d.get("report") or ""))):
             _i = int(m.group(1))
@@ -17062,8 +17143,9 @@ def _build_evidence_ledger_deterministic(
         if not _t:
             _t = _bibliography_title(_i)
         if _t:
+            _lay_s = f" [الطبقة: {_book_layers[_i]}]" if _book_layers.get(_i) else ""
             _locs_s = (" | مواضع الشواهد: " + "، ".join(_book_locs[_i])) if _book_locs.get(_i) else ""
-            _cmap.append(f"#{_i} {_t}{_locs_s}")
+            _cmap.append(f"#{_i} {_t}{_lay_s}{_locs_s}")
     # الصفرات وحدود المادة حتميًا: تقارير بلا بطاقات، وبطاقات بلا توثيق
     # مطابقة، ووكلاء بلا شواهد، وأسطر إحالة بلا رقم كتاب لا تُحل آليًا.
     _gaps: List[str] = []
@@ -30598,7 +30680,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             + (f"7. تنبيه سقوط وكلاء: تعذّر تقرير الوكلاء الآتين رغم إعادة محاولتهم: {'؛ '.join(d.get('name', '') for d in _failed_agents)}. ابنِ أقسامهم على بطاقات الشواهد المرفقة في تقاريرهم البديلة أو بطاقات الخلاف والمقارنة، وصرّح في موضعه من متن البحث بسقوط تقرير الوكيل وبما بنيت عليه قسمه، ولا توهم اكتمال الفريق.\n" if _failed_agents else "")
             + (f"8. قرارات نطاق المستخدم (تُطاع حرفيًا ويُعلن أثرها): عطّل المستخدم قصدًا هؤلاء الوكلاء لأنه لا يحتاجهم في هذا البحث: {'؛ '.join(d['name'] for d in _disabled_agents)}. لا تطلب منهم شيئًا، ولا تعوّض أدوارهم من عندك ولا من تقارير غيرهم، ولا تنسب إليهم عملًا، وابنِ البحث على النطاق المقلّص كما هو. وصرّح في موضعه بأثر القرار على بنية البحث (نحو: بلا هيئة مناظرة في هذا البحث بقرار الباحث، أو عُرض قول بلا مقابله المناظر)، ولا توهم اكتمالًا ألغاه المستخدم بيده.\n" if _disabled_agents else "")
             + "9. متون الصحيحين والسنن والمسانيد والمصنفات تُستدعى من دواوينها الأصلية في بطاقات الفريق، لا من الشروح الناقلة (فتح الباري، شرح النووي على مسلم، عون المعبود، تحفة الأحوذي)؛ الشروح للتوجيه والجمع والتعليق لا بدلًا من المتن.\n"
-            + "10. ضبط التعريف اللغوي وأسباب الخلاف وتوازن المراجع ودقة الإحالات: (أ) التعريفات اللغوية والاشتقاقات تُؤخذ حصرًا من المعاجم وكتب الغريب التي تفسر مصطلح المسألة مباشرة؛ ويُحظر حشو أسماء معاجم أو شواهد تتكلم عن معنى آخر للمادة لا علاقة له بالمسألة (كالثوب واللباس في مسألة التثويب)، ويُحظر سرد قوائم كتب خالية من الشاهد. (ب) التزم التزامًا حرفيًا بأرقام الأجزاء والصفحات الواردة في سطور «الإحالة المعتمدة» وتقارير الوكلاء (فهي طبعات الشاملة المحققة)، ويُمنع منعًا باتًا تخمين رقم جزء أو صفحة من الذاكرة أو من طبعة أخرى! وأي شاهد غير وثيق الصلة بموضوع المسألة يُستبعد فورًا ولا يُحال إليه. (ج) في «أسباب الخلاف» أبرز نصوص أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد متى وردت. (د) وازِنْ بين مصادر المذهب الواحد فلا يستحوذ كتاب واحد على مراجع البحث، وتجنب إيراد نصوص مبتورة أو كتابة «انقطع النص».\n"
+            + "10. ضبط التعريف اللغوي وأسباب الخلاف وتوازن المراجع ودقة الإحالات: (أ) التعريفات اللغوية والاشتقاقات تُؤخذ حصرًا من المعاجم وكتب الغريب التي تفسر مصطلح المسألة مباشرة؛ ويُحظر حشو أسماء معاجم أو شواهد تتكلم عن معنى آخر للمادة لا علاقة له بالمسألة (كالثوب واللباس في مسألة التثويب)، ويُحظر سرد قوائم كتب خالية من الشاهد. (ب) التزم التزامًا حرفيًا بأرقام الأجزاء والصفحات الواردة في سطور «الإحالة المعتمدة» وتقارير الوكلاء (فهي طبعات الشاملة المحققة)، ويُمنع منعًا باتًا تخمين رقم جزء أو صفحة من الذاكرة أو من طبعة أخرى! وأي شاهد غير وثيق الصلة بموضوع المسألة يُستبعد فورًا ولا يُحال إليه. (ج) في «أسباب الخلاف» أبرز نصوص أمهات الخلاف العالي وعلى رأسها «بداية المجتهد» لابن رشد الحفيد متى وردت. (د) **التدرج الطبقي الإلزامي ومنع التحيّز لكتاب واحد (1.10.990)**: عند تحرير كل مذهب من المذاهب الخمسة التزم بعرض نصوصه متدرّجة من طبقاته الموثقة في سجل الأدلة (الأمهات والمتون ← الشروح ← المحققون والمعتمد: مثل المبسوط وبدائع الصنائع والهداية وفتح القدير والبحر الرائق للحنفية؛ المدونة والبيان والتحصيل والذخيرة ومواهب الجليل للمالكية؛ الأم والحاوي والمهذب والمجموع ومغني المحتاج للشافعية؛ المغني والفروع والإنصاف وكشاف القناع للحنابلة؛ المحلى للظاهرية)، و**يُحظر الاستغناء بكتاب خلاف عالٍ كـ«التجريد للقدوري» عن طبقات المذهب نفسه أو تجاوز 3–4 إحالات للكتاب الواحد** ما دامت بقية كتب المذهب حاضرة. (هـ) **إلزام `(الجزء-الصفحة)` في ذيل كل تخريج حديثي**: كل حاشية تخريج حديثي (البخاري، مسلم، السنن الأربع، البيهقي، المصنفات) يُذكر في ذيلها `#book_id` وعنوان الكتاب و`(الجزء-الصفحة)` من خريطة الإحالات المعيارية ليُختم `100%` بلا حواشٍ عارية.\n"
             + (f"11. حارس السقف الزمني الإلزامي (ت {int(_parse_death_year(req.death_max))}هـ): يُمنع منعًا باتًا ذكر أو إحالة أو الاستشهاد بأي كتاب أو عالم توفي بعد عام {int(_parse_death_year(req.death_max))}هـ (مثل الشوكاني في نيل الأوطار ت 1250هـ أو ابن عابدين ت 1252هـ أو الموسوعات المعاصرة) حتى لو ورد عرضًا في تقرير؛ احذفه فورًا والتزم بعلماء ما قبل {int(_parse_death_year(req.death_max))}هـ.\n" if _parse_death_year(req.death_max) else "")
         )
         _core_dossiers = [d for d in subagents_dossiers if d.get("core_rank", 99) < 99]
@@ -30755,7 +30837,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
 
     if page_reading_instruction:
         agent_routing_instruction += page_reading_instruction
-    elif retrieved_citations:
+    elif retrieved_citations and not (subagents_dossiers and _evidence_ledger):
+        # 1.10.990: في فرق الوكلاء المزوّدة بتقارير كاملة + سجل الأدلة المنظم، لا نكرّر ضخّ
+        # 200+ مقطع خام ثالثةً في سياق المدير (كان يرفع السياق إلى 175K توكن ويسبّب
+        # ضياع الوسط وإهمال طبقات المذاهب ومضاعفة الكلفة). تبقى retrieved_citations محفوظة
+        # للختم الحتمي والتحقق الآلي في الخلفية.
         agent_routing_instruction += (
             f"\n\n═══════════════════════════════════════════════════════════\n"
             f"📚 [المقاطع والنصوص التراثية المستخرجة فعلياً {'من المكتبة الشاملة مباشرة' if req.library_only else 'من الشاملة عبر الوكلاء'}]:\n"
