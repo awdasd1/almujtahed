@@ -15524,11 +15524,15 @@ def _research_runtime_lens(profile=None, group_name: str = "", query: str = "",
             str(a.get("name") or "") + " " + str(a.get("desc") or "")
             for a in agents if isinstance(a, dict))
     primary = str(prof.get("discipline") or "").strip()
-    blob = " ".join([primary, str(prof.get("purpose") or ""),
-                     str(prof.get("output_structure") or ""),
-                     group_name or "", names, query or ""])
-    disc = _canonical_discipline(primary) if primary else _canonical_discipline(blob)
+    disc = _canonical_discipline(primary) if primary else "general"
+    if disc == "general" and group_name:
+        disc = _canonical_discipline(group_name)
+    if disc == "general" and query:
+        disc = _canonical_discipline(query)
     if disc == "general":
+        blob = " ".join([str(prof.get("purpose") or ""),
+                         str(prof.get("output_structure") or ""),
+                         names])
         disc = _canonical_discipline(blob)
     length = _canonical_length(" ".join(
         str(prof.get(k) or "") for k in ("length", "purpose", "depth", "output_structure")))
@@ -16538,16 +16542,17 @@ def _build_pre_research_benchmark(
         "خريطة قياس دقيقة بصيغة JSON صافية (بلا شروح خارج JSON) تضم الحقول الستة الآتية:\n"
         '{\n'
         '  "plan_outline": "خطة البحث السباعية المعيارية على نسق ابن رشد في بداية المجتهد (١- صورة المسألة والتعريف اللغوي والاصطلاحي، ٢- تحرير محل النزاع والأقوال إجمالًا، ٣- سبب الخلاف، ٤- الأقوال تفصيلًا [مذاهب الصحابة والسلف أولًا ثم المذاهب الخمسة بتسلسل زمني ثم دعاوى الإجماع]، ٥- الأدلة، ٦- مناقشة الأدلة والقواعد والأصول، ٧- الراجح) مع إدراج الفروع المتصلة بالمسألة — بلا أي ذكر لاسم الموسوعة الفقهية الكويتية مطلقًا.",\n'
-        '  "sub_issues": ["فرع 1", "فرع 2", ...],\n'
-        '  "required_hadiths": ["عبارة قصيرة 2-4 كلمات من متن كل حديث محوري للبحث في الصحيحين والتسعة مثل: الولد للفراش", ...],\n'
-        '  "required_athars_salaf": ["عبارة تراثية قصيرة 2-4 كلمات لكل أثر صحابي أو قول سلف محوري في المصنفات مثل: يليط أولاد الجاهلية", ...],\n'
-        '  "required_roots": ["جذر ثلاثي صرفي لكل مصطلح محوري في المسألة مثل: عهر، فرش، زني، لوط، نسب، لحق"],\n'
-        '  "classical_anchors": ["عبارات تراثية قصيرة من لغة الفقهاء للبحث في المذاهب مثل: استلحاق ولد الزنا، لا يلحق بالزاني، ماء الزنا"]\n'
+        '  "sub_issues": ["فرع 1 متصل بالمسألة المطروحة فقط", "فرع 2", ...],\n'
+        '  "required_hadiths": ["عبارة قصيرة 2-4 كلمات من متن كل حديث محوري خاص بالمسألة المطروحة فقط للبحث في الصحيحين والتسعة", ...],\n'
+        '  "required_athars_salaf": ["عبارة تراثية قصيرة 2-4 كلمات لكل أثر صحابي أو قول سلف محوري خاص بهذه المسألة فقط", ...],\n'
+        '  "required_roots": ["جذر ثلاثي صرفي لكل مصطلح محوري في المسألة المطروحة فقط"],\n'
+        '  "classical_anchors": ["عبارات تراثية قصيرة من لغة المصنفين خاصة بهذه المسألة فقط"]\n'
         '}\n'
         "شروط صارمة:\n"
-        "- في required_hadiths اكتب ألفاظًا موجزة (2-4 كلمات) تقع حرفيًا في متون الصحيحين والسنن.\n"
-        "- في required_athars_salaf اذكر آثار الصحابة والتابعين المشهورة في المسألة (كأثر عمر «يليط أولاد الجاهلية» وأقوال عروة وسليمان بن يسار والحسن وإسحاق في مسألة ولد الزنا).\n"
-        "- في required_roots اكتب الجذور الثلاثية صافيةً (3 حروف لكل جذر) ليتم تقطيعها في المعاجم (ع ه ر، ل و ط...).\n"
+        "- التزم حصريًا بموضوع المسألة المطروحة في سؤال المستخدم؛ يُمنع تمامًا افتراض مسألة أخرى أو نسخ أمثلة خارجة عن السؤال.\n"
+        "- في required_hadiths اكتب ألفاظًا موجزة (2-4 كلمات) تقع حرفيًا في متون الصحيحين والسنن وتتعلق بهذه المسألة بعينها.\n"
+        "- في required_athars_salaf اذكر آثار الصحابة والتابعين المشهورة في هذه المسألة بعينها.\n"
+        "- في required_roots اكتب الجذور الثلاثية صافيةً (3 حروف لكل جذر) لمصطلحات هذه المسألة ليتم تقطيعها في المعاجم.\n"
         "- يُمنع تمامًا ذكر عبارة «الموسوعة الفقهية الكويتية» في plan_outline."
     )
     _use_model = model_id or "google/gemini-3.8-flash"
@@ -25632,10 +25637,99 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
             _fix_li, text, flags=re.I)
         return text
 
+    def _md_body_to_academic_html(raw_body: str) -> str:
+        if re.search(r"<p[\s>]", raw_body, re.I):
+            return raw_body
+        html_blocks = []
+        for para in re.split(r"\n{2,}", raw_body):
+            p = para.strip()
+            if not p:
+                continue
+            if re.match(r"^[-*_]{3,}$", p):
+                html_blocks.append("<hr>")
+                continue
+            lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
+            buf = []
+            for ln in lines:
+                hm = re.match(r"^#{1,6}\s+(.*)$", ln)
+                bm = re.match(r"^\*\*([^*\n]{3,160})\*\*\s*:?\s*$", ln)
+                if hm or bm:
+                    if buf:
+                        html_blocks.append(
+                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+                        buf = []
+                    h_txt = (hm.group(1) if hm else bm.group(1)).strip()
+                    html_blocks.append(f"<p><b>{_md_inline_to_html(h_txt)}</b></p>")
+                elif re.match(r"^[-*•]\s+", ln):
+                    if buf:
+                        html_blocks.append(
+                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+                        buf = []
+                    html_blocks.append(f"<p>{_md_inline_to_html(ln)}</p>")
+                else:
+                    buf.append(ln)
+            if buf:
+                html_blocks.append(
+                    f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
+        return "\n".join(html_blocks)
+
     # 3) لم يُخرج النموذج <ol><li id="fnN"> بل كتب الحواشي أسطرًا (١) انظر:...
     defs = _footnote_defs(text)
     if not defs:
-        return text
+        # 4) شبكة الأمان الحتمية (1.10.1000): إذا كتب النموذج الإحالات سطريًا داخل المتن
+        # مثل «(تفسير القرطبي 4-9)» أو «(القطع والائتناف للنحاس ص 125)» بلا قائمة حواشٍ سفلية،
+        # نرفعها تلقائيًا إلى حواشٍ سفلية مرقّمة <hr><ol><li id="fnN"> مع <sup><small>(١)</small></sup>!
+        _inline_cit_re = re.compile(
+            r"\(\s*(?P<inner>(?:(?:انظر|ينظر|راجع|أخرجه|رواه|ينظر أيضًا)\s*[:：]?\s*)?"
+            r"(?:#\d{1,7}\s+)?"
+            r"[^()\n]{3,160}?"
+            r"(?:(?:\(\s*\d{1,3}\s*[-–/]\s*\d{1,5}\s*\)|\b\d{1,3}\s*[-–/]\s*\d{1,5}\b)|(?:ص\s*\.?\s*(?:\(\s*\d{1,5}\s*\)|\d{1,5}))|(?:ج\s*\d{1,3}\s*[/،,ـ\-]\s*ص\s*\d{1,5}))"
+            r"(?:\s*[؛;،,]\s*[^()\n]{3,140}?(?:(?:\(\s*\d{1,3}\s*[-–/]\s*\d{1,5}\s*\)|\b\d{1,3}\s*[-–/]\s*\d{1,5}\b)|(?:ص\s*\.?\s*(?:\(\s*\d{1,5}\s*\)|\d{1,5}))))*"
+            r"\s*)\)",
+            flags=re.U,
+        )
+        _lifted_fns: List[str] = []
+
+        def _fmt_fn_cit(s: str) -> str:
+            c = re.sub(r"\s+", " ", str(s or "")).strip().rstrip(".,؛;")
+            # وحّد الصيغة داخل الحاشية إلى: اسم الكتاب (الجزء-الصفحة) أو ص (الصفحة)
+            c = re.sub(r"(?<!\()\b(\d{1,3})\s*[-–/]\s*(\d{1,5})\b(?!\))", r"(\1-\2)", c)
+            c = re.sub(r"\bص\s*\.?\s*(\d{1,5})\b(?!\))", r"ص (\1)", c)
+            if not re.match(r"^(?:انظر|ينظر|راجع|أخرجه|رواه)\b", c):
+                c = "انظر: " + c
+            return c + "."
+
+        def _lift_inline(m):
+            inner = (m.group("inner") or "").strip()
+            # استثنِ الآيات أو الإشارات غير التوثيقية (مثل: آل عمران: 7)
+            if len(inner) < 6 or re.match(r"^(?:سورة|آية|الآية|آل عمران|البقرة|النساء|المائدة|الأنعام)\b", inner):
+                return m.group(0)
+            # يجب أن يحتوي على حروف عربية (اسم كتاب) وليس أرقامًا فقط
+            if len(re.findall(r"[\u0621-\u064A]", inner)) < 4:
+                return m.group(0)
+            idx = len(_lifted_fns) + 1
+            ar_n = _to_arabic_indic(idx)
+            _lifted_fns.append(
+                f'<li id="fn{idx}"><sup><small>({ar_n})</small></sup> {_md_inline_to_html(_fmt_fn_cit(inner))}</li>'
+            )
+            return f"<sup><small>({ar_n})</small></sup>"
+
+        # لا نمسّ ما بداخل وسوم HTML إن وُجدت
+        _toks = re.split(r"(<[^>]+>)", text)
+        _out_toks = []
+        for _tk in _toks:
+            if _tk.startswith("<"):
+                _out_toks.append(_tk)
+            else:
+                _out_toks.append(_inline_cit_re.sub(_lift_inline, _tk))
+        _converted_body = "".join(_out_toks)
+        if _lifted_fns:
+            # نظّف المسافات قبل رقم الحاشية (مثل ` .<sup>` -> `.<sup>` أو ` <sup>` -> `<sup>`)
+            _converted_body = re.sub(r"\s+(<sup><small>\([٠-٩]+\)</small></sup>)", r"\1", _converted_body)
+            _converted_body = _md_body_to_academic_html(_converted_body)
+            return _converted_body + "\n<hr>\n<ol>\n" + "\n".join(_lifted_fns) + "\n</ol>"
+        return _md_body_to_academic_html(text)
+
     first_start = min(d["start"] for d in defs)
     body_part = text[:first_start]
     # أزل فاصل أو عنوان «الحواشي/الهوامش» الختامي قبل كتلة الحواشي بكل صيغه العربية
@@ -25664,38 +25758,7 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
         body_part = "".join(out_tokens)
 
     # إن كان المتن ماركداون بلا وسوم <p>، حوّله إلى HTML طباعي متوافق مع renderScholarlyAnswer
-    if not re.search(r"<p[\s>]", body_part, re.I):
-        html_blocks = []
-        for para in re.split(r"\n{2,}", body_part):
-            p = para.strip()
-            if not p:
-                continue
-            if re.match(r"^[-*_]{3,}$", p):
-                html_blocks.append("<hr>")
-                continue
-            # قد تتجاور عناوين وفقرات في كتلة واحدة مفصولة بسطر مفرد
-            lines = [ln.strip() for ln in p.splitlines() if ln.strip()]
-            buf = []
-            for ln in lines:
-                hm = re.match(r"^#{1,6}\s+(.*)$", ln)
-                if hm:
-                    if buf:
-                        html_blocks.append(
-                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
-                        buf = []
-                    html_blocks.append(f"<p><b>{_md_inline_to_html(hm.group(1).strip())}</b></p>")
-                elif re.match(r"^[-*•]\s+", ln):
-                    if buf:
-                        html_blocks.append(
-                            f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
-                        buf = []
-                    html_blocks.append(f"<p>{_md_inline_to_html(ln)}</p>")
-                else:
-                    buf.append(ln)
-            if buf:
-                html_blocks.append(
-                    f'<p style="text-indent:30px">{_md_inline_to_html(" ".join(buf))}</p>')
-        body_part = "\n".join(html_blocks)
+    body_part = _md_body_to_academic_html(body_part)
 
     fn_items = []
     for d in sorted(defs, key=lambda x: x["start"]):
@@ -29869,6 +29932,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         # يعمل عندما تكون المجموعة مهيأة بـ dispatch_engine="mcp" (أو كل الوكلاء kind=="mcp" أو use_mcp).
         _grp_engine = str((req.agent_group or {}).get("dispatch_engine") or "").strip().lower()
         _mcp_contract = (req.agent_group or {}).get("mcp_contract") if isinstance((req.agent_group or {}).get("mcp_contract"), dict) else {}
+        # 🔄 1.10.1000: إن وصلت المجموعة من عميل أو حفظ قديم بلا mcp_contract، نستعيده آليًا من المشروع المرتبط
+        if not _mcp_contract and isinstance(req.agent_group, dict) and req.agent_group.get("id"):
+            try:
+                _gid_lookup = str(req.agent_group.get("id") or "").strip()
+                for _sp in (load_stored_projects(current_owner_id(request)) or []):
+                    if isinstance(_sp, dict) and str(_sp.get("linked_group_id") or _sp.get("linkedGroupId") or "").strip() == _gid_lookup:
+                        if isinstance(_sp.get("mcp_contract"), dict) and _sp["mcp_contract"]:
+                            _mcp_contract = dict(_sp["mcp_contract"])
+                            req.agent_group["mcp_contract"] = _mcp_contract
+                            if not _grp_engine:
+                                _grp_engine = "mcp"
+                                req.agent_group["dispatch_engine"] = "mcp"
+                            print(f"🔗 [MCP Contract Hydrated] استعادة العقد البحثي تلقائيًا من المشروع «{_sp.get('title', '')[:60]}»", flush=True)
+                        break
+            except Exception:
+                pass
         if _mcp_contract:
             if not req.death_max and _mcp_contract.get("death_max"):
                 try:
@@ -29878,24 +29957,26 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             if _mcp_contract.get("depth") and not req.research_depth:
                 req.research_depth = str(_mcp_contract["depth"])
             _mc_out = str(_mcp_contract.get("output_format") or "").strip().lower()
-            if _mc_out == "footnotes":
-                req.print_format = True
-            elif _mc_out == "narrative":
+            if _mc_out == "narrative":
                 req.print_format = False
-            # 🎯 1.10.999: إذا أرسل الباحث أمر تشغيل قصيرًا مثل «ابحث» أو «ابدأ» داخل مشروع مسألة معيّنة،
-            # نوسّع search_query تلقائيًا إلى عنوان المسألة في العقد حتى لا يبحث الاسترجاع عن كلمة «ابحث»!
-            _mc_issue = str(_mcp_contract.get("issue_title") or "").strip()
-            if not _mc_issue:
-                _mc_t = str(_mcp_contract.get("title") or "").strip()
-                if ":" in _mc_t:
-                    _mc_issue = _mc_t.split(":", 1)[1].strip()
-            if _mc_issue and len((search_query or "").strip().split()) <= 3:
-                search_query = _mc_issue
-                print(f"🎯 [MCP Issue Query] توسيع أمر التشغيل القصير إلى عنوان المسألة: «{search_query[:90]}»", flush=True)
-            _mc_brief = _mcp_contract.get("issue_briefing") if isinstance(_mcp_contract.get("issue_briefing"), dict) else {}
-            _mc_ancs = [str(x).strip() for x in (_mc_brief.get("classical_anchors") or []) if str(x).strip()]
-            if _mc_ancs and not req.retrieval_anchors:
-                req.retrieval_anchors = _mc_ancs[:10]
+            else:
+                req.print_format = True
+        elif active_agents and not req.graph_only and not req.table_only and not req.reading_assistant:
+            # الأصل الأكاديمي المعتمد في كل أبحاث الفرق: المتن والحاشية المرقّمة ما لم يطلب الباحث سرديًا
+            req.print_format = True
+        # 🎯 1.10.1000: توسيع أوامر التشغيل القصيرة مثل «ابحث» إلى عنوان المسألة من العقد أو اسم المجموعة
+        _mc_issue = str((_mcp_contract or {}).get("issue_title") or "").strip()
+        if not _mc_issue:
+            _mc_t = str((_mcp_contract or {}).get("title") or (req.agent_group or {}).get("name") or "").strip()
+            if ":" in _mc_t:
+                _mc_issue = _mc_t.split(":", 1)[1].strip()
+        if _mc_issue and len((search_query or "").strip().split()) <= 3:
+            search_query = _mc_issue
+            print(f"🎯 [MCP Issue Query] توسيع أمر التشغيل القصير إلى عنوان المسألة: «{search_query[:90]}»", flush=True)
+        _mc_brief = (_mcp_contract or {}).get("issue_briefing") if isinstance((_mcp_contract or {}).get("issue_briefing"), dict) else {}
+        _mc_ancs = [str(x).strip() for x in (_mc_brief.get("classical_anchors") or []) if str(x).strip()]
+        if _mc_ancs and not req.retrieval_anchors:
+            req.retrieval_anchors = _mc_ancs[:10]
         _is_scoped_mcp_team = bool(
             _grp_engine in ("mcp", "scoped_mcp", "mcp_fast")
             or bool(_mcp_contract)
@@ -33066,6 +33147,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 and _mc_out_final != "narrative"
                 and (
                     getattr(req, "print_format", False)
+                    or bool(active_agents)
                     or ("<sup>" in _clean_live and len(_footnote_defs(_clean_live)) >= 2)
                 )
             )
@@ -35167,12 +35249,28 @@ async def save_project(payload: dict, request: Request):
         
         stored_groups = load_stored_agent_groups(owner_id)
         g_idx = next((i for i, g in enumerate(stored_groups) if g.get("id") == gid), -1)
+        prev_g = stored_groups[g_idx] if g_idx >= 0 and isinstance(stored_groups[g_idx], dict) else {}
         group_entry = {
             "id": gid,
-            "name": sag.get("name") or f"فريق وكلاء مشروع: {payload.get('title', '')[:30]}",
-            "desc": sag.get("desc") or f"مجموعة وكلاء مخصصة لمشروع: {payload.get('title', '')}",
+            "name": sag.get("name") or prev_g.get("name") or f"فريق وكلاء مشروع: {payload.get('title', '')[:30]}",
+            "desc": sag.get("desc") or prev_g.get("desc") or f"مجموعة وكلاء مخصصة لمشروع: {payload.get('title', '')}",
             "agents": sag.get("agents", [])
         }
+        # الحفاظ الحتمي على خصائص عقد MCP ومحرك التنفيذ وسقف الوفاة عند حفظ المشروع
+        _de = sag.get("dispatch_engine") or prev_g.get("dispatch_engine")
+        if _de:
+            group_entry["dispatch_engine"] = _de
+        _dm = sag.get("death_max") if sag.get("death_max") is not None else prev_g.get("death_max")
+        if _dm is not None:
+            group_entry["death_max"] = _dm
+        _rp_g = sag.get("research_profile") or prev_g.get("research_profile")
+        if _rp_g:
+            group_entry["research_profile"] = _rp_g
+        _mc_g = sag.get("mcp_contract") or payload.get("mcp_contract") or prev_g.get("mcp_contract")
+        if isinstance(_mc_g, dict) and _mc_g:
+            group_entry["mcp_contract"] = _mc_g
+            if not group_entry.get("dispatch_engine"):
+                group_entry["dispatch_engine"] = "mcp"
         if g_idx >= 0:
             stored_groups[g_idx] = group_entry
         else:
@@ -44002,6 +44100,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "name": agent_group["name"],
             "desc": group_desc,
             "dispatch_engine": "mcp",
+            "death_max": death_max,
+            "mcp_contract": full_contract,
             "agents": full_agents_list,
         },
         "internal_benchmark": {

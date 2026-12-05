@@ -5857,6 +5857,7 @@ function buildChatAgentGroupPayload() {
       name: groupName,
       desc: chosen.map(g => g.desc || '').filter(Boolean).join(' \n'),
       dispatch_engine: (chosen[0] && chosen[0].dispatch_engine) || null,
+      mcp_contract: (chosen[0] && chosen[0].mcp_contract) || null,
       death_max: chosen[0] && chosen[0].death_max != null ? Number(chosen[0].death_max)
         : (activeAgent.death_max != null ? Number(activeAgent.death_max) : null),
       research_profile: (chosen[0] && chosen[0].research_profile) || null,
