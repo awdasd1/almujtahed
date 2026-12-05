@@ -18165,33 +18165,51 @@ _REPEAT_XREF_RE = re.compile(r"\s*و?الموضع نفسه من «[^»]+»")
 
 
 def _apply_stamp_dedupe(text: str) -> Tuple[str, dict]:
-    """يبقي أول ختم لكل (كتاب، جزء، صفحة) ويحذف التكرار من الحاشية، لا يُعيد تسميته."""
-    seen = set()
+    """يبقي أول ختم لكل (كتاب، جزء، صفحة) داخل الحاشية الواحدة فقط (1.10.993)،
+    ولا يمسح الختم الوحيد في حاشية مستقلة أخرى حتى لو اشترك مع حاشية سابقة في الصفحة
+    (مثل الاستشهاد بالكتاب في المذهب ثم في تخريج الحديث)، منعًا لتفريغ حاشية مثل «أخرجه أبو داود،.»."""
     removed = 0
+    kept_total = 0
     by_book: Dict[str, int] = {}
 
-    def repl(m):
-        nonlocal removed
-        tag = m.group(0)
-        open_tag, inner = _split_cit_src_span(tag)
-        bid_m = re.search(r'data-book-id="(\d+)"', open_tag)
-        part_m = re.search(r'data-part="([^"]*)"', open_tag)
-        page_m = re.search(r'data-page="([^"]*)"', open_tag)
-        bid = bid_m.group(1) if bid_m else ""
-        part = (part_m.group(1) if part_m else "").strip()
-        page = (page_m.group(1) if page_m else "").strip()
-        if not bid or not page:
-            return tag
-        key = (bid, part, page)
-        if key not in seen:
-            seen.add(key)
-            return tag
-        removed += 1
-        by_book[bid] = by_book.get(bid, 0) + 1
-        return ""
+    def _dedupe_chunk(chunk: str) -> str:
+        nonlocal removed, kept_total
+        seen = set()
 
-    out = _CIT_SRC_SPAN_RE.sub(repl, text or "")
-    return out, {"removed": removed, "kept": len(seen), "by_book": by_book}
+        def repl(m):
+            nonlocal removed
+            tag = m.group(0)
+            open_tag, _inner = _split_cit_src_span(tag)
+            bid_m = re.search(r'data-book-id="(\d+)"', open_tag)
+            part_m = re.search(r'data-part="([^"]*)"', open_tag)
+            page_m = re.search(r'data-page="([^"]*)"', open_tag)
+            bid = bid_m.group(1) if bid_m else ""
+            part = (part_m.group(1) if part_m else "").strip()
+            page = (page_m.group(1) if page_m else "").strip()
+            if not bid or not page:
+                return tag
+            key = (bid, part, page)
+            if key not in seen:
+                seen.add(key)
+                return tag
+            removed += 1
+            by_book[bid] = by_book.get(bid, 0) + 1
+            return ""
+
+        res = _CIT_SRC_SPAN_RE.sub(repl, chunk or "")
+        kept_total += len(seen)
+        return res
+
+    if "<li" in (text or "").lower():
+        out = re.sub(
+            r"(<li\b[^>]*>)([\s\S]*?)(</li>)",
+            lambda lm: lm.group(1) + _dedupe_chunk(lm.group(2)) + lm.group(3),
+            text or "",
+            flags=re.I,
+        )
+    else:
+        out = _dedupe_chunk(text or "")
+    return out, {"removed": removed, "kept": kept_total, "by_book": by_book}
 
 
 def _footnote_body_hollow(body: str) -> bool:
@@ -26199,10 +26217,13 @@ def _build_research_audit(
 
     def _extract_unstamped_segments(inner_html: str) -> List[Tuple[str, str, str]]:
         """يكشف الإحالات النصية العارية داخل الحاشية التي لم تُختم بـ cit-src ولا cit-unresolved
-        (مثل «جواب الاعتراضات المصرية... (الكتاب-174)» عندما يفشل الختم وتُزال وسمة التحذير)."""
+        (مثل «جواب الاعتراضات المصرية... (الكتاب-174)» عندما يفشل الختم وتُزال وسمة التحذير).
+        يستخدم علامة حارسة __STAMPED__ بدل «؛» (1.10.993) حتى لا يُفصل صدر التخريج المختوم
+        مثل «أخرجه البخاري، <span class="cit-src">...</span>» أو «أخرجه مسلم، باب... <span ...>»
+        عن ختمه ويُحسب خطأً كإحالة غير مختومة."""
         cleaned = re.sub(
             r'<span\b[^>]*class="[^"]*(?:cit-src|cit-unresolved)[^"]*"[^>]*>[\s\S]*?</span>',
-            " ؛ ",
+            " __STAMPED__ ",
             inner_html,
             flags=re.I,
         )
@@ -26211,18 +26232,42 @@ def _build_research_audit(
         plain = re.sub(r"\s+", " ", plain).strip()
         if not plain or len(plain) < 6:
             return []
+        _ANY_LOC_RE = re.compile(
+            r"\(\s*[^\d()]{2,24}\s*[-–—/／]\s*([0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,30})?\s*\)"
+        )
+        _LEAD_RE = re.compile(r"^(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|نقله|ذكره|قال في)\b")
         found: List[Tuple[str, str, str]] = []
         for seg in re.split(r"[؛;]", plain):
+            if "__STAMPED__" in seg:
+                # الجملة تحتوي على ختم موثّق؛ لا نرصد إلا ما تبقى حوله وبداخله موضع (جزء-صفحة) غير مختوم
+                for sub in seg.split("__STAMPED__"):
+                    s = sub.strip(" .،,؛:")
+                    if not s or len(s) < 6:
+                        continue
+                    m_loc = _STAMP_LOCATOR.search(s)
+                    m_any_loc = m_loc or _ANY_LOC_RE.search(s)
+                    if not m_any_loc:
+                        continue
+                    part_s, page_s = ("", "")
+                    title_s = s
+                    if m_loc:
+                        part_s, page_s = _locator_parts(m_loc)
+                        title_s = s[:m_loc.start()].strip(" .،,؛:()")
+                    else:
+                        page_s = _plain_locator_number(m_any_loc.group(1))
+                        title_s = s[:m_any_loc.start()].strip(" .،,؛:()")
+                    title_s = re.sub(r"^(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|نقله|ذكره|قال في)\s*[:：]?\s*", "", title_s).strip(" .،,؛:()")
+                    if len(title_s) < 4:
+                        title_s = s[:90]
+                    found.append((title_s[:100], part_s, page_s))
+                continue
             s = seg.strip(" .،,؛:")
             if not s or len(s) < 6:
                 continue
             # تجاهل تعليقات خالية من أي موضع صفحة أو إشارة مصدرية
             m_loc = _STAMP_LOCATOR.search(s)
-            m_any_loc = m_loc or re.search(
-                r"\(\s*[^\d()]{2,24}\s*[-–—/／]\s*([0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,30})?\s*\)",
-                s,
-            )
-            has_lead = bool(re.match(r"^(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|نقله|ذكره|قال في)\b", s))
+            m_any_loc = m_loc or _ANY_LOC_RE.search(s)
+            has_lead = bool(_LEAD_RE.match(s))
             if not m_any_loc and not has_lead:
                 continue
             part_s, page_s = ("", "")
@@ -26600,7 +26645,7 @@ def _build_research_audit(
     ]
 
     return {
-        "version": 1,
+        "version": 2,
         "scores": {
             "overall": overall,
             "grade": grade,
@@ -33248,9 +33293,14 @@ async def research_autofix_endpoint(req: ResearchAutofixRequest, request: Reques
     }
     register = _sync_risk_register_from_html(
         current_owner_id(request), req.chat_id, fixed, summary, source="autofix")
+    try:
+        fresh_audit = _build_research_audit(fixed)
+    except Exception:
+        fresh_audit = None
     return {"status": "ok", "html": fixed, "summary": summary,
             "record": _documentation_record(stats),
-            "research_register": register}
+            "research_register": register,
+            "research_audit": fresh_audit}
 
 
 _FINAL_META_PATS = ("وكيل", "الوكلاء", "المقطع المستخرج", "المقتطف", "الاسترجاع",
@@ -33426,9 +33476,14 @@ async def research_finalize_endpoint(req: ResearchAutofixRequest, request: Reque
     }
     register = _sync_risk_register_from_html(
         current_owner_id(request), req.chat_id, fixed, summary, source="finalize")
+    try:
+        fresh_audit = _build_research_audit(fixed)
+    except Exception:
+        fresh_audit = None
     return {"status": "ok", "html": fixed, "summary": summary,
             "record": _documentation_record(stats),
-            "research_register": register}
+            "research_register": register,
+            "research_audit": fresh_audit}
 
 
 # =============================================================================

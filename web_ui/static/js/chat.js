@@ -4795,6 +4795,18 @@ async function runResearchAutofix() {
     const s = data.summary || {};
     if (s.changed) {
       msg.content = data.html;
+      if (data.research_audit && typeof data.research_audit === 'object') {
+        if (msg.research_audit && msg.research_audit.critique && !data.research_audit.critique) {
+          data.research_audit.critique = msg.research_audit.critique;
+        }
+        msg.research_audit = data.research_audit;
+      }
+      renderSessionMessages(activeSessionId);
+    } else if (data.research_audit && typeof data.research_audit === 'object') {
+      if (msg.research_audit && msg.research_audit.critique && !data.research_audit.critique) {
+        data.research_audit.critique = msg.research_audit.critique;
+      }
+      msg.research_audit = data.research_audit;
       renderSessionMessages(activeSessionId);
     }
     // تُحفظ نتيجة الإصلاح على الجلسة: إعادة فتح النافذة تُظهر أثره ونسبته
@@ -5065,7 +5077,8 @@ async function produceFinalResearch() {
     session.messages.push({
       role: 'assistant', content: data.html, stage: 'final',
       model: 'إعداد نهائي من المحفوظ (بوابة التوثيق)',
-      duration_ms: Date.now() - t0, witnesses: src.witnesses || []
+      duration_ms: Date.now() - t0, witnesses: src.witnesses || [],
+      research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined
     });
     if (data.research_register && typeof attachResearchRegister === 'function') {
       attachResearchRegister(session, data.research_register);
@@ -13138,7 +13151,9 @@ async function openResearchAuditDashboard(idx, forceRefresh = false) {
   if (!modal) return;
   modal.style.display = 'flex';
 
-  if (msg.research_audit && !forceRefresh) {
+  const _auditVersion = (msg.research_audit && typeof msg.research_audit.version === 'number')
+    ? msg.research_audit.version : 0;
+  if (msg.research_audit && !forceRefresh && _auditVersion >= 2) {
     if (loading) loading.style.display = 'none';
     if (wrap) wrap.style.display = '';
     _raRenderAuditData(msg.research_audit, msg);
