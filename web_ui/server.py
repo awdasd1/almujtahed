@@ -1693,6 +1693,7 @@ def normalize_model_id(m: str) -> str:
 
 OPENROUTER_REASONING: Dict[str, Optional[dict]] = {}
 OPENROUTER_MAX_OUTPUT: Dict[str, int] = {}
+OPENROUTER_CONTEXT_LENGTH: Dict[str, int] = {}
 OPENROUTER_PRICING: Dict[str, Tuple[float, float]] = {}
 _EFFORT_LADDER = ["none", "minimal", "low", "medium", "high", "xhigh", "max"]
 
@@ -1753,6 +1754,39 @@ def remember_model_max_output(model_id: str, top_provider: Any = None, fallback:
         OPENROUTER_MAX_OUTPUT[normalize_model_id(model_id)] = capped
         return capped
     return None
+
+
+def remember_model_context_length(model_id: str, context_length: Any) -> Optional[int]:
+    """تخزين أقصى طول سياق متاح للنموذج من كتالوج OpenRouter (1.11.9)."""
+    if not model_id:
+        return None
+    try:
+        val = int(context_length or 0)
+    except Exception:
+        val = 0
+    if val > 0:
+        capped = max(4096, min(val, 4_000_000))
+        OPENROUTER_CONTEXT_LENGTH[str(model_id).strip()] = capped
+        OPENROUTER_CONTEXT_LENGTH[normalize_model_id(model_id)] = capped
+        return capped
+    return None
+
+
+def resolve_model_max_context_tokens(model_id: str) -> int:
+    """إرجاع أقصى نافذة سياق (input+output tokens) يتيحها النموذج للأبحاث المطوّلة جدًا (1.11.9)."""
+    raw = str(model_id or "").strip()
+    norm = normalize_model_id(raw) if raw else ""
+    for cand in (raw, norm):
+        if cand and cand in OPENROUTER_CONTEXT_LENGTH and OPENROUTER_CONTEXT_LENGTH[cand] > 0:
+            return int(OPENROUTER_CONTEXT_LENGTH[cand])
+    m = (norm or raw).lower()
+    if any(k in m for k in ("gemini-4", "gemini-3", "gemini-2.5", "gemini-2.0", "gemini")):
+        return 1_048_576
+    if any(k in m for k in ("gpt-5", "gpt-4.1", "grok-4")):
+        return 1_000_000
+    if any(k in m for k in ("claude-sonnet-5", "claude-opus-5", "claude-sonnet-4", "claude-opus-4", "claude-4", "claude-5", "claude-3")):
+        return 200_000
+    return 256_000
 
 
 def resolve_model_max_output_tokens(model_id: str, min_floor: int = 4096) -> int:
@@ -2193,6 +2227,7 @@ def call_openrouter_raw(
             detail=f"عدد الرسائل: {len(messages)} · max_tokens={effective_max_tokens}",
         )
 
+    import http.client as _http_client
     resp_data = None
     for _attempt in range(3):
         try:
@@ -2208,6 +2243,9 @@ def call_openrouter_raw(
                 OPENROUTER_MAX_OUTPUT[resolved_model] = new_cap
                 payload["max_tokens"] = new_cap
                 continue
+            if error.code in (429, 500, 502, 503, 504) and _attempt < 2:
+                time.sleep(1.5 * (_attempt + 1))
+                continue
             if _tr_id:
                 _trace_event(
                     _tr_id, stage="openrouter", action="llm_error",
@@ -2215,6 +2253,23 @@ def call_openrouter_raw(
                     model=resolved_model, error=True,
                     latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
                     detail=detail[:200],
+                )
+            raise
+        except (urllib.error.URLError, TimeoutError, OSError, _http_client.HTTPException) as net_err:
+            if _attempt < 2:
+                print(
+                    f"⚠️ [OpenRouter] خطأ شبكة/مهلة عابر ({resolved_model}، محاولة {_attempt + 1}/3): {net_err}",
+                    flush=True,
+                )
+                time.sleep(1.5 * (_attempt + 1))
+                continue
+            if _tr_id:
+                _trace_event(
+                    _tr_id, stage="openrouter", action="llm_error",
+                    label="تعثر اتصال/مهلة مع OpenRouter",
+                    model=resolved_model, error=True,
+                    latency_ms=(time.monotonic() - _tr_t0) * 1000.0,
+                    detail=str(net_err)[:200],
                 )
             raise
     if _tr_id and isinstance(resp_data, dict):
@@ -28367,19 +28422,46 @@ def _audit_consolidation_integrity(
     }
 
 
+CONSOLIDATE_PRIMARY_MODEL = "google/gemini-3.8-flash"
+CONSOLIDATE_FALLBACK_MODEL = "google/gemini-4-neon"
+
+
+def _trim_preserving_footnotes(text: str, max_chars: int) -> str:
+    """تقليم طوارئ فقط عند تجاوز كامل نافذة سياق النموذج (مليون توكن) مع حفظ ذيل الحواشي <hr><ol> كاملًا."""
+    s = str(text or "")
+    if max_chars <= 0 or len(s) <= max_chars:
+        return s
+    m_hr = re.search(r"<hr\b[^>]*>\s*<ol\b", s, flags=re.I)
+    if m_hr:
+        tail = s[m_hr.start():]
+        head_budget = max(8000, max_chars - len(tail) - 64)
+        if head_budget < len(s[:m_hr.start()]):
+            return s[:head_budget].rstrip() + "\n" + tail
+    return s[:max_chars]
+
+
 def _build_consolidate_messages(
     question: str,
     base_answer: str,
     amendments: List[Dict[str, Any]],
+    model_id: str = CONSOLIDATE_PRIMARY_MODEL,
 ) -> List[Dict[str, str]]:
-    """بناء رسائل دمج الاستدراكات وإعادة تنسيق البحث النهائي بالنموذج الأساسي بلا MCP (1.10.961)."""
+    """بناء رسائل دمج الاستدراكات وإعادة تنسيق البحث النهائي بأقصى سعة سياق يتيحها النموذج بلا MCP (1.11.9)."""
+    ctx_tokens = resolve_model_max_context_tokens(model_id)
+    out_tokens = resolve_model_max_output_tokens(model_id, min_floor=65536)
+    # نترك هامشًا آمنًا للإخراج وتعليمات النظام، ثم نحوّل التوكنات المتاحة للإدخال إلى سقف أحرف (≈ 2.2 حرف عربي/توكن)
+    avail_in_tokens = max(32000, ctx_tokens - min(out_tokens, ctx_tokens // 3) - 6000)
+    total_char_budget = int(avail_in_tokens * 2.2)
+
     sys_prompt = (
         "أنت محرر أبحاث شرعية أكاديمية محترف. مهمتك الآن **إغلاق البحث** بدمج الاستدراكات المعتمدة "
         "داخل البحث الأصلي وإعادة صياغته وتنسيقه في نسخة نهائية موحّدة متماسكة جاهزة للطباعة الأكاديمية.\n"
         "قواعد ملزمة بحروفها:\n"
         "١- ادمج كل استدراك وفائدة علمية جديدة في موضعها العلمي الطبيعي داخل هيكل البحث الأصلي "
         "(لا تُلصق الاستدراكات كملحق منفصل في الذيل إلا ما لا يندمج إلا في قسم مستقل متسق).\n"
-        "٢- حافظ على كامل مادة البحث الأصلي الموثّقة وأقواله وحواشيه دون حذف أي فائدة علمية ثابتة.\n"
+        "٢- **المحافظة التامة والكاملة ١٠٠٪ على البحث الأصلي:** يُمنع اختصار البحث أو تلخيصه أو حذف أي فقرة "
+        "أو نقل أو دليل أو حاشية من البحث الأصلي؛ أبقِ كامل مادة البحث الأصلي الموثّقة وأقواله وحواشيه "
+        "بنصها وكمالها دون إسقاط أي فائدة علمية ثابتة.\n"
         "٣- **صياغة الطباعة الأكاديمية الصارمة:**\n"
         "   - **لا تذكر أسماء الكتب أو الطبعات أو الأجزاء أو الصفحات داخل المتن إطلاقًا** "
         "(مثل: «في شرح المستصفى»، «في الوجيز»، «في المختصر»، «في نفائس الأصول»، «في شرح المحصول»)؛ "
@@ -28389,10 +28471,9 @@ def _build_consolidate_messages(
         "أو «وهذا ما نُقل مسندًا إليه») في نثر علمي مطبوع رصين.\n"
         "   - استخدم عناوين رئيسية مستقلة في سطرها `<p><b>أولًا: ...</b></p>` وفقرات متن بإزاحة بادئة "
         "`<p style=\"text-indent:30px\">...</p>` دون ماركداون ولا جداول.\n"
-        "٤- **ضبط الحواشي ومنع التفتيت والانقطاع:**\n"
-        "   - لا تُكثر من تفتيت الحواشي بوضع رقم مستقل لكل جملة قصيرة ترجع إلى المصدر والصفحة نفسهما؛ "
-        "بل اجعل لكل فقرة أو نقل موثّق حاشية جامعة محكمة (حافظ على كثافة متزنة قريبة من عدد حواشي "
-        "البحث الأصلي مضافًا إليها المراجع الجديدة من الاستدراكات فقط).\n"
+        "٤- **ضبط الحواشي ومنع التفتيت والانقطاع (شرط جوهري):**\n"
+        "   - حافظ على جميع حواشي البحث الأصلي مضافًا إليها المراجع الجديدة من الاستدراكات دون إسقاط أي حاشية، "
+        "ولا تُكثر من تفتيت الحواشي بوضع رقم مستقل لكل جملة قصيرة ترجع إلى المصدر والصفحة نفسهما.\n"
         "   - أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع **التطابق التام ١٠٠٪** "
         "بين كل إشارة `<sup><small>(ن)</small></sup>` في المتن وذيل الحواشي "
         "`<hr><ol><li id=\"fn1\">...</li>...</ol>`، وتأكّد من إتمام كل الحواشي وإغلاق `</ol>` بالكامل.\n"
@@ -28409,24 +28490,41 @@ def _build_consolidate_messages(
         + _MCP_PRINT_RULE
     )
 
-    amend_blocks = []
-    for i, item in enumerate(amendments or [], start=1):
-        pr = str((item or {}).get("prompt") or "").strip()
-        an = _strip_cit_src_to_plain_citation(str((item or {}).get("answer") or ""))[:22000]
+    q_clean = str(question or "").strip()[:20000]
+    base_plain = _strip_cit_src_to_plain_citation(base_answer)
+    amend_pairs: List[Tuple[str, str]] = []
+    for item in (amendments or []):
+        pr = str((item or {}).get("prompt") or "").strip()[:12000]
+        an = _strip_cit_src_to_plain_citation(str((item or {}).get("answer") or ""))
         if an:
-            amend_blocks.append(
-                f"=== استدراك رقم ({i}) ===\n"
-                + (f"موضوع الاستدراك: {pr}\n" if pr else "")
-                + f"نص الاستدراك وحواشيه:\n{an}"
-            )
+            amend_pairs.append((pr, an))
+
+    # لا يُقتطع أي حرف من البحث الأصلي ولا من الاستدراكات ما دام مجموعها ضمن كامل نافذة سياق النموذج
+    total_len = len(q_clean) + len(base_plain) + sum(len(pr) + len(an) for pr, an in amend_pairs)
+    if total_len > total_char_budget:
+        # في الحالة القصوى جدًا (مجلدات ضخمة تفوق سعة النموذج كلها)، نحفظ ذيل الحواشي كاملًا في الأصل والاستدراكات
+        base_budget = int(total_char_budget * 0.65)
+        base_plain = _trim_preserving_footnotes(base_plain, base_budget)
+        rem_budget = max(16000, total_char_budget - len(base_plain) - len(q_clean))
+        per_amend = max(8000, rem_budget // max(1, len(amend_pairs)))
+        amend_pairs = [(pr, _trim_preserving_footnotes(an, per_amend)) for pr, an in amend_pairs]
+
+    amend_blocks = []
+    for i, (pr, an) in enumerate(amend_pairs, start=1):
+        amend_blocks.append(
+            f"=== استدراك رقم ({i}) ===\n"
+            + (f"موضوع الاستدراك: {pr}\n" if pr else "")
+            + f"نص الاستدراك وحواشيه:\n{an}"
+        )
 
     user_prompt = (
-        f"السؤال الأصلي للبحث:\n{str(question or '').strip()[:1500]}\n\n"
-        f"=== البحث الأصلي الكامل (بمتنه وحواشيه) ===\n"
-        f"{_strip_cit_src_to_plain_citation(base_answer)[:36000]}\n\n"
+        f"السؤال الأصلي للبحث:\n{q_clean}\n\n"
+        f"=== البحث الأصلي الكامل (بمتنه وحواشيه كاملة دون نقص) ===\n"
+        f"{base_plain}\n\n"
         f"{chr(10).join(amend_blocks)}\n\n"
         "أخرج الآن **النسخة النهائية الكاملة المدمجة والمنسّقة للطباعة الأكاديمية** بوسوم HTML القياسية "
-        "(بنص إحالات عادي بلا وسوم cit-src وبلا ذكر أسماء الكتب في المتن) مع ترقيم حواشٍ موحّد متسلسل (١)، (٢)... "
+        "(بنص إحالات عادي بلا وسوم cit-src وبلا ذكر أسماء الكتب في المتن) مع **المحافظة التامة على كامل "
+        "البحث الأصلي وحواشيه** بترقيم موحّد متسلسل (١)، (٢)... "
         "وإتمام جميع الحواشي حتى آخر رقم في المتن وإغلاق `</ol>`."
     )
     return [
@@ -28437,8 +28535,8 @@ def _build_consolidate_messages(
 
 @app.post("/api/chat/consolidate")
 async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(...)):
-    """إغلاق البحث ودمج الاستدراكات وإعادة التنسيق عبر النموذج الأساسي مباشرةً
-    دون إرسال أي طلبات للـ MCP، مع فحص اكتمال الحواشي واستكمالها آليًا عند الانقطاع (1.10.961)."""
+    """إغلاق البحث ودمج الاستدراكات وإعادة التنسيق عبر google/gemini-3.8-flash (واحتياطي google/gemini-4-neon)
+    بأقصى حدود السياق والإخراج التي يستوعبها النموذج ودون إرسال أي طلبات للـ MCP (1.11.9)."""
     p = payload or {}
     key = owner_openrouter_key(request, p.get("api_key"))
     if not key:
@@ -28450,20 +28548,28 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=400, detail="تعذر العثور على نص البحث الأصلي للدمج.")
     if not amendments:
         raise HTTPException(status_code=400, detail="لا توجد استدراكات لدمجها.")
-    _raw_cons_model = str(p.get("model") or "").strip()
-    if not re.match(r"^[~]?[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+$", _raw_cons_model):
-        _raw_cons_model = "~anthropic/claude-sonnet-latest"
-    model_id = normalize_model_id(_raw_cons_model)
+
+    # سلسلة نماذج الإغلاق المعتمدة: google/gemini-3.8-flash أساسًا، ثم google/gemini-4-neon احتياطيًا
+    primary_model = normalize_model_id(CONSOLIDATE_PRIMARY_MODEL)
+    fallback_model = normalize_model_id(CONSOLIDATE_FALLBACK_MODEL)
+    _custom_override = str(p.get("consolidate_model") or "").strip()
+    if _custom_override and re.match(r"^[~]?[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+$", _custom_override):
+        primary_model = normalize_model_id(_custom_override)
+    model_chain = [primary_model]
+    if fallback_model and fallback_model not in model_chain:
+        model_chain.append(fallback_model)
+
     do_print = bool(p.get("print_format", True))
     tr_id = str(p.get("trace_id") or "").strip() or None
-
-    msgs = _build_consolidate_messages(question, base_answer, amendments)
+    base_has_footnotes = bool(
+        re.search(r'<li\b[^>]*\bid=["\']fn\d+["\']|class="[^"]*cit-src[^"]*"', base_answer, flags=re.I)
+    )
 
     def _run_traced():
         prev_tid = _set_current_trace_id(tr_id)
         if tr_id:
-            _trace_start(tr_id, mode="consolidate", model=model_id,
-                         thinking_level="low", question=f"إغلاق البحث: {question[:120]}")
+            _trace_start(tr_id, mode="consolidate", model=model_chain[0],
+                         thinking_level="off", question=f"إغلاق البحث: {question[:120]}")
         try:
             res = _run()
             if tr_id:
@@ -28478,29 +28584,35 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         finally:
             _set_current_trace_id(prev_tid)
 
-    def _run():
-        t0 = time.monotonic()
-        # استدعاء مباشر للنموذج الأساسي عبر call_openrouter_raw بأعلى سقف توكنات يتيحه النموذج — صفر أدوات MCP!
-        model_max_tok = resolve_model_max_output_tokens(model_id, min_floor=32768)
+    def _run_single_model(cand_model: str) -> Dict[str, Any]:
+        t_m0 = time.monotonic()
+        ctx_max_tok = resolve_model_max_context_tokens(cand_model)
+        out_max_tok = resolve_model_max_output_tokens(cand_model, min_floor=65536)
+        msgs = _build_consolidate_messages(question, base_answer, amendments, model_id=cand_model)
+        input_chars = sum(len(m.get("content") or "") for m in msgs)
         merged = call_openrouter_raw(
-            model_id=model_id,
+            model_id=cand_model,
             messages=msgs,
             api_key=key,
-            temperature=0.2,
-            max_tokens=model_max_tok,
-            timeout=240,
+            temperature=0.15,
+            max_tokens=out_max_tok,
+            timeout=300,
             thinking_level=None,
         )
         if not (merged or "").strip():
-            raise RuntimeError(f"لم يُخرج النموذج الأساسي ({model_id}) نصًا عند إغلاق البحث.")
+            raise RuntimeError(f"لم يُخرج النموذج ({cand_model}) نصًا عند إغلاق البحث.")
 
-        # حارس اكتمال الحواشي: إذا انقطع الخرج قبل إغلاق </ol> أو نقصت حواشٍ في الذيل،
-        # نُجري جولة استكمال واحدة بلا MCP لاستكمال الحواشي الناقصة فقط ثم إغلاق </ol>.
-        pre_chk = _consolidate_check_completeness(merged)
-        cont_used = False
-        if not pre_chk["complete"] and (pre_chk["missing_fn_nums"] or pre_chk["unclosed_ol"] or pre_chk["truncated_tail"]):
+        # حارس اكتمال الإخراج والحواشي: يدعم حتى 3 جولات استكمال آلية بأقصى سقف إخراج للأبحاث الضخمة جدًا
+        cont_rounds = 0
+        for _cont_idx in range(3):
+            pre_chk = _consolidate_check_completeness(merged)
+            needs_cont = (
+                (not pre_chk["complete"])
+                and (pre_chk["missing_fn_nums"] or pre_chk["unclosed_ol"] or pre_chk["truncated_tail"])
+            )
+            if not needs_cont:
+                break
             try:
-                # قطع أي <li ناقص في الذيل قبل الاستكمال
                 clean_prefix = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip()
                 clean_prefix = re.sub(r"</ol>\s*$", "", clean_prefix, flags=re.I).rstrip()
                 missing_str = "، ".join(str(n) for n in pre_chk["missing_fn_nums"])
@@ -28517,30 +28629,30 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
                     },
                 ]
                 cont_part = call_openrouter_raw(
-                    model_id=model_id,
+                    model_id=cand_model,
                     messages=cont_msgs,
                     api_key=key,
                     temperature=0.1,
-                    max_tokens=model_max_tok,
-                    timeout=180,
-                    thinking_level="low",
+                    max_tokens=out_max_tok,
+                    timeout=240,
+                    thinking_level=None,
                 )
-                if cont_part and "<li" in cont_part.lower():
-                    li_start = re.search(r"<li\b", cont_part, flags=re.I)
-                    tail_add = cont_part[li_start.start():] if li_start else cont_part
-                    if not re.search(r"<hr\b[^>]*>\s*<ol\b", clean_prefix, flags=re.I):
-                        merged = clean_prefix + "\n<hr>\n<ol>\n" + tail_add
-                    else:
-                        merged = clean_prefix + "\n" + tail_add
-                    if not re.search(r"</ol>", merged, flags=re.I):
-                        merged = merged.rstrip() + "\n</ol>"
-                    cont_used = True
-                    print(
-                        f"🔧 [Consolidate] استُكملت الحواشي الناقصة آليًا ({len(pre_chk['missing_fn_nums'])} حاشية) بلا MCP",
-                        flush=True,
-                    )
+                if not (cont_part and "<li" in cont_part.lower()):
+                    break
+                li_start = re.search(r"<li\b", cont_part, flags=re.I)
+                tail_add = cont_part[li_start.start():] if li_start else cont_part
+                if not re.search(r"<hr\b[^>]*>\s*<ol\b", clean_prefix, flags=re.I):
+                    merged = clean_prefix + "\n<hr>\n<ol>\n" + tail_add
+                else:
+                    merged = clean_prefix + "\n" + tail_add
+                cont_rounds += 1
+                print(
+                    f"🔧 [Consolidate] استُكملت الحواشي الناقصة آليًا (جولة {cont_rounds}، نموذج {cand_model})",
+                    flush=True,
+                )
             except Exception as cont_exc:
-                print(f"⚠️ [Consolidate] تعذر استكمال الحواشي تلقائيًا: {cont_exc}", flush=True)
+                print(f"⚠️ [Consolidate] تعذر استكمال الحواشي تلقائيًا ({cand_model}): {cont_exc}", flush=True)
+                break
 
         # ضمان إغلاق <ol> إن بقيت مفتوحة مع إزالة أي <li> مبتور
         if re.search(r"<ol\b", merged, flags=re.I) and not re.search(r"</ol>", merged, flags=re.I):
@@ -28554,12 +28666,74 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             except Exception as exc:
                 print(f"🖨 [Consolidate] تعذر الختم الطباعي ({exc}) — أُبقي النص المدمج", flush=True)
         final_chk = _consolidate_check_completeness(reply_text)
+        return {
+            "reply_text": reply_text,
+            "model": cand_model,
+            "unres": unres,
+            "pstats": pstats,
+            "final_chk": final_chk,
+            "cont_used": cont_rounds > 0,
+            "cont_rounds": cont_rounds,
+            "ctx_max_tok": ctx_max_tok,
+            "out_max_tok": out_max_tok,
+            "input_chars": input_chars,
+            "elapsed": round(time.monotonic() - t_m0, 1),
+        }
+
+    def _run():
+        t0 = time.monotonic()
+        last_err: Optional[Exception] = None
+        best_res: Optional[Dict[str, Any]] = None
+        fallback_used = False
+
+        for idx_m, cand_model in enumerate(model_chain):
+            if idx_m > 0:
+                fallback_used = True
+                print(f"🔄 [Consolidate] التحويل التلقائي إلى النموذج الاحتياطي: {cand_model}", flush=True)
+                if tr_id:
+                    _trace_event(
+                        tr_id, stage="openrouter", action="fallback_model",
+                        label=f"التحويل إلى النموذج الاحتياطي ({cand_model})",
+                        model=cand_model,
+                    )
+            try:
+                cand_res = _run_single_model(cand_model)
+                fn_defs = int((cand_res.get("pstats") or {}).get("defs", 0) or (cand_res.get("final_chk") or {}).get("footnote_count", 0))
+                # إذا كان البحث الأصلي يحتوي على حواشٍ وأسقطها النموذج الأساسي كلها، ننتقل للاحتياطي فورًا
+                if base_has_footnotes and fn_defs == 0 and idx_m + 1 < len(model_chain):
+                    best_res = cand_res
+                    print(
+                        f"⚠️ [Consolidate] أخرج {cand_model} صفر حاشية رغم وجود حواشٍ في الأصل — نجرب الاحتياطي {model_chain[idx_m + 1]}",
+                        flush=True,
+                    )
+                    continue
+                best_res = cand_res
+                break
+            except Exception as exc:
+                last_err = exc
+                print(f"⚠️ [Consolidate] تعثر النموذج {cand_model}: {exc}", flush=True)
+                continue
+
+        if best_res is None:
+            raise last_err or RuntimeError("تعذر إغلاق البحث عبر النموذج الأساسي والاحتياطي.")
+
+        reply_text = best_res["reply_text"]
+        used_model = best_res["model"]
+        unres = best_res["unres"]
+        pstats = best_res["pstats"]
+        final_chk = best_res["final_chk"]
+        cont_used = best_res["cont_used"]
         elapsed = round(time.monotonic() - t0, 1)
+
         audit_obj = _build_research_audit(
             reply_text,
             round_log=[{
                 "round": 1,
-                "tools": ["دمج وإغلاق البحث (بلا MCP)"] + (["استكمال الحواشي"] if cont_used else []),
+                "tools": (
+                    ["دمج وإغلاق البحث (بلا MCP)"]
+                    + ([f"احتياطي ({used_model})"] if fallback_used else [])
+                    + (["استكمال الحواشي"] if cont_used else [])
+                ),
                 "tool_errors": 0,
                 "round_sec": elapsed,
                 "elapsed_sec": elapsed,
@@ -28567,7 +28741,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             print_stats=pstats,
             unresolved=unres,
             duration_sec=elapsed,
-            model=model_id,
+            model=used_model,
             stages=["دمج الاستدراكات", "إغلاق البحث", "طباعة"],
         )
         merge_integrity = _audit_consolidation_integrity(
@@ -28599,14 +28773,20 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
                 "detail": "، ".join(f"{c['book']} {c['loc']}".strip() for c in merge_integrity["hallucinated_citations"][:5]),
             })
         print(
-            f"🔒 [Consolidate] أُغلق البحث ودُمج {len(amendments)} استدراك بالنموذج الأساسي "
-            f"{model_id} في {elapsed}ث (بلا MCP) — {pstats.get('defs', 0)} حاشية "
+            f"🔒 [Consolidate] أُغلق البحث ودُمج {len(amendments)} استدراك بنموذج "
+            f"{used_model}{' (احتياطي)' if fallback_used else ''} في {elapsed}ث (بلا MCP | "
+            f"إدخال={best_res['input_chars']} حرف، سقف إخراج={best_res['out_max_tok']}، سياق={best_res['ctx_max_tok']}) — "
+            f"{pstats.get('defs', 0)} حاشية "
             f"(اكتمال={final_chk['complete']}، سلامة الدمج={merge_integrity['base_preserved']}/{merge_integrity['base_total']})",
             flush=True,
         )
         return {
             "reply": reply_text,
-            "model": model_id,
+            "model": used_model,
+            "fallback_used": fallback_used,
+            "max_context_tokens": best_res["ctx_max_tok"],
+            "max_output_tokens": best_res["out_max_tok"],
+            "input_chars": best_res["input_chars"],
             "elapsed_sec": elapsed,
             "unresolved": unres,
             "print_stats": pstats,
@@ -33761,7 +33941,7 @@ def _parse_openrouter_model(m: dict) -> dict:
         "canonical_slug": m.get("canonical_slug") or m.get("id"),
         "name": m.get("name") or m.get("id"),
         "description": m.get("description", ""),
-        "context_length": m.get("context_length", 0),
+        "context_length": remember_model_context_length(m.get("id"), m.get("context_length")) or m.get("context_length", 0),
         "input_modalities": inputs or ["text"],
         "output_modalities": outputs or ["text"],
         "pricing": {

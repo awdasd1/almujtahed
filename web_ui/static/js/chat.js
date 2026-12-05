@@ -13479,14 +13479,9 @@ async function closeAndConsolidateResearch(amendIdx) {
     return;
   }
 
-  // اختيار نموذج أساسي صالح للدمج (تجاوز التسميات العربية مثل «إعداد نهائي من المحفوظ»)
-  const _uiSelectedModel = (document.getElementById('chatModelSelect') && document.getElementById('chatModelSelect').value)
-    || localStorage.getItem('almojtahed_active_chat_model')
-    || '';
-  const _isValidModelId = (m) => /^[~]?[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+$/.test(String(m || '').trim());
-  const primaryModel = [baseMsg.model, amendMsg.model, _uiSelectedModel, '~anthropic/claude-sonnet-latest']
-    .map(m => String(m || '').trim())
-    .find(_isValidModelId) || '~anthropic/claude-sonnet-latest';
+  // نموذج الإغلاق المخصّص السريع واسع السياق (google/gemini-3.8-flash + احتياطي google/gemini-4-neon)
+  const primaryModel = 'google/gemini-3.8-flash';
+  const fallbackModel = 'google/gemini-4-neon';
   const _provKeys = (typeof readProviderKeys === 'function') ? readProviderKeys() : {};
   const _apiKey = (_provKeys && _provKeys.openrouter) || localStorage.getItem('almojtahed_openrouter_key') || '';
   const container = document.getElementById('chatMessagesContainer') || document.getElementById('chatMessages');
@@ -13498,7 +13493,7 @@ async function closeAndConsolidateResearch(amendIdx) {
     <div class="message-avatar">مج</div>
     <div class="message-content">
       <span style="display:inline-block;animation:pulse 1.2s infinite;font-size:13.5px;color:var(--text-muted);">
-        🔒 جارٍ إغلاق البحث ودمج ${amendments.length} استدراك وإعادة التنسيق عبر النموذج الأساسي «<strong>${escapeHtml(cleanModelDisplayName(primaryModel))}</strong>» (دون إرسال طلبات للـ MCP)…
+        🔒 جارٍ إغلاق البحث ودمج ${amendments.length} استدراك وإعادة التنسيق بأقصى سعة عبر «<strong>${escapeHtml(cleanModelDisplayName(primaryModel))}</strong>» (احتياطي: ${escapeHtml(cleanModelDisplayName(fallbackModel))} — بلا MCP)…
       </span>
       <div class="lt-bubble-bar">
         <button type="button" class="lt-trace-open-btn" onclick="openLiveTraceModal('${liveTraceId}')">
