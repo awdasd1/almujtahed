@@ -16700,67 +16700,67 @@ def _targeted_specialist_passages(
         v_queries = _extract_verse_search_phrases(query, all_anchors)
         q_ids = _keep(_TAFSIR_WAQF_QIRAAT_BOOKS) or scoped_ids or list(_TAFSIR_WAQF_QIRAAT_BOOKS)
         out_w = _fts_fetch_passages_for_books(
-            v_queries[:6], q_ids, limit_per_book=2, max_total=18,
+            v_queries[:4], q_ids, limit_per_book=2, max_total=14,
             layer_label="أمهات الوقف والابتداء والقراءات وإعراب القرآن", mode="phrase", death_max=death_max,
         )
-        if len(out_w) < 8:
+        if len(out_w) < 4:
             extra_w = _fts_fetch_passages_for_books(
-                v_queries[:5], q_ids, limit_per_book=2, max_total=14,
+                v_queries[:3], q_ids, limit_per_book=1, max_total=10,
                 layer_label="أمهات الوقف والقراءات (بحث كلمي)", mode="words", death_max=death_max,
             )
             seen_w = {_citation_identity(x) for x in out_w}
             out_w.extend([x for x in extra_w if _citation_identity(x) not in seen_w])
-        return out_w[:18]
+        return out_w[:14]
 
     # 6) وكيل التفسير بالمأثور وأقوال السلف وأسباب النزول
     if ("مأثور" in name or "ماثور" in name or "tafsir_mathur" in aid.lower()):
         v_queries = _extract_verse_search_phrases(query, all_anchors + req_athars)
         tm_ids = _keep(_TAFSIR_MATHUR_BOOKS) or scoped_ids or list(_TAFSIR_MATHUR_BOOKS)
         out_tm = _fts_fetch_passages_for_books(
-            v_queries[:6], tm_ids, limit_per_book=2, max_total=18,
+            v_queries[:4], tm_ids, limit_per_book=2, max_total=14,
             layer_label="أمهات التفسير بالمأثور وأقوال السلف وأسباب النزول", mode="phrase", death_max=death_max,
         )
-        if len(out_tm) < 8:
+        if len(out_tm) < 4:
             extra_tm = _fts_fetch_passages_for_books(
-                v_queries[:5], tm_ids, limit_per_book=2, max_total=14,
+                v_queries[:3], tm_ids, limit_per_book=1, max_total=10,
                 layer_label="أمهات التفسير بالمأثور (بحث كلمي)", mode="words", death_max=death_max,
             )
             seen_tm = {_citation_identity(x) for x in out_tm}
             out_tm.extend([x for x in extra_tm if _citation_identity(x) not in seen_tm])
-        return out_tm[:18]
+        return out_tm[:14]
 
     # 7) وكيل التفسير التحليلي والبلاغي وأحكام القرآن (أو أي وكيل تفسير عام)
     if ("تفسير" in name or "التفسير" in name or "أحكام القرآن" in name or "tafsir" in aid.lower()):
         v_queries = _extract_verse_search_phrases(query, all_anchors)
         ta_ids = _keep(_TAFSIR_ANALYTICAL_BOOKS) or scoped_ids or list(_TAFSIR_ANALYTICAL_BOOKS)
         out_ta = _fts_fetch_passages_for_books(
-            v_queries[:6], ta_ids, limit_per_book=2, max_total=18,
+            v_queries[:4], ta_ids, limit_per_book=2, max_total=14,
             layer_label="أمهات التفسير التحليلي والبياني وأحكام القرآن", mode="phrase", death_max=death_max,
         )
-        if len(out_ta) < 8:
+        if len(out_ta) < 4:
             extra_ta = _fts_fetch_passages_for_books(
-                v_queries[:5], ta_ids, limit_per_book=2, max_total=14,
+                v_queries[:3], ta_ids, limit_per_book=1, max_total=10,
                 layer_label="أمهات التفسير التحليلي (بحث كلمي)", mode="words", death_max=death_max,
             )
             seen_ta = {_citation_identity(x) for x in out_ta}
             out_ta.extend([x for x in extra_ta if _citation_identity(x) not in seen_ta])
-        return out_ta[:18]
+        return out_ta[:14]
 
     # 8) استرجاع مسبق شامل لأي وكيل تخصصي له نطاق كتب محدد (العقيدة، القواعد، التاريخ، الفتاوى، المظانّ الخاصة)
     if scoped_ids:
-        gen_queries = _extract_verse_search_phrases(query, all_anchors) or all_anchors[:5]
+        gen_queries = _extract_verse_search_phrases(query, all_anchors) or all_anchors[:4]
         out_g = _fts_fetch_passages_for_books(
-            gen_queries[:5], scoped_ids, limit_per_book=2, max_total=14,
+            gen_queries[:4], scoped_ids, limit_per_book=2, max_total=12,
             layer_label=f"نطاق كتب {name or 'الوكيل التخصصي'}", mode="phrase", death_max=death_max,
         )
-        if len(out_g) < 6:
+        if len(out_g) < 4:
             extra_g = _fts_fetch_passages_for_books(
-                gen_queries[:4], scoped_ids, limit_per_book=2, max_total=12,
+                gen_queries[:3], scoped_ids, limit_per_book=1, max_total=8,
                 layer_label=f"نطاق كتب {name or 'الوكيل التخصصي'} (بحث كلمي)", mode="words", death_max=death_max,
             )
             seen_g = {_citation_identity(x) for x in out_g}
             out_g.extend([x for x in extra_g if _citation_identity(x) not in seen_g])
-        return out_g[:14]
+        return out_g[:12]
 
     return []
 
@@ -18104,7 +18104,7 @@ def _answer_toc(reply: str) -> str:
 # «تقرير البحث»، ويُحفظ سجل المخاطر وحزمة البحث (التقارير وسجل الأدلة)
 # مع البحث نفسه للمحاسبة وإعادة التوليف والمقارنة عبر الإصدارات.
 # ════════════════════════════════════════════════════════════════════
-_RISK_OFFICER_MODELS = ["meta/muse-wonder", "~anthropic/claude-sonnet-latest"]
+_RISK_OFFICER_MODELS = ["google/gemini-3.8-flash", "~anthropic/claude-sonnet-latest"]
 _RISK_CLS_ORDER = {"عالية": 0, "متوسطة": 1, "منخفضة": 2}
 _RISK_ICONS = {"عالية": "🔴", "متوسطة": "🟡", "منخفضة": "⚪"}
 # حدود الانحراف المعتمدة (شهية المخاطرة الافتراضية للباحث):
@@ -19244,8 +19244,8 @@ def _risk_officer_memo(events, *, question, group, manager_model, ledger,
             model_id=officer,
             messages=[{"role": "system", "content": _sys},
                       {"role": "user", "content": dossier_text}],
-            api_key=api_key, temperature=0.2, max_tokens=12000,
-            timeout=300, thinking_level="high") or ""
+            api_key=api_key, temperature=0.2, max_tokens=3072,
+            timeout=90, thinking_level="low") or ""
         memo = memo.strip()
         if len(memo) < 200:
             raise ValueError("مذكرة قصيرة")
@@ -24633,6 +24633,23 @@ def _openrouter_chat_read(key: str, payload: dict) -> dict:
     وربط تلقائي بمتابعة الطلب الحي (1.10.967)."""
     cur_payload = dict(payload)
     model_id = str(cur_payload.get("model") or "").strip()
+    # ⚡ 1.11.1: تفعيل Anthropic Prompt Caching تلقائيًا على رسائل النظام والسياق الطويل (وفر ~90% في جولات الأدوات)
+    if "anthropic/" in model_id.lower() and isinstance(cur_payload.get("messages"), list):
+        _cached_msgs = []
+        _marked_user = False
+        for _cm in cur_payload["messages"]:
+            if isinstance(_cm, dict) and isinstance(_cm.get("content"), str):
+                _r = _cm.get("role")
+                _txt = _cm["content"]
+                if _r == "system" and len(_txt) >= 1800:
+                    _cm = dict(_cm)
+                    _cm["content"] = [{"type": "text", "text": _txt, "cache_control": {"type": "ephemeral"}}]
+                elif _r == "user" and not _marked_user and len(_txt) >= 3500:
+                    _cm = dict(_cm)
+                    _cm["content"] = [{"type": "text", "text": _txt, "cache_control": {"type": "ephemeral"}}]
+                    _marked_user = True
+            _cached_msgs.append(_cm)
+        cur_payload["messages"] = _cached_msgs
     _tr_id = _current_trace_id()
     _tr_t0 = time.monotonic()
     if _tr_id:
@@ -24969,6 +24986,10 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     depth_norm = _normalize_research_depth(research_depth)
     eff_max_rounds = int(max_rounds)
     model_max_out = resolve_model_max_output_tokens(model)
+    if collect_citations:
+        # وكلاء الجمع والتحرير التخصصي: إخراج كثيف منضبط بلا إطناب مكرر يحفظ كل الشواهد ويمنع تضخم سياق المدير
+        _worker_cap = 4096 if depth_norm == "brief" else (8192 if depth_norm == "detailed" else 6144)
+        model_max_out = min(model_max_out, _worker_cap)
     if depth_norm == "brief":
         eff_max_rounds = min(eff_max_rounds, 5)
         _has_think = str(thinking_level or "").strip().lower() not in ("", "none", "off", "0", "false")
@@ -25238,17 +25259,33 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         print(f"🔁 [MCP Loop] {model} جولة {rnd}: {names} "
               f"({now_t - t0:.0f}ث تراكمي)", flush=True)
         payload["messages"] = dialog
-        data = read(payload)
-    # إغلاق اضطراري نظيف بعد استنفاد جولات الأدوات:
-    # نُحذِف tools/tool_choice ونضيف رسالة user صريحة تطلب كتابة التقرير النهائي من نتائج الأدوات
-    # (لأن كثيرًا من نماذج OpenRouter كـ Gemini/Claude ترجع نصًا فارغًا عند إرسال tool_choice="none"
-    # وآخر رسالة في الحوار role=tool أو عند بقاء تعريف tools في الطلب).
+        # ⚡ 1.11.1: في الجولة الأخيرة لا نُعيد استدعاء النموذج بـ tools ثم نرمي ناتجه!
+        # ننتقل مباشرةً إلى نداء الإغلاق الواحد النظيف (_close_payload) فيُكتب التقرير النهائي مرة واحدة فقط.
+        if rnd < eff_max_rounds:
+            data = read(payload)
+        else:
+            data = None
+    # إن كان آخر نداء قد أعاد التقرير النهائي بالفعل بلا طلب أدوات فاعتمدْه فورًا دون إعادة كتابة!
+    if isinstance(data, dict) and not data.get("error"):
+        _tail_msg = (data.get("choices") or [{}])[0].get("message") or {}
+        if not (_tail_msg.get("tool_calls") or []) and (_tail_msg.get("content") or "").strip():
+            _tail_txt = (_tail_msg.get("content") or "").strip()
+            print(f"🔁 [MCP Loop] {model} أُغلق مباشرة بناتج الجولة الأخيرة بعد {time.time() - t0:.0f}ث", flush=True)
+            return {
+                "text": _tail_txt,
+                "rounds": eff_max_rounds,
+                "trace": trace,
+                "round_log": round_log,
+                "elapsed_sec": round(max(0.0, time.time() - t0), 1),
+                "citations": collected_cites,
+            }
+    # إغلاق اضطراري نظيف بعد استنفاد جولات الأدوات (استدعاء واحد فقط):
     dialog.append({
         "role": "user",
         "content": (
-            "انتهت جولات استدعاء الأدوات. حرّر الآن تقريرك التخصصي الكامل فورًا بناءً على النصوص "
-            "والشواهد التي أرجعتها الأدوات أعلاه حصرًا، مع ذكر الإحالة الدقيقة لكل شاهد (رقم الكتاب والجزء والصفحة كما وردت). "
-            "لا تطلب أي أداة جديدة."
+            "انتهت جولات استدعاء الأدوات. حرّر الآن تقريرك التخصصي الكامل والمحكم فورًا بناءً على النصوص "
+            "والشواهد التي أرجعتها الأدوات أعلاه حصرًا، مع ذكر الإحالة الدقيقة لكل شاهد (رقم الكتاب والجزء والصفحة كما وردت) "
+            "وبإيجاز علمي كثيف بلا تكرار للنصوص نفسها مرتين. لا تطلب أي أداة جديدة."
         ),
     })
     _close_payload = {
@@ -25256,7 +25293,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         if k not in ("tools", "tool_choice")
     }
     _close_payload["messages"] = dialog
-    _close_payload["max_tokens"] = max(int(_close_payload.get("max_tokens") or 0), 8192)
+    _close_payload["max_tokens"] = min(max(int(_close_payload.get("max_tokens") or 0), 6144), model_max_out)
     data = read(_close_payload)
     _close_msg = ((data.get("choices") or [{}])[0].get("message") or {})
     text = (_close_msg.get("content") or "").strip()
@@ -30776,7 +30813,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "   - استدعِ `locate_in_book` أو `search_library` بعبارة قصيرة (كلمتين فقط لا جملة طويلة!) فقط إذا احتجت التحقق من أصل مهم مفقود في نطاقك (مثل `#5841 بداية المجتهد` في أسباب الخلاف، أو متن حديث في دواوين السنن).\n"
                     "٣- **انضباط بطاقات الأدلة والإحالات**: ابدأ تقريرك إلزامًا بقسم «بطاقات الأدلة» (بطاقة مرقمة لكل شاهد مؤثر تشمل: الدعوى + الإحالة المعتمدة منسوخة حرفيًا `#book_id العنوان (ج-ص)` + النص الحرفي كاملًا + نوع البطاقة والمذهب/الطبقة)، ثم «التحرير التخصصي المبني على البطاقات».\n"
                     "٤- **ضبط اللغة والمصادر**: استبعد أي شاهد لغوي في معنى لا يمتّ لمصطلح المسألة (كالثوب واللباس في مسألة التثويب)، ولا توثّق اللغة من شروح الحديث والفقه، ووازِن بين كتب المذهب الواحد، ولا تُخمّن أبدًا رقم جزء أو صفحة من الذاكرة.\n"
-                    "٥- **انضباط الأسلوب الأكاديمي**: يُمنع افتتاح التقرير بـ«ملاحظة منهجية» أو «تمهيد منهجي» أو ذكر أسماء أدوات برمجية (`search_library` / `hadith_dossier`) أو التبرير الإجرائي؛ ادخل مباشرةً في بطاقات الأدلة والتحرير العلمي."
+                    "٥- **انضباط الأسلوب الأكاديمي والإيجاز الكثيف**: يُمنع افتتاح التقرير بـ«ملاحظة منهجية» أو ذكر أسماء أدوات برمجية؛ ادخل مباشرةً في بطاقات الأدلة (بإحالتها ونصها الحرفي الموجز الدال) ثم خلاصة تحليلية مركزة بلا إعادة سرد النصوص نفسها مرتين (هدفك تقرير محكم كثيف في حدود 1200–2400 كلمة ليتمكن المدير من استيعاب كل الفريق بسرعة ودقة)."
                 )
             else:
                 _method_rules = (
@@ -30785,7 +30822,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "٢- **إتمام النصوص المبتورة إلزامي**: إذا انتهت الصفحة قبل تمام حديث أو قول فقهي مهم فاستدعِ فورًا `read_pages_batch` للصفحة التالية (`page + 1`).\n"
                     "٣- **ضبط اللغة وأسباب الخلاف وتوازن المصادر**: استبعد أي شاهد لغوي خارج مصطلح المسألة، واستصحب أمهات الخلاف العالي (`#5841 بداية المجتهد` و`#5653 الأوسط`)، ووازِن بين مصادر المذهب الواحد (3–4 بطاقات كحد أقصى للكتاب الواحد).\n"
                     "٤- **انضباط الإحالة والجزء والصفحة**: انسخ رقم الكتاب (#) والجزء والصفحة حرفيًا كما أرجعتها الأداة ولا تُخمّن من الذاكرة؛ ابدأ التقرير ببطاقات أدلة مرقمة (`#book_id الكتاب (ج-ص)`) ثم التحرير التخصصي المركز.\n"
-                    "٥- يُمنع افتتاح التقرير بملاحظات إجرائية أو ذكر أسماء الأدوات البرمجية؛ ادخل مباشرةً في بطاقات الأدلة والتحرير العلمي."
+                    "٥- **الإيجاز الكثيف بلا تكرار**: يُمنع افتتاح التقرير بملاحظات إجرائية أو ذكر أسماء الأدوات؛ ادخل مباشرةً في بطاقات الأدلة ثم خلاصة تحليلية مركزة في حدود 1200–2400 كلمة بلا إعادة سرد النصوص نفسها مرتين."
                 )
             _sys_parts = [
                 f"أنت الوكيل التخصصي: «{ag_name_l}»." + (f" تخصصك: {ag_desc_l}." if ag_desc_l else ""),
@@ -30797,8 +30834,18 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             ]
             sys_p = "\n\n".join(p for p in _sys_parts if p and p.strip())
             if _hybrid_prefed:
+                # انتقاء متوازن التنوع (صفحة من كل كتاب أولًا ثم الثانية) بحد 16 شاهدًا × 1500 حرف لمنع تضخم السياق مع حفظ 100% من تنوع الكتب
+                _div_first, _div_rest, _seen_bk = [], [], set()
+                for _pc in _pre_cits:
+                    _bk = _book_id_value(_pc.get("book_id")) or str(_pc.get("title") or "")
+                    if _bk not in _seen_bk:
+                        _seen_bk.add(_bk)
+                        _div_first.append(_pc)
+                    else:
+                        _div_rest.append(_pc)
+                _prompt_cits = (_div_first + _div_rest)[:16]
                 _pre_blocks: List[str] = []
-                for _pi, _pc in enumerate(_pre_cits, 1):
+                for _pi, _pc in enumerate(_prompt_cits, 1):
                     _plbl = _approved_citation_label(_pc)
                     _pauth = str(_pc.get("author") or "").strip()
                     _ptags = []
@@ -30807,13 +30854,13 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if _pc.get("fiqh_header"):
                         _ptags.append(f"[رأس المسألة: {_pc['fiqh_header']}]")
                     _ptag_s = (" " + " ".join(_ptags)) if _ptags else ""
-                    _psnip = _full_page_snippet(_pc, cap=2400) if callable(globals().get("_full_page_snippet")) else str(_pc.get("snippet") or "")[:2400]
+                    _psnip = _full_page_snippet(_pc, cap=1500) if callable(globals().get("_full_page_snippet")) else str(_pc.get("snippet") or "")[:1500]
                     _pre_blocks.append(f"{_pi}. الإحالة المعتمدة: {_plbl} | المصنف: {_pauth}{_ptag_s}\n   النص: {_psnip}")
                 _user_content = (
                     f"موضوع المسألة البحثية:\n{topic}\n\n"
-                    f"الشواهد التراثية المسترجعة والمضبوطة من نطاق كتبك ({len(_pre_cits)} شاهدًا موثقًا من الشاملة):\n\n"
+                    f"الشواهد التراثية المسترجعة والمضبوطة من نطاق كتبك ({len(_prompt_cits)} شاهدًا موثقًا من الشاملة):\n\n"
                     + "\n\n".join(_pre_blocks)
-                    + "\n\nحرّر الآن تقريرك التخصصي المفصّل (قسم «بطاقات الأدلة» ثم «التحرير التخصصي») معتمدًا على هذه الشواهد المرفقة، ولا تستدعِ أداةً إلا لإتمام صفحة مبتورة أو استدراك أصل محوري مفقود."
+                    + "\n\nحرّر الآن تقريرك التخصصي الكثيف والمركّز (قسم «بطاقات الأدلة» ثم «الخلاصة التحليلية») معتمدًا على هذه الشواهد المرفقة بلا تكرار، ولا تستدعِ أداةً إلا لإتمام صفحة مبتورة أو استدراك أصل محوري مفقود."
                 )
             else:
                 _user_content = f"موضوع المسألة البحثية:\n{topic}"
@@ -43582,15 +43629,15 @@ def _mcp_engineer_role_profile(role_tier: str, pace: str, depth: str) -> Dict[st
             "rounds": 2,
         },
         "hadith_critic": {
-            "model": "~anthropic/claude-sonnet-latest",
+            "model": "~anthropic/claude-sonnet-latest" if pace == "deep" else "google/gemini-3.8-flash",
             "thinking": tmap["hadith_critic"],
             "extract_count": int(round(120 * depth_scale)),
             "pool_size": 1200,
             "search_mode": "hybrid",
-            "rounds": 3 if pace == "deep" else 2,
+            "rounds": 2,
         },
         "analytical": {
-            "model": "~anthropic/claude-sonnet-latest" if pace != "fast" else "google/gemini-3.8-flash",
+            "model": "~anthropic/claude-sonnet-latest" if pace == "deep" else "google/gemini-3.8-flash",
             "thinking": tmap["analytical"],
             "extract_count": int(round(115 * depth_scale)),
             "pool_size": 1200,
@@ -43598,7 +43645,7 @@ def _mcp_engineer_role_profile(role_tier: str, pace: str, depth: str) -> Dict[st
             "rounds": 2,
         },
         "khilaf_debate": {
-            "model": "~openai/gpt-sol-latest" if pace != "fast" else "google/gemini-3.8-flash",
+            "model": "google/gemini-3.8-flash",
             "thinking": tmap["khilaf_debate"],
             "extract_count": int(round(105 * depth_scale)),
             "pool_size": 1100,
@@ -43760,8 +43807,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "search_mode": prof["search_mode"],
             "use_hybrid": prof["search_mode"] != "semantic",
             "temp": 0.2,
-            "max_tokens": 16384,
-            "maxTokens": 16384,
+            "max_tokens": 8192,
+            "maxTokens": 8192,
             "context_tokens": 1048576,
             "max_rounds": override_rounds if override_rounds is not None else prof["rounds"],
             "books": clean_books,
@@ -43831,7 +43878,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "madhhab_collector",
             t_mathur,
             f"أنت خبير التفسير بالمأثور وأقوال السلف في الآية. استخرج أقوال الصحابة والتابعين ومرويات أسباب النزول وقراءات مصاحف الصحابة (كابن مسعود وأبيّ) مسندةً من الطبري وابن أبي حاتم وعبد الرزاق وابن كثير والبغوي والدر المنثور، وميّز الثابت من الضعيف بدقة تامة.{issue_ctx_line}{athar_hint}",
-            override_rounds=3,
+            override_rounds=2,
         )
         _add_worker(
             "ag_tafsir_analytical",
@@ -43840,7 +43887,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "analytical",
             t_ray,
             f"أنت خبير التفسير التحليلي والبياني وأحكام القرآن. حرّر وجوه تفسير الآية ومذاهب المفسرين بتسلسل تاريخي (ابن عطية، القرطبي، الزمخشري، الرازي، أبو حيان، البيضاوي، الجصاص، ابن العربي، ومن في السقف الزمني)، وبيّن أسباب الخلاف التفسيري والموازنة العلمية بين الأقوال.{issue_ctx_line}",
-            override_rounds=3,
+            override_rounds=2,
         )
         _add_worker(
             "ag_tafsir_qiraat_waqf",
@@ -43849,7 +43896,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "khilaf_debate",
             t_waqf,
             f"أنت خبير القراءات والوقف والابتداء وإعراب القرآن وعلومه. حرّر من كتب الوقف والابتداء (إيضاح ابن الأنباري، المكتفى للداني، القطع والائتناف للنحاس، منار الهدى) مراتبَ الوقف في الآية وأقوال القراء فيها، وحرّر من كتب الإعراب والمعاني (النحاس، الدر المصون، العكبري، الفراء، الزجاج، النشر لابن الجزري) أوجه الإعراب (العطف والاستئناف والحال والخبر) والقراءات المتواترة والشاذة ومصاحف الصحابة وأثر كل وجه في المعنى التفسيري.{issue_ctx_line}",
-            override_rounds=3,
+            override_rounds=2,
         )
 
     elif rtype == "aqidah":
