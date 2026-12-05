@@ -330,11 +330,13 @@ document.addEventListener('DOMContentLoaded', () => {
   setupEventListeners();
   initFontSystem();
 
-  // استعادة التبويب النشط من الـ URL hash أو التخزين المحلي
+  // استعادة التبويب النشط من الـ URL hash أو التخزين المحلي (البوابة الافتراضية: مهندس المشاريع 1.10.995)
   const hashTab = (window.location.hash || '').replace('#', '');
-  const savedTab = hashTab || localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB) || 'search';
-  if (['search', 'chat', 'agents', 'projects', 'manuscripts', 'providers', 'tools', 'archive'].includes(savedTab)) {
+  const savedTab = hashTab || localStorage.getItem(STORAGE_KEYS.ACTIVE_TAB) || 'projects';
+  if (['projects', 'search', 'chat', 'agents', 'manuscripts', 'providers', 'tools', 'archive', 'compare', 'reading', 'designs'].includes(savedTab)) {
     switchMainTab(savedTab);
+  } else {
+    switchMainTab('projects');
   }
 });
 

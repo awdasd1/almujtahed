@@ -1,0 +1,1273 @@
+// =============================================================================
+// 🧭 مهندس المشاريع الموحّد عبر MCP (Unified MCP Research Engineer — 1.10.995)
+// يجمع بين الوضع الآلي والوضع المخصّص (9 لوحات تتابعية ذكية) + مُجمّع فريق MCP
+// ويبقي هندسة المخطوطات وهندسة الأبحاث الحالية مستقلتين كما هما.
+// =============================================================================
+
+(function () {
+  'use strict';
+
+  const RESEARCH_TYPES = [
+    { id: 'fiqh', label: 'فقه', icon: '⚖️', hint: 'مسائل فقهية ومذاهب وأدلة' },
+    { id: 'hadith', label: 'حديث', icon: '📜', hint: 'تخريج وعلل وأسانيد وشروح' },
+    { id: 'tafsir', label: 'تفسير', icon: '📖', hint: 'مأثور وتحليلي وأحكام قرآن' },
+    { id: 'aqidah', label: 'عقيدة', icon: '🕌', hint: 'أصول الاعتقاد والفرق والردود' },
+    { id: 'usul', label: 'أصول فقه', icon: '🏛️', hint: 'قواعد استنباط ومدارس أصولية' },
+    { id: 'qawaid', label: 'قواعد وفروق وأشباه ونظائر ومقاصد', icon: '🧩', hint: 'قواعد كلية وفروق ومقاصد' },
+    { id: 'lugha', label: 'لغة', icon: '🖋️', hint: 'معاجم وغريب ونحو وبلاغة' },
+    { id: 'tarikh', label: 'تاريخ', icon: '🕰️', hint: 'سيرة وتراجم وطبقات وحوليات' },
+    { id: 'fatawa', label: 'فتاوى', icon: '📋', hint: 'نوازل وتكييف فقهي وفتاوى' },
+    { id: 'custom', label: 'مخصّص', icon: '✨', hint: 'تحديد حر أو جمع عدة فنون' },
+  ];
+
+  const TIME_SCOPES = [
+    { id: 'heritage_1000', label: 'تراثي أصيل (قبل 1000هـ)', death_max: 1000, desc: 'الأمهات المتقدمة والوسيطة حتى القرن العاشر الهجري' },
+    { id: 'heritage_1300', label: 'تراثي شامل (قبل 1300هـ)', death_max: 1300, desc: 'جميع كتب التراث وحواشيه قبل عام 1300هـ' },
+    { id: 'contemporary', label: 'معاصر (بعد 1300هـ)', death_max: null, desc: 'الكتب والدراسات والقرارات المعاصرة بعد 1300هـ' },
+    { id: 'all', label: 'عام (جميع الأزمنة)', death_max: null, desc: 'مفتوح على جميع العصور دون قيد زمني' },
+    { id: 'custom', label: 'مخصّص (تحديد سنة وفاة)', death_max: null, desc: 'لا يتجاوز البحث أي كتاب توفي مؤلفه بعد السنة المحددة' },
+  ];
+
+  const DOMAIN_OPTIONS_MAP = {
+    fiqh: {
+      title: 'المذاهب الفقهية المستهدفة',
+      subtitle: 'اختر مذهبًا أو أكثر أو «مقارن» ليُبنى لكل مذهب وكيل MCP مستقل بكتبه المحققة',
+      multi: true,
+      options: [
+        { id: 'salaf', label: 'فقه السلف (الصحابة والتابعين)', desc: 'المصنفات والموطأ والأوسط والاستذكار' },
+        { id: 'hanafi', label: 'حنفي', desc: 'الأصل والمبسوط والبدائع والهداية وفتح القدير والبحر الرائق' },
+        { id: 'maliki', label: 'مالكي', desc: 'المدونة والتمهيد والاستذكار والذخيرة ومواهب الجليل' },
+        { id: 'shafii', label: 'شافعي', desc: 'الأم والحاوي والمهذب والروضة والتحفة والمغني' },
+        { id: 'hanbali', label: 'حنبلي', desc: 'المغني والفروع والإنصاف والإقناع' },
+        { id: 'zahiri', label: 'ظاهري', desc: 'المحلى لابن حزم ومراتب الإجماع' },
+        { id: 'comparative', label: 'مقارن (جميع المذاهب + السلف + الخلاف)', desc: 'يشمل السلف والمذاهب الخمسة وأسباب الخلاف والإجماع' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد مقارنة بين مذهبين أو مدرسة بعينها' },
+      ],
+    },
+    hadith: {
+      title: 'مسار الدراسة الحديثية',
+      subtitle: 'حدّد محاور العمل الحديثي لتشكيل وكلاء التخريج والعلل والشروح',
+      multi: true,
+      options: [
+        { id: 'takhrij', label: 'تخريج من الصحيحين والتسعة والدواوين', desc: 'استقصاء مواضع الحديث وألفاظه من الأمهات' },
+        { id: 'ilal', label: 'دراسة الأسانيد والعلل والرجال', desc: 'كتب العلل والأطراف والتخريج المحققة' },
+        { id: 'shuruh', label: 'فقه الحديث وشروحه المحكّمة', desc: 'فتح الباري وشرح النووي وطرح التثريب والتمهيد' },
+        { id: 'turuq', label: 'جمع الطرق والمقارنة بين الروايات', desc: 'بيان الفروق والزيادات والمتابعات والشواهد' },
+        { id: 'custom', label: 'مخصّص', desc: 'توجيه حديثي خاص' },
+      ],
+    },
+    tafsir: {
+      title: 'اتجاه الدراسة التفسيرية',
+      subtitle: 'اختر منهج التفسير المستهدف للآيات ومظانّه',
+      multi: true,
+      options: [
+        { id: 'mathur', label: 'التفسير بالمأثور (الصحابة والتابعون)', desc: 'الطبري وابن كثير والبغوي والدر المنثور' },
+        { id: 'analytical', label: 'التفسير التحليلي والبلاغي', desc: 'التحرير والتنوير والبحر المحيط والرازي' },
+        { id: 'ahkam', label: 'تفسير آيات الأحكام', desc: 'القرطبي والجصاص وابن العربي' },
+        { id: 'ulum', label: 'علوم القرآن (القراءات وأسباب النزول والنسخ)', desc: 'توثيق أسباب النزول وتوجيه القراءات' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد مفسّرين أو محور معيّن' },
+      ],
+    },
+    aqidah: {
+      title: 'محور البحث العقدي',
+      subtitle: 'حدّد مسار التأصيل العقدي والمقارنة',
+      multi: true,
+      options: [
+        { id: 'salaf_aqidah', label: 'أصول الاعتقاد ومذهب السلف', desc: 'كتب السنة والاعتقاد المسندة والمحققين' },
+        { id: 'asma_sifat', label: 'الأسماء والصفات والألوهية', desc: 'التأصيل النقلي والعقلي الموثق' },
+        { id: 'sects', label: 'المقالات والفِرَق والردود', desc: 'توثيق أقوال الفرق ومناقشتها علميًا' },
+        { id: 'comparative', label: 'مقارن بين المدارس الكلامية والسلفية', desc: 'تحرير محل النزاع والمآخذ العقدية' },
+        { id: 'custom', label: 'مخصّص', desc: 'توجيه عقدي خاص' },
+      ],
+    },
+    usul: {
+      title: 'المدرسة والمنهج الأصولي',
+      subtitle: 'حدّد المدارس الأصولية وربط القاعدة بالفروع',
+      multi: true,
+      options: [
+        { id: 'jumhur', label: 'طريقة الجمهور (المتكلمين)', desc: 'الشافعية والمالكية والحنابلة' },
+        { id: 'hanafiyyah', label: 'طريقة الحنفية (الفقهاء)', desc: 'أصول السرخسي والبزدوي وتيسير التحرير' },
+        { id: 'comparative', label: 'مقارن مع ثمرة الخلاف وتخريج الفروع', desc: 'تحرير المسألة الأصولية وأثرها الفقهي' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد مدرسة أو مصنّف أصولي' },
+      ],
+    },
+    qawaid: {
+      title: 'محور القواعد والفروق والمقاصد',
+      subtitle: 'اختر التركيز المنهجي للبحث',
+      multi: true,
+      options: [
+        { id: 'qawaid_kubra', label: 'القواعد الفقهية والضوابط', desc: 'صياغة القاعدة وتأصيلها واستثناءاتها' },
+        { id: 'furuq', label: 'الفروق والأشباه والنظائر', desc: 'الفروق للقرافي والأشباه لابن نجيم والسيوطي' },
+        { id: 'maqasid', label: 'المقاصد الشرعية والمصالح', desc: 'الموافقات للشاطبي وقواعد الأحكام للعز' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد قاعدة أو مقصد معيّن' },
+      ],
+    },
+    lugha: {
+      title: 'مسار الدراسة اللغوية',
+      subtitle: 'حدّد مجالات اللغة المستهدفة',
+      multi: true,
+      options: [
+        { id: 'lexicon', label: 'المعاجم وتقطيع الجذور والغريب', desc: 'لسان العرب والمصباح والنهاية والمقاييس' },
+        { id: 'nahw', label: 'النحو والصرف والتوجيه الإعرابي', desc: 'أمهات النحو وشواهد العرب' },
+        { id: 'balagha', label: 'البلاغة والبيان والفروق اللغوية', desc: 'المعاني والبيان والفروق لأبي هلال' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد مبحث لغوي خاص' },
+      ],
+    },
+    tarikh: {
+      title: 'مجال الدراسة التاريخية',
+      subtitle: 'اختر المحور التاريخي والتحقيقي',
+      multi: true,
+      options: [
+        { id: 'sirah', label: 'السيرة النبوية والمغازي', desc: 'مصادر السيرة المسندة والمحققة' },
+        { id: 'tarajim', label: 'التراجم والطبقات والأعلام', desc: 'سير أعلام النبلاء والطبقات وتاريخ الإسلام' },
+        { id: 'annals', label: 'الحوليات والوقائع والتحقق الزمني', desc: 'تتبع الحوادث والسنوات ومقارنة الروايات' },
+        { id: 'custom', label: 'مخصّص', desc: 'حقبة أو قضية تاريخية محددة' },
+      ],
+    },
+    fatawa: {
+      title: 'مسار الفتاوى والنوازل',
+      subtitle: 'حدّد طبيعة الفتوى والتخريج الفقهي',
+      multi: true,
+      options: [
+        { id: 'nawazil', label: 'نوازل معاصرة وتكييف فقهي', desc: 'التصوير الدقيق والتكييف والتخريج على الأصول' },
+        { id: 'madhhab_fatwa', label: 'فتوى مذهبية على المعتمد', desc: 'المعتمد في المذهب وكتب الفتاوى' },
+        { id: 'majami', label: 'مقارنة قرارات المجامع الفقهية', desc: 'ربط التأصيل التراثي بقرارات المجامع' },
+        { id: 'custom', label: 'مخصّص', desc: 'توجيه خاص بالفتوى' },
+      ],
+    },
+    custom: {
+      title: 'التفصيل التخصصي للبحث المخصّص',
+      subtitle: 'حدّد المدارس أو المحاور أو الزوايا العلمية التي تريد تغطيتها',
+      multi: true,
+      options: [
+        { id: 'comparative', label: 'منهج مقارن شامل بين الاتجاهات', desc: 'عرض وتحرير وموازنة علمية شاملة' },
+        { id: 'custom', label: 'تخصيص حر (اكتب أدناه)', desc: 'توجيه خاص يجمع بين الفنون المطلوبة' },
+      ],
+    },
+  };
+
+  const AUX_SCIENCES = [
+    { id: 'lugha', label: 'لغة (غريب وشواهد)', icon: '🖋️' },
+    { id: 'takhrij', label: 'تخريج', icon: '📚' },
+    { id: 'takhrij_grading', label: 'تخريج وبيان درجة الأحاديث والآثار', icon: '🎯' },
+    { id: 'usul', label: 'أصول فقه', icon: '🏛️' },
+    { id: 'qawaid', label: 'قواعد وفروق وأشباه ونظائر ومقاصد', icon: '🧩' },
+    { id: 'none', label: 'بدون علوم مساعدة', icon: '🚫' },
+    { id: 'custom', label: 'مخصّص', icon: '✨' },
+  ];
+
+  const PRESETS = [
+    {
+      id: 'fiqh_comp',
+      label: '⚖️ بحث فقهي مقارن محكّم',
+      desc: 'تراثي ≤1000هـ · السلف + المذاهب الخمسة + حديث بدرجة + لغة + ترجيح + متن وحواشٍ',
+      spec: {
+        research_type: 'fiqh', time_scope: 'heritage_1000', death_max: 1000, depth: 'detailed', pace: 'balanced',
+        domain_options: ['comparative'], aux_sciences: ['lugha', 'takhrij_grading', 'usul'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'footnotes',
+      },
+    },
+    {
+      id: 'hadith_ilal',
+      label: '📜 دراسة حديثية (تخريج وعلل)',
+      desc: 'تراثي ≤1000هـ · الصحيحان والتسعة والعلل والشروح + لغة + ترجيح + متن وحواشٍ',
+      spec: {
+        research_type: 'hadith', time_scope: 'heritage_1000', death_max: 1000, depth: 'detailed', pace: 'balanced',
+        domain_options: ['takhrij', 'ilal', 'shuruh'], aux_sciences: ['lugha'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'footnotes',
+      },
+    },
+    {
+      id: 'tafsir_full',
+      label: '📖 دراسة تفسيرية تحليلية',
+      desc: 'تراثي ≤1300هـ · مأثور + تحليلي + أحكام + لغة + تخريج + متن وحواشٍ',
+      spec: {
+        research_type: 'tafsir', time_scope: 'heritage_1300', death_max: 1300, depth: 'detailed', pace: 'balanced',
+        domain_options: ['mathur', 'analytical', 'ahkam'], aux_sciences: ['lugha', 'takhrij_grading'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'footnotes',
+      },
+    },
+    {
+      id: 'fatwa_nawazil',
+      label: '📋 تحرير نازلة وفتوى معاصرة',
+      desc: 'عام (كل الأزمنة) · نوازل وتكييف + قواعد ومقاصد + أصول + سردي منسّق',
+      spec: {
+        research_type: 'fatawa', time_scope: 'all', death_max: null, depth: 'medium', pace: 'fast',
+        domain_options: ['nawazil', 'majami'], aux_sciences: ['qawaid', 'usul'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'narrative',
+      },
+    },
+  ];
+
+  const WIZARD_STEPS = [
+    { id: 1, short: 'نوع البحث' },
+    { id: 2, short: 'الحد الزمني' },
+    { id: 3, short: 'السعة والوتيرة' },
+    { id: 4, short: 'التصنيف الذكي' },
+    { id: 5, short: 'العلوم المساعدة' },
+    { id: 6, short: 'الترجيح' },
+    { id: 7, short: 'المقارنة المرجعية' },
+    { id: 8, short: 'مسائل البحث' },
+    { id: 9, short: 'الإخراج' },
+    { id: 10, short: 'العقد البحثي' },
+  ];
+
+  let _catalogCache = null;
+  let _userDocsCache = [];
+  let _uploadPollTimer = null;
+
+  function freshState() {
+    return {
+      mode: 'select', // 'select' | 'auto' | 'custom'
+      step: 1,
+      autoMessages: [],
+      autoBusy: false,
+      compiled: null,
+      compileBusy: false,
+      briefBusy: false,
+      shamelaSearchQ: '',
+      tavilyInput: '',
+      userDocTitleInput: '',
+      uploadingDocId: null,
+      uploadProgressText: '',
+      spec: {
+        title: '',
+        research_type: 'fiqh',
+        research_type_custom: '',
+        time_scope: 'heritage_1000',
+        death_max: 1000,
+        depth: 'detailed',
+        pace: 'balanced',
+        domain_options: ['comparative'],
+        domain_custom: '',
+        aux_sciences: ['lugha', 'takhrij_grading'],
+        aux_custom: '',
+        allow_tarjih: true,
+        comparisons: {
+          none: true,
+          internal_shamela: [],
+          external_tavily: [],
+          user_docs: [],
+        },
+        issue_mode: 'general',
+        issue_title: '',
+        issue_briefing: null,
+        output_format: 'footnotes',
+      },
+    };
+  }
+
+  let st = freshState();
+
+  function esc(s) {
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  async function ensureBooksCatalog() {
+    if (Array.isArray(_catalogCache) && _catalogCache.length) return _catalogCache;
+    try {
+      const r = await fetch('/api/books');
+      if (r.ok) _catalogCache = await r.json();
+    } catch (_) { _catalogCache = []; }
+    return _catalogCache || [];
+  }
+
+  async function refreshUserDocs() {
+    try {
+      const r = await fetch('/api/projects/mcp-engineer/user-docs');
+      if (r.ok) {
+        const d = await r.json();
+        _userDocsCache = d.documents || [];
+      }
+    } catch (_) { _userDocsCache = []; }
+    return _userDocsCache;
+  }
+
+  function openMcpResearchEngineer(initialMode = 'select') {
+    if (_uploadPollTimer) { clearInterval(_uploadPollTimer); _uploadPollTimer = null; }
+    st = freshState();
+    st.mode = initialMode || 'select';
+    const modal = document.getElementById('mcpEngineerModal');
+    if (!modal) return;
+    modal.style.display = 'flex';
+    renderMcpEngineer();
+    refreshUserDocs();
+  }
+
+  function closeMcpResearchEngineer() {
+    if (_uploadPollTimer) { clearInterval(_uploadPollTimer); _uploadPollTimer = null; }
+    const modal = document.getElementById('mcpEngineerModal');
+    if (modal) modal.style.display = 'none';
+  }
+
+  function openLegacyResearchArchitect() {
+    if (typeof openProjectPlanningModal === 'function') {
+      openProjectPlanningModal('new');
+      setTimeout(() => {
+        if (typeof chooseArchitectProjectKind === 'function') chooseArchitectProjectKind('research');
+      }, 60);
+    }
+  }
+
+  function openManuscriptsArchitect() {
+    if (typeof openProjectPlanningModal === 'function') {
+      openProjectPlanningModal('new');
+      setTimeout(() => {
+        if (typeof chooseArchitectProjectKind === 'function') chooseArchitectProjectKind('manuscripts');
+      }, 60);
+    }
+  }
+
+  function applyPreset(presetId) {
+    const p = PRESETS.find(x => x.id === presetId);
+    if (!p) return;
+    st.spec = Object.assign(freshState().spec, JSON.parse(JSON.stringify(p.spec)));
+    st.mode = 'custom';
+    st.step = 8; // يقفز مباشرة لتحديد المسألة أو المراجعة مع إمكانية العودة لأي لوحة
+    renderMcpEngineer();
+    if (typeof showToast === 'function') showToast(`تم تطبيق قالب «${p.label}» — يمكنك تعديل أي لوحة أو كتابة المسألة مباشرة`, 3500);
+  }
+
+  function renderMcpEngineer() {
+    const body = document.getElementById('mcpEngineerBody');
+    const footer = document.getElementById('mcpEngineerFooter');
+    const stepper = document.getElementById('mcpEngineerStepper');
+    if (!body) return;
+
+    if (st.mode === 'select') {
+      if (stepper) stepper.innerHTML = '';
+      body.innerHTML = renderModeSelect();
+      if (footer) footer.innerHTML = `<button type="button" class="btn-secondary-action" onclick="closeMcpResearchEngineer()">إغلاق</button>`;
+      return;
+    }
+
+    if (st.mode === 'auto') {
+      if (stepper) {
+        stepper.innerHTML = `
+          <div class="mcpe-mode-bar">
+            <span class="mcpe-pill is-active">🤖 الوضع الآلي — حوار ذكي مع المهندس عبر MCP</span>
+            <button type="button" class="mcpe-link-btn" onclick="mcpEngSwitchMode('custom')">التحول إلى اللوحات المخصّصة 🎛️</button>
+            <button type="button" class="mcpe-link-btn" onclick="mcpEngSwitchMode('select')">تغيير النمط ↩</button>
+          </div>`;
+      }
+      body.innerHTML = renderAutoMode();
+      if (footer) {
+        const hasSpec = !!st.compiled || !!st.autoHasSpec;
+        footer.innerHTML = `
+          <button type="button" class="btn-secondary-action" onclick="mcpEngSwitchMode('select')">رجوع</button>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            ${st.autoHasSpec ? `<button type="button" class="btn-secondary-action" onclick="mcpEngOpenSpecInWizard()">تعديل الاختيارات في اللوحات 🎛️</button>` : ''}
+            <button type="button" class="btn-primary-gradient" ${hasSpec ? '' : 'disabled'} onclick="mcpEngGoToContract()">عرض بطاقة العقد البحثي والانطلاق 🚀</button>
+          </div>`;
+      }
+      return;
+    }
+
+    // Custom guided wizard mode
+    if (stepper) {
+      stepper.innerHTML = `
+        <div class="mcpe-stepper">
+          ${WIZARD_STEPS.map(ws => {
+            const cls = ws.id === st.step ? 'is-current' : (ws.id < st.step ? 'is-done' : '');
+            return `<button type="button" class="mcpe-step-pill ${cls}" onclick="mcpEngJumpStep(${ws.id})">
+              <span class="mcpe-step-num">${ws.id}</span>
+              <span>${ws.short}</span>
+            </button>`;
+          }).join('')}
+        </div>`;
+    }
+
+    body.innerHTML = renderWizardStep(st.step);
+
+    if (footer) {
+      if (st.step < 10) {
+        footer.innerHTML = `
+          <button type="button" class="btn-secondary-action" onclick="${st.step === 1 ? "mcpEngSwitchMode('select')" : 'mcpEngPrevStep()'}">
+            ${st.step === 1 ? 'تغيير النمط ↩' : 'السابق →'}
+          </button>
+          <div style="display:flex; gap:10px; align-items:center;">
+            <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 9</span>
+            <button type="button" class="btn-primary-gradient" onclick="mcpEngNextStep()">
+              ${st.step === 9 ? 'بناء بطاقة العقد البحثي وفريق MCP ⚡' : '← التالي'}
+            </button>
+          </div>`;
+      } else {
+        footer.innerHTML = `
+          <button type="button" class="btn-secondary-action" onclick="mcpEngPrevStep()">تعديل الإعدادات →</button>
+          <div style="display:flex; gap:10px; flex-wrap:wrap;">
+            <button type="button" class="btn-secondary-action" ${st.compiled ? '' : 'disabled'} onclick="mcpEngSaveAndLaunch(false)">💾 حفظ المشروع والفريق فقط</button>
+            <button type="button" class="btn-primary-gradient" ${st.compiled ? '' : 'disabled'} onclick="mcpEngSaveAndLaunch(true)">🚀 اعتماد وبدء البحث الآن في المحادثة</button>
+          </div>`;
+      }
+    }
+
+    if (st.step === 7) {
+      ensureBooksCatalog().then(() => {
+        const box = document.getElementById('mcpeShamelaResults');
+        if (box) renderShamelaSearchResults();
+      });
+    }
+  }
+
+  function renderModeSelect() {
+    return `
+      <div class="mcpe-select-wrap">
+        <div class="mcpe-hero-note">
+          <h3>كيف تريد هندسة بحثك الجديد عبر MCP؟</h3>
+          <p>سيبني المهندس فريقًا مخصصًا من وكلاء الشاملة (MCP) مضبوطًا بالسقف الزمني والمقارنات المرجعية وأسلوب الإخراج دون أي تشتت.</p>
+        </div>
+
+        <div class="mcpe-mode-grid">
+          <div class="mcpe-mode-card" onclick="mcpEngSwitchMode('auto')">
+            <div class="mcpe-mode-icon">🤖</div>
+            <h4>مسار آلي (حوار مباشر مع المهندس)</h4>
+            <p>اكتب كل ما تريده بحرية في حقل واحد؛ فيدرسه المهندس ويرتب لك الخطة ويناقشك فيها ويجهّز فريق MCP تلقائيًا.</p>
+            <span class="mcpe-mode-cta">ابدأ بالوضع الآلي ←</span>
+          </div>
+
+          <div class="mcpe-mode-card is-featured" onclick="mcpEngSwitchMode('custom')">
+            <div class="mcpe-mode-badge">الأدق للباحثين</div>
+            <div class="mcpe-mode-icon">🎛️</div>
+            <h4>مسار مخصّص (لوحات تتابعية ذكية)</h4>
+            <p>اختر عبر 9 لوحات منظمة: الفن، الزمن، السعة، التصنيف الذكي، العلوم المساعدة، الترجيح، المقارنات (الشاملة/تافيلي/PDF)، المسألة، والإخراج.</p>
+            <span class="mcpe-mode-cta">ابدأ باللوحات المخصّصة ←</span>
+          </div>
+        </div>
+
+        <div class="mcpe-presets-block">
+          <div class="mcpe-section-label">⚡ أو اختر قالبًا بحثيًا جاهزًا (بضغطة واحدة مع إمكانية تعديل أي لوحة):</div>
+          <div class="mcpe-presets-grid">
+            ${PRESETS.map(p => `
+              <button type="button" class="mcpe-preset-btn" onclick="mcpEngApplyPreset('${p.id}')">
+                <strong>${esc(p.label)}</strong>
+                <small>${esc(p.desc)}</small>
+              </button>
+            `).join('')}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function renderAutoMode() {
+    const msgsHtml = st.autoMessages.length
+      ? st.autoMessages.map(m => `
+          <div class="mcpe-chat-msg ${m.role === 'user' ? 'is-user' : 'is-assistant'}">
+            <div class="mcpe-chat-role">${m.role === 'user' ? '👤 الباحث' : '🧭 مهندس المشاريع (MCP)'}</div>
+            <div class="mcpe-chat-text">${esc(m.content).replace(/\n/g, '<br>')}</div>
+          </div>
+        `).join('')
+      : `<div class="mcpe-chat-empty">
+          <strong>أهلًا بك في الوضع الآلي لمهندس الأبحاث (MCP)</strong>
+          <p>اكتب كل ما تريده في بحثك (مثلاً: «أريد بحثًا فقهيًا مقارنًا مطوّلًا عن حكم التورق، تراثيًا قبل 1000هـ، يشمل آثار الصحابة والمذاهب الأربعة والظاهرية مع تخريج الأحاديث ودرجتها والترجيح وإخراج متن وحواشٍ»).</p>
+        </div>`;
+
+    const specPreview = st.autoHasSpec ? `
+      <div class="mcpe-auto-spec-banner">
+        <span>✅ استخلص المهندس مواصفات العقد البحثي: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحث MCP')}</strong>
+        (الفن: ${esc(typeLabel(st.spec.research_type))} · السقف الزمني: ${st.spec.death_max ? st.spec.death_max + 'هـ' : 'مفتوح'} · ${st.spec.allow_tarjih ? 'مع الترجيح' : 'بلا ترجيح'})</span>
+      </div>` : '';
+
+    return `
+      <div class="mcpe-auto-wrap">
+        <div class="mcpe-chat-box" id="mcpeAutoChatBox">
+          ${msgsHtml}
+          ${st.autoBusy ? '<div class="mcpe-loading-line">⏳ المهندس يدرس طلبك ويعدّ الخطة ومواصفات فريق MCP…</div>' : ''}
+        </div>
+        ${specPreview}
+        <div class="mcpe-auto-input-row">
+          <textarea id="mcpeAutoInput" rows="3" placeholder="اكتب كل ما تريده عن بحثك أو أجب على سؤال المهندس…" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); mcpEngSendAuto();}"></textarea>
+          <button type="button" class="btn-primary-gradient" ${st.autoBusy ? 'disabled' : ''} onclick="mcpEngSendAuto()">إرسال للمهندس ✈️</button>
+        </div>
+      </div>`;
+  }
+
+  function typeLabel(id) {
+    const f = RESEARCH_TYPES.find(x => x.id === id);
+    return f ? f.label : (id || 'فقه');
+  }
+
+  function renderWizardStep(step) {
+    const sp = st.spec;
+
+    if (step === 1) {
+      return `
+        <div class="mcpe-step-head">
+          <h4>1️⃣ نوع البحث</h4>
+          <p>اختر الفن العلمي للبحث — وستتكيّف اللوحة الرابعة (التصنيف الذكي) وفريق وكلاء MCP تلقائيًا بناءً على اختيارك.</p>
+        </div>
+        <div class="mcpe-cards-grid cols-3">
+          ${RESEARCH_TYPES.map(rt => `
+            <button type="button" class="mcpe-choice-card ${sp.research_type === rt.id ? 'is-selected' : ''}" onclick="mcpEngSetType('${rt.id}')">
+              <span class="mcpe-ci">${rt.icon}</span>
+              <strong>${esc(rt.label)}</strong>
+              <small>${esc(rt.hint)}</small>
+            </button>
+          `).join('')}
+        </div>
+        ${sp.research_type === 'custom' ? `
+          <div class="mcpe-field-box">
+            <label>حدّد نوع البحث المطلوب (يمكن الجمع بين عدة فنون مثل: فقه + أصول + مقاصد):</label>
+            <input type="text" value="${esc(sp.research_type_custom)}" oninput="mcpEngSetField('research_type_custom', this.value)" placeholder="مثال: دراسة فقهية أصولية مقاصدية مقارنة…">
+          </div>` : ''}`;
+    }
+
+    if (step === 2) {
+      return `
+        <div class="mcpe-step-head">
+          <h4>2️⃣ حدود البحث الزمنية</h4>
+          <p>يُطبَّق سقف الوفاة برمجيًا وحتميًا داخل أدوات الشاملة (MCP) فلا يتسلل أي كتاب متأخر عن الحد المختار.</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          ${TIME_SCOPES.map(ts => `
+            <button type="button" class="mcpe-choice-card ${sp.time_scope === ts.id ? 'is-selected' : ''}" onclick="mcpEngSetTime('${ts.id}', ${ts.death_max === null ? 'null' : ts.death_max})">
+              <strong>${esc(ts.label)}</strong>
+              <small>${esc(ts.desc)}</small>
+            </button>
+          `).join('')}
+        </div>
+        ${sp.time_scope === 'custom' ? `
+          <div class="mcpe-field-box">
+            <label>حدّد سنة الوفاة الهجرية القصوى (لا يتجاوز البحث كتب من توفي بعد هذا التاريخ):</label>
+            <input type="number" min="100" max="1500" value="${esc(sp.death_max || '')}" oninput="mcpEngSetField('death_max', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 750 أو 852 أو 1000">
+          </div>` : ''}`;
+    }
+
+    if (step === 3) {
+      const depths = [
+        { id: 'detailed', label: 'مطوّل', icon: '📚', desc: 'استقصاء عميق للأقوال والأدلة والمناقشات والشواهد' },
+        { id: 'medium', label: 'متوسط', icon: '📑', desc: 'توازن علمي محكم بين الاستيعاب والتركيز' },
+        { id: 'brief', label: 'مختصر', icon: '⚡', desc: 'تحرير مركّز ومكثّف لأهم الأقوال والأدلة والنتيجة' },
+      ];
+      const paces = [
+        { id: 'fast', label: 'سريع (2–3 دقائق)', desc: 'نماذج فائقة السرعة في الجمع مع مدير Claude Sonnet' },
+        { id: 'balanced', label: 'متوازن (3–5 دقائق) — موصى به', desc: 'توزيع ذكي بين Flash للمذاهب وClaude Sonnet للحديث والخلاف والمدير' },
+        { id: 'deep', label: 'فائق العمق (5–7 دقائق)', desc: 'توسيع الجولات واستعمال Claude Sonnet للوكلاء المحوريين' },
+      ];
+      return `
+        <div class="mcpe-step-head">
+          <h4>3️⃣ سعة البحث ووتيرة التنفيذ</h4>
+          <p>اضبط حجم التحرير العلمي ووتيرة تشغيل فريق MCP.</p>
+        </div>
+        <div class="mcpe-section-label">سعة البحث:</div>
+        <div class="mcpe-cards-grid cols-3">
+          ${depths.map(d => `
+            <button type="button" class="mcpe-choice-card ${sp.depth === d.id ? 'is-selected' : ''}" onclick="mcpEngSetField('depth', '${d.id}', true)">
+              <span class="mcpe-ci">${d.icon}</span>
+              <strong>${esc(d.label)}</strong>
+              <small>${esc(d.desc)}</small>
+            </button>
+          `).join('')}
+        </div>
+        <div class="mcpe-section-label" style="margin-top:16px;">وتيرة التشغيل وتوزيع النماذج:</div>
+        <div class="mcpe-cards-grid cols-3">
+          ${paces.map(p => `
+            <button type="button" class="mcpe-choice-card ${sp.pace === p.id ? 'is-selected' : ''}" onclick="mcpEngSetField('pace', '${p.id}', true)">
+              <strong>${esc(p.label)}</strong>
+              <small>${esc(p.desc)}</small>
+            </button>
+          `).join('')}
+        </div>`;
+    }
+
+    if (step === 4) {
+      const cfg = DOMAIN_OPTIONS_MAP[sp.research_type] || DOMAIN_OPTIONS_MAP.custom;
+      const sel = sp.domain_options || [];
+      return `
+        <div class="mcpe-step-head">
+          <h4>4️⃣ التصنيف الذكي: ${esc(cfg.title)}</h4>
+          <p>${esc(cfg.subtitle)}</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          ${cfg.options.map(opt => {
+            const on = sel.includes(opt.id);
+            return `
+              <button type="button" class="mcpe-choice-card ${on ? 'is-selected' : ''}" onclick="mcpEngToggleDomain('${opt.id}')">
+                <div class="mcpe-check-row">
+                  <span>${on ? '☑' : '☐'}</span>
+                  <strong>${esc(opt.label)}</strong>
+                </div>
+                <small>${esc(opt.desc)}</small>
+              </button>`;
+          }).join('')}
+        </div>
+        ${sel.includes('custom') ? `
+          <div class="mcpe-field-box">
+            <label>تحديد التخصيص (مثل: مقارنة بين الحنفية والشافعية فقط، أو مدرسة معينة):</label>
+            <input type="text" value="${esc(sp.domain_custom)}" oninput="mcpEngSetField('domain_custom', this.value)" placeholder="اكتب التخصيص المطلوب…">
+          </div>` : ''}`;
+    }
+
+    if (step === 5) {
+      const sel = sp.aux_sciences || [];
+      return `
+        <div class="mcpe-step-head">
+          <h4>5️⃣ العلوم المساعدة (اختيار متعدد)</h4>
+          <p>يُنشئ المهندس لكل علم مساعد تختاره وكيلَ MCP متخصصًا بمصادره المعتمدة دون إثقال الفريق بما لا تحتاجه.</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          ${AUX_SCIENCES.map(a => {
+            const on = sel.includes(a.id);
+            return `
+              <button type="button" class="mcpe-choice-card ${on ? 'is-selected' : ''}" onclick="mcpEngToggleAux('${a.id}')">
+                <div class="mcpe-check-row">
+                  <span>${on ? '☑' : '☐'}</span>
+                  <span>${a.icon}</span>
+                  <strong>${esc(a.label)}</strong>
+                </div>
+              </button>`;
+          }).join('')}
+        </div>
+        ${sel.includes('custom') ? `
+          <div class="mcpe-field-box">
+            <label>حدّد العلم المساعد المطلوب:</label>
+            <input type="text" value="${esc(sp.aux_custom)}" oninput="mcpEngSetField('aux_custom', this.value)" placeholder="مثال: السيرة النبوية، التاريخ الفقهي، علم الرجال…">
+          </div>` : ''}`;
+    }
+
+    if (step === 6) {
+      return `
+        <div class="mcpe-step-head">
+          <h4>6️⃣ أدوات الذكاء — الإذن للنموذج بالترجيح</h4>
+          <p>هل تأذن لمدير المشروع بالترجيح العلمي المؤصل بعد مناقشة الأدلة، أم تريد عرضًا محايدًا للأقوال والأدلة فقط؟</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          <button type="button" class="mcpe-choice-card ${sp.allow_tarjih === true ? 'is-selected' : ''}" onclick="mcpEngSetField('allow_tarjih', true, true)">
+            <span class="mcpe-ci">⚖️</span>
+            <strong>نعم — الإذن بالترجيح العلمي</strong>
+            <small>يناقش الأدلة والاعتراضات ثم يختم بالقول الراجح ووجه الترجيح المعتمد.</small>
+          </button>
+          <button type="button" class="mcpe-choice-card ${sp.allow_tarjih === false ? 'is-selected' : ''}" onclick="mcpEngSetField('allow_tarjih', false, true)">
+            <span class="mcpe-ci">🧭</span>
+            <strong>لا — عرض محايد بلا ترجيح</strong>
+            <small>يحرر الأقوال والأدلة والمناقشات بأمانة وتوازن كامل دون ترجيح أي قول.</small>
+          </button>
+        </div>`;
+    }
+
+    if (step === 7) {
+      const c = sp.comparisons;
+      const hasAny = (c.internal_shamela.length + c.external_tavily.length + c.user_docs.length) > 0;
+      return `
+        <div class="mcpe-step-head">
+          <h4>7️⃣ المقارنة المرجعية (اختيار متعدد)</h4>
+          <p>اختر حتى <strong>3 كتب داخلية من الشاملة</strong>، أو <strong>3 أبحاث خارجية عبر تافيلي</strong>، أو <strong>ارفع كتابك/بحثك (PDF/نص)</strong> ليُقرأ بالقارئ الضوئي ويُفهرس بالمتجهات — أو اتركه بدون.</p>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <button type="button" class="mcpe-pill ${c.none && !hasAny ? 'is-active' : ''}" onclick="mcpEngClearComparisons()">🚫 بدون مقارنة مرجعية</button>
+        </div>
+
+        <div class="mcpe-comp-grid">
+          <!-- 1. داخلية من الشاملة -->
+          <div class="mcpe-comp-card">
+            <div class="mcpe-comp-head">
+              <strong>📚 مقارنة مرجعية داخلية (الشاملة)</strong>
+              <span class="mcpe-count-badge">${c.internal_shamela.length} / 3</span>
+            </div>
+            <input type="text" class="mcpe-input-sm" value="${esc(st.shamelaSearchQ)}" oninput="mcpEngFilterShamela(this.value)" placeholder="ابحث باسم الكتاب في الشاملة (مثل: الموسوعة الفقهية، بداية المجتهد)…">
+            <div class="mcpe-search-results" id="mcpeShamelaResults"></div>
+            <div class="mcpe-selected-list">
+              ${c.internal_shamela.map((b, idx) => `
+                <div class="mcpe-sel-item">
+                  <span>#${b.id} ${esc(b.title)}</span>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <select class="mcpe-mode-sel" onchange="mcpEngSetCompMode('internal_shamela', ${idx}, this.value)">
+                      <option value="explicit" ${b.mode !== 'silent' ? 'selected' : ''}>مقارنة صريحة</option>
+                      <option value="silent" ${b.mode === 'silent' ? 'selected' : ''}>مقايسة صامتة (بلا ذكر)</option>
+                    </select>
+                    <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('internal_shamela', ${idx})">×</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 2. خارجية عبر تافيلي -->
+          <div class="mcpe-comp-card">
+            <div class="mcpe-comp-head">
+              <strong>🌐 مقارنة مرجعية خارجية (عبر تافيلي)</strong>
+              <span class="mcpe-count-badge">${c.external_tavily.length} / 3</span>
+            </div>
+            <div style="display:flex; gap:6px;">
+              <input type="text" class="mcpe-input-sm" id="mcpeTavilyInput" value="${esc(st.tavilyInput)}" oninput="st_tavily_sync(this.value)" placeholder="اكتب اسم الكتاب أو البحث الخارجي…" onkeydown="if(event.key==='Enter'){event.preventDefault(); mcpEngAddTavily();}">
+              <button type="button" class="btn-secondary-action" onclick="mcpEngAddTavily()" ${c.external_tavily.length >= 3 ? 'disabled' : ''}>إضافة</button>
+            </div>
+            <div class="mcpe-selected-list">
+              ${c.external_tavily.map((t, idx) => `
+                <div class="mcpe-sel-item">
+                  <span>🌐 ${esc(t)}</span>
+                  <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('external_tavily', ${idx})">×</button>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+
+          <!-- 3. مرفوعة من المستخدم PDF / نص -->
+          <div class="mcpe-comp-card">
+            <div class="mcpe-comp-head">
+              <strong>📄 مقارنة مرجعية من المستخدم (PDF عبر OCR + متجهات / نص)</strong>
+              <span class="mcpe-count-badge">${c.user_docs.length} / 3</span>
+            </div>
+            <div class="mcpe-upload-row">
+              <input type="text" class="mcpe-input-sm" id="mcpeUserDocTitle" value="${esc(st.userDocTitleInput)}" placeholder="1. اسم الكتاب أو البحث المرفوع…">
+              <label class="btn-secondary-action mcpe-file-label">
+                <span>2. رفع ملف (PDF / TXT)</span>
+                <input type="file" accept=".pdf,.txt,.md" style="display:none;" onchange="mcpEngUploadUserDoc(this)">
+              </label>
+            </div>
+            ${st.uploadProgressText ? `<div class="mcpe-upload-status">${esc(st.uploadProgressText)}</div>` : ''}
+            ${_userDocsCache.length ? `
+              <div class="mcpe-reuse-box">
+                <small style="color:var(--text-muted);">أو اختر من كتبك المحوّلة والمفهرسة سابقًا:</small>
+                <div class="mcpe-reuse-chips">
+                  ${_userDocsCache.slice(0, 8).map(d => {
+                    const picked = c.user_docs.some(x => x.id === d.id);
+                    const ready = d.status === 'done';
+                    return `<button type="button" class="mcpe-chip-btn ${picked ? 'is-on' : ''}" ${ready ? '' : 'disabled'} onclick="mcpEngToggleUserDoc('${esc(d.id)}','${esc(d.name)}')">
+                      ${picked ? '✓ ' : '+ '}${esc(d.name)} ${d.rag_status === 'done' ? '🧠' : ''}
+                    </button>`;
+                  }).join('')}
+                </div>
+              </div>` : ''}
+            <div class="mcpe-selected-list">
+              ${c.user_docs.map((u, idx) => `
+                <div class="mcpe-sel-item">
+                  <span>📄 ${esc(u.name)}</span>
+                  <div style="display:flex; gap:6px; align-items:center;">
+                    <select class="mcpe-mode-sel" onchange="mcpEngSetCompMode('user_docs', ${idx}, this.value)">
+                      <option value="explicit" ${u.mode !== 'silent' ? 'selected' : ''}>مقارنة صريحة</option>
+                      <option value="silent" ${u.mode === 'silent' ? 'selected' : ''}>مقايسة صامتة</option>
+                    </select>
+                    <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('user_docs', ${idx})">×</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        </div>`;
+    }
+
+    if (step === 8) {
+      const br = sp.issue_briefing;
+      return `
+        <div class="mcpe-step-head">
+          <h4>8️⃣ تحديد مسائل البحث</h4>
+          <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع عميق لمظانّها ومصادرها.</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          <button type="button" class="mcpe-choice-card ${sp.issue_mode === 'general' ? 'is-selected' : ''}" onclick="mcpEngSetField('issue_mode', 'general', true)">
+            <span class="mcpe-ci">🗂️</span>
+            <strong>مشروع عام (ينطبق على أي مسألة)</strong>
+            <small>يحفظ الفريق والضوابط لتستخدمه في أي مسألة تطرحها لاحقًا.</small>
+          </button>
+          <button type="button" class="mcpe-choice-card ${sp.issue_mode === 'specific' ? 'is-selected' : ''}" onclick="mcpEngSetField('issue_mode', 'specific', true)">
+            <span class="mcpe-ci">🎯</span>
+            <strong>مشروع مخصّص (مسألة معيّنة)</strong>
+            <small>يفكر المهندس بعمق في المسألة ومظانّها وألفاظها التراثية ومصادرها الخاصة قبل التشغيل.</small>
+          </button>
+        </div>
+        ${sp.issue_mode === 'specific' ? `
+          <div class="mcpe-field-box">
+            <label>اسم المسألة المعيّنة:</label>
+            <div style="display:flex; gap:8px; flex-wrap:wrap;">
+              <input type="text" style="flex:1; min-width:240px;" value="${esc(sp.issue_title)}" oninput="mcpEngSetField('issue_title', this.value)" placeholder="مثال: حكم التورق، أو: نسبة ولد الزنا لوالده، أو: خيار العيب على الفور…">
+              <button type="button" class="btn-primary-gradient" ${st.briefBusy ? 'disabled' : ''} onclick="mcpEngRunIssueBrief()">
+                ${st.briefBusy ? '⏳ جارٍ الاستطلاع العميق…' : '🔍 استطلاع عميق للمسألة'}
+              </button>
+            </div>
+          </div>
+          ${br ? `
+            <div class="mcpe-brief-card">
+              <div class="mcpe-brief-row"><strong>التصنيف والمظنّة:</strong> ${esc(br.classification || '')}</div>
+              <div class="mcpe-brief-row"><strong>التوصيف العلمي:</strong> ${esc(br.issue_summary || '')}</div>
+              ${(br.classical_anchors || []).length ? `
+                <div class="mcpe-brief-row">
+                  <strong>الألفاظ التراثية عند المتقدمين (اضغط × لحذف أي لفظ):</strong>
+                  <div class="mcpe-tag-list">
+                    ${br.classical_anchors.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('classical_anchors',${i})">×</button></span>`).join('')}
+                  </div>
+                </div>` : ''}
+              ${(br.sub_issues || []).length ? `
+                <div class="mcpe-brief-row">
+                  <strong>الفروع والمسائل المتصلة:</strong>
+                  <div class="mcpe-tag-list">
+                    ${br.sub_issues.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('sub_issues',${i})">×</button></span>`).join('')}
+                  </div>
+                </div>` : ''}
+              ${(br.suggested_books || []).length ? `
+                <div class="mcpe-brief-row">
+                  <strong>مظانّ وكتب خاصة بالمسألة من الشاملة:</strong>
+                  <div class="mcpe-tag-list">
+                    ${br.suggested_books.slice(0, 6).map(b => `<span class="mcpe-tag is-book">#${b.id} ${esc(b.title)}</span>`).join('')}
+                  </div>
+                </div>` : ''}
+            </div>` : ''}
+        ` : ''}`;
+    }
+
+    if (step === 9) {
+      return `
+        <div class="mcpe-step-head">
+          <h4>9️⃣ أسلوب الإخراج النهائي</h4>
+          <p>اختر طريقة عرض البحث وضبط الإحالات والاقتباسات.</p>
+        </div>
+        <div class="mcpe-cards-grid cols-2">
+          <button type="button" class="mcpe-choice-card ${sp.output_format === 'narrative' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'narrative', true)">
+            <span class="mcpe-ci">📝</span>
+            <strong>سردي (Markdown في صف الإجابة)</strong>
+            <small>عرض سردي رشيق بماركداون منسّق واقتباسات وأزرار توثيق الشاملة مضبوطة في موضعها.</small>
+          </button>
+          <button type="button" class="mcpe-choice-card ${sp.output_format === 'footnotes' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'footnotes', true)">
+            <span class="mcpe-ci">📖</span>
+            <strong>متن وحواشٍ (الإخراج الطباعي الأكاديمي)</strong>
+            <small>أرقام حواشٍ مرتفعة ⁽١⁾ في المتن، وتوثيق قياسي مختوم في ذيل البحث، جاهز للطباعة وتصدير Word/PDF.</small>
+          </button>
+        </div>
+        <div class="mcpe-field-box" style="margin-top:16px;">
+          <label>عنوان المشروع (اختياري — يُولّد تلقائيًا إن تُرك فارغًا):</label>
+          <input type="text" value="${esc(sp.title)}" oninput="mcpEngSetField('title', this.value)" placeholder="مثال: مشروع بحث حكم التورق المقارن…">
+        </div>`;
+    }
+
+    // Step 10 — بطاقة العقد البحثي
+    if (st.compileBusy) {
+      return `<div class="mcpe-loading-center">⚙️ جارٍ تجميع فريق MCP المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…</div>`;
+    }
+    if (!st.compiled) {
+      return `<div class="mcpe-loading-center">اضغط «بناء العقد» للمعاينة.</div>`;
+    }
+    const cs = st.compiled.contract_summary;
+    return `
+      <div class="mcpe-contract-card">
+        <div class="mcpe-contract-banner">
+          <div>
+            <span class="mcpe-badge-ok">✅ بطاقة العقد البحثي الموحّد (MCP)</span>
+            <h3>${esc(cs.title)}</h3>
+          </div>
+          <div class="mcpe-contract-meta">
+            <span>⏱ ${esc(cs.estimated_time)}</span>
+            <span>👥 ${cs.agents_count} وكلاء + مدير</span>
+            <span>📚 ${cs.total_books} كتابًا محقّقًا</span>
+          </div>
+        </div>
+
+        <div class="mcpe-contract-grid">
+          <div><strong>الفن:</strong> ${esc(cs.research_type_ar)}</div>
+          <div><strong>الحد الزمني:</strong> ${cs.death_max ? `حتى عام ${cs.death_max}هـ (مفروض حتميًا)` : (cs.time_scope === 'contemporary' ? 'معاصر (بعد 1300هـ)' : 'عام (جميع الأزمنة)')}</div>
+          <div><strong>السعة:</strong> ${cs.depth === 'detailed' ? 'مطوّل' : (cs.depth === 'brief' ? 'مختصر' : 'متوسط')}</div>
+          <div><strong>الترجيح:</strong> ${cs.allow_tarjih ? 'مأذون بالترجيح العلمي' : 'عرض محايد بلا ترجيح'}</div>
+          <div><strong>الإخراج:</strong> ${cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)'}</div>
+          <div><strong>نطاق المسائل:</strong> ${cs.issue_mode === 'specific' && cs.issue_title ? `مسألة معيّنة: «${esc(cs.issue_title)}»` : 'مشروع عام (لأي مسألة)'}</div>
+        </div>
+
+        <div class="mcpe-section-label" style="margin-top:14px;">👥 فريق MCP المُكوّن تلقائيًا على مقاس اختياراتك:</div>
+        <div class="mcpe-agents-list">
+          ${(cs.agents_preview || []).map(a => `
+            <div class="mcpe-agent-row">
+              <strong>${esc(a.name)}</strong>
+              <span>📚 ${a.books_count} كتابًا · 🔁 ${a.rounds} جولات · <code>${esc(a.model)}</code></span>
+            </div>
+          `).join('')}
+        </div>
+      </div>`;
+  }
+
+  function renderShamelaSearchResults() {
+    const box = document.getElementById('mcpeShamelaResults');
+    if (!box) return;
+    const q = (st.shamelaSearchQ || '').trim();
+    if (q.length < 2) {
+      box.innerHTML = `<small style="color:var(--text-muted);">اكتب حرفين على الأقل لتصفية كتب الشاملة…</small>`;
+      return;
+    }
+    const list = (_catalogCache || []).filter(b =>
+      (b.title || '').includes(q) || (b.author || '').includes(q) || String(b.id) === q
+    ).slice(0, 12);
+    if (!list.length) {
+      box.innerHTML = `<small style="color:var(--text-muted);">لا توجد نتائج مطابقة.</small>`;
+      return;
+    }
+    box.innerHTML = list.map(b => `
+      <button type="button" class="mcpe-book-hit" onclick="mcpEngAddShamelaBook(${b.id}, '${esc(b.title).replace(/'/g, "\\'")}')">
+        <span>#${b.id} ${esc(b.title)}</span>
+        <small>${esc(b.author || '')}${b.death ? ` (ت ${b.death}هـ)` : ''}</small>
+      </button>
+    `).join('');
+  }
+
+  async function compileContractNow() {
+    st.compileBusy = true;
+    st.compiled = null;
+    renderMcpEngineer();
+    try {
+      const r = await fetch('/api/projects/mcp-engineer/compile', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mcp_spec: st.spec }),
+      });
+      if (!r.ok) throw new Error('تعذر تجميع العقد البحثي');
+      st.compiled = await r.json();
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('⚠️ ' + (e.message || 'خطأ في التجميع'), 4000);
+    } finally {
+      st.compileBusy = false;
+      renderMcpEngineer();
+    }
+  }
+
+  async function runIssueBrief() {
+    const title = (st.spec.issue_title || '').trim();
+    if (!title) {
+      if (typeof showToast === 'function') showToast('اكتب اسم المسألة أولًا', 3000);
+      return;
+    }
+    st.briefBusy = true;
+    renderMcpEngineer();
+    try {
+      const r = await fetch('/api/projects/mcp-engineer/brief-issue', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          issue_title: title,
+          research_type: st.spec.research_type,
+          time_scope: st.spec.time_scope,
+          death_max: st.spec.death_max,
+          domain_options: st.spec.domain_options,
+          comparisons: st.spec.comparisons,
+        }),
+      });
+      if (!r.ok) throw new Error('تعذر استطلاع المسألة');
+      const d = await r.json();
+      st.spec.issue_briefing = d.briefing || null;
+      if (typeof showToast === 'function') showToast('✅ اكتمل الاستطلاع العميق للمسألة ومظانّها', 3000);
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('⚠️ ' + (e.message || 'تعذر الاستطلاع'), 4000);
+    } finally {
+      st.briefBusy = false;
+      renderMcpEngineer();
+    }
+  }
+
+  async function sendAutoMessage() {
+    const inp = document.getElementById('mcpeAutoInput');
+    const txt = (inp ? inp.value : '').trim();
+    if (!txt || st.autoBusy) return;
+    st.autoMessages.push({ role: 'user', content: txt });
+    if (inp) inp.value = '';
+    st.autoBusy = true;
+    renderMcpEngineer();
+    try {
+      const r = await fetch('/api/projects/mcp-engineer/auto-plan', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ messages: st.autoMessages, query: txt }),
+      });
+      if (!r.ok) throw new Error('تعذر التواصل مع المهندس');
+      const d = await r.json();
+      st.autoMessages.push({ role: 'assistant', content: d.reply || '' });
+      if (d.mcp_spec && typeof d.mcp_spec === 'object') {
+        st.spec = Object.assign(freshState().spec, st.spec, d.mcp_spec);
+        st.autoHasSpec = true;
+      }
+    } catch (e) {
+      st.autoMessages.push({ role: 'assistant', content: '⚠️ ' + (e.message || 'حدث خطأ') });
+    } finally {
+      st.autoBusy = false;
+      renderMcpEngineer();
+      const box = document.getElementById('mcpeAutoChatBox');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+  }
+
+  async function uploadUserDoc(inputEl) {
+    const file = inputEl && inputEl.files && inputEl.files[0];
+    if (!file) return;
+    const titleInp = document.getElementById('mcpeUserDocTitle');
+    const docName = ((titleInp ? titleInp.value : '') || st.userDocTitleInput || file.name.replace(/\.[^.]+$/, '')).trim();
+    if (!docName) {
+      if (typeof showToast === 'function') showToast('اكتب اسم الكتاب أو البحث أولًا', 3000);
+      return;
+    }
+    st.userDocTitleInput = docName;
+    st.uploadProgressText = `⏳ جارٍ رفع «${docName}» وتحويله عبر القارئ الضوئي المحدد في الإعدادات…`;
+    renderMcpEngineer();
+    try {
+      const form = new FormData();
+      form.append('files', file);
+      form.append('name', docName);
+      form.append('dpi', '150');
+      form.append('scope_mode', 'all');
+      if (typeof docOcrSelection === 'function') {
+        const ocr = docOcrSelection();
+        if (ocr && ocr.engine) form.append('ocr_engine', ocr.engine);
+        if (ocr && ocr.model) form.append('ocr_model', ocr.model);
+      } else {
+        form.append('ocr_engine', localStorage.getItem('almojtahed_ocr_engine') || 'local');
+      }
+      const res = await fetch('/api/documents/upload', { method: 'POST', body: form });
+      if (!res.ok) throw new Error('فشل رفع الملف');
+      const data = await res.json();
+      const docId = data.id;
+      st.uploadingDocId = docId;
+      let ragTriggered = false;
+      if (_uploadPollTimer) clearInterval(_uploadPollTimer);
+      _uploadPollTimer = setInterval(async () => {
+        try {
+          const pr = await fetch(`/api/documents/${docId}/progress`);
+          if (!pr.ok) return;
+          const p = await pr.json();
+          if (p.status === 'converting' || p.status === 'queued') {
+            st.uploadProgressText = `📄 تحويل «${docName}» بالقارئ الضوئي: صفحة ${p.page || 0} من ${p.pages || '؟'}…`;
+            renderMcpEngineer();
+          } else if (p.status === 'done') {
+            if (!ragTriggered && p.rag_status !== 'done' && p.rag_status !== 'building') {
+              ragTriggered = true;
+              st.uploadProgressText = `🧠 اكتمل التحويل النصي (${p.pages || 0} صفحة) — جارٍ بناء المتجهات للمقارنة الدلالية…`;
+              renderMcpEngineer();
+              fetch(`/api/documents/${docId}/rag/build`, { method: 'POST' }).catch(() => {});
+            } else if (p.rag_status === 'building') {
+              st.uploadProgressText = `🧠 بناء المتجهات لـ «${docName}»: ${p.rag_done || 0}/${p.rag_total || '؟'} مقطعًا…`;
+              renderMcpEngineer();
+            } else {
+              clearInterval(_uploadPollTimer); _uploadPollTimer = null;
+              st.uploadProgressText = `✅ «${docName}» جاهز ومفهرس بالمتجهات للمقارنة المرجعية!`;
+              st.spec.comparisons.none = false;
+              if (!st.spec.comparisons.user_docs.some(x => x.id === docId) && st.spec.comparisons.user_docs.length < 3) {
+                st.spec.comparisons.user_docs.push({ id: docId, name: docName, mode: 'explicit' });
+              }
+              st.userDocTitleInput = '';
+              await refreshUserDocs();
+              renderMcpEngineer();
+            }
+          } else if (p.status === 'error') {
+            clearInterval(_uploadPollTimer); _uploadPollTimer = null;
+            st.uploadProgressText = `⚠️ تعذر تحويل الملف: ${p.error || 'خطأ غير متوقع'}`;
+            renderMcpEngineer();
+          }
+        } catch (_) {}
+      }, 2000);
+    } catch (e) {
+      st.uploadProgressText = `⚠️ ${e.message || 'تعذر رفع الملف'}`;
+      renderMcpEngineer();
+    }
+  }
+
+  async function saveAndLaunch(launchNow) {
+    if (!st.compiled) return;
+    const { agent_group, project, contract_summary } = st.compiled;
+    try {
+      // 1) حفظ مجموعة الوكلاء MCP الجديدة في قاعدة البيانات والذاكرة الحية
+      let groups = [];
+      try {
+        const gr = await fetch('/api/agent-groups');
+        if (gr.ok) {
+          const gd = await gr.json();
+          groups = Array.isArray(gd) ? gd : (gd.groups || []);
+        }
+      } catch (_) {}
+      groups = groups.filter(g => g && g.id !== agent_group.id);
+      groups.unshift(agent_group);
+      await fetch('/api/agent-groups', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ groups }),
+      });
+      if (typeof window.agentGroups !== 'undefined' && Array.isArray(window.agentGroups)) {
+        window.agentGroups.unshift(agent_group);
+      }
+      if (typeof loadAgentGroups === 'function') {
+        try { await loadAgentGroups(); } catch (_) {}
+      }
+
+      // 2) حفظ المشروع في قائمة المشاريع
+      if (typeof saveProjectToStorage === 'function') {
+        await saveProjectToStorage(project);
+      } else {
+        await fetch('/api/projects', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ project }),
+        });
+      }
+      if (typeof loadProjectsData === 'function') {
+        try { await loadProjectsData(); } catch (_) {}
+      }
+
+      closeMcpResearchEngineer();
+      if (typeof showToast === 'function') {
+        showToast(launchNow ? `🚀 تم بناء فريق MCP «${agent_group.name}» وفتح المحادثة البحثية` : `💾 تم حفظ المشروع والفريق «${agent_group.name}» بنجاح`, 4500);
+      }
+
+      if (!launchNow) return;
+
+      // 3) الانتقال المباشر إلى المحادثة وتهيئتها على الفريق الجديد والضوابط
+      if (typeof switchMainTab === 'function') switchMainTab('chat');
+      setTimeout(() => {
+        try {
+          if (typeof createNewChatSession === 'function') {
+            createNewChatSession(true, contract_summary.title || agent_group.name);
+          }
+          // ربط المحادثة بمجموعة الوكلاء الجديدة
+          const grpSel = document.getElementById('chatAgentGroupSelect');
+          if (grpSel) {
+            if (!Array.from(grpSel.options).some(o => o.value === agent_group.id)) {
+              const opt = document.createElement('option');
+              opt.value = agent_group.id;
+              opt.textContent = agent_group.name;
+              grpSel.appendChild(opt);
+            }
+            grpSel.value = agent_group.id;
+            grpSel.dispatchEvent(new Event('change'));
+          }
+          if (typeof localStorage !== 'undefined') {
+            localStorage.setItem('almojtahed_selected_group', agent_group.id);
+          }
+          // ضبط سقف الوفاة وسعة البحث في واجهة المحادثة
+          const dmCb = document.getElementById('chatDeathMaxOptCheckbox');
+          const dmYr = document.getElementById('chatDeathMaxYearInput');
+          if (dmCb && dmYr) {
+            if (contract_summary.death_max) {
+              dmCb.checked = true;
+              dmYr.value = String(contract_summary.death_max);
+            } else {
+              dmCb.checked = false;
+            }
+            dmCb.dispatchEvent(new Event('change'));
+          }
+          if (typeof setChatResearchDepth === 'function' && contract_summary.depth) {
+            setChatResearchDepth(contract_summary.depth);
+          }
+          // تعبئة سؤال المسألة المعيّنة وإطلاقه تلقائيًا إن وُجد
+          const chatInp = document.getElementById('chatUserInput');
+          if (chatInp && contract_summary.launch_prompt) {
+            chatInp.value = contract_summary.launch_prompt;
+            chatInp.focus();
+            if (typeof sendChatMessage === 'function') {
+              setTimeout(() => sendChatMessage(), 350);
+            }
+          } else if (chatInp) {
+            chatInp.placeholder = `فريق «${agent_group.name}» جاهز عبر MCP — اكتب مسألتك هنا…`;
+            chatInp.focus();
+          }
+        } catch (err) {
+          console.warn('MCP Engineer launch hook error:', err);
+        }
+      }, 280);
+    } catch (e) {
+      if (typeof showToast === 'function') showToast('⚠️ تعذر حفظ العقد: ' + (e.message || ''), 4500);
+    }
+  }
+
+  // Expose clean window API
+  window.openMcpResearchEngineer = openMcpResearchEngineer;
+  window.closeMcpResearchEngineer = closeMcpResearchEngineer;
+  window.openLegacyResearchArchitect = openLegacyResearchArchitect;
+  window.openManuscriptsArchitect = openManuscriptsArchitect;
+  window.mcpEngApplyPreset = applyPreset;
+  window.mcpEngSwitchMode = function (m) { st.mode = m; if (m === 'custom' && st.step < 1) st.step = 1; renderMcpEngineer(); };
+  window.mcpEngJumpStep = function (n) { st.step = n; if (n === 10) compileContractNow(); else renderMcpEngineer(); };
+  window.mcpEngPrevStep = function () { if (st.step > 1) { st.step--; renderMcpEngineer(); } };
+  window.mcpEngNextStep = function () {
+    if (st.step < 9) { st.step++; renderMcpEngineer(); }
+    else { st.step = 10; compileContractNow(); }
+  };
+  window.mcpEngGoToContract = function () { st.mode = 'custom'; st.step = 10; compileContractNow(); };
+  window.mcpEngOpenSpecInWizard = function () { st.mode = 'custom'; st.step = 1; renderMcpEngineer(); };
+  window.mcpEngSendAuto = sendAutoMessage;
+  window.mcpEngRunIssueBrief = runIssueBrief;
+  window.mcpEngSaveAndLaunch = saveAndLaunch;
+  window.mcpEngSetType = function (t) {
+    st.spec.research_type = t;
+    const defOpt = (DOMAIN_OPTIONS_MAP[t] && DOMAIN_OPTIONS_MAP[t].options[0]) ? DOMAIN_OPTIONS_MAP[t].options[0].id : 'comparative';
+    st.spec.domain_options = t === 'fiqh' ? ['comparative'] : [defOpt];
+    renderMcpEngineer();
+  };
+  window.mcpEngSetTime = function (id, dm) {
+    st.spec.time_scope = id;
+    if (id !== 'custom') st.spec.death_max = dm;
+    renderMcpEngineer();
+  };
+  window.mcpEngSetField = function (k, v, rerender) {
+    st.spec[k] = v;
+    if (rerender) renderMcpEngineer();
+  };
+  window.mcpEngToggleDomain = function (id) {
+    let arr = Array.isArray(st.spec.domain_options) ? [...st.spec.domain_options] : [];
+    if (id === 'comparative') {
+      arr = arr.includes('comparative') ? [] : ['comparative'];
+    } else {
+      arr = arr.filter(x => x !== 'comparative');
+      if (arr.includes(id)) arr = arr.filter(x => x !== id);
+      else arr.push(id);
+    }
+    st.spec.domain_options = arr;
+    renderMcpEngineer();
+  };
+  window.mcpEngToggleAux = function (id) {
+    let arr = Array.isArray(st.spec.aux_sciences) ? [...st.spec.aux_sciences] : [];
+    if (id === 'none') {
+      arr = ['none'];
+    } else {
+      arr = arr.filter(x => x !== 'none');
+      if (arr.includes(id)) arr = arr.filter(x => x !== id);
+      else arr.push(id);
+      if (!arr.length) arr = ['none'];
+    }
+    st.spec.aux_sciences = arr;
+    renderMcpEngineer();
+  };
+  window.mcpEngClearComparisons = function () {
+    st.spec.comparisons = { none: true, internal_shamela: [], external_tavily: [], user_docs: [] };
+    renderMcpEngineer();
+  };
+  window.mcpEngFilterShamela = function (q) { st.shamelaSearchQ = q; renderShamelaSearchResults(); };
+  window.mcpEngAddShamelaBook = function (id, title) {
+    const arr = st.spec.comparisons.internal_shamela;
+    if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب للمقارنة الداخلية', 2800); return; }
+    if (arr.some(x => x.id === id)) return;
+    st.spec.comparisons.none = false;
+    arr.push({ id, title, mode: 'explicit' });
+    renderMcpEngineer();
+  };
+  window.st_tavily_sync = function (v) { st.tavilyInput = v; };
+  window.mcpEngAddTavily = function () {
+    const arr = st.spec.comparisons.external_tavily;
+    const v = (st.tavilyInput || '').trim();
+    if (!v || arr.length >= 3) return;
+    st.spec.comparisons.none = false;
+    arr.push(v);
+    st.tavilyInput = '';
+    renderMcpEngineer();
+  };
+  window.mcpEngToggleUserDoc = function (id, name) {
+    const arr = st.spec.comparisons.user_docs;
+    const idx = arr.findIndex(x => x.id === id);
+    if (idx >= 0) arr.splice(idx, 1);
+    else {
+      if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب مرفوعة للمقارنة', 2800); return; }
+      st.spec.comparisons.none = false;
+      arr.push({ id, name, mode: 'explicit' });
+    }
+    renderMcpEngineer();
+  };
+  window.mcpEngSetCompMode = function (bucket, idx, mode) {
+    if (st.spec.comparisons[bucket] && st.spec.comparisons[bucket][idx]) {
+      st.spec.comparisons[bucket][idx].mode = mode;
+    }
+  };
+  window.mcpEngRemoveComp = function (bucket, idx) {
+    if (st.spec.comparisons[bucket]) st.spec.comparisons[bucket].splice(idx, 1);
+    const c = st.spec.comparisons;
+    if (!c.internal_shamela.length && !c.external_tavily.length && !c.user_docs.length) c.none = true;
+    renderMcpEngineer();
+  };
+  window.mcpEngUploadUserDoc = uploadUserDoc;
+  window.mcpEngDropBriefItem = function (field, idx) {
+    if (st.spec.issue_briefing && Array.isArray(st.spec.issue_briefing[field])) {
+      st.spec.issue_briefing[field].splice(idx, 1);
+      renderMcpEngineer();
+    }
+  };
+})();
