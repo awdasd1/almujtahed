@@ -42810,10 +42810,236 @@ async def mcp_engineer_auto_plan(request: Request, payload: dict = Body(...)):
     return {"status": "ok", "reply": reply_clean, "mcp_spec": spec}
 
 
+def _mcp_engineer_discover_issue_books(
+    issue_title: str,
+    anchors: List[str],
+    title_keywords: List[str],
+    research_type: str = "fiqh",
+    time_scope: str = "heritage_1000",
+    death_max: Optional[int] = None,
+    limit: int = 10,
+) -> List[Dict[str, Any]]:
+    """استكشاف ذكي للكتب المتخصصة في المسألة أو التي توسّعت فيها توسعًا لافتًا:
+    1) الرسائل والكتب التي يرد موضوع المسألة في عنوانها أو بطاقتها (shamela_index.db)
+    2) الكتب التي تحوي فصلًا أو بابًا أو مبحثًا مخصّصًا للمسألة في فهرسها (search_headings)
+    3) الكتب الأوسع استقصاءً للمسألة (survey_topic) مع تفضيل الموسوعات والمظانّ الكبرى والفتاوى والشروح
+       وإقصاء الكتب المذهبية العادية المتكررة ما لم يكن فيها فصل صريح في الفهرس أو توسّع استثنائي."""
+    norm_title = re.sub(r"[\u064b-\u065f\u0670]", "", (issue_title or "").strip())
+    # تصفية الكلمات الوظيفية لبناء عبارات بحث مركّزة
+    stop_words = {"حكم", "مسألة", "مسالة", "في", "من", "عن", "على", "إلى", "الى", "مع", "بين", "عند", "ما", "هو", "هل", "أثر", "دراسة", "بحث", "الفقه", "الفقهي", "الشرعي"}
+    raw_terms: List[str] = []
+    for t in [norm_title] + [str(x or "").strip() for x in (anchors or [])[:6]] + [str(x or "").strip() for x in (title_keywords or [])[:5]]:
+        tc = re.sub(r"[\u064b-\u065f\u0670]", "", t).strip()
+        if tc and len(tc) >= 3 and tc not in raw_terms:
+            raw_terms.append(tc)
+    # اشتقاق عبارة مركزة من عنوان المسألة بحذف الكلمات الوظيفية (مثل: استلحاق ولد الزنا -> ولد الزنا)
+    toks = [w for w in re.split(r"\s+", norm_title) if w and w not in stop_words and len(w) >= 2]
+    if len(toks) >= 2:
+        short_core = " ".join(toks[-2:])
+        if short_core not in raw_terms:
+            raw_terms.insert(1, short_core)
+        full_core = " ".join(toks)
+        if full_core not in raw_terms:
+            raw_terms.insert(1, full_core)
+
+    # كتب مذهبية روتينية مغطاة أصلًا في وكلاء المذاهب — لا نرشّحها كـ«كتب خاصة بالمسألة» إلا إن كان لها فصل صريح في الفهرس أو توسّع كبير
+    _GENERIC_MADHHAB_CATS = {"الفقه الحنفي", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي"}
+    _SPECIAL_GEMS_CATS = {"مسائل فقهية", "الفتاوى", "الفقه العام", "الجوامع", "السيرة النبوية", "شروح الحديث", "التفسير", "علوم الفقه والقواعد الفقهية", "أصول الفقه", "السياسة الشرعية والقضاء", "العلل والسؤلات الحديثية", "التخريج والأطراف"}
+    _FAMOUS_DEEP_KEYWORDS = (
+        "زاد المعاد", "الفتاوى الكبرى", "مجموع الفتاوى", "إعلام الموقعين", "أحكام أهل الذمة",
+        "المغني", "المحلى", "الأوسط", "الاستذكار", "التمهيد", "بداية المجتهد",
+        "فتح الباري", "أحكام القرآن", "تفسير القرطبي", "جامع العلوم والحكم", "الموطأ",
+        "المصنف", "الأم للشافعي", "الأم", "الفروق", "القواعد", "الاختيارات", "طرح التثريب",
+        "نيل الأوطار", "سبل السلام", "عارضة الأحوذي", "تفسير الطبري", "تفسير ابن كثير",
+    )
+
+    candidates: Dict[int, Dict[str, Any]] = {}
+
+    def _upsert(bid: int, title: str, author: str, death: Any, cat: str, score_add: float,
+                badge: str, reason: str, toc_heading: str = "", hits_add: int = 0):
+        if not bid or bid == _KUWAITI_ENCYCLOPEDIA_ID:
+            return
+        try:
+            d_int = int(death) if death not in (None, "", 0, "0") else None
+        except Exception:
+            d_int = None
+        if death_max and d_int and d_int > death_max:
+            return
+        if time_scope == "contemporary" and d_int and d_int <= 1300:
+            return
+        cur = candidates.get(bid)
+        if not cur:
+            candidates[bid] = {
+                "id": bid,
+                "title": (title or "").strip(),
+                "author": (author or "").strip(),
+                "death": d_int,
+                "category": (cat or "").strip(),
+                "score": score_add,
+                "reason_badge": badge,
+                "reason": reason,
+                "toc_heading": toc_heading,
+                "hits": hits_add,
+                "_priority": 3 if badge == "كتاب متخصص" else (2 if badge == "فصل في الفهرس" else 1),
+            }
+        else:
+            cur["score"] += score_add
+            cur["hits"] = max(cur["hits"], hits_add) if hits_add else cur["hits"]
+            prio = 3 if badge == "كتاب متخصص" else (2 if badge == "فصل في الفهرس" else 1)
+            if prio > cur["_priority"]:
+                cur["_priority"] = prio
+                cur["reason_badge"] = badge
+                cur["reason"] = reason
+            if toc_heading and not cur["toc_heading"]:
+                cur["toc_heading"] = toc_heading
+
+    # 1) فحص عناوين الكتب وبطاقاتها في shamela_index.db للعثور على الرسائل والكتب المتخصصة
+    try:
+        conn = sqlite3.connect(str(shamela_local_mcp.DB_PATH))
+        conn.row_factory = sqlite3.Row
+        cur_db = conn.cursor()
+        title_probes = [t for t in raw_terms[:5] if len(t) >= 4]
+        for probe in title_probes:
+            where = "(title_ar LIKE ? OR betaka_text LIKE ?)"
+            params: List[Any] = [f"%{probe}%", f"%{probe}%"]
+            if death_max:
+                where += " AND (main_author_death_hijri IS NULL OR main_author_death_hijri = 0 OR main_author_death_hijri <= ?)"
+                params.append(death_max)
+            elif time_scope == "contemporary":
+                where += " AND main_author_death_hijri > 1300"
+            rows = cur_db.execute(
+                f"SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, category_name_ar "
+                f"FROM books WHERE {where} LIMIT 12",
+                params,
+            ).fetchall()
+            for r in rows:
+                t_ar = str(r["title_ar"] or "")
+                in_title = probe in t_ar
+                _upsert(
+                    int(r["book_id"]), t_ar, str(r["main_author_name_ar"] or ""),
+                    r["main_author_death_hijri"], str(r["category_name_ar"] or ""),
+                    score_add=115.0 if in_title else 55.0,
+                    badge="كتاب متخصص" if in_title else "مظنّة متخصصة",
+                    reason=f"عنوان الكتاب مخصّص لموضوع «{probe}»" if in_title else f"ورد موضوع «{probe}» في بطاقة الكتاب",
+                )
+        conn.close()
+    except Exception as _dbe:
+        print(f"🔍 [Issue Books DB] {_dbe}", flush=True)
+
+    # 2) استكشاف فهارس الكتب (الأبواب والفصول والمباحث المخصّصة) عبر search_headings
+    heading_queries = raw_terms[:5]
+    for hq_idx, hq in enumerate(heading_queries):
+        try:
+            res_h = shamela_local_mcp.execute_mcp_tool(
+                "search_headings",
+                {"query": hq, "death_max": death_max, "limit": 20},
+            )
+            for it in ((res_h or {}).get("results") or []):
+                bid = _book_id_value(it.get("book_id"))
+                if not bid:
+                    continue
+                t_ar = str(it.get("title") or "").strip()
+                cat = str(it.get("category") or "").strip()
+                snip = re.sub(r"\s+", " ", str(it.get("snippet") or "")).strip()[:110]
+                # تفضيل الفصول المطابقة لعنوان المسألة الكامل بصدارة مطلقة ثم المظانّ الجامعة والموسوعات
+                base_sc = 175.0 if hq_idx == 0 else (75.0 if hq_idx == 1 else 40.0)
+                if norm_title and norm_title in snip:
+                    base_sc += 90.0
+                if cat in _SPECIAL_GEMS_CATS:
+                    base_sc += 20.0
+                if any(fk in t_ar for fk in _FAMOUS_DEEP_KEYWORDS):
+                    base_sc += 22.0
+                if cat in _GENERIC_MADHHAB_CATS and hq_idx >= 2:
+                    base_sc -= 18.0
+                _upsert(
+                    bid, t_ar, str(it.get("author") or ""),
+                    it.get("author_death_hijri"), cat,
+                    score_add=base_sc,
+                    badge="فصل في الفهرس",
+                    reason=f"مبحث مخصّص في الفهرس: «{snip}»" if snip else f"باب/فصل مخصّص لـ «{hq}» في الفهرس",
+                    toc_heading=snip,
+                )
+        except Exception:
+            pass
+
+    # 3) قياس كثافة التوسّع الفعلي في المسألة عبر survey_topic (لإبراز الكتب التي توسّعت توسّعًا غير عادي)
+    survey_queries = [t for t in raw_terms[:3] if len(t.split()) >= 2] or raw_terms[:2]
+    for sq_idx, sq in enumerate(survey_queries):
+        try:
+            res_s = shamela_local_mcp.execute_mcp_tool(
+                "survey_topic",
+                {"term": sq, "death_max": death_max},
+            )
+            for tb in ((res_s or {}).get("top_books") or [])[:15]:
+                bid = _book_id_value(tb.get("book_id"))
+                hits = int(tb.get("hits") or 0)
+                if not bid or hits < 2:
+                    continue
+                t_ar = str(tb.get("title") or "").strip()
+                # جلب المؤلف والتصنيف إن لم يكن مخزنًا
+                cat = ""
+                auth = ""
+                if bid not in candidates:
+                    try:
+                        c2 = sqlite3.connect(str(shamela_local_mcp.DB_PATH))
+                        row2 = c2.execute(
+                            "SELECT main_author_name_ar, category_name_ar FROM books WHERE book_id=?",
+                            (bid,),
+                        ).fetchone()
+                        c2.close()
+                        if row2:
+                            auth, cat = str(row2[0] or ""), str(row2[1] or "")
+                    except Exception:
+                        pass
+                else:
+                    cat = candidates[bid].get("category") or ""
+                    auth = candidates[bid].get("author") or ""
+
+                # لا نرفع كتبًا مذهبية روتينية إلا إذا كان التوسّع كبيرًا جدًا أو وردت أصلًا في الفهرس
+                is_generic_md = (cat in _GENERIC_MADHHAB_CATS) and (not any(fk in t_ar for fk in _FAMOUS_DEEP_KEYWORDS))
+                if is_generic_md and bid not in candidates and hits < 5:
+                    continue
+                sc = min(hits * (8.0 if sq_idx == 0 else 4.0), 55.0)
+                if cat in _SPECIAL_GEMS_CATS:
+                    sc += 18.0
+                if any(fk in t_ar for fk in _FAMOUS_DEEP_KEYWORDS):
+                    sc += 20.0
+                if is_generic_md:
+                    sc *= 0.45
+                _upsert(
+                    bid, t_ar, auth, tb.get("death"), cat,
+                    score_add=sc,
+                    badge="توسّع لافت",
+                    reason=f"توسّع في المسألة ({hits} موضعًا لـ «{sq}»)" + (f" — {cat}" if cat else ""),
+                    hits_add=hits,
+                )
+        except Exception:
+            pass
+
+    # ترتيب وتوحيد الطبعات المكررة للكتاب الواحد (الاحتفاظ بأفضل طبعة فقط)
+    ranked = sorted(candidates.values(), key=lambda x: (-x["score"], -(x.get("hits") or 0)))
+    deduped: List[Dict[str, Any]] = []
+    seen_norm: set = set()
+    for item in ranked:
+        t_clean = re.sub(r"\s*[-=–(].*$", "", item["title"]).strip()
+        t_clean = re.sub(r"[\u064b-\u065f\u0670]", "", t_clean)
+        key = (t_clean[:26], (item.get("author") or "")[:14])
+        if key in seen_norm:
+            continue
+        seen_norm.add(key)
+        item.pop("_priority", None)
+        item["score"] = round(float(item["score"]), 1)
+        deduped.append(item)
+        if len(deduped) >= limit:
+            break
+    return deduped
+
+
 @app.post("/api/projects/mcp-engineer/brief-issue")
 async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
     """استطلاع عميق وسريع لمسألة معينة قبل بناء فريق MCP:
-    يستخرج التصنيف والمظان والألفاظ التراثية عند المتقدمين والفروع والأحاديث وآثار السلف والكتب الخاصة بالمسألة."""
+    يستخرج التصنيف والمظان والألفاظ التراثية عند المتقدمين والفروع والأحاديث وآثار السلف
+    ويستكشف بذكاء الكتب المتخصصة أو ذات الفصول المخصّصة في فهارس الشاملة أو التوسّع اللافت."""
     owner_id = current_owner_id(request)
     api_key = owner_openrouter_key(request, payload.get("api_key"))
     issue_title = str(payload.get("issue_title") or "").strip()
@@ -42837,32 +43063,36 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
     comps = payload.get("comparisons") if isinstance(payload.get("comparisons"), dict) else {}
 
     def _run_brief():
-        # 1) استطلاع سريع للشاملة + المقارنات المختارة بالتوازي
         hits_summary: List[str] = []
-        suggested_books: List[Dict[str, Any]] = []
-        seen_bids: set = set()
+        # 1) مسح أولي لفهارس الشاملة (search_headings) + نصوصها لتغذية الاستطلاع العميق
+        try:
+            h_res = shamela_local_mcp.execute_mcp_tool(
+                "search_headings",
+                {"query": issue_title, "death_max": death_max, "limit": 10},
+            )
+            for it in ((h_res or {}).get("results") or []):
+                hits_summary.append(
+                    f"[فهرس #{it.get('book_id')} {it.get('title','')}]: {str(it.get('snippet') or '')[:180]}"
+                )
+        except Exception:
+            pass
+
         try:
             res = shamela_local_mcp.execute_mcp_tool(
                 "search_library",
-                {"query": issue_title, "mode": "words", "death_max": death_max, "limit": 12},
+                {"query": issue_title, "mode": "words", "death_max": death_max, "limit": 10},
             )
             for it in ((res or {}).get("results") or []):
                 bid = _book_id_value(it.get("book_id"))
-                if bid and bid not in seen_bids and bid != _KUWAITI_ENCYCLOPEDIA_ID:
-                    seen_bids.add(bid)
-                    suggested_books.append({
-                        "id": bid,
-                        "title": str(it.get("title") or "").strip(),
-                        "author": str(it.get("author") or "").strip(),
-                        "death": it.get("author_death_hijri"),
-                    })
+                if bid == _KUWAITI_ENCYCLOPEDIA_ID:
+                    continue
                 hits_summary.append(
                     f"- #{bid} {it.get('title','')} ({it.get('part','')}-{it.get('page_num','')}): {str(it.get('snippet') or '')[:260]}"
                 )
         except Exception:
             pass
 
-        # مقارنة داخلية صامتة من الموسوعة الكويتية (للفروع فقط) أو الكتب المختارة
+        # مقارنة داخلية صامتة من الكتب المختارة أو الموسوعة الكويتية (لاستخلاص الفروع والألفاظ فقط دون ذكر اسمها)
         try:
             int_ids = [_book_id_value(b.get("id")) for b in (comps.get("internal_shamela") or []) if isinstance(b, dict)]
             int_ids = [b for b in int_ids if b]
@@ -42901,20 +43131,22 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
             "required_hadiths": [],
             "required_athars": [],
             "required_roots": [],
-            "suggested_books": suggested_books[:8],
+            "suggested_books": [],
         }
+        title_keywords: List[str] = []
         if api_key:
             sys_b = (
                 "أنت عالم محقق وباحث تراثي متعمق. فكّر بتأنٍّ وعمق في المسألة المطروحة، واستخلص من علمك ومادة الاستطلاع "
                 "خريطة علمية مركّزة بصيغة JSON صافية (بلا نص خارج JSON):\n"
                 '{\n'
-                '  "classification": "التصنيف العلمي والباب المظنّة في كتب التراث (مثل: كتاب البيوع — باب العينة والتورق)",\n'
+                '  "classification": "التصنيف العلمي والباب المظنّة في كتب التراث (مثل: كتاب النكاح/النسب — باب إلحاق ولد الزنا)",\n'
                 '  "issue_summary": "توصيف علمي متزن للمسألة ومحل النزاع فيها في سطرين",\n'
-                '  "classical_anchors": ["عبارات تراثية دقيقة بلغة المتقدمين 5-8 عبارات"],\n'
-                '  "sub_issues": ["الفروع والمسائل المتصلة 4-7 فروع"],\n'
+                '  "classical_anchors": ["عبارات تراثية دقيقة بلغة المتقدمين للبحث في الفهارس والمتون 6-9 عبارات، مثال: استلحاق ولد الزنا، إلحاق ولد الزنا، الولد للفراش، ولد البغي، الدعوى في النسب"],\n'
+                '  "sub_issues": ["الفروع والمسائل المتصلة 5-8 فروع دقيقة"],\n'
                 '  "required_hadiths": ["ألفاظ قصيرة 2-4 كلمات للأحاديث المحورية في المسألة"],\n'
                 '  "required_athars": ["ألفاظ قصيرة لآثار الصحابة والتابعين في المسألة"],\n'
-                '  "required_roots": ["جذور ثلاثية صرفية للمصطلحات المحورية"]\n'
+                '  "required_roots": ["جذور ثلاثية صرفية للمصطلحات المحورية"],\n'
+                '  "book_title_keywords": ["2-4 كلمات دلالية مفتاحية قد ترد في عناوين الكتب أو الأبواب المتخصصة في المسألة"]\n'
                 '}\n'
                 "يُمنع ذكر اسم «الموسوعة الفقهية الكويتية» في أي حقل."
             )
@@ -42923,13 +43155,13 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
                     model_id="google/gemini-3.8-flash",
                     messages=[
                         {"role": "system", "content": sys_b},
-                        {"role": "user", "content": f"المسألة: {issue_title}\nالفن: {research_type}\nالحد الزمني: {time_scope} (سقف الوفاة: {death_max or 'مفتوح'})\n\nشواهد استطلاعية:\n" + "\n".join(hits_summary[:10])},
+                        {"role": "user", "content": f"المسألة: {issue_title}\nالفن: {research_type}\nالحد الزمني: {time_scope} (سقف الوفاة: {death_max or 'مفتوح'})\n\nشواهد استطلاعية:\n" + "\n".join(hits_summary[:12])},
                     ],
                     api_key=api_key,
                     temperature=0.15,
-                    max_tokens=1300,
-                    timeout=35,
-                    thinking_level="low",
+                    max_tokens=1500,
+                    timeout=38,
+                    thinking_level="medium",
                 ) or ""
                 jm = re.search(r"\{[\s\S]*\}", raw_b)
                 if jm:
@@ -42938,19 +43170,147 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
                         for k in ("classification", "issue_summary", "classical_anchors", "sub_issues", "required_hadiths", "required_athars", "required_roots"):
                             if parsed.get(k):
                                 briefing[k] = parsed[k]
+                        if isinstance(parsed.get("book_title_keywords"), list):
+                            title_keywords = [str(x).strip() for x in parsed["book_title_keywords"] if str(x).strip()]
             except Exception as _be:
                 print(f"🔍 [Brief Issue] تعذر التحليل الذكي: {_be}", flush=True)
+
+        # 2) استكشاف ذكي للكتب المتخصصة وذات الفصول المخصّصة في فهارس الشاملة وذات التوسّع اللافت
+        briefing["suggested_books"] = _mcp_engineer_discover_issue_books(
+            issue_title=issue_title,
+            anchors=briefing.get("classical_anchors") or [],
+            title_keywords=title_keywords,
+            research_type=research_type,
+            time_scope=time_scope,
+            death_max=death_max,
+            limit=10,
+        )
         return briefing
 
     res_brief = await asyncio.to_thread(_run_brief)
     return {"status": "ok", "briefing": res_brief}
 
 
+def _mcp_engineer_role_profile(role_tier: str, pace: str, depth: str) -> Dict[str, Any]:
+    """توزيع احترافي متنوع للنماذج ودرجة التفكير وعدد الشواهد ونمط البحث حسب الاختصاص
+    وفق سلّم النماذج المعتمد في منظومة المغني (ومنع fable/astro حظرًا تامًا)."""
+    # ضبط المعاملات بحسب السعة والوتيرة
+    depth_scale = {"brief": 0.55, "medium": 0.85, "detailed": 1.15}.get(depth, 1.0)
+    think_map_fast = {"director": "medium", "tools_manager": "medium", "madhhab_collector": "low", "hadith_critic": "medium", "analytical": "medium", "khilaf_debate": "medium", "language_lexicon": "low", "issue_specialist": "medium", "advisor": "medium"}
+    think_map_bal  = {"director": "high",   "tools_manager": "high",   "madhhab_collector": "medium", "hadith_critic": "high", "analytical": "high",   "khilaf_debate": "high",   "language_lexicon": "low", "issue_specialist": "high",   "advisor": "medium"}
+    think_map_deep = {"director": "high",   "tools_manager": "high",   "madhhab_collector": "high",   "hadith_critic": "high", "analytical": "high",   "khilaf_debate": "high",   "language_lexicon": "medium", "issue_specialist": "high", "advisor": "high"}
+    tmap = think_map_fast if pace == "fast" else (think_map_deep if pace == "deep" else think_map_bal)
+
+    # تنويع النماذج حسب التخصص (من روستر المغني المعتمد، بلا توحيد أعمى على نموذج واحد!)
+    profiles = {
+        "director": {
+            "model": "google/gemini-4-argon" if pace != "fast" else "~anthropic/claude-sonnet-latest",
+            "thinking": tmap["director"],
+            "extract_count": int(round(135 * depth_scale)),
+            "pool_size": 1500,
+            "search_mode": "hybrid",
+            "rounds": 3,
+        },
+        "tools_manager": {
+            "model": "google/gemini-3.8-flash",
+            "thinking": tmap["tools_manager"],
+            "extract_count": int(round(180 * depth_scale)),
+            "pool_size": 1800,
+            "search_mode": "hybrid",
+            "rounds": 3,
+        },
+        "madhhab_collector": {
+            "model": "google/gemini-3.8-flash",
+            "thinking": tmap["madhhab_collector"],
+            "extract_count": int(round(170 * depth_scale)),
+            "pool_size": 1500,
+            "search_mode": "hybrid",
+            "rounds": 2 if pace != "deep" else 3,
+        },
+        "hadith_critic": {
+            "model": "~anthropic/claude-sonnet-latest",
+            "thinking": tmap["hadith_critic"],
+            "extract_count": int(round(125 * depth_scale)),
+            "pool_size": 1200,
+            "search_mode": "hybrid",
+            "rounds": 3,
+        },
+        "analytical": {
+            "model": "~anthropic/claude-sonnet-latest",
+            "thinking": tmap["analytical"],
+            "extract_count": int(round(120 * depth_scale)),
+            "pool_size": 1200,
+            "search_mode": "hybrid",
+            "rounds": 2 if pace == "fast" else 3,
+        },
+        "khilaf_debate": {
+            "model": "~openai/gpt-sol-latest" if pace != "fast" else "google/gemini-4-argon",
+            "thinking": tmap["khilaf_debate"],
+            "extract_count": int(round(110 * depth_scale)),
+            "pool_size": 1200,
+            "search_mode": "semantic",
+            "rounds": 3 if pace == "deep" else 2,
+        },
+        "language_lexicon": {
+            "model": "google/gemini-2.5-flash",
+            "thinking": tmap["language_lexicon"],
+            "extract_count": int(round(65 * depth_scale)),
+            "pool_size": 800,
+            "search_mode": "hybrid",
+            "rounds": 2,
+        },
+        "issue_specialist": {
+            "model": "google/gemini-4-argon",
+            "thinking": tmap["issue_specialist"],
+            "extract_count": int(round(145 * depth_scale)),
+            "pool_size": 1400,
+            "search_mode": "hybrid",
+            "rounds": 3,
+        },
+        "advisor": {
+            "model": "openai/gpt-6.1-terra",
+            "thinking": tmap["advisor"],
+            "extract_count": 0,
+            "pool_size": 0,
+            "search_mode": "semantic",
+            "rounds": 1,
+        },
+    }
+    return profiles.get(role_tier, profiles["madhhab_collector"])
+
+
+def _mcp_engineer_madhhab_prompt(madhhab_ar: str, base_desc: str, death_max: Optional[int], issue_ctx_line: str) -> str:
+    """بناء توجيه تخصصي رصين لوكيل المذهب مستمد من فهرس طبقات المذاهب ومصطلحاتها وقواعد ترجيحها."""
+    extra = ""
+    try:
+        import library_search
+        auth = library_search.madhhab_authorities(madhhab_ar) or {}
+        terms = auth.get("terminology") or []
+        rules = auth.get("tarjih_rules") or []
+        if terms:
+            extra += "\n• مصطلحات المذهب الحاكمة: " + "؛ ".join(
+                f"«{t.get('term')}» ({(t.get('meaning') or '')[:80]})" for t in terms[:5]
+            ) + "."
+        if rules:
+            extra += "\n• قواعد الترجيح والمعتمد في المذهب: " + "؛ ".join(
+                str(r.get("rule") or r)[:100] for r in rules[:3]
+            ) + "."
+    except Exception:
+        pass
+    death_line = f"\n• سقف الوفاة الحتمي: يُمنع النقل عن أي مصنف توفي بعد عام {death_max}هـ." if death_max else ""
+    return (
+        f"أنت خبير المذهب {madhhab_ar} التخصصي ({base_desc}).\n"
+        f"• المنهج الإلزامي: انسب الأقوال إلى أئمة المذهب من كتبه المعتمدة بتسلسل تاريخي (المتقدمون ثم المتوسطون ثم المعتمد)، ولا تعتمد حكاية المخالفين عن المذهب."
+        f"{extra}{death_line}{issue_ctx_line}\n"
+        "• صيغة التقرير: ابدأ ببطاقات أدلة مرقمة (الدعوى | الإحالة القياسية: اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية | النص الحرفي | نوع الدليل)، وما لم تقف عليه في كتبك فصرّح «لم أقف عليه في النطاق» ولا تُكمل من الذاكرة."
+    )
+
+
 @app.post("/api/projects/mcp-engineer/compile")
 async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     """مُجمّع فريق MCP الذكي (Dynamic MCP Team Compiler):
-    يحوّل اختيارات الباحث من اللوحات (أو الوضع الآلي) إلى فريق MCP مفصّل على المقاس فقط
-    مع بطاقة عقد بحثي كاملة وجاهزة للحفظ أو الإطلاق الفوري في المحادثة."""
+    يحوّل اختيارات الباحث من اللوحات (أو الوضع الآلي) إلى مشروع وفريق MCP هندسي متكامل
+    بمدير مشروع + مدير أدوات + وكلاء تخصصيين متنوعي النماذج ومضبوطي التفكير والشواهد والتوجيهات."""
     spec = payload.get("mcp_spec") if isinstance(payload.get("mcp_spec"), dict) else payload
     if not isinstance(spec, dict):
         raise HTTPException(status_code=400, detail="مواصفات العقد غير صالحة")
@@ -42988,138 +43348,259 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     issue_briefing = spec.get("issue_briefing") if isinstance(spec.get("issue_briefing"), dict) else {}
     output_format = str(spec.get("output_format") or "footnotes").strip().lower()
 
-    # اختيار النماذج حسب وتيرة التنفيذ
-    flash_m = "google/gemini-3.8-flash"
-    sonnet_m = "~anthropic/claude-sonnet-latest"
-    director_model = sonnet_m
-    worker_fast = flash_m if pace in ("fast", "balanced") else sonnet_m
-    worker_core = flash_m if pace == "fast" else sonnet_m
-    base_rounds = 2 if pace in ("fast", "balanced") else 3
+    # بناء سياق المسألة المعيّنة (الألفاظ التراثية والفروع والكتب الخاصة) لحقنه في توجيهات الوكلاء
+    issue_anchors = [str(x).strip() for x in (issue_briefing.get("classical_anchors") or []) if str(x).strip()]
+    issue_subs = [str(x).strip() for x in (issue_briefing.get("sub_issues") or []) if str(x).strip()]
+    issue_hadiths = [str(x).strip() for x in (issue_briefing.get("required_hadiths") or []) if str(x).strip()]
+    issue_athars = [str(x).strip() for x in (issue_briefing.get("required_athars") or []) if str(x).strip()]
+    issue_ctx_parts: List[str] = []
+    if issue_mode == "specific" and issue_title:
+        issue_ctx_parts.append(f"\n• المسألة المحورية المعيّنة: «{issue_title}».")
+        if issue_anchors:
+            issue_ctx_parts.append("• ألفاظ التراث ومراسي البحث المعتمدة: " + "، ".join(issue_anchors[:10]) + ".")
+        if issue_subs:
+            issue_ctx_parts.append("• الفروع المتصلة الواجب استيفاؤها: " + "؛ ".join(issue_subs[:8]) + ".")
+    issue_ctx_line = "".join(issue_ctx_parts)
 
-    # استخراج الكتب المقترحة الخاصة بالمسألة لدمجها مع المختصين إن كانت مسألة معيّنة
+    # استخراج الكتب الخاصة بالمسألة (التي رشّحها الاستطلاع من الفهارس أو أضافها الباحث يدويًا)
     issue_book_labels: List[str] = []
-    for sb in (issue_briefing.get("suggested_books") or [])[:6]:
+    for sb in (issue_briefing.get("suggested_books") or [])[:10]:
         if isinstance(sb, dict) and sb.get("id") and sb.get("title"):
             auth = str(sb.get("author") or "").strip()
             issue_book_labels.append(f"#{sb['id']} {sb['title']}" + (f" ل{auth}" if auth else ""))
 
     ts_id = int(time.time() * 1000)
-    agents: List[Dict[str, Any]] = []
+    workers: List[Dict[str, Any]] = []
+    citation_rule = "الإحالة القياسية الحرفية وحدها: اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية، مثل مجموع الفتاوى (2-368)، أو ص(50) للجزء الواحد. يُمنع الاختلاق أو الإكمال من الذاكرة."
+    death_rule = f" سقف الوفاة الحتمي: {death_max}هـ (لا نقل عن مؤلف توفي بعده)." if death_max else ""
 
-    def _add_agent(aid: str, name: str, desc: str, model: str, books: List[str], prompt: str, rounds: int = 2):
-        # دمج الكتب الخاصة بالمسألة في أول وكيل تخصصي إن وجدت
+    def _add_worker(
+        aid: str, name: str, desc: str, role_tier: str, books: List[str], prompt: str,
+        role: str = "", kind: str = "", override_rounds: Optional[int] = None,
+        override_model: Optional[str] = None,
+    ):
+        prof = _mcp_engineer_role_profile(role_tier, pace, depth)
+        mdl = override_model or prof["model"]
+        ext = prof["extract_count"]
         clean_books = list(dict.fromkeys([b for b in books if b]))
-        agents.append({
+        full_prompt = prompt.strip()
+        if citation_rule[:25] not in full_prompt:
+            full_prompt += f"\n• ضابط التوثيق: {citation_rule}{death_rule}"
+        workers.append({
             "id": f"{aid}_{ts_id}",
             "name": name,
             "desc": desc,
-            "model": model,
-            "kind": "mcp",
-            "use_mcp": True,
+            "model": mdl,
+            "role": role,
+            "is_director": False,
+            "kind": kind,  # فارغ لوكلاء البحث حتى تعرض الواجهة الكتب والتوجيه والتفكير والشواهد كاملة
+            "use_mcp": (role != "advisor"),
             "enabled": True,
-            "max_rounds": rounds,
+            "active": True,
+            "thinking": prof["thinking"],
+            "extract_count": ext,
+            "top_k": ext,
+            "topK": ext,
+            "pool_size": prof["pool_size"],
+            "poolSize": prof["pool_size"],
+            "search_mode": prof["search_mode"],
+            "use_hybrid": prof["search_mode"] != "semantic",
+            "temp": 0.2,
+            "max_tokens": 16384,
+            "maxTokens": 16384,
+            "context_tokens": 1048576,
+            "max_rounds": override_rounds if override_rounds is not None else prof["rounds"],
             "books": clean_books,
             "booksScope": clean_books,
-            "system_prompt": prompt,
+            "system_prompt": full_prompt,
+            "systemPrompt": full_prompt,
         })
 
-    # 1) بناء الوكلاء التخصصيين حسب الفن واختيارات اللوحة الذكية
+    # 1) بناء الوكلاء التخصصيين حسب الفن واختيارات اللوحة الذكية بنماذج وتفكير وشواهد متنوعة
     if rtype == "fiqh":
         if not domain_opts or "comparative" in domain_opts:
             chosen_md = ["salaf", "hanafi", "maliki", "shafii", "hanbali", "zahiri"]
         else:
             chosen_md = domain_opts
         md_specs = {
-            "salaf": ("وكيل آثار الصحابة ومذاهب السلف", "استخراج أقوال الصحابة والتابعين وتخريجها من المصنفات والموطأ والأوسط والاستذكار", worker_fast, "salaf", 11),
-            "hanafi": ("وكيل الفقه الحنفي", "تحرير المذهب الحنفي بتسلسل تاريخي من الأصول حتى المعتمد", worker_fast, "hanafi", 9),
-            "maliki": ("وكيل الفقه المالكي", "تحرير المذهب المالكي بتسلسل تاريخي من المدونة حتى المعتمد", worker_fast, "maliki", 9),
-            "shafii": ("وكيل الفقه الشافعي", "تحرير المذهب الشافعي بتسلسل تاريخي من الأم حتى المعتمد", worker_fast, "shafii", 9),
-            "hanbali": ("وكيل الفقه الحنبلي", "تحرير المذهب الحنبلي بتسلسل تاريخي من المغني حتى المعتمد", worker_fast, "hanbali", 9),
-            "zahiri": ("وكيل الفقه الظاهري", "تحرير مذهب ابن حزم والظاهرية بأدلته من المحلى", worker_core, "zahiri", 5),
+            "salaf": ("وكيل آثار الصحابة ومذاهب السلف", "استخراج أقوال الصحابة والتابعين وتخريجها من المصنفات والموطأ والأوسط والاستذكار", "madhhab_collector", "salaf", 11, None),
+            "hanafi": ("وكيل الفقه الحنفي", "تحرير المذهب الحنفي بتسلسل تاريخي من الأصول حتى المعتمد", "madhhab_collector", "hanafi", 9, "الحنفي"),
+            "maliki": ("وكيل الفقه المالكي", "تحرير المذهب المالكي بتسلسل تاريخي من المدونة حتى المعتمد", "madhhab_collector", "maliki", 9, "المالكي"),
+            "shafii": ("وكيل الفقه الشافعي", "تحرير المذهب الشافعي بتسلسل تاريخي من الأم حتى المعتمد", "madhhab_collector", "shafii", 9, "الشافعي"),
+            "hanbali": ("وكيل الفقه الحنبلي", "تحرير المذهب الحنبلي بتسلسل تاريخي من المغني حتى المعتمد", "madhhab_collector", "hanbali", 9, "الحنبلي"),
+            "zahiri": ("وكيل الفقه الظاهري", "تحرير مذهب ابن حزم والظاهرية بأدلته ومناقشاته من المحلى", "analytical", "zahiri", 5, "الظاهري"),
         }
         for mk in chosen_md:
             if mk in md_specs:
-                nm, ds, mdl, bkey, lim = md_specs[mk]
+                nm, ds, tier, bkey, lim, madhhab_ar = md_specs[mk]
                 bks = _mcp_engineer_pick_books(bkey, death_max=death_max, time_scope=time_scope, limit=lim)
-                _add_agent(f"ag_{mk}", nm, ds, mdl, bks, f"تخصصك الحصري: {ds}. التزم الإحالة الدقيقة بالجزء والصفحة.", base_rounds)
+                if madhhab_ar:
+                    pr = _mcp_engineer_madhhab_prompt(madhhab_ar, ds, death_max, issue_ctx_line)
+                else:
+                    athar_hint = ("\n• آثار السلف المطلوب تتبعها: " + "، ".join(issue_athars[:6]) + ".") if issue_athars else ""
+                    pr = f"أنت خبير فقه السلف والصحابة والتابعين ({ds}). استخرج أقوالهم مسندة من المصنفات والموطأ والأوسط والاستذكار والتمهيد مع التمييز بين الثابت والمرسل.{issue_ctx_line}{athar_hint}"
+                _add_worker(f"ag_{mk}", nm, ds, tier, bks, pr)
         if domain_custom:
-            bks_c = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[domain_custom]) + issue_book_labels
-            _add_agent("ag_fiqh_custom", f"وكيل التخصيص الفقهي ({domain_custom[:28]})", f"البحث المخصّص في: {domain_custom}", worker_core, bks_c, f"حرّر المطلوب بدقة: {domain_custom}", base_rounds)
-        # وكيل أسباب الخلاف والمقارنة والإجماع إن كان مقارنًا أو أكثر من مذهب
+            bks_c = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[domain_custom])
+            _add_worker("ag_fiqh_custom", f"وكيل التخصيص الفقهي ({domain_custom[:28]})", f"البحث المخصّص في: {domain_custom}", "analytical", bks_c, f"حرّر المطلوب التخصصي بدقة وتوثيق كامل: {domain_custom}.{issue_ctx_line}")
         if len(chosen_md) >= 2 or "comparative" in domain_opts:
-            kh_bks = _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=11) + issue_book_labels
-            _add_agent("ag_khilaf", "محرر أسباب الخلاف والإجماع والمناظرة", "استخراج أسباب الخلاف من بداية المجتهد والأوسط والاستذكار وتوثيق دعاوى الإجماع", worker_core, kh_bks, "حرر سبب الخلاف ومحل النزاع ودعاوى الإجماع بدقة وتوثيق كامل.", base_rounds)
+            kh_bks = _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=11)
+            tarjih_note = (
+                "وازن بين الأدلة والمآخذ بإنصاف علمي وقرّر وجه الترجيح الراجح ومآل الخلاف."
+                if allow_tarjih else
+                "اعرض أسباب الخلاف ومآخذ كل فريق بأقوى صوره بحياد تام دون ترجيح."
+            )
+            _add_worker(
+                "ag_khilaf",
+                "محرر أسباب الخلاف والإجماع والمناظرة",
+                "تحرير محل النزاع وأسباب الخلاف من بداية المجتهد والأوسط والاستذكار وتوثيق دعاوى الإجماع والمناقشة العلمية",
+                "khilaf_debate",
+                kh_bks,
+                f"أنت محرر الخلاف العالي والإجماع والمناظرة. حرّر محل النزاع وأسباب الخلاف بدقة، ولا تقبل دعوى إجماع أو اتفاق إلا بنص صريح من كتب الإجماع والخلاف وإلا فلفظ «الجمهور» أسلم. {tarjih_note}{issue_ctx_line}",
+            )
 
     elif rtype == "hadith":
-        h_bks = _mcp_engineer_pick_books("hadith_grading", death_max=death_max, time_scope=time_scope, limit=20) + issue_book_labels
-        _add_agent("ag_hadith_takhrij", "وكيل التخريج وجمع الطرق من الدواوين", "التخريج من الصحيحين والتسعة والمسانيد والمعاجم والمصنفات", worker_core, h_bks[:16], "ابدأ بالصحيحين أولًا حتميًا، ثم التسعة والمسانيد والمعاجم بذكر الألفاظ والفروق.", max(base_rounds, 3))
-        _add_agent("ag_hadith_ilal", "وكيل العلل والرجال والحكم على الحديث", "دراسة الأسانيد والعلل وأحكام الحفاظ من كتب العلل والشروح والتخريج", worker_core, h_bks[10:] + _mcp_engineer_pick_books("hadith", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["العلل", "التلخيص", "فتح الباري"]), "بيّن درجة الحديث وعلله وأقوال النقاد بدقة بلا جزم من الذاكرة.", base_rounds)
+        h_bks = _mcp_engineer_pick_books("hadith_grading", death_max=death_max, time_scope=time_scope, limit=20)
+        hadith_hint = ("\n• الأحاديث المحورية المطلوب تخريجها: " + "، ".join(issue_hadiths[:6]) + ".") if issue_hadiths else ""
+        _add_worker("ag_hadith_takhrij", "وكيل التخريج وجمع الطرق من الدواوين", "التخريج من الصحيحين والتسعة والمسانيد والمعاجم والمصنفات بذكر الألفاظ والفروق", "madhhab_collector", h_bks[:16], f"ابدأ بالصحيحين أولًا حتميًا، ثم الكتب التسعة والمسانيد والمعاجم والمصنفات، وبيّن الفروق والزيادات بين الروايات من الأصول لا بالواسطة.{issue_ctx_line}{hadith_hint}", override_rounds=3)
+        _add_worker("ag_hadith_ilal", "وكيل العلل والرجال والحكم على الحديث", "دراسة الأسانيد والعلل وأقوال أئمة الجرح والتعديل والحفاظ من كتب العلل والتخريج والشروح", "hadith_critic", h_bks[10:] + _mcp_engineer_pick_books("hadith", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["العلل", "التلخيص", "فتح الباري"]), f"بيّن درجة كل حديث وعلته وأقوال أئمة النقد (البخاري، أحمد، الدارقطني، ابن حجر...) بدقة موثّقة بلا جزم من الذاكرة.{issue_ctx_line}{hadith_hint}", override_rounds=3)
 
     elif rtype == "tafsir":
-        t_mathur = _mcp_engineer_pick_books("tafsir", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["الطبري", "ابن كثير", "الدر المنثور", "البغوي"]) + issue_book_labels
+        t_mathur = _mcp_engineer_pick_books("tafsir", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["الطبري", "ابن كثير", "الدر المنثور", "البغوي"])
         t_ray = _mcp_engineer_pick_books("tafsir", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["القرطبي", "التحرير", "الرازي", "أحكام القرآن", "البحر المحيط"])
-        _add_agent("ag_tafsir_mathur", "وكيل التفسير بالمأثور وأقوال السلف", "استخراج آثار الصحابة والتابعين وأسباب النزول في الآيات", worker_fast, t_mathur, "حرر أقوال الصحابة والتابعين والمفسرين بالمأثور مع ضبط الإحالة.", base_rounds)
-        _add_agent("ag_tafsir_analytical", "وكيل التفسير التحليلي وأحكام القرآن", "التفسير التحليلي والبلاغي وأحكام القرآن والموازنة بين المفسرين", worker_core, t_ray, "حرر المعاني التحليلية وأحكام القرآن والوجوه التفسيرية المعتبرة.", base_rounds)
+        _add_worker("ag_tafsir_mathur", "وكيل التفسير بالمأثور وأقوال السلف", "استخراج أقوال الصحابة والتابعين وأسباب النزول في الآيات من أمهات المأثور", "madhhab_collector", t_mathur, f"حرّر أقوال الصحابة والتابعين والمفسرين بالمأثور مع بيان أسباب النزول وضبط النسبة والإحالة.{issue_ctx_line}")
+        _add_worker("ag_tafsir_analytical", "وكيل التفسير التحليلي وأحكام القرآن", "التفسير التحليلي والبلاغي وأحكام القرآن والموازنة بين المفسرين", "analytical", t_ray, f"حرّر الوجوه التفسيرية والتحليل البلاغي وأحكام القرآن والموازنة العلمية بين المفسرين.{issue_ctx_line}")
 
     elif rtype == "aqidah":
-        aq_bks = _mcp_engineer_pick_books("aqidah", death_max=death_max, time_scope=time_scope, limit=14) + issue_book_labels
-        _add_agent("ag_aqidah_main", "وكيل أصول العقيدة ومذهب السلف", "تحرير المسألة العقدية من كتب السنة والعقيدة المسندة والمحققين", worker_core, aq_bks, "حرر مذهب السلف والأدلة النقلية والعقلية بضبط وتوثيق كامل.", base_rounds)
+        aq_bks = _mcp_engineer_pick_books("aqidah", death_max=death_max, time_scope=time_scope, limit=14)
+        _add_worker("ag_aqidah_main", "وكيل أصول العقيدة ومذهب السلف", "تحرير المسألة العقدية من كتب السنة والعقيدة المسندة والمحققين", "analytical", aq_bks, f"حرّر مذهب السلف والأدلة النقلية والعقلية من أمهات كتب السنة والعقيدة بضبط وتوثيق كامل.{issue_ctx_line}")
         if any(x in domain_opts for x in ("sects", "comparative", "kalam")):
             aq_k = _mcp_engineer_pick_books("aqidah", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=["مقالات", "الملل", "درء تعارض", "الرد"])
-            _add_agent("ag_aqidah_sects", "وكيل المقالات والفرق والمناقشة", "توثيق أقوال الفرق والردود العلمية عليها من كتبها وكتب المقالات", worker_fast, aq_k, "وثّق أقوال المخالفين بأمانة وناقشها علميًا من الأصول.", base_rounds)
+            _add_worker("ag_aqidah_sects", "وكيل المقالات والفرق والمناقشة", "توثيق أقوال الفرق والردود العلمية عليها من كتبها وكتب المقالات", "khilaf_debate", aq_k, f"وثّق أقوال المخالفين بأمانة من كتبهم ومصادر المقالات ثم ناقشها علميًا من الأصول.{issue_ctx_line}")
 
     elif rtype == "usul":
-        us_bks = _mcp_engineer_pick_books("usul", death_max=death_max, time_scope=time_scope, limit=14) + issue_book_labels
-        _add_agent("ag_usul_main", "وكيل أصول الفقه (الجمهور والحنفية)", "تحرير المسألة الأصولية ومقارنة مدرستي المتكلمين والفقهاء وتخريج الفروع على الأصول", worker_core, us_bks, "حرر المسألة الأصولية وسبب الخلاف وثمرتها الفقهية بالتوثيق الكامل.", base_rounds)
+        us_bks = _mcp_engineer_pick_books("usul", death_max=death_max, time_scope=time_scope, limit=14)
+        _add_worker("ag_usul_main", "وكيل أصول الفقه (الجمهور والحنفية)", "تحرير المسألة الأصولية ومقارنة مدرستي المتكلمين والفقهاء وتخريج الفروع على الأصول", "analytical", us_bks, f"حرّر المسألة الأصولية، ومقارنة طريقتي المتكلمين والفقهاء، وسبب الخلاف وثمرته الفقهية بالتوثيق الكامل.{issue_ctx_line}")
 
     elif rtype == "qawaid":
-        qw_bks = _mcp_engineer_pick_books("qawaid", death_max=death_max, time_scope=time_scope, limit=14) + issue_book_labels
-        _add_agent("ag_qawaid_main", "وكيل القواعد والفروق والأشباه والمقاصد", "تحرير القاعدة وصياغتها واستثناءاتها وتطبيقاتها الفقهية ومقاصدها", worker_core, qw_bks, "حرر القاعدة/الفرق/المقصد وتأصيله الشرعي وتطبيقاته واستثناءاته موثقًا.", base_rounds)
+        qw_bks = _mcp_engineer_pick_books("qawaid", death_max=death_max, time_scope=time_scope, limit=14)
+        _add_worker("ag_qawaid_main", "وكيل القواعد والفروق والأشباه والمقاصد", "تحرير القاعدة وصياغتها واستثناءاتها وتطبيقاتها الفقهية ومقاصدها", "khilaf_debate", qw_bks, f"حرّر القاعدة/الفرق/المقصد وتأصيله الشرعي وتطبيقاته واستثناءاته موثقًا من أصول الفن.{issue_ctx_line}")
 
     elif rtype == "lugha":
-        lg_bks = _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=14) + issue_book_labels
-        _add_agent("ag_lugha_main", "وكيل المعاجم وغريب اللغة والشواهد", "تحقيق الجذور اللغوية والمعاني المعجمية والشواهد والنحو والبلاغة", worker_core, lg_bks, "حقق الجذر اللغوي والمعاني الدقيقة من أمهات المعاجم وكتب الغريب.", base_rounds)
+        lg_bks = _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=14)
+        _add_worker("ag_lugha_main", "وكيل المعاجم وغريب اللغة والشواهد", "تحقيق الجذور اللغوية والمعاني المعجمية والشواهد والنحو والبلاغة", "language_lexicon", lg_bks, f"حقّق الجذر اللغوي والمعاني الدقيقة والشواهد من أمهات المعاجم وكتب الغريب.{issue_ctx_line}")
 
     elif rtype == "tarikh":
-        tr_bks = _mcp_engineer_pick_books("tarikh", death_max=death_max, time_scope=time_scope, limit=14) + issue_book_labels
-        _add_agent("ag_tarikh_main", "وكيل التاريخ والسير والتراجم والحوليات", "تتبع الروايات التاريخية والأسانيد وتدقيق التواريخ والتراجم", worker_core, tr_bks, "حقق الوقائع والتراجم بتسلسل زمني وتوثيق من أمهات التاريخ والطبقات.", base_rounds)
+        tr_bks = _mcp_engineer_pick_books("tarikh", death_max=death_max, time_scope=time_scope, limit=14)
+        _add_worker("ag_tarikh_main", "وكيل التاريخ والسير والتراجم والحوليات", "تتبع الروايات التاريخية والأسانيد وتدقيق التواريخ والتراجم", "madhhab_collector", tr_bks, f"حقّق الوقائع والتراجم بتسلسل زمني وتوثيق من أمهات التاريخ والطبقات والسير.{issue_ctx_line}")
 
     elif rtype == "fatawa":
-        ft_bks = _mcp_engineer_pick_books("fatawa", death_max=death_max, time_scope=time_scope, limit=12) + _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=6) + issue_book_labels
-        _add_agent("ag_fatawa_main", "وكيل التكييف الفقهي والفتاوى والنوازل", "تكييف النازلة وتخريجها على أصول المذاهب وقواعدها ومقاصدها", worker_core, ft_bks, "صوّر النازلة بدقة، وحرر تكييفها الفقهي وتخريجها على الأصول والفتاوى المعتبرة.", base_rounds)
+        ft_bks = _mcp_engineer_pick_books("fatawa", death_max=death_max, time_scope=time_scope, limit=12) + _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=6)
+        _add_worker("ag_fatawa_main", "وكيل التكييف الفقهي والفتاوى والنوازل", "تكييف النازلة وتخريجها على أصول المذاهب وقواعدها ومقاصدها", "analytical", ft_bks, f"صوّر النازلة بدقة، وحرّر تكييفها الفقهي وتخريجها على الأصول والفتاوى المعتبرة.{issue_ctx_line}")
 
-    else:  # custom multi-discipline
-        c_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[rtype_custom, domain_custom]) + issue_book_labels
-        _add_agent("ag_custom_main", f"وكيل البحث المخصّص ({(rtype_custom or 'متعدد الفنون')[:28]})", f"البحث المتخصص في: {rtype_custom or domain_custom or 'المسألة المطروحة'}", worker_core, c_bks, f"حرّر المطلوب علميًا بدقة وتوثيق كامل من كتب الشاملة: {rtype_custom} {domain_custom}", base_rounds)
+    else:
+        c_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[rtype_custom, domain_custom])
+        _add_worker("ag_custom_main", f"وكيل البحث المخصّص ({(rtype_custom or 'متعدد الفنون')[:28]})", f"البحث المتخصص في: {rtype_custom or domain_custom or 'المسألة المطروحة'}", "analytical", c_bks, f"حرّر المطلوب علميًا بدقة وتوثيق كامل من كتب الشاملة: {rtype_custom} {domain_custom}.{issue_ctx_line}")
 
-    # 2) إضافة وكلاء العلوم المساعدة المختارة (بدون تكرار وكيل موجود أصلًا)
+    # 1-ب) وكيل المظانّ والكتب الخاصة بالمسألة (إن اختار الباحث مسألة معيّنة ورُشّحت/أُضيفت لها كتب خاصة)
+    if issue_mode == "specific" and issue_book_labels:
+        _add_worker(
+            "ag_issue_specialists",
+            f"وكيل المظانّ والكتب الخاصة بمسألة ({issue_title[:24]})",
+            "استقصاء الكتب المتخصصة والفصول المخصّصة في الفهارس والكتب الأكثر توسّعًا في عين المسألة",
+            "issue_specialist",
+            issue_book_labels,
+            f"تخصصك الحصري استقصاء المظانّ والكتب التي أفردت المسألة أو توسّعت فيها توسعًا استثنائيًا (مثل الفصول المخصّصة في الفهارس والفتاوى والمصنفات الخاصة). افتح الأبواب المخصّصة عبر locate_in_book واستخرج أعمق تحريراتها وتفريعاتها.{issue_ctx_line}",
+            override_rounds=3,
+        )
+
+    # 2) إضافة وكلاء العلوم المساعدة المختارة (بتنوع النماذج والتفكير والشواهد)
     if "none" not in aux_list:
         if "lugha" in aux_list and rtype != "lugha":
             lb = _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=10)
-            _add_agent("ag_aux_lugha", "وكيل اللغة (الغريب والشواهد والمعاجم)", "ضبط المعاني اللغوية والغريب وتقطيع الجذور من أمهات المعاجم", worker_fast, lb, "اضبط المعاني اللغوية والغريب من المعاجم وكتب غريب الحديث والفقه.", 2)
+            roots_hint = ("\n• الجذور المطلوب تحقيقها: " + "، ".join(issue_briefing.get("required_roots") or []) + ".") if (issue_briefing.get("required_roots")) else ""
+            _add_worker("ag_aux_lugha", "وكيل اللغة (الغريب والشواهد والمعاجم)", "ضبط المعاني اللغوية والغريب وتقطيع الجذور من أمهات المعاجم", "language_lexicon", lb, f"اضبط المعاني اللغوية والغريب والشواهد من المعاجم وكتب غريب الحديث والفقه.{roots_hint}")
         if ("takhrij_grading" in aux_list or "takhrij" in aux_list) and rtype != "hadith":
             with_grade = "takhrij_grading" in aux_list
             hb = _mcp_engineer_pick_books("hadith_grading" if with_grade else "hadith_core", death_max=death_max, time_scope=time_scope, limit=22 if with_grade else 14)
-            _add_agent(
+            hadith_hint = ("\n• الأحاديث المحورية المطلوب تخريجها: " + "، ".join(issue_hadiths[:6]) + ".") if issue_hadiths else ""
+            _add_worker(
                 "ag_aux_hadith",
                 "وكيل الحديث وعلله وتخريجه من الأصول" if with_grade else "وكيل تخريج الأحاديث والآثار",
                 "التخريج من الصحيحين والتسعة مع بيان الدرجة والعلل من الشروح والتخريج" if with_grade else "تخريج الأحاديث والآثار من دواوين السنة بدءًا بالصحيحين",
-                worker_core,
+                "hadith_critic" if with_grade else "madhhab_collector",
                 hb,
-                "ابدأ بالصحيحين حتميًا، ثم التسعة والسنن؛ " + ("وبيّن درجة كل حديث وعلته من كلام الحفاظ المحققين." if with_grade else "واقتصر على التخريج الدقيق الموثق."),
-                3 if with_grade else 2,
+                ("ابدأ بالصحيحين حتميًا، ثم الكتب التسعة والسنن؛ وبيّن درجة كل حديث وعلته من كلام الحفاظ المحققين في كتب العلل والتخريج لا من كتب الفقه." if with_grade else "ابدأ بالصحيحين حتميًا ثم التسعة، واقتصر على التخريج الدقيق الموثق من الأصول.") + hadith_hint,
+                override_rounds=3 if with_grade else 2,
             )
         if "usul" in aux_list and rtype != "usul":
             ub = _mcp_engineer_pick_books("usul", death_max=death_max, time_scope=time_scope, limit=8)
-            _add_agent("ag_aux_usul", "وكيل أصول الفقه", "استخراج الأدلة الأصولية ومآخذ الاستدلال والتوجيه الأصولي", worker_fast, ub, "استخرج المآخذ الأصولية المرتبطة بأدلة المسألة بدقة وتوثيق.", 2)
+            _add_worker("ag_aux_usul", "وكيل أصول الفقه", "استخراج الأدلة الأصولية ومآخذ الاستدلال والتوجيه الأصولي", "analytical", ub, f"استخرج المآخذ الأصولية ومناهج الاستدلال المرتبطة بأدلة المسألة بدقة وتوثيق.{issue_ctx_line}")
         if "qawaid" in aux_list and rtype != "qawaid":
             qb = _mcp_engineer_pick_books("qawaid", death_max=death_max, time_scope=time_scope, limit=8)
-            _add_agent("ag_aux_qawaid", "وكيل القواعد والفروق والمقاصد", "ربط المسألة بالقواعد الفقهية والفروق والأشباه والمقاصد الشرعية", worker_fast, qb, "حرّر القواعد والفروق والمقاصد الحاكمة للمسألة موثّقة من أصولها.", 2)
+            _add_worker("ag_aux_qawaid", "وكيل القواعد والفروق والمقاصد", "ربط المسألة بالقواعد الفقهية والفروق والأشباه والمقاصد الشرعية", "khilaf_debate", qb, f"حرّر القواعد والفروق والمقاصد الحاكمة للمسألة موثّقة من أصول الفن.{issue_ctx_line}")
         if aux_custom:
             ab = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=8, extra_keywords=[aux_custom])
-            _add_agent("ag_aux_custom", f"وكيل علم مساعد ({aux_custom[:24]})", f"علم مساعد مخصّص: {aux_custom}", worker_fast, ab, f"أمدّ البحث بالمادة المحققة في: {aux_custom}", 2)
+            _add_worker("ag_aux_custom", f"وكيل علم مساعد ({aux_custom[:24]})", f"علم مساعد مخصّص: {aux_custom}", "madhhab_collector", ab, f"أمدّ البحث بالمادة المحققة في: {aux_custom}.{issue_ctx_line}")
 
-    # 3) مدير المشروع — قائد فريق التحرير (يحمل كافة شروط العقد البحثي)
+    # 2-ب) مستشار تحكيم ومراجعة علمية في الأبحاث المطوّلة العميقة (لتعزيز الحوكمة دون إسراف)
+    if depth == "detailed" and pace == "deep" and len(workers) >= 4:
+        _add_worker(
+            "ag_advisor_review",
+            "مستشار التحكيم العلمي ومراجعة الحوكمة",
+            "مراجعة استدلالات الفريق وكشف الثغرات والواسطة وضبط توازن العرض قبل الصياغة النهائية",
+            "advisor",
+            [],
+            f"أنت مستشار التحكيم العلمي. راجع تقارير الوكلاء لكشف أي خلل منهجي، أو إغفال لقول معتبر، أو نقل بالواسطة لم يُجلب أصله، أو مخالفة لشرط الترجيح ({'مأذون' if allow_tarjih else 'ممنوع'})، وقدّم ملاحظاتك الحاسمة لمدير المشروع.",
+            role="advisor",
+            kind="advisor",
+        )
+
+    # 3) مدير الأدوات — جامع الشواهد الموثقة (إلزامي وفق منهجية منظومة المغني)
+    all_core_books = list(dict.fromkeys(issue_book_labels + [b for w in workers for b in (w.get("books") or [])[:3]]))[:24]
+    tm_prof = _mcp_engineer_role_profile("tools_manager", pace, depth)
+    tm_prompt = (
+        "أنت مدير الأدوات في هذا الفريق، والوكيل المركزي الممسك بأدوات المغني الداخلية المركّبة والتوثيقية "
+        "(research_evidence وlocate_in_book وsearch_headings وقراءة الصفحات والمطابقة). "
+        "مهمتك جلب حزم الشواهد الموثقة للمسألة لا تحليلها: (1) استعمل الألفاظ التراثية المعتمدة، "
+        "(2) استدعِ research_evidence بنطاق كتب مغلق من كتب فريقك، (3) في الكتب الضخمة استشر locate_in_book "
+        "لتحديد مدى الباب ثم اقرأ داخله، (4) طابق كل نقل قبل إعادته بـ verify_quote أو verify_batch. "
+        "أعد لمدير المشروع حزمًا مرقمة: الدعوى، الإحالة (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية)، النص الحرفي، حالة المطابقة. "
+        "حدودك الصارمة: لا تحليل ولا ترجيح ولا فتوى، ولا تنقل إلا ما حالته MATCH_EXACT أو MATCH_NORMALIZED، "
+        "وما لم تجده صرّح «لم أقف عليه في النطاق» ولا تُكمل من الذاكرة."
+        + issue_ctx_line + death_rule
+    )
+    tools_manager_agent = {
+        "id": f"ag_tools_manager_{ts_id}",
+        "name": "مدير الأدوات — جامع الشواهد الموثقة",
+        "desc": "جلب حزم الشواهد الموثقة ومطابقتها حرفيًا (MATCH_EXACT / MATCH_NORMALIZED) عبر أدوات المغني الداخلية",
+        "model": tm_prof["model"],
+        "role": "tools_manager",
+        "is_director": False,
+        "kind": "tools_manager",
+        "use_mcp": True,
+        "enabled": True,
+        "active": True,
+        "thinking": tm_prof["thinking"],
+        "extract_count": tm_prof["extract_count"],
+        "top_k": tm_prof["extract_count"],
+        "topK": tm_prof["extract_count"],
+        "pool_size": tm_prof["pool_size"],
+        "poolSize": tm_prof["pool_size"],
+        "search_mode": tm_prof["search_mode"],
+        "use_hybrid": True,
+        "temp": 0.1,
+        "max_tokens": 16384,
+        "maxTokens": 16384,
+        "context_tokens": 1048576,
+        "max_rounds": tm_prof["rounds"],
+        "books": all_core_books,
+        "booksScope": all_core_books,
+        "system_prompt": tm_prompt,
+        "systemPrompt": tm_prompt,
+    }
+
+    # 4) مدير المشروع — قائد فريق التحرير (بتوجيه قيادي كامل مطابق لميثاق المغني)
     rtype_ar = {
         "fiqh": "فقهي", "hadith": "حديثي", "tafsir": "تفسيري", "aqidah": "عقدي",
         "usul": "أصولي", "qawaid": "قواعد وفروق ومقاصد", "lugha": "لغوي",
@@ -43129,30 +43610,52 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         f"بحث {rtype_ar}: {issue_title}" if (issue_mode == "specific" and issue_title)
         else f"مشروع بحث {rtype_ar} موحّد (MCP)"
     )
+    dir_prof = _mcp_engineer_role_profile("director", pace, depth)
     director_prompt = (
-        f"أنت مدير المشروع البحثي «{proj_title}» وقائد فريق التحرير عبر MCP.\n"
-        f"• نوع البحث: {rtype_ar}\n"
-        f"• الحدود الزمنية: {time_scope}" + (f" (سقف الوفاة الحتمي: {death_max}هـ)" if death_max else "") + "\n"
-        f"• سعة البحث: {depth}\n"
-        f"• الترجيح: {'مأذون بالترجيح العلمي المؤصل' if allow_tarjih else 'ممنوع الترجيح — عرض محايد متوازن فقط'}\n"
-        f"• الإخراج: {'سردي منسّق (Markdown) بإحالات الشاملة' if output_format == 'narrative' else 'متن وحواشٍ (الإخراج الطباعي الأكاديمي)'}\n"
-        + (f"• المسألة المعيّنة: {issue_title}\n" if (issue_mode == "specific" and issue_title) else "")
-        + "التزم لغة علمية أكاديمية رصينة، ووثّق كل نقل بالجزء والصفحة من شواهد الفريق فقط، بلا ذكر لألفاظ عملية الإنتاج أو «البطاقات»."
+        f"أنت «مدير المشروع البحثي — قائد فريق التحرير» لمشروع «{proj_title}» عبر منظومة المغني (MCP).\n"
+        f"• نوع البحث: {rtype_ar} | السعة: {depth} | وتيرة التفكير: {pace}\n"
+        f"• الحدود الزمنية: {time_scope}" + (f" (سقف الوفاة الحتمي: {death_max}هـ — يُمنع إدخال أي مؤلف توفي بعده)" if death_max else "") + "\n"
+        f"• قرار الترجيح: {'مأذون بالترجيح العلمي المؤصل بعد الموازنة المنصفة للأدلة' if allow_tarjih else 'ممنوع الترجيح منعًا باتًا — عرض محايد متوازن بأقوى حجج كل فريق فقط'}\n"
+        f"• أسلوب الإخراج: {'سردي منسّق (Markdown) بإحالات الشاملة المباشرة' if output_format == 'narrative' else 'متن وحواشٍ (الإخراج الطباعي الأكاديمي بأرقام حواشٍ مرتفعة)'}\n"
+        + issue_ctx_line + "\n"
+        "• صلاحياتك القيادية: تقود الوكلاء التخصصيين ومدير الأدوات، وتملك الصلاحية العلمية الكاملة لتوجيه إعادة البحث والتحقق حتى 3 مرات عند اكتشاف فجوة أو نقل بالواسطة.\n"
+        "• ضوابط التوثيق والحوكمة الصارمة:\n"
+        "  1) الإحالة القياسية وحدها هي اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية، مثل مجموع الفتاوى (2-368)، أو ص(50) للكتاب ذي الجزء الواحد.\n"
+        "  2) التمييز الدائم بين النص الحرفي الموثّق، والمعنى المنقول، والاستنباط/الترجيح.\n"
+        "  3) لا يُعتمد نص ولا حديث ولا حكم درجة ولا إجماع من الذاكرة بلا شاهد متحقق من الفريق.\n"
+        "  4) يُمنع ذكر ألفاظ عملية الإنتاج الداخلية (مثل: الوكلاء، البطاقات، الموسوعة الكويتية، أدوات MCP) في المتن التحريري.\n"
+        "  5) ختم التقرير بجدول توثيقي شامل بعنوان: «📚 ثبت المصادر والمراجع المعتمدة في المشروع» يتضمن البيانات الببليوغرافية الكاملة للكتب المعتمدة."
     )
     director_agent = {
         "id": f"ag_director_{ts_id}",
         "name": "مدير المشروع — قائد فريق التحرير",
-        "desc": f"توليف وتحرير {proj_title} وفق العقد البحثي الموحّد",
-        "model": director_model,
+        "desc": f"القيادة العلمية والتوليف والتحرير النهائي لمشروع «{proj_title}» وفق العقد البحثي الموحّد",
+        "model": dir_prof["model"],
         "role": "director",
         "is_director": True,
         "kind": "director",
+        "use_mcp": False,
         "enabled": True,
-        "thinking": "medium",
+        "active": True,
+        "thinking": dir_prof["thinking"],
+        "extract_count": dir_prof["extract_count"],
+        "top_k": dir_prof["extract_count"],
+        "topK": dir_prof["extract_count"],
+        "pool_size": dir_prof["pool_size"],
+        "poolSize": dir_prof["pool_size"],
+        "search_mode": dir_prof["search_mode"],
+        "use_hybrid": True,
+        "temp": 0.2,
+        "max_tokens": 65536,
+        "maxTokens": 65536,
+        "context_tokens": 1048576,
         "books": [],
         "booksScope": [],
         "system_prompt": director_prompt,
+        "systemPrompt": director_prompt,
     }
+
+    full_agents_list = [director_agent, tools_manager_agent] + workers
 
     full_contract = {
         "title": proj_title,
@@ -43175,31 +43678,75 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "output_format": output_format,
     }
 
+    unique_models = list(dict.fromkeys([a["model"] for a in full_agents_list if a.get("model")]))
     group_id = f"group_mcp_eng_{ts_id}"
+    group_desc = (
+        f"فريق MCP هندسي متكامل: مدير مشروع + مدير أدوات + {len(workers)} وكيلًا تخصصيًا "
+        f"({len(unique_models)} نماذج متنوعة حسب الاختصاص، {'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
+    )
     agent_group = {
         "id": group_id,
         "name": f"⚡ {proj_title}",
-        "description": f"فريق MCP مفصّل تلقائيًا من مهندس المشاريع ({len(agents)} وكلاء + مدير، {'بترجيح' if allow_tarjih else 'بلا ترجيح'})",
+        "desc": group_desc,
+        "description": group_desc,
         "dispatch_engine": "mcp",
         "death_max": death_max,
         "mcp_contract": full_contract,
-        "agents": [director_agent] + agents,
+        "agents": full_agents_list,
     }
 
+    # ربط كامل ببنية المشاريع القياسية في projects.js (director + subagents_group + benchmarks + output_formats)
+    int_shamela = comparisons.get("internal_shamela") or []
+    ext_tavily = comparisons.get("external_tavily") or []
     project_id = f"proj_mcp_{ts_id}"
     project_obj = {
         "id": project_id,
         "title": proj_title,
-        "description": agent_group["description"],
+        "desc": group_desc,
+        "description": group_desc,
         "project_kind": "mcp_research",
         "linkedGroupId": group_id,
+        "linked_group_id": group_id,
+        "use_hybrid": True,
+        "director": {
+            "name": director_agent["name"],
+            "model": director_agent["model"],
+            "thinking": director_agent["thinking"],
+            "search_mode": director_agent["search_mode"],
+            "extract_count": director_agent["extract_count"],
+            "context_tokens": 1048576,
+            "system_prompt": director_prompt,
+        },
+        "subagents_group": {
+            "id": group_id,
+            "name": agent_group["name"],
+            "desc": group_desc,
+            "dispatch_engine": "mcp",
+            "agents": full_agents_list,
+        },
+        "internal_benchmark": {
+            "enabled": bool(int_shamela),
+            "title": "، ".join(str(b.get("title") or "") for b in int_shamela if isinstance(b, dict)),
+            "books": int_shamela,
+        },
+        "external_web_benchmark": {
+            "enabled": bool(ext_tavily),
+            "query": " | ".join(str(x) for x in ext_tavily),
+            "items": ext_tavily,
+        },
+        "output_formats": {
+            "csv_results": True,
+            "csv_benchmark": bool(int_shamela or ext_tavily or (comparisons.get("user_docs") or [])),
+            "formatted_txt": True,
+            "academic_pdf": (output_format == "footnotes"),
+        },
         "mcp_contract": full_contract,
         "createdAt": datetime.now().isoformat(),
         "updatedAt": datetime.now().isoformat(),
     }
 
-    total_books = len({b for a in agents for b in (a.get("books") or [])})
-    est_min = "2–3 دقائق" if (pace == "fast" or len(agents) <= 3) else ("3–5 دقائق" if len(agents) <= 6 else "4–6 دقائق")
+    total_books = len({b for a in full_agents_list for b in (a.get("books") or [])})
+    est_min = "2–3 دقائق" if (pace == "fast" or len(workers) <= 3) else ("3–5 دقائق" if len(workers) <= 6 else "4–6 دقائق")
     launch_prompt = (
         f"أنجز البحث العلمي المحكّم في مسألة: «{issue_title}» وفق العقد البحثي المعتمد وخريطة الاستطلاع."
         if (issue_mode == "specific" and issue_title)
@@ -43221,13 +43768,40 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "output_format": output_format,
             "issue_mode": issue_mode,
             "issue_title": issue_title,
-            "agents_count": len(agents),
+            "agents_count": len(workers),
+            "models_count": len(unique_models),
+            "unique_models": unique_models,
             "total_books": total_books,
             "estimated_time": est_min,
             "launch_prompt": launch_prompt,
+            "director_preview": {
+                "name": director_agent["name"],
+                "model": director_agent["model"],
+                "thinking": director_agent["thinking"],
+                "extract_count": director_agent["extract_count"],
+                "search_mode": director_agent["search_mode"],
+                "desc": director_agent["desc"],
+            },
+            "tools_manager_preview": {
+                "name": tools_manager_agent["name"],
+                "model": tools_manager_agent["model"],
+                "thinking": tools_manager_agent["thinking"],
+                "extract_count": tools_manager_agent["extract_count"],
+                "books_count": len(tools_manager_agent["books"]),
+            },
             "agents_preview": [
-                {"name": a["name"], "model": a["model"], "books_count": len(a["books"]), "rounds": a["max_rounds"]}
-                for a in agents
+                {
+                    "name": a["name"],
+                    "role": a.get("role") or "specialist",
+                    "model": a["model"],
+                    "thinking": a.get("thinking") or "medium",
+                    "extract_count": a.get("extract_count") or 0,
+                    "search_mode": a.get("search_mode") or "hybrid",
+                    "books_count": len(a.get("books") or []),
+                    "rounds": a.get("max_rounds") or 2,
+                    "desc": a.get("desc") or "",
+                }
+                for a in workers
             ],
         },
     }

@@ -226,6 +226,9 @@
       compileBusy: false,
       briefBusy: false,
       shamelaSearchQ: '',
+      issueBookSearchQ: '',
+      issueAnchorInput: '',
+      issueSubInput: '',
       tavilyInput: '',
       userDocTitleInput: '',
       uploadingDocId: null,
@@ -407,6 +410,11 @@
       ensureBooksCatalog().then(() => {
         const box = document.getElementById('mcpeShamelaResults');
         if (box) renderShamelaSearchResults();
+      });
+    } else if (st.step === 8) {
+      ensureBooksCatalog().then(() => {
+        const ibox = document.getElementById('mcpeIssueBooksResults');
+        if (ibox) renderIssueBookSearchResults();
       });
     }
   }
@@ -750,11 +758,25 @@
     }
 
     if (step === 8) {
-      const br = sp.issue_briefing;
+      const br = sp.issue_briefing || {
+        issue_title: sp.issue_title || '',
+        classification: '',
+        issue_summary: '',
+        classical_anchors: [],
+        sub_issues: [],
+        required_hadiths: [],
+        required_athars: [],
+        suggested_books: [],
+      };
+      const anchors = Array.isArray(br.classical_anchors) ? br.classical_anchors : [];
+      const subs = Array.isArray(br.sub_issues) ? br.sub_issues : [];
+      const hadiths = Array.isArray(br.required_hadiths) ? br.required_hadiths : [];
+      const athars = Array.isArray(br.required_athars) ? br.required_athars : [];
+      const sbooks = Array.isArray(br.suggested_books) ? br.suggested_books : [];
       return `
         <div class="mcpe-step-head">
           <h4>8️⃣ تحديد مسائل البحث</h4>
-          <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع عميق لمظانّها ومصادرها.</p>
+          <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع عميق لمظانّها وفهارس الشاملة وإمكانية إضافة ألفاظ تراثية وفروع وكتب خاصة.</p>
         </div>
         <div class="mcpe-cards-grid cols-2">
           <button type="button" class="mcpe-choice-card ${sp.issue_mode === 'general' ? 'is-selected' : ''}" onclick="mcpEngSetField('issue_mode', 'general', true)">
@@ -765,45 +787,78 @@
           <button type="button" class="mcpe-choice-card ${sp.issue_mode === 'specific' ? 'is-selected' : ''}" onclick="mcpEngSetField('issue_mode', 'specific', true)">
             <span class="mcpe-ci">🎯</span>
             <strong>مشروع مخصّص (مسألة معيّنة)</strong>
-            <small>يفكر المهندس بعمق في المسألة ومظانّها وألفاظها التراثية ومصادرها الخاصة قبل التشغيل.</small>
+            <small>يفكر المهندس بعمق في المسألة ويستكشف فهارس الشاملة وكتبها المتخصصة، ويمكنك إضافة ألفاظ تراثية وفروع وكتب بنفسك.</small>
           </button>
         </div>
         ${sp.issue_mode === 'specific' ? `
           <div class="mcpe-field-box">
             <label>اسم المسألة المعيّنة:</label>
             <div style="display:flex; gap:8px; flex-wrap:wrap;">
-              <input type="text" style="flex:1; min-width:240px;" value="${esc(sp.issue_title)}" oninput="mcpEngSetField('issue_title', this.value)" placeholder="مثال: حكم التورق، أو: نسبة ولد الزنا لوالده، أو: خيار العيب على الفور…">
+              <input type="text" style="flex:1; min-width:240px;" value="${esc(sp.issue_title)}" oninput="mcpEngSetField('issue_title', this.value)" placeholder="مثال: استلحاق ولد الزنا، أو: حكم التورق، أو: خيار العيب على الفور…">
               <button type="button" class="btn-primary-gradient" ${st.briefBusy ? 'disabled' : ''} onclick="mcpEngRunIssueBrief()">
-                ${st.briefBusy ? '⏳ جارٍ الاستطلاع العميق…' : '🔍 استطلاع عميق للمسألة'}
+                ${st.briefBusy ? '⏳ جارٍ الاستطلاع وفحص الفهارس…' : '🔍 استطلاع عميق وفحص فهارس الشاملة'}
               </button>
             </div>
           </div>
-          ${br ? `
-            <div class="mcpe-brief-card">
-              <div class="mcpe-brief-row"><strong>التصنيف والمظنّة:</strong> ${esc(br.classification || '')}</div>
-              <div class="mcpe-brief-row"><strong>التوصيف العلمي:</strong> ${esc(br.issue_summary || '')}</div>
-              ${(br.classical_anchors || []).length ? `
-                <div class="mcpe-brief-row">
-                  <strong>الألفاظ التراثية عند المتقدمين (اضغط × لحذف أي لفظ):</strong>
-                  <div class="mcpe-tag-list">
-                    ${br.classical_anchors.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('classical_anchors',${i})">×</button></span>`).join('')}
+
+          <div class="mcpe-brief-card">
+            ${br.classification ? `<div class="mcpe-brief-row"><strong>التصنيف والمظنّة:</strong> ${esc(br.classification)}</div>` : ''}
+            ${br.issue_summary ? `<div class="mcpe-brief-row"><strong>التوصيف العلمي:</strong> ${esc(br.issue_summary)}</div>` : ''}
+
+            <div class="mcpe-brief-row">
+              <strong>🏷️ الألفاظ التراثية والمصطلحات عند المتقدمين (تُوجّه بها محركات البحث والفريق):</strong>
+              <div class="mcpe-inline-add">
+                <input type="text" id="mcpeAnchorInp" value="${esc(st.issueAnchorInput || '')}" oninput="mcpEngSyncDraft('issueAnchorInput', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();mcpEngAddBriefItem('classical_anchors');}" placeholder="أضف لفظًا تراثيًا (مثال: الولد للفراش، ولد البغي، الدعوى في النسب)…">
+                <button type="button" class="btn-flat-secondary" onclick="mcpEngAddBriefItem('classical_anchors')">+ إضافة لفظ</button>
+              </div>
+              <div class="mcpe-tag-list">
+                ${anchors.length ? anchors.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('classical_anchors',${i})">×</button></span>`).join('') : `<small style="color:var(--text-muted);">اضغط «استطلاع عميق» أو أضف ألفاظًا تراثية يدويًا.</small>`}
+              </div>
+            </div>
+
+            <div class="mcpe-brief-row">
+              <strong>🌿 الفروع والمسائل المتصلة بالمسألة:</strong>
+              <div class="mcpe-inline-add">
+                <input type="text" id="mcpeSubInp" value="${esc(st.issueSubInput || '')}" oninput="mcpEngSyncDraft('issueSubInput', this.value)" onkeydown="if(event.key==='Enter'){event.preventDefault();mcpEngAddBriefItem('sub_issues');}" placeholder="أضف فرعًا متصلًا (مثال: أثر وجود الفراش من عدمه، الميراث بين المستلحِق والمستلحَق)…">
+                <button type="button" class="btn-flat-secondary" onclick="mcpEngAddBriefItem('sub_issues')">+ إضافة فرع</button>
+              </div>
+              <div class="mcpe-tag-list">
+                ${subs.length ? subs.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('sub_issues',${i})">×</button></span>`).join('') : `<small style="color:var(--text-muted);">لا توجد فروع مضافة بعد.</small>`}
+              </div>
+            </div>
+
+            ${(hadiths.length || athars.length) ? `
+              <div class="mcpe-brief-row">
+                <strong>📜 أحاديث وآثار محورية مرصودة:</strong>
+                <div class="mcpe-tag-list">
+                  ${hadiths.map((a, i) => `<span class="mcpe-tag">حديث: ${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('required_hadiths',${i})">×</button></span>`).join('')}
+                  ${athars.map((a, i) => `<span class="mcpe-tag">أثر: ${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('required_athars',${i})">×</button></span>`).join('')}
+                </div>
+              </div>` : ''}
+
+            <div class="mcpe-brief-row">
+              <strong>📚 مظانّ وكتب خاصة بالمسألة من الشاملة (الكتب المتخصصة، أو ذات الفصول المخصّصة في الفهرس، أو الأكثر توسّعًا):</strong>
+              <div class="mcpe-inline-add" style="margin-top:6px;">
+                <input type="text" value="${esc(st.issueBookSearchQ || '')}" oninput="mcpEngFilterIssueBooks(this.value)" placeholder="ابحث في فهرس الشاملة لإضافة كتاب متخصص أو مظنّة إضافية للمسألة…">
+              </div>
+              <div class="mcpe-search-results" id="mcpeIssueBooksResults"></div>
+              <div class="mcpe-issue-books-list">
+                ${sbooks.length ? sbooks.map((b, i) => `
+                  <div class="mcpe-issue-book-item">
+                    <div class="mcpe-issue-book-main">
+                      <div>
+                        <span class="mcpe-ib-badge">${esc(b.reason_badge || 'مظنّة')}</span>
+                        <strong>#${b.id} ${esc(b.title)}</strong>
+                        ${b.author ? `<span class="mcpe-ib-meta">— ${esc(b.author)}${b.death ? ` (ت ${b.death}هـ)` : ''}</span>` : ''}
+                      </div>
+                      ${b.reason ? `<div class="mcpe-ib-reason">${esc(b.reason)}</div>` : ''}
+                    </div>
+                    <button type="button" class="mcpe-del-x" title="إزالة الكتاب" onclick="mcpEngDropBriefItem('suggested_books',${i})">×</button>
                   </div>
-                </div>` : ''}
-              ${(br.sub_issues || []).length ? `
-                <div class="mcpe-brief-row">
-                  <strong>الفروع والمسائل المتصلة:</strong>
-                  <div class="mcpe-tag-list">
-                    ${br.sub_issues.map((a, i) => `<span class="mcpe-tag">${esc(a)} <button type="button" onclick="mcpEngDropBriefItem('sub_issues',${i})">×</button></span>`).join('')}
-                  </div>
-                </div>` : ''}
-              ${(br.suggested_books || []).length ? `
-                <div class="mcpe-brief-row">
-                  <strong>مظانّ وكتب خاصة بالمسألة من الشاملة:</strong>
-                  <div class="mcpe-tag-list">
-                    ${br.suggested_books.slice(0, 6).map(b => `<span class="mcpe-tag is-book">#${b.id} ${esc(b.title)}</span>`).join('')}
-                  </div>
-                </div>` : ''}
-            </div>` : ''}
+                `).join('') : `<small style="color:var(--text-muted);">اضغط «استطلاع عميق وفحص فهارس الشاملة» لترشيح الكتب المتخصصة وذات الفصول المخصّصة، أو ابحث وأضف كتبًا بنفسك.</small>`}
+              </div>
+            </div>
+          </div>
         ` : ''}`;
     }
 
@@ -839,6 +894,10 @@
       return `<div class="mcpe-loading-center">اضغط «بناء العقد» للمعاينة.</div>`;
     }
     const cs = st.compiled.contract_summary;
+    const dir = cs.director_preview || null;
+    const tm = cs.tools_manager_preview || null;
+    const thinkAr = (t) => t === 'high' ? 'عالي' : (t === 'low' ? 'منخفض' : (t === 'max' ? 'أقصى' : 'متوسط'));
+    const modeAr = (m) => m === 'semantic' ? 'دلالي' : 'هجين';
     return `
       <div class="mcpe-contract-card">
         <div class="mcpe-contract-banner">
@@ -848,7 +907,8 @@
           </div>
           <div class="mcpe-contract-meta">
             <span>⏱ ${esc(cs.estimated_time)}</span>
-            <span>👥 ${cs.agents_count} وكلاء + مدير</span>
+            <span>👥 مدير + مدير أدوات + ${cs.agents_count} وكلاء</span>
+            <span>🤖 ${cs.models_count || 1} نماذج متنوعة</span>
             <span>📚 ${cs.total_books} كتابًا محقّقًا</span>
           </div>
         </div>
@@ -862,16 +922,95 @@
           <div><strong>نطاق المسائل:</strong> ${cs.issue_mode === 'specific' && cs.issue_title ? `مسألة معيّنة: «${esc(cs.issue_title)}»` : 'مشروع عام (لأي مسألة)'}</div>
         </div>
 
-        <div class="mcpe-section-label" style="margin-top:14px;">👥 فريق MCP المُكوّن تلقائيًا على مقاس اختياراتك:</div>
+        ${dir ? `
+          <div class="mcpe-director-box">
+            <div class="mcpe-dir-head">
+              <span class="mcpe-role-pill is-dir">👑 مدير المشروع</span>
+              <strong>${esc(dir.name)}</strong>
+            </div>
+            <div class="mcpe-dir-meta">
+              <span>🤖 <code>${esc(dir.model)}</code></span>
+              <span>🧠 التفكير: <strong>${thinkAr(dir.thinking)}</strong></span>
+              <span>📄 الشواهد: <strong>${dir.extract_count}</strong> نصًا</span>
+              <span>🔎 النمط: <strong>${modeAr(dir.search_mode)}</strong></span>
+            </div>
+          </div>` : ''}
+
+        ${tm ? `
+          <div class="mcpe-tm-box">
+            <div class="mcpe-dir-head">
+              <span class="mcpe-role-pill is-tm">🧰 مدير الأدوات</span>
+              <strong>${esc(tm.name)}</strong>
+            </div>
+            <div class="mcpe-dir-meta">
+              <span>🤖 <code>${esc(tm.model)}</code></span>
+              <span>🧠 التفكير: <strong>${thinkAr(tm.thinking)}</strong></span>
+              <span>📄 الشواهد: <strong>${tm.extract_count}</strong> نصًا</span>
+              <span>📚 ${tm.books_count} كتابًا مركزيًا</span>
+            </div>
+          </div>` : ''}
+
+        <div class="mcpe-section-label" style="margin-top:14px;">👥 الوكلاء التخصصيون (تنوّع النماذج، ودرجات التفكير، والشواهد حسب التخصص):</div>
         <div class="mcpe-agents-list">
           ${(cs.agents_preview || []).map(a => `
             <div class="mcpe-agent-row">
-              <strong>${esc(a.name)}</strong>
-              <span>📚 ${a.books_count} كتابًا · 🔁 ${a.rounds} جولات · <code>${esc(a.model)}</code></span>
+              <div>
+                <strong>${esc(a.name)}</strong>
+                ${a.desc ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${esc(a.desc)}</div>` : ''}
+              </div>
+              <div class="mcpe-agent-pills">
+                <span>🤖 <code>${esc(a.model)}</code></span>
+                <span>🧠 ${thinkAr(a.thinking)}</span>
+                <span>📄 ${a.extract_count} شاهد</span>
+                <span>🔎 ${modeAr(a.search_mode)}</span>
+                <span>📚 ${a.books_count} كتاب · 🔁 ${a.rounds}</span>
+              </div>
             </div>
           `).join('')}
         </div>
       </div>`;
+  }
+
+  function renderIssueBookSearchResults() {
+    const box = document.getElementById('mcpeIssueBooksResults');
+    if (!box) return;
+    const q = (st.issueBookSearchQ || '').trim();
+    if (q.length < 2) {
+      box.innerHTML = '';
+      return;
+    }
+    const dm = st.spec.death_max ? Number(st.spec.death_max) : null;
+    const list = (_catalogCache || []).filter(b => {
+      if (dm && b.death && Number(b.death) > dm) return false;
+      return (b.title || '').includes(q) || (b.author || '').includes(q) || String(b.id) === q;
+    }).slice(0, 12);
+    if (!list.length) {
+      box.innerHTML = `<small style="color:var(--text-muted);">لا توجد نتائج مطابقة${dm ? ` ضمن سقف ${dm}هـ` : ''}.</small>`;
+      return;
+    }
+    box.innerHTML = list.map(b => `
+      <button type="button" class="mcpe-book-hit" onclick="mcpEngAddIssueBook(${b.id}, '${esc(b.title).replace(/'/g, "\\'")}', '${esc(b.author || '').replace(/'/g, "\\'")}', ${b.death ? Number(b.death) : 'null'})">
+        <span>#${b.id} ${esc(b.title)}</span>
+        <small>${esc(b.author || '')}${b.death ? ` (ت ${b.death}هـ)` : ''}</small>
+      </button>
+    `).join('');
+  }
+
+  function ensureBriefingObj() {
+    if (!st.spec.issue_briefing || typeof st.spec.issue_briefing !== 'object') {
+      st.spec.issue_briefing = {
+        issue_title: st.spec.issue_title || '',
+        classification: '',
+        issue_summary: '',
+        classical_anchors: [],
+        sub_issues: [],
+        required_hadiths: [],
+        required_athars: [],
+        required_roots: [],
+        suggested_books: [],
+      };
+    }
+    return st.spec.issue_briefing;
   }
 
   function renderShamelaSearchResults() {
@@ -940,7 +1079,17 @@
       });
       if (!r.ok) throw new Error('تعذر استطلاع المسألة');
       const d = await r.json();
-      st.spec.issue_briefing = d.briefing || null;
+      const prev = st.spec.issue_briefing || {};
+      const next = d.briefing || {};
+      const mergeUniq = (a, b) => Array.from(new Set([...(Array.isArray(a) ? a : []), ...(Array.isArray(b) ? b : [])]));
+      const prevUserBooks = (Array.isArray(prev.suggested_books) ? prev.suggested_books : []).filter(x => x && x.reason_badge === 'إضافة الباحث');
+      const nextBooks = Array.isArray(next.suggested_books) ? next.suggested_books : [];
+      const mergedBooks = [...prevUserBooks, ...nextBooks.filter(nb => !prevUserBooks.some(pb => Number(pb.id) === Number(nb.id)))];
+      st.spec.issue_briefing = Object.assign({}, next, {
+        classical_anchors: mergeUniq(prev.classical_anchors, next.classical_anchors),
+        sub_issues: mergeUniq(prev.sub_issues, next.sub_issues),
+        suggested_books: mergedBooks,
+      });
       if (typeof showToast === 'function') showToast('✅ اكتمل الاستطلاع العميق للمسألة ومظانّها', 3000);
     } catch (e) {
       if (typeof showToast === 'function') showToast('⚠️ ' + (e.message || 'تعذر الاستطلاع'), 4000);
@@ -1264,6 +1413,36 @@
     renderMcpEngineer();
   };
   window.mcpEngUploadUserDoc = uploadUserDoc;
+  window.mcpEngSyncDraft = function (k, v) { st[k] = v; };
+  window.mcpEngAddBriefItem = function (field) {
+    const key = field === 'classical_anchors' ? 'issueAnchorInput' : 'issueSubInput';
+    const val = String(st[key] || '').trim();
+    if (!val) return;
+    const br = ensureBriefingObj();
+    if (!Array.isArray(br[field])) br[field] = [];
+    if (!br[field].includes(val)) br[field].push(val);
+    st[key] = '';
+    renderMcpEngineer();
+  };
+  window.mcpEngFilterIssueBooks = function (q) {
+    st.issueBookSearchQ = q;
+    renderIssueBookSearchResults();
+  };
+  window.mcpEngAddIssueBook = function (id, title, author, death) {
+    const br = ensureBriefingObj();
+    if (!Array.isArray(br.suggested_books)) br.suggested_books = [];
+    if (br.suggested_books.some(x => Number(x.id) === Number(id))) return;
+    br.suggested_books.unshift({
+      id: Number(id),
+      title: title || '',
+      author: author || '',
+      death: death || null,
+      reason_badge: 'إضافة الباحث',
+      reason: 'كتاب خاص بالمسألة أضافه الباحث يدويًا من فهرس الشاملة',
+    });
+    st.issueBookSearchQ = '';
+    renderMcpEngineer();
+  };
   window.mcpEngDropBriefItem = function (field, idx) {
     if (st.spec.issue_briefing && Array.isArray(st.spec.issue_briefing[field])) {
       st.spec.issue_briefing[field].splice(idx, 1);

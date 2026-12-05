@@ -711,11 +711,23 @@ function renderAgentsGrid() {
     const promptText = agent.systemPrompt || agent.system_prompt || '';
     const contextVal = agentContextTokens(agent);
 
+    const isDirectorCard = !!(agent.is_director || agent.role === 'director' || agent.kind === 'director');
+    const isToolsMgrCard = (agent.role === 'tools_manager' || agent.kind === 'tools_manager');
+    const isAdvisorCard = (agent.role === 'advisor' || agent.kind === 'advisor');
+    const rolePill = isDirectorCard
+      ? '<span class="param-badge" style="background:rgba(197,160,89,0.16); color:#9a6f1f; border-color:rgba(197,160,89,0.55); font-weight:700;">👑 مدير المشروع</span>'
+      : isToolsMgrCard
+      ? '<span class="param-badge" style="background:rgba(16,185,129,0.12); color:#047857; border-color:rgba(16,185,129,0.45); font-weight:700;">🧰 مدير الأدوات</span>'
+      : isAdvisorCard
+      ? '<span class="param-badge" style="background:rgba(139,92,246,0.12); color:#6d28d9; border-color:rgba(139,92,246,0.4); font-weight:700;">🎓 مستشار تحكيم</span>'
+      : '';
+
     return `
-      <div class="agent-card" id="card_${agent.id}">
+      <div class="agent-card" id="card_${agent.id}" style="${isDirectorCard ? 'border-color:rgba(197,160,89,0.65); box-shadow:0 4px 16px rgba(197,160,89,0.12);' : ''}">
         <div class="agent-card-header">
-          <div class="agent-title-row">
+          <div class="agent-title-row" style="display:flex; align-items:center; gap:6px; flex-wrap:wrap;">
             <span class="agent-name">${escapeHtml(agent.name)}</span>
+            ${rolePill}
           </div>
           <!-- زر التفعيل / التعطيل التفاعلي Flat Toggle -->
           <label class="switch-toggle" title="${isEnabled ? 'تعطيل الوكيل' : 'تفعيل الوكيل'}">
