@@ -1288,6 +1288,12 @@
           if (typeof setChatResearchDepth === 'function' && contract_summary.depth) {
             setChatResearchDepth(contract_summary.depth);
           }
+          // مزامنة خيار الطباعة الأكاديمية المنسقة مع الحواشي حسب اختيار العقد
+          const pfCb = document.getElementById('chatPrintFormatCheckbox');
+          if (pfCb && contract_summary.output_format) {
+            pfCb.checked = (contract_summary.output_format !== 'narrative');
+            pfCb.dispatchEvent(new Event('change'));
+          }
           // تعبئة سؤال المسألة المعيّنة وإطلاقه تلقائيًا إن وُجد
           const chatInp = document.getElementById('chatUserInput');
           if (chatInp && contract_summary.launch_prompt) {

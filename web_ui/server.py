@@ -25420,10 +25420,10 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
     if not text:
         return text
     text = _strip_tables_to_prose(text)
-    # 1) تطبيع أي <sup>(١)</sup> ناقص <small> إلى <sup><small>(١)</small></sup>
+    # 1) تطبيع أي <sup>(١)</sup> أو <sup><small>(1)</small></sup> إلى <sup><small>(١)</small></sup> بأرقام هندية
     text = re.sub(
-        r"<sup>\s*\(\s*([٠-٩۰-۹0-9]{1,3})\s*\)\s*</sup>",
-        lambda m: f"<sup><small>({m.group(1)})</small></sup>",
+        r"<sup>\s*(?:<small>\s*)?\(\s*([٠-٩۰-۹0-9]{1,3})\s*\)(?:\s*</small>)?\s*</sup>",
+        lambda m: f"<sup><small>({_to_arabic_indic(_footnote_number(m.group(1)))})</small></sup>",
         text,
         flags=re.I,
     )
@@ -25452,7 +25452,7 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
     body_part = text[:first_start]
     # أزل فاصل أو عنوان «الحواشي» الختامي قبل كتلة الحواشي
     body_part = re.sub(
-        r"(?:\n\s*(?:---+|___+|\*\*\*+|<hr\s*/?>)\s*|\n\s*(?:#{1,6}\s*|<p[^>]*>\s*<b>\s*|\*\*)?(?:ثبت\s+)?(?:الحواشي|الهوامش|الحواشي والإحالات|المصادر والمراجع)(?:\s*</b>\s*</p>|\*\*)?\s*:?\s*)+\s*$",
+        r"(?:\n\s*(?:---+|___+|\*\*\*+|<hr\s*/?>)\s*|\n\s*(?:#{1,6}\s*|<p[^>]*>\s*<b>\s*|\*\*)?(?:ثبت\s+)?(?:الحواشي\s+والتوثيق|الحواشي\s+والمصادر|الهوامش\s+والتوثيق|الحواشي\s+والإحالات|الحواشي|الهوامش|المصادر\s+والمراجع)(?:\s*</b>\s*</p>|\*\*)?\s*:?\s*)+\s*$",
         "", body_part, flags=re.I).rstrip()
 
     # أرقام الحواشي المعرّفة فعلًا فقط — لا نمسّ غيرها في المتن
@@ -29689,6 +29689,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     pass
             if _mcp_contract.get("depth") and not req.research_depth:
                 req.research_depth = str(_mcp_contract["depth"])
+            _mc_out = str(_mcp_contract.get("output_format") or "").strip().lower()
+            if _mc_out == "footnotes":
+                req.print_format = True
+            elif _mc_out == "narrative":
+                req.print_format = False
         _is_scoped_mcp_team = bool(
             _grp_engine in ("mcp", "scoped_mcp", "mcp_fast")
             or bool(_mcp_contract)
@@ -32829,6 +32834,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 return re.sub(r"<li\b[^>]*>[\s\S]*?</li>", _fix_li, html_text, flags=re.I)
 
             _clean_live = _clean_procedural_research_prose(_clean_live)
+            if getattr(req, "print_format", False) and not req.graph_only and not req.table_only and not req.reading_assistant:
+                _clean_live = _normalize_scholarly_footnotes_html(_clean_live)
             _stamped, _unresolved_citations = enrich_unstamped_citations(
                 stamp_citation_sources(enforce_standard_citations(_clean_live), witness_rows),
                 death_max=_parse_death_year(req.death_max),
@@ -43624,7 +43631,11 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "  2) التمييز الدائم بين النص الحرفي الموثّق، والمعنى المنقول، والاستنباط/الترجيح.\n"
         "  3) لا يُعتمد نص ولا حديث ولا حكم درجة ولا إجماع من الذاكرة بلا شاهد متحقق من الفريق.\n"
         "  4) يُمنع ذكر ألفاظ عملية الإنتاج الداخلية (مثل: الوكلاء، البطاقات، الموسوعة الكويتية، أدوات MCP) في المتن التحريري.\n"
-        "  5) ختم التقرير بجدول توثيقي شامل بعنوان: «📚 ثبت المصادر والمراجع المعتمدة في المشروع» يتضمن البيانات الببليوغرافية الكاملة للكتب المعتمدة."
+        + (
+            "  5) **الإخراج الطباعي الأكاديمي المُلزم حرفيًا (متن وحواشٍ بوسوم HTML):** اكتب العناوين داخل `<p><b>العنوان</b></p>` والفقرات داخل `<p style=\"text-indent:30px\">...</p>`، واجعل إشارات الحواشي في المتن حصرًا بصيغة `<sup><small>(١)</small></sup>` بأرقام هندية، ثم ذيل الحواشي بقالب `<hr><ol><li id=\"fn1\"><sup><small>(١)</small></sup> انظر: ...</li></ol>` كاملًا ومغلقًا. يُمنع استخدام عناوين ماركداون (`###`) أو الجداول أو إنشاء قائمة مصادر منفصلة بعد الحواشي.\n"
+            if output_format != "narrative" else
+            "  5) أخرج البحث بأسلوب سردي رشيق بماركداون منسّق واقتباسات وإحالات مضبوطة في موضعها.\n"
+        )
     )
     director_agent = {
         "id": f"ag_director_{ts_id}",
