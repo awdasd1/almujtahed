@@ -25450,9 +25450,9 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
         return text
     first_start = min(d["start"] for d in defs)
     body_part = text[:first_start]
-    # أزل فاصل أو عنوان «الحواشي» الختامي قبل كتلة الحواشي
+    # أزل فاصل أو عنوان «الحواشي/الهوامش» الختامي قبل كتلة الحواشي بكل صيغه العربية
     body_part = re.sub(
-        r"(?:\n\s*(?:---+|___+|\*\*\*+|<hr\s*/?>)\s*|\n\s*(?:#{1,6}\s*|<p[^>]*>\s*<b>\s*|\*\*)?(?:ثبت\s+)?(?:الحواشي\s+والتوثيق|الحواشي\s+والمصادر|الهوامش\s+والتوثيق|الحواشي\s+والإحالات|الحواشي|الهوامش|المصادر\s+والمراجع)(?:\s*</b>\s*</p>|\*\*)?\s*:?\s*)+\s*$",
+        r"(?:\n\s*(?:---+|___+|\*\*\*+|<hr\s*/?>)\s*|\n\s*(?:#{1,6}\s*|<p[^>]*>\s*<b>\s*|\*\*)?(?:ثبت\s+|قائمة\s+)?(?:الحواشي|الهوامش|المصادر|المراجع)(?:\s+و(?:التوثيق|الإحالات|المصادر|المراجع|الهوامش))?(?:\s*</b>\s*</p>|\*\*)?\s*:?\s*)+\s*$",
         "", body_part, flags=re.I).rstrip()
 
     # أرقام الحواشي المعرّفة فعلًا فقط — لا نمسّ غيرها في المتن
@@ -32834,7 +32834,16 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 return re.sub(r"<li\b[^>]*>[\s\S]*?</li>", _fix_li, html_text, flags=re.I)
 
             _clean_live = _clean_procedural_research_prose(_clean_live)
-            if getattr(req, "print_format", False) and not req.graph_only and not req.table_only and not req.reading_assistant:
+            _mc_out_final = str(((req.agent_group or {}).get("mcp_contract") or {}).get("output_format") or "").strip().lower()
+            _should_academic_html = (
+                not req.graph_only and not req.table_only and not req.reading_assistant
+                and _mc_out_final != "narrative"
+                and (
+                    getattr(req, "print_format", False)
+                    or ("<sup>" in _clean_live and len(_footnote_defs(_clean_live)) >= 2)
+                )
+            )
+            if _should_academic_html:
                 _clean_live = _normalize_scholarly_footnotes_html(_clean_live)
             _stamped, _unresolved_citations = enrich_unstamped_citations(
                 stamp_citation_sources(enforce_standard_citations(_clean_live), witness_rows),
@@ -43199,80 +43208,80 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
 
 
 def _mcp_engineer_role_profile(role_tier: str, pace: str, depth: str) -> Dict[str, Any]:
-    """توزيع احترافي متنوع للنماذج ودرجة التفكير وعدد الشواهد ونمط البحث حسب الاختصاص
-    وفق سلّم النماذج المعتمد في منظومة المغني (ومنع fable/astro حظرًا تامًا)."""
-    # ضبط المعاملات بحسب السعة والوتيرة
-    depth_scale = {"brief": 0.55, "medium": 0.85, "detailed": 1.15}.get(depth, 1.0)
-    think_map_fast = {"director": "medium", "tools_manager": "medium", "madhhab_collector": "low", "hadith_critic": "medium", "analytical": "medium", "khilaf_debate": "medium", "language_lexicon": "low", "issue_specialist": "medium", "advisor": "medium"}
-    think_map_bal  = {"director": "high",   "tools_manager": "high",   "madhhab_collector": "medium", "hadith_critic": "high", "analytical": "high",   "khilaf_debate": "high",   "language_lexicon": "low", "issue_specialist": "high",   "advisor": "medium"}
-    think_map_deep = {"director": "high",   "tools_manager": "high",   "madhhab_collector": "high",   "hadith_critic": "high", "analytical": "high",   "khilaf_debate": "high",   "language_lexicon": "medium", "issue_specialist": "high", "advisor": "high"}
+    """توزيع احترافي متنوع ومتوازن التكلفة والسرعة للنماذج ودرجة التفكير وعدد الشواهد ونمط البحث
+    وفق سلّم النماذج المعتمد في منظومة المغني (ومنع fable/astro وتجنّب استنزاف thinking=high على الوكلاء)."""
+    depth_scale = {"brief": 0.55, "medium": 0.85, "detailed": 1.1}.get(depth, 1.0)
+    # ضبط ذكي لدرجة التفكير لمنع التأخير الطويل (5-11 دقيقة) والتكلفة الزائدة مع الحفاظ على الدقة
+    think_map_fast = {"director": "low",    "tools_manager": "low",    "madhhab_collector": "low",    "hadith_critic": "low",    "analytical": "low",    "khilaf_debate": "low",    "language_lexicon": "low", "issue_specialist": "low",    "advisor": "low"}
+    think_map_bal  = {"director": "medium", "tools_manager": "low",    "madhhab_collector": "low",    "hadith_critic": "medium", "analytical": "medium", "khilaf_debate": "medium", "language_lexicon": "low", "issue_specialist": "medium", "advisor": "medium"}
+    think_map_deep = {"director": "medium", "tools_manager": "medium", "madhhab_collector": "medium", "hadith_critic": "medium", "analytical": "medium", "khilaf_debate": "medium", "language_lexicon": "low", "issue_specialist": "medium", "advisor": "medium"}
     tmap = think_map_fast if pace == "fast" else (think_map_deep if pace == "deep" else think_map_bal)
 
-    # تنويع النماذج حسب التخصص (من روستر المغني المعتمد، بلا توحيد أعمى على نموذج واحد!)
+    # تنويع متوازن عبر 4-5 نماذج حسب التخصص (بلا تعليق على gemini-4-argon high البطيء المكلف!)
     profiles = {
         "director": {
-            "model": "google/gemini-4-argon" if pace != "fast" else "~anthropic/claude-sonnet-latest",
+            "model": "~anthropic/claude-sonnet-latest",
             "thinking": tmap["director"],
             "extract_count": int(round(135 * depth_scale)),
             "pool_size": 1500,
             "search_mode": "hybrid",
-            "rounds": 3,
+            "rounds": 2,
         },
         "tools_manager": {
             "model": "google/gemini-3.8-flash",
             "thinking": tmap["tools_manager"],
-            "extract_count": int(round(180 * depth_scale)),
-            "pool_size": 1800,
+            "extract_count": int(round(170 * depth_scale)),
+            "pool_size": 1600,
             "search_mode": "hybrid",
-            "rounds": 3,
+            "rounds": 2,
         },
         "madhhab_collector": {
             "model": "google/gemini-3.8-flash",
             "thinking": tmap["madhhab_collector"],
-            "extract_count": int(round(170 * depth_scale)),
-            "pool_size": 1500,
+            "extract_count": int(round(160 * depth_scale)),
+            "pool_size": 1400,
             "search_mode": "hybrid",
-            "rounds": 2 if pace != "deep" else 3,
+            "rounds": 2,
         },
         "hadith_critic": {
             "model": "~anthropic/claude-sonnet-latest",
             "thinking": tmap["hadith_critic"],
-            "extract_count": int(round(125 * depth_scale)),
-            "pool_size": 1200,
-            "search_mode": "hybrid",
-            "rounds": 3,
-        },
-        "analytical": {
-            "model": "~anthropic/claude-sonnet-latest",
-            "thinking": tmap["analytical"],
             "extract_count": int(round(120 * depth_scale)),
             "pool_size": 1200,
             "search_mode": "hybrid",
-            "rounds": 2 if pace == "fast" else 3,
+            "rounds": 3 if pace == "deep" else 2,
+        },
+        "analytical": {
+            "model": "~anthropic/claude-sonnet-latest" if pace != "fast" else "google/gemini-3.8-flash",
+            "thinking": tmap["analytical"],
+            "extract_count": int(round(115 * depth_scale)),
+            "pool_size": 1200,
+            "search_mode": "hybrid",
+            "rounds": 2,
         },
         "khilaf_debate": {
-            "model": "~openai/gpt-sol-latest" if pace != "fast" else "google/gemini-4-argon",
+            "model": "~openai/gpt-sol-latest" if pace != "fast" else "google/gemini-3.8-flash",
             "thinking": tmap["khilaf_debate"],
-            "extract_count": int(round(110 * depth_scale)),
-            "pool_size": 1200,
+            "extract_count": int(round(105 * depth_scale)),
+            "pool_size": 1100,
             "search_mode": "semantic",
-            "rounds": 3 if pace == "deep" else 2,
+            "rounds": 2,
         },
         "language_lexicon": {
             "model": "google/gemini-2.5-flash",
             "thinking": tmap["language_lexicon"],
-            "extract_count": int(round(65 * depth_scale)),
+            "extract_count": int(round(60 * depth_scale)),
             "pool_size": 800,
             "search_mode": "hybrid",
             "rounds": 2,
         },
         "issue_specialist": {
-            "model": "google/gemini-4-argon",
+            "model": "google/gemini-3.8-flash",
             "thinking": tmap["issue_specialist"],
             "extract_count": int(round(145 * depth_scale)),
             "pool_size": 1400,
             "search_mode": "hybrid",
-            "rounds": 3,
+            "rounds": 2,
         },
         "advisor": {
             "model": "openai/gpt-6.1-terra",
@@ -43518,7 +43527,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "issue_specialist",
             issue_book_labels,
             f"تخصصك الحصري استقصاء المظانّ والكتب التي أفردت المسألة أو توسّعت فيها توسعًا استثنائيًا (مثل الفصول المخصّصة في الفهارس والفتاوى والمصنفات الخاصة). افتح الأبواب المخصّصة عبر locate_in_book واستخرج أعمق تحريراتها وتفريعاتها.{issue_ctx_line}",
-            override_rounds=3,
+            override_rounds=2,
         )
 
     # 2) إضافة وكلاء العلوم المساعدة المختارة (بتنوع النماذج والتفكير والشواهد)
@@ -43550,18 +43559,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             ab = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=8, extra_keywords=[aux_custom])
             _add_worker("ag_aux_custom", f"وكيل علم مساعد ({aux_custom[:24]})", f"علم مساعد مخصّص: {aux_custom}", "madhhab_collector", ab, f"أمدّ البحث بالمادة المحققة في: {aux_custom}.{issue_ctx_line}")
 
-    # 2-ب) مستشار تحكيم ومراجعة علمية في الأبحاث المطوّلة العميقة (لتعزيز الحوكمة دون إسراف)
-    if depth == "detailed" and pace == "deep" and len(workers) >= 4:
-        _add_worker(
-            "ag_advisor_review",
-            "مستشار التحكيم العلمي ومراجعة الحوكمة",
-            "مراجعة استدلالات الفريق وكشف الثغرات والواسطة وضبط توازن العرض قبل الصياغة النهائية",
-            "advisor",
-            [],
-            f"أنت مستشار التحكيم العلمي. راجع تقارير الوكلاء لكشف أي خلل منهجي، أو إغفال لقول معتبر، أو نقل بالواسطة لم يُجلب أصله، أو مخالفة لشرط الترجيح ({'مأذون' if allow_tarjih else 'ممنوع'})، وقدّم ملاحظاتك الحاسمة لمدير المشروع.",
-            role="advisor",
-            kind="advisor",
-        )
+    # ملاحظة التكلفة والسرعة: لا نضيف مستشارًا إضافيًا تلقائيًا لتفادي رفع التكلفة والزمن بلا طلب صريح من الباحث.
 
     # 3) مدير الأدوات — جامع الشواهد الموثقة (إلزامي وفق منهجية منظومة المغني)
     all_core_books = list(dict.fromkeys(issue_book_labels + [b for w in workers for b in (w.get("books") or [])[:3]]))[:24]
