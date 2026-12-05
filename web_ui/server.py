@@ -16302,7 +16302,7 @@ def _fts_fetch_passages_for_books(
         qs = re.sub(r"\s+", " ", str(q or "")).strip()
         if qs and qs not in clean_queries:
             clean_queries.append(qs)
-    for q in clean_queries:
+    for q in clean_queries[:5]:
         if len(out) >= max_total:
             break
         try:
@@ -16362,7 +16362,7 @@ def _fts_fetch_passages_for_books(
                 "targeted_madhhab": True,
             }
             try:
-                cit["snippet"] = _full_page_snippet(cit, cap=2400, with_next=True)
+                cit["snippet"] = _full_page_snippet(cit, cap=1900, with_next=False)
             except Exception:
                 pass
             out.append(cit)
@@ -16388,16 +16388,19 @@ def _build_pre_research_benchmark(
         _q_variants.append(" ".join(_toks[:2]))
         if len(_toks) >= 3:
             _q_variants.append(" ".join(_toks[-2:]))
-    # 1) استطلاع صامت للموسوعة الفقهية الكويتية (#4278) — داخلي فقط لا يُضاف للشواهد أبدًا!
-    _kuwaiti_pages = _fts_fetch_passages_for_books(
-        _q_variants, [_KUWAITI_ENCYCLOPEDIA_ID], limit_per_book=4, max_total=4,
-        layer_label="بنش مارك داخلي", mode="words", death_max=None,
-    )
-    # 2) استطلاع بداية المجتهد والأوسط والاستذكار والإشراف
-    _khilaf_pages = _fts_fetch_passages_for_books(
-        _q_variants, [5841, 5653, 1478, 5068], limit_per_book=2, max_total=6,
-        layer_label="خلاف عالٍ مرجعي", mode="words", death_max=death_max,
-    )
+    _q_fast = _q_variants[:2]
+    # استطلاع صامت متوازٍ للموسوعة الفقهية الكويتية (#4278) وأمهات الخلاف (1.10.994 لتقليص زمن التمهيد)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as _bex:
+        _f_kw = _bex.submit(
+            _fts_fetch_passages_for_books,
+            _q_fast, [_KUWAITI_ENCYCLOPEDIA_ID], 3, 3, "بنش مارك داخلي", "words", None,
+        )
+        _f_kh = _bex.submit(
+            _fts_fetch_passages_for_books,
+            _q_fast, [5841, 5653, 1478, 5068], 1, 4, "خلاف عالٍ مرجعي", "words", death_max,
+        )
+        _kuwaiti_pages = _f_kw.result() or []
+        _khilaf_pages = _f_kh.result() or []
     _ctx_blocks: List[str] = []
     if _kuwaiti_pages:
         _ctx_blocks.append("### مادة المقايسة الداخلية (لرسم الخطة والفروع ومواضع الأدلة فقط — يُمنع ذكر اسمها أو الإحالة إليها في البحث النهائي):")
@@ -16426,7 +16429,7 @@ def _build_pre_research_benchmark(
         "- في required_roots اكتب الجذور الثلاثية صافيةً (3 حروف لكل جذر) ليتم تقطيعها في المعاجم (ع ه ر، ل و ط...).\n"
         "- يُمنع تمامًا ذكر عبارة «الموسوعة الفقهية الكويتية» في plan_outline."
     )
-    _use_model = model_id or "google/gemini-2.5-pro"
+    _use_model = model_id or "google/gemini-3.8-flash"
     try:
         _raw = call_openrouter_raw(
             model_id=_use_model,
@@ -16436,8 +16439,8 @@ def _build_pre_research_benchmark(
             ],
             api_key=api_key,
             temperature=0.1,
-            max_tokens=1800,
-            timeout=55,
+            max_tokens=1100,
+            timeout=28,
             thinking_level="low",
         ) or ""
         _jm = re.search(r"\{[\s\S]*\}", _raw)
@@ -16483,89 +16486,86 @@ def _targeted_specialist_passages(
     cls_anchors = [str(x).strip() for x in (bp.get("classical_anchors") or []) if str(x).strip()]
     all_anchors = cls_anchors + [a for a in (anchors or []) if a not in cls_anchors] + [query]
 
-    # 1) وكيل الحديث وعلله وتخريجه — السُلّم الرباعي (الصحيحان أولًا حتميًا!)
+    # 1) وكيل الحديث وعلله وتخريجه — السُلّم الرباعي بالتوازي (الصحيحان أولًا حتميًا!)
     if ("حديث" in name or "تخريج" in name or "hadith" in aid.lower()):
-        h_queries = req_hadiths + req_athars[:2] + all_anchors[:4]
-        out: List[Dict[str, Any]] = []
-        # Tier 1: الصحيحان (#1228 البخاري، #1481 مسلم) — أولوية مطلقة لا يزاحمها كتاب آخر!
+        h_queries = (req_hadiths[:4] + req_athars[:1] + all_anchors[:2])[:5]
         t1 = _keep(_HADITH_TIER1_SAHIHAYN)
-        if t1:
-            out.extend(_fts_fetch_passages_for_books(
-                h_queries, t1, limit_per_book=3, max_total=6,
-                layer_label="الصحيحان (أولوية التخريج العليا)", mode="phrase", death_max=death_max,
-            ))
-        # Tier 2: بقية التسعة + ابن خزيمة وابن حبان والحاكم
         t2 = _keep(_HADITH_TIER2_NINE_SAHIH)
-        if t2:
-            out.extend(_fts_fetch_passages_for_books(
-                h_queries, t2, limit_per_book=2, max_total=10,
-                layer_label="بقية الكتب التسعة والصحاح والمستدرك", mode="phrase", death_max=death_max,
-            ))
-        # Tier 3: السنن الكبرى والدارقطني والمصنفات والمعاجم
         t3 = _keep(_HADITH_TIER3_SUNAN_MUSANNAFAT)
-        if t3:
-            out.extend(_fts_fetch_passages_for_books(
-                req_athars + h_queries, t3, limit_per_book=2, max_total=8,
-                layer_label="السنن الكبرى والمصنفات والمعاجم", mode="phrase", death_max=death_max,
-            ))
-        # Tier 4: الشروح المحكّمة + كتب التخريج + العلل + الأطراف (للتصحيح والتضعيف وبيان الدرجة!)
         t4 = _keep(_HADITH_TIER4_SHURUH_TAKHRIIJ_ILAL)
+        _tier_jobs = []
+        if t1:
+            _tier_jobs.append((h_queries, t1, 3, 6, "الصحيحان (أولوية التخريج العليا)"))
+        if t2:
+            _tier_jobs.append((h_queries, t2, 2, 8, "بقية الكتب التسعة والصحاح والمستدرك"))
+        if t3:
+            _tier_jobs.append(((req_athars[:2] + h_queries[:3])[:5], t3, 2, 6, "السنن الكبرى والمصنفات والمعاجم"))
         if t4:
-            out.extend(_fts_fetch_passages_for_books(
-                h_queries, t4, limit_per_book=2, max_total=12,
-                layer_label="الشروح المحكّمة والتخريج والعلل والأطراف", mode="phrase", death_max=death_max,
-            ))
-        return out
+            _tier_jobs.append((h_queries, t4, 1, 8, "الشروح المحكّمة والتخريج والعلل والأطراف"))
+        out: List[Dict[str, Any]] = []
+        if _tier_jobs:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=len(_tier_jobs)) as _hex:
+                _hfuts = [
+                    _hex.submit(
+                        _fts_fetch_passages_for_books,
+                        jq, jids, jlpb, jmax, jlbl, "phrase", death_max,
+                    )
+                    for (jq, jids, jlpb, jmax, jlbl) in _tier_jobs
+                ]
+                for _hf in _hfuts:
+                    try:
+                        out.extend(_hf.result() or [])
+                    except Exception:
+                        pass
+        return out[:24]
 
     # 2) وكيل آثار الصحابة ومذاهب السلف
     if ("سلف" in name or "صحابة" in name or "آثار" in name or "salaf" in aid.lower()):
-        s_queries = req_athars + req_hadiths[:2] + all_anchors[:6]
+        s_queries = (req_athars[:4] + req_hadiths[:1] + all_anchors[:2])[:5]
         s_ids = _keep(_SALAF_ATHAR_BOOKS) or scoped_ids
         return _fts_fetch_passages_for_books(
-            s_queries, s_ids, limit_per_book=2, max_total=18,
+            s_queries, s_ids, limit_per_book=2, max_total=12,
             layer_label="آثار الصحابة ومذاهب السلف في المصنفات", mode="phrase", death_max=death_max,
         )
 
-    # 3) وكيل اللغة والأصول والقواعد وآيات الأحكام — تقطيع الجذور تلقائيًا في المعاجم!
+    # 3) وكيل اللغة والأصول والقواعد وآيات الأحكام — تقطيع الجذور تلقائيًا في المعاجم (بالتوازي)!
     if ("لغة" in name or "اللغة" in name or "أصول" in name or "lang" in aid.lower() or "usul" in aid.lower()):
-        out = []
         lex_ids = _keep(_LEXICON_CORE_BOOKS)
+        usul_ids = [b for b in scoped_ids if b not in set(_LEXICON_CORE_BOOKS)]
+        root_queries: List[str] = []
         if lex_ids:
-            root_queries: List[str] = []
-            # استخراج جذور إضافية من السؤال إذا لم يكفِ البنش مارك
             seed_roots = list(req_roots)
             for _tw in re.findall(r"[\u0621-\u064A]{3,}", query):
-                if _tw not in ("نسبة", "حكم", "مسألة", "لوالده", "والده") and len(seed_roots) < 7:
+                if _tw not in ("نسبة", "حكم", "مسألة", "لوالده", "والده") and len(seed_roots) < 5:
                     seed_roots.append(_tw)
-            for r in seed_roots[:7]:
+            for r in seed_roots[:5]:
                 sp = _split_arabic_root_spaced(r)
                 if sp and sp not in root_queries:
                     root_queries.append(sp)
                 rw = re.sub(r"[ً-ٰٟ\s]", "", r)
                 if len(rw) >= 3 and rw not in root_queries:
                     root_queries.append(rw)
-            # إضافة الألفاظ التراثية النادرة من آثار السلف مثل «يليط»
-            for _aq in req_athars[:3]:
-                _aw = [w for w in _aq.split() if len(w) >= 4]
-                if _aw:
-                    root_queries.append(_aw[0])
-            out.extend(_fts_fetch_passages_for_books(
-                root_queries, lex_ids, limit_per_book=2, max_total=10,
-                layer_label="المعاجم وكتب الغريب (بتقطيع الجذور)", mode="words", death_max=death_max,
-            ))
-        usul_ids = [b for b in scoped_ids if b not in set(_LEXICON_CORE_BOOKS)]
-        if usul_ids:
-            out.extend(_fts_fetch_passages_for_books(
-                all_anchors[:6] + req_hadiths[:2], usul_ids, limit_per_book=2, max_total=10,
-                layer_label="الأصول والقواعد وآيات الأحكام", mode="words", death_max=death_max,
-            ))
-        return out
+        out = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=2) as _lex_ex:
+            _f_lex = _lex_ex.submit(
+                _fts_fetch_passages_for_books,
+                root_queries[:5], lex_ids, 2, 8, "المعاجم وكتب الغريب (بتقطيع الجذور)", "words", death_max,
+            ) if (lex_ids and root_queries) else None
+            _f_us = _lex_ex.submit(
+                _fts_fetch_passages_for_books,
+                (all_anchors[:4] + req_hadiths[:1])[:5], usul_ids, 2, 8, "الأصول والقواعد وآيات الأحكام", "words", death_max,
+            ) if usul_ids else None
+            if _f_lex:
+                out.extend(_f_lex.result() or [])
+            if _f_us:
+                out.extend(_f_us.result() or [])
+        return out[:14]
 
     # 4) محرر أسباب الخلاف والإجماع
     if ("خلاف" in name or "إجماع" in name or "khilaf" in aid.lower()):
         k_ids = _keep(_KHILAF_BENCHMARK_BOOKS) or scoped_ids
         return _fts_fetch_passages_for_books(
-            all_anchors[:6] + req_athars[:2], k_ids, limit_per_book=2, max_total=16,
+            (all_anchors[:4] + req_athars[:1])[:5], k_ids, limit_per_book=2, max_total=12,
             layer_label="أمهات الخلاف العالي والإجماع", mode="words", death_max=death_max,
         )
 
@@ -16671,7 +16671,9 @@ def _post_collection_benchmark_audit(
             _cards.append(f"{_ri}. **الإحالة المعتمدة:** {_rlbl} [{_rlay}]\n   **النص:** {_rsnip}")
         rescue_dossier = {
             "name": "مراقب الجودة والمقايسة (استدراك حتمي من الأمهات)",
+            "desc": "استدراك حتمي للشواهد المفقودة من الصحيحين وآثار السلف والمعاجم قبل التحرير",
             "model": "deterministic-quality-gate",
+            "books": sorted({str(c.get("title") or "").strip() for c in rescued_cits if str(c.get("title") or "").strip()}),
             "report": "\n\n".join(_cards),
             "citations": rescued_cits,
             "failed": False,
@@ -30133,7 +30135,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             for _md in _agent_madhhabs_list(_ag):
                 if _md and _md not in _madhhab_agents:
                     _madhhab_agents[_md] = _idx
-        if _madhhab_agents and _anchors_for_target:
+        _non_md_idxs = [
+            _i for _i, _a in enumerate(active_agents)
+            if _is_scoped_mcp_team and not _agent_madhhabs_list(_a)
+        ]
+        # تشغيل استرجاع المذاهب (5) + الوكلاء التخصصيين (4) معًا بالتوازي في بركة خيوط واحدة (1.10.994)
+        if (_madhhab_agents and _anchors_for_target) or _non_md_idxs:
             _idx_md_counts: Dict[int, int] = {}
             for _m_k, _i_v in _madhhab_agents.items():
                 _idx_md_counts[_i_v] = _idx_md_counts.get(_i_v, 0) + 1
@@ -30150,9 +30157,6 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     allowed_book_ids=_ag_allowed_ids or None,
                 )
                 if not _ps:
-                    # حد أدنى مذهبي مضمون: صفر الموجّه بالمراسي لا يعني صفر
-                    # المذهب؛ جولة ثانية بمفردات المسألة القوية وأزواجها داخل
-                    # كتب الوكيل / الطبقات (عبارة المسألة كاملة بصيغة AND لا تمسك شيئًا).
                     _toks = [w for w in re.findall(r"[\u0600-\u06FF]{3,}", search_query or "")]
                     _gen = ([" ".join(_toks[i:i + 2]) for i in range(max(0, len(_toks) - 1))]
                             + sorted(set(_toks), key=len, reverse=True)[:2])
@@ -30160,20 +30164,54 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _md, _anchors_for_target + _gen, limit=_t_lim, death_max=_t_dm,
                         allowed_book_ids=_ag_allowed_ids or None,
                     )
-                return _md, _ps
+                return ("madhhab", _md, _ps)
+
+            def _fetch_spec(_idx_s: int):
+                _ag_s = active_agents[_idx_s]
+                _t_dm_s = _parse_death_year(req.death_max)
+                return ("spec", _idx_s, _targeted_specialist_passages(
+                    _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
+                ))
+
             _per_idx_buckets: Dict[int, List[List[Dict[str, Any]]]] = {}
-            with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_madhhab_agents), 5)) as _tex:
-                for _md, _passages in _tex.map(_fetch_target, list(_madhhab_agents)):
-                    _idx = _madhhab_agents[_md]
-                    _per_idx_buckets.setdefault(_idx, []).append(_passages)
-                    _targeted_map[_md] = {
-                        "count": len(_passages),
-                        "books": sorted({x.get("title") for x in _passages if x.get("title")}),
-                        "agent": (active_agents[_idx].get("name") or ""),
-                    }
-                    print(f"🎯 [Targeted Madhhab] {_md}: {len(_passages)} صفحة كاملة من كتب الطبقات "
-                          f"({len(_targeted_map[_md]['books'])} كتابًا) لوكيل «{_targeted_map[_md]['agent']}»", flush=True)
-            # دمج متناوب (round-robin) بين المذاهب عند الوكيل المجمّع حتى لا يطغى مذهب على آخر عند قصّ ag_top_k
+            _pool_n = max(1, min(len(_madhhab_agents) + len(_non_md_idxs), 9))
+            with concurrent.futures.ThreadPoolExecutor(max_workers=_pool_n) as _tex:
+                _all_futs = []
+                if _madhhab_agents and _anchors_for_target:
+                    for _md_k in list(_madhhab_agents):
+                        _all_futs.append(_tex.submit(_fetch_target, _md_k))
+                for _s_i in _non_md_idxs:
+                    _all_futs.append(_tex.submit(_fetch_spec, _s_i))
+                for _fut in _all_futs:
+                    try:
+                        _kind, _key_item, _passages = _fut.result()
+                    except Exception:
+                        continue
+                    if _kind == "madhhab":
+                        _md = _key_item
+                        _idx = _madhhab_agents[_md]
+                        _per_idx_buckets.setdefault(_idx, []).append(_passages)
+                        _targeted_map[_md] = {
+                            "count": len(_passages),
+                            "books": sorted({x.get("title") for x in _passages if x.get("title")}),
+                            "agent": (active_agents[_idx].get("name") or ""),
+                        }
+                        print(f"🎯 [Targeted Madhhab] {_md}: {len(_passages)} صفحة كاملة من كتب الطبقات "
+                              f"({len(_targeted_map[_md]['books'])} كتابًا) لوكيل «{_targeted_map[_md]['agent']}»", flush=True)
+                    else:
+                        _s_idx = _key_item
+                        if not _passages:
+                            continue
+                        _skey = str(_s_idx)
+                        _sexist = anchor_prefetch.get(_skey) or []
+                        _sseen = {_citation_identity(x) for x in _sexist}
+                        _snew = [x for x in _passages if _citation_identity(x) not in _sseen]
+                        anchor_prefetch[_skey] = _snew + _sexist
+                        print(
+                            f"🎯 [Targeted Specialist] «{active_agents[_s_idx].get('name')}»: "
+                            f"{len(_snew)} صفحة كاملة من الأمهات ({len({x.get('book_id') for x in _snew})} كتابًا)",
+                            flush=True,
+                        )
             for _idx, _buckets in _per_idx_buckets.items():
                 _key = str(_idx)
                 _existing = anchor_prefetch.get(_key) or []
@@ -30189,35 +30227,6 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                 _seen.add(_cid_i)
                                 _interleaved.append(_item)
                 anchor_prefetch[_key] = _interleaved + _existing
-
-        # 🎯 1.10.992: استرجاع طبقي حتمي مسبق للوكلاء التخصصيين غير المذهبيين
-        # (الحديث بدءًا بالصحيحين #1228 و#1481، آثار الصحابة والسلف، المعاجم بتقطيع الجذور، والخلاف والإجماع)
-        if _is_scoped_mcp_team:
-            _non_md_idxs = [
-                _i for _i, _a in enumerate(active_agents)
-                if not _agent_madhhabs_list(_a)
-            ]
-            if _non_md_idxs:
-                def _fetch_spec(_idx_s: int):
-                    _ag_s = active_agents[_idx_s]
-                    _t_dm_s = _parse_death_year(req.death_max)
-                    return _idx_s, _targeted_specialist_passages(
-                        _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
-                    )
-                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_non_md_idxs), 5)) as _sex:
-                    for _s_idx, _s_passages in _sex.map(_fetch_spec, _non_md_idxs):
-                        if not _s_passages:
-                            continue
-                        _skey = str(_s_idx)
-                        _sexist = anchor_prefetch.get(_skey) or []
-                        _sseen = {_citation_identity(x) for x in _sexist}
-                        _snew = [x for x in _s_passages if _citation_identity(x) not in _sseen]
-                        anchor_prefetch[_skey] = _snew + _sexist
-                        print(
-                            f"🎯 [Targeted Specialist] «{active_agents[_s_idx].get('name')}»: "
-                            f"{len(_snew)} صفحة كاملة من الأمهات ({len({x.get('book_id') for x in _snew})} كتابًا)",
-                            flush=True,
-                        )
 
     _mark("targeted")
     # استلام المجلس الموازي قبل الإرسال: بناء الذهبي/الفضي، تسخين كتبهما،
@@ -30391,8 +30400,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     want_tools.append("lugha_search")
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
-                _def_h_rnds = 4 if (_is_hadith_ag or _is_lang_ag) else 3
-                max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 5))
+                _def_h_rnds = 3 if _is_hadith_ag else 2
+                max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 4))
+                # إذا غُذّي الوكيل الهجين مسبقًا بـ ≥ 10 صفحات كاملة محققة يكفيه جولتان جراحيتان (1.10.994)
+                if len(_pre_cits) >= 10:
+                    max_rnds = min(max_rnds, 2)
             else:
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
                 if scoped_book_ids:
@@ -31276,18 +31288,19 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         group_name = req.agent_group.get("name", "مجموعة الوكلاء المساعدين") if req.agent_group else "فريق الوكلاء المساعدين"
         dossiers_blocks = []
         for i, d in enumerate(subagents_dossiers, 1):
-            books_label = "، ".join(d['books'][:5]) + (f" و{len(d['books'])-5} كتب أخرى" if len(d['books']) > 5 else "") if d['books'] else "نطاق الشاملة الموسع"
+            _d_books = d.get('books') or []
+            books_label = "، ".join(_d_books[:5]) + (f" و{len(_d_books)-5} كتب أخرى" if len(_d_books) > 5 else "") if _d_books else "نطاق الشاملة الموسع"
             _core_tag = ""
             if d.get("core_rank") == 0:
                 _core_tag = " 🥇 [صلب البحث — يُقدَّم أولًا ويُقاس عليه غيره]"
             elif d.get("core_rank") == 1:
                 _core_tag = " 🥈 [صلب البحث المساند — سدّ النقص والعجز]"
             dossiers_blocks.append(
-                f"### 📋 [{i}] تقرير الوكيل المساعد: «{d['name']}» ({d['desc']}){_core_tag}\n"
-                f"• النموذج المعتمد للوكيل في OpenRouter: `{d['model']}`\n"
+                f"### 📋 [{i}] تقرير الوكيل المساعد: «{d.get('name') or 'وكيل مساعد'}» ({d.get('desc') or 'استدراك وتدقيق'}){_core_tag}\n"
+                f"• النموذج المعتمد للوكيل في OpenRouter: `{d.get('model') or ''}`\n"
                 f"• نطاق الكتب التراثية المفحوصة: {books_label}\n"
-                f"• عدد الشواهد التراثية المستخرجة والمعالجة: {len(d['citations'])} مقطعاً\n\n"
-                f"{d['report']}"
+                f"• عدد الشواهد التراثية المستخرجة والمعالجة: {len(d.get('citations') or [])} مقطعاً\n\n"
+                f"{d.get('report') or ''}"
             )
         dossiers_str = "\n\n---\n\n".join(dossiers_blocks)
 
