@@ -28631,6 +28631,156 @@ async def api_chat_consolidate_integrity(payload: Dict[str, Any] = Body(...)):
     return _audit_consolidation_integrity(base_answer, amendments, merged_html)
 
 
+def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
+    """مسار الاستدراك العلمي المباشر عبر MCP (1.11.4):
+    عندما يختار الباحث ملاحظات من «🧠 التعقب العلمي المحكّم» ويرسلها للاستدراك،
+    يقود المدير (أو النموذج المختار) أدوات الشاملة MCP مباشرةً لقراءة الصفحات الفعلية
+    للأصول المطلوبة (دون الوقوف عند الفهارس ودون المرور بنظام المناقشة الإداري القديم)،
+    ثم يُخرج استدراكًا علميًا محررًا وموثقًا بالحواشي والأختام جاهزًا للدمج بزر «✅ إغلاق البحث»."""
+    # اختيار نموذج المدير إن وُجد في المجموعة، وإلا النموذج المختار في المحادثة
+    model = normalize_model_id(req.model or "")
+    enforced_death_max = _parse_death_year(getattr(req, "death_max", None))
+    if isinstance(req.agent_group, dict):
+        if not enforced_death_max:
+            enforced_death_max = _parse_death_year(req.agent_group.get("death_max"))
+        for _ag in (req.agent_group.get("agents") or []):
+            if isinstance(_ag, dict) and str(_ag.get("role") or "").strip().lower() == "director":
+                _dm = normalize_model_id(str(_ag.get("model") or "").strip())
+                if _dm:
+                    model = _dm
+                break
+    if not model:
+        model = "~anthropic/claude-sonnet-latest"
+
+    base = {
+        "model": model,
+        "provider": req.provider or "openrouter",
+        "thinking_level": req.thinking_level or "medium",
+        "thinking_effort": None,
+        "agent_group": (req.agent_group or {}).get("name") if isinstance(req.agent_group, dict) else None,
+        "witnesses": [],
+    }
+    key = owner_openrouter_key(request, req.api_key)
+    if not key:
+        return {**base, "reply": "⚠️ يلزم ضبط مفتاح OpenRouter في حسابك لتشغيل الاستدراك العلمي."}
+
+    audit_items: List[str] = []
+    for _ai in ((req.risk_control or {}).get("audit_items") or []):
+        _ai_s = str(_ai.get("text") if isinstance(_ai, dict) else _ai or "").strip()
+        if _ai_s:
+            audit_items.append(_ai_s[:700])
+
+    port = os.environ.get("PORT", "8085")
+    _tid = _current_trace_id()
+    if _tid:
+        _trace_event(
+            _tid, stage="server", action="mcp_connect",
+            label="تهيئة الاستدراك العلمي المباشر عبر أدوات الشاملة MCP",
+            model=model,
+        )
+    try:
+        server = {"name": "المكتبة الشاملة", "url": f"http://127.0.0.1:{port}/mcp", "tools": []}
+        tools, mapping = mcp_openai_tools([server], allow_internal=True)
+        want_web = (getattr(req, "web_search", None) is True)
+        tavily_key = _resolve_tavily_key_for_req(req, request) if want_web else ""
+        if want_web and tavily_key:
+            tools = list(tools) + [_tavily_mcp_tool_spec()]
+            mapping = {**mapping, "search_web": {"name": "search_web", "kind": "tavily", "url": ""}}
+        if not tools:
+            return {**base, "reply": "⚠️ تعذر الاتصال بأدوات المكتبة الشاملة (MCP) لإنجاز الاستدراك."}
+
+        # تجهيز سجل المحادثة المرجعي (البحث السابق + طلب الاستدراك) بحدّ متزن
+        messages: List[Dict[str, str]] = []
+        raw_msgs = [m for m in (req.messages or []) if m.role in ("user", "assistant") and (m.content or "").strip()]
+        # نأخذ آخر 4 رسائل مع تقليص نص البحث السابق إلى 22000 حرف للتركيز وتوفير التوكنات
+        for m in raw_msgs[-4:]:
+            c = str(m.content or "").strip()
+            if m.role == "assistant" and len(c) > 22000:
+                c = c[:18000] + "\n\n[… اختُصر باقي البحث السابق للإيجاز …]\n\n" + c[-3500:]
+            messages.append({"role": m.role, "content": c})
+
+        # إرفاق لمحة موجزة من سجل الأدلة المحفوظ في الحزمة (إن وجد)
+        _rpkg_hint = ""
+        if req.chat_id:
+            try:
+                _rpkg = _load_research_package(current_owner_id(request), req.chat_id)
+                if isinstance(_rpkg, dict) and _rpkg.get("ledger"):
+                    _rpkg_hint = "\n\n[ملخص سجل الشواهد المحفوظة من البحث الأصلي للاستئناس فقط]:\n" + str(_rpkg["ledger"])[:7000]
+            except Exception:
+                _rpkg_hint = ""
+
+        items_bullet = "\n".join(f"{i}. {t}" for i, t in enumerate(audit_items, 1))
+        amend_guidance = (
+            "أنت باحث شرعي محقّق ورئيس تحرير في منظومة «المغني». "
+            "طلب منك الباحث استدراك ومعالجة الملاحظات العلمية المختارة الآتية من «التعقب العلمي المحكّم» على البحث السابق:\n"
+            + items_bullet + "\n\n"
+            "══ القواعد الملزمة للاستدراك العلمي المباشر ══\n"
+            "١- **التحقق الفعلي من الأصول وفتح الصفحات الحقيقية (مهم جدًا):**\n"
+            "   - ابحث مباشرةً بأدوات الشاملة MCP (`search_books_catalog` / `search_books_scoped` / `locate_in_book` / `get_page` / `get_page_range` / `read_pages_batch`) عن النصوص الأصلية المذكورة في الملاحظات.\n"
+            "   - **تحذير صارم ضد الوقوف عند الفهارس:** إذا صادفتَ في نتائج البحث فهرسًا أو موضعًا يشير إلى مجلد وصفحات (مثل: «الإكليل في المتشابه والتأويل ١٣/ ٢٧٠–٣١٣» في مجموع الفتاوى)، **فإياك أن تكتفي بالفهرس أو تتوقف عنده!** بل استدعِ فورًا `get_page_range` أو `get_page` أو `read_pages_batch` أو `locate_in_book` لفتح الصفحات الفعلية من الرسالة نفسها وقراءة كلام المصنّف حرفيًا والاقتباس منه مباشرةً.\n"
+            "٢- **لغة علمية محرَّرة صافية وجاهزة للدمج:**\n"
+            "   - اكتب الاستدراك بوصفه مادةً علميةً محكمةً جاهزةً للدمج في البحث مباشرة، منظّمةً بعناوين علمية واضحة وفق الملاحظات المختارة، وموثَّقةً بنقول حرفية من الأصول وحواشٍ مرقمة.\n"
+            "   - يُمنع منعًا باتًا ذكر أي لغة إجرائية أو إدارية أو داخلية من قبيل: «ما أضافه كل طلب»، «وكيل»، «حزمة»، «التقرير»، «اتفقنا على»، «بقي مفتوحًا»، «سيتغير في الصياغة النهائية»، «أُضيف الكتاب حفظًا دائمًا»، أو أي شرح لكيفية البحث التقني.\n"
+            "   - لا تُعد كتابة البحث الأصلي كاملًا؛ حرّر الاستدراك المطلوب بدقة وعمق علمي.\n\n"
+            + _AMENDMENT_CRITICAL_VERIFY_RULE + "\n\n"
+            + _MCP_PRINT_RULE
+            + _rpkg_hint
+        )
+
+        server_inst = ""
+        for _mv in (mapping or {}).values():
+            if isinstance(_mv, dict) and str(_mv.get("instructions") or "").strip():
+                server_inst = str(_mv.get("instructions") or "").strip()
+                break
+
+        print(f"🧠 [Critique Amend MCP] تشغيل الاستدراك المباشر عبر MCP بنموذج {model} على {len(audit_items)} ملاحظة", flush=True)
+        out = _mcp_model_loop(
+            key=key,
+            model=model,
+            request=request,
+            messages=messages,
+            tools=tools,
+            mapping=mapping,
+            thinking_level=req.thinking_level or "medium",
+            guidance=amend_guidance,
+            server_instructions=server_inst or None,
+            max_rounds=6,
+            temperature=float(req.temperature if req.temperature is not None else 0.2),
+            enforced_death_max=enforced_death_max,
+            tavily_key=tavily_key if (want_web and tavily_key) else None,
+        )
+        reply_text = _strip_procedural_meta_sections(out.get("text") or "")
+        _unres, _pstats = 0, {}
+        if reply_text:
+            try:
+                reply_text, _unres, _pstats = _mcp_print_finalize(reply_text, key)
+                print(
+                    f"🖨 [Critique Amend MCP] ختم الحواشي: {_pstats.get('defs', 0)} حاشية، "
+                    f"{_pstats.get('with_icon', 0)} مختومة بزر تصفح، {_unres} غير محلولة",
+                    flush=True,
+                )
+            except Exception as _pe:
+                print(f"🖨 [Critique Amend MCP] تعذر ختم الطباعة ({_pe}) — أُبقي الأصل", flush=True)
+
+        audit_obj = _build_research_audit(
+            reply_text,
+            round_log=out.get("round_log"),
+            print_stats=_pstats,
+            unresolved=_unres,
+            duration_sec=out.get("elapsed_sec"),
+            model=model,
+            stages=["استدراك علمي عبر MCP", "توثيق وطباعة"],
+        )
+        return {
+            **base,
+            "reply": reply_text,
+            "research_audit": audit_obj,
+        }
+    except Exception as exc:
+        print(f"🧠 [Critique Amend MCP] خطأ: {exc}", flush=True)
+        return {**base, "reply": f"⚠️ تعذر إتمام الاستدراك العلمي عبر المكتبة الشاملة: {exc}"}
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
@@ -29195,6 +29345,14 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     if req.reading_assistant:
         # مساعدو القراءة لا يدخلون خط البحث البحثي (لجنة المراسي، الوكلاء، التوليف الإضافي، مكتب المخاطر).
         req.agent_group = None
+    if (
+        req.risk_control
+        and (req.risk_control.get("audit_items") or [])
+        and not (req.risk_control.get("items") or [])
+    ):
+        # 1.11.4: مسار الاستدراك العلمي المباشر عبر MCP (يفتح الأصول والصفحات الفعلية
+        # ويُخرج استدراكًا علميًا محررًا وموثقًا بالحواشي بلا أي لغة مناقشة إدارية).
+        return _critique_amendment_mcp_sync(req, request)
     if req.mcp_direct:
         # اختيار صريح لخوادم MCP بنماذجها المحددة عند إضافتها — يسبق
         # علم الخام العام حتى لا يبتلعه (حادثة 2026-12-01 16:49).
