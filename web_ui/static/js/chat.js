@@ -4491,13 +4491,20 @@ async function regenerateAnswerForUserMessage(idx) {
     return;
   }
 
+  const _userTxt = String(session.messages[idx].content || '').trim();
+  const _prevReply = session.messages[idx + 1];
+  const _isAmend = _userTxt.startsWith('🧠 استدراك ومعالجة') || !!(_prevReply && _prevReply.is_amendment_reply);
+  const _amendParent = (_prevReply && typeof _prevReply.amendment_parent_idx === 'number')
+    ? _prevReply.amendment_parent_idx
+    : (idx > 0 ? idx - 1 : undefined);
+
   // اقتطاع المحادثة حتى هذا السؤال لبدء توليد جديد من عنده
   session.messages = session.messages.slice(0, idx + 1);
   saveChatSessions();
   renderSessionMessages(activeSessionId);
 
   showToast('جارٍ مسح الإجابة وإعادة توليدها... 🔄');
-  await triggerChatCompletion(session, []);
+  await triggerChatCompletion(session, [], _isAmend ? { isAmendment: true, amendmentParentIdx: _amendParent } : {});
 }
 window.regenerateAnswerForUserMessage = regenerateAnswerForUserMessage;
 
@@ -4510,6 +4517,13 @@ async function regenerateAnswerKeepingCurrent(idx) {
     return;
   }
 
+  const _userTxt = String(session.messages[idx].content || '').trim();
+  const _prevReply = session.messages[idx + 1];
+  const _isAmend = _userTxt.startsWith('🧠 استدراك ومعالجة') || !!(_prevReply && _prevReply.is_amendment_reply);
+  const _amendParent = (_prevReply && typeof _prevReply.amendment_parent_idx === 'number')
+    ? _prevReply.amendment_parent_idx
+    : (idx > 0 ? idx - 1 : undefined);
+
   let insertAt = idx + 1;
   while (insertAt < session.messages.length && session.messages[insertAt].role !== 'user') {
     insertAt += 1;
@@ -4518,7 +4532,8 @@ async function regenerateAnswerKeepingCurrent(idx) {
   await triggerChatCompletion(session, [], {
     contextMessages: session.messages.slice(0, idx + 1),
     insertAt,
-    regenerated: true
+    regenerated: true,
+    ...(_isAmend ? { isAmendment: true, amendmentParentIdx: _amendParent } : {}),
   });
 }
 window.regenerateAnswerKeepingCurrent = regenerateAnswerKeepingCurrent;

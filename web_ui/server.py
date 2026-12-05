@@ -28669,6 +28669,14 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
         _ai_s = str(_ai.get("text") if isinstance(_ai, dict) else _ai or "").strip()
         if _ai_s:
             audit_items.append(_ai_s[:700])
+    if not audit_items:
+        _last_u = next((str(m.content or "").strip() for m in reversed(req.messages or []) if m.role == "user"), "")
+        if _last_u:
+            _clean_u = re.sub(r"^🧠\s*استدراك\s+ومعالجة[^\n]*\n?", "", _last_u).strip()
+            for _ln in (_clean_u or _last_u).splitlines():
+                _ls = _ln.strip()
+                if _ls:
+                    audit_items.append(_ls[:700])
 
     port = os.environ.get("PORT", "8085")
     _tid = _current_trace_id()
@@ -28689,42 +28697,34 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
         if not tools:
             return {**base, "reply": "⚠️ تعذر الاتصال بأدوات المكتبة الشاملة (MCP) لإنجاز الاستدراك."}
 
-        # تجهيز سجل المحادثة المرجعي (البحث السابق + طلب الاستدراك) بحدّ متزن
+        # تجهيز سياق رشيق وسريع (آخر إجابة بحثية مختصرة إلى 8000 حرف + رسالة الاستدراك فقط)
+        # لتفادي إرسال سياق ضخم يبطئ الاستجابة ويرفع التكلفة بلا داعٍ (1.11.5)
         messages: List[Dict[str, str]] = []
         raw_msgs = [m for m in (req.messages or []) if m.role in ("user", "assistant") and (m.content or "").strip()]
-        # نأخذ آخر 4 رسائل مع تقليص نص البحث السابق إلى 22000 حرف للتركيز وتوفير التوكنات
-        for m in raw_msgs[-4:]:
-            c = str(m.content or "").strip()
-            if m.role == "assistant" and len(c) > 22000:
-                c = c[:18000] + "\n\n[… اختُصر باقي البحث السابق للإيجاز …]\n\n" + c[-3500:]
-            messages.append({"role": m.role, "content": c})
-
-        # إرفاق لمحة موجزة من سجل الأدلة المحفوظ في الحزمة (إن وجد)
-        _rpkg_hint = ""
-        if req.chat_id:
-            try:
-                _rpkg = _load_research_package(current_owner_id(request), req.chat_id)
-                if isinstance(_rpkg, dict) and _rpkg.get("ledger"):
-                    _rpkg_hint = "\n\n[ملخص سجل الشواهد المحفوظة من البحث الأصلي للاستئناس فقط]:\n" + str(_rpkg["ledger"])[:7000]
-            except Exception:
-                _rpkg_hint = ""
+        _prev_asst = next((m for m in reversed(raw_msgs[:-1]) if m.role == "assistant"), None)
+        if _prev_asst is not None:
+            _pc = re.sub(r"<[^>]+>", " ", str(_prev_asst.content or ""))
+            _pc = re.sub(r"\s+", " ", _pc).strip()
+            if len(_pc) > 8000:
+                _pc = _pc[:6000] + "\n\n[… اختُصر باقي البحث السابق …]\n\n" + _pc[-1800:]
+            messages.append({"role": "assistant", "content": _pc})
+        if raw_msgs and raw_msgs[-1].role == "user":
+            messages.append({"role": "user", "content": str(raw_msgs[-1].content or "").strip()})
 
         items_bullet = "\n".join(f"{i}. {t}" for i, t in enumerate(audit_items, 1))
         amend_guidance = (
             "أنت باحث شرعي محقّق ورئيس تحرير في منظومة «المغني». "
             "طلب منك الباحث استدراك ومعالجة الملاحظات العلمية المختارة الآتية من «التعقب العلمي المحكّم» على البحث السابق:\n"
             + items_bullet + "\n\n"
-            "══ القواعد الملزمة للاستدراك العلمي المباشر ══\n"
-            "١- **التحقق الفعلي من الأصول وفتح الصفحات الحقيقية (مهم جدًا):**\n"
-            "   - ابحث مباشرةً بأدوات الشاملة MCP (`search_books_catalog` / `search_books_scoped` / `locate_in_book` / `get_page` / `get_page_range` / `read_pages_batch`) عن النصوص الأصلية المذكورة في الملاحظات.\n"
-            "   - **تحذير صارم ضد الوقوف عند الفهارس:** إذا صادفتَ في نتائج البحث فهرسًا أو موضعًا يشير إلى مجلد وصفحات (مثل: «الإكليل في المتشابه والتأويل ١٣/ ٢٧٠–٣١٣» في مجموع الفتاوى)، **فإياك أن تكتفي بالفهرس أو تتوقف عنده!** بل استدعِ فورًا `get_page_range` أو `get_page` أو `read_pages_batch` أو `locate_in_book` لفتح الصفحات الفعلية من الرسالة نفسها وقراءة كلام المصنّف حرفيًا والاقتباس منه مباشرةً.\n"
+            "══ القواعد الملزمة للاستدراك العلمي المباشر والسريع ══\n"
+            "١- **التحقق المباشر السريع وفتح الصفحات الحقيقية (مهم جدًا):**\n"
+            "   - لا تُعِد البحث الأصلي ولا تسترسل خارج الملاحظات المطلوبة؛ توجّه فورًا إلى الكتاب أو المسألة المقصودة بأدوات الشاملة MCP (`search_books_catalog` / `locate_in_book` / `get_page_range` / `get_page` / `read_pages_batch`) في جولتين أو ثلاث كحد أقصى.\n"
+            "   - **تحذير صارم ضد الوقوف عند الفهارس:** إذا صادفتَ في نتائج البحث فهرسًا أو موضعًا يشير إلى مجلد وصفحات (مثل: «الإكليل في المتشابه والتأويل ١٣/ ٢٧٠–٣١٣» في مجموع الفتاوى)، **فإياك أن تكتفي بالفهرس!** بل استدعِ فورًا `get_page_range` أو `locate_in_book` لفتح الصفحات الفعلية من الرسالة نفسها وقراءة كلام المصنّف حرفيًا والاقتباس منه مباشرةً.\n"
             "٢- **لغة علمية محرَّرة صافية وجاهزة للدمج:**\n"
-            "   - اكتب الاستدراك بوصفه مادةً علميةً محكمةً جاهزةً للدمج في البحث مباشرة، منظّمةً بعناوين علمية واضحة وفق الملاحظات المختارة، وموثَّقةً بنقول حرفية من الأصول وحواشٍ مرقمة.\n"
-            "   - يُمنع منعًا باتًا ذكر أي لغة إجرائية أو إدارية أو داخلية من قبيل: «ما أضافه كل طلب»، «وكيل»، «حزمة»، «التقرير»، «اتفقنا على»، «بقي مفتوحًا»، «سيتغير في الصياغة النهائية»، «أُضيف الكتاب حفظًا دائمًا»، أو أي شرح لكيفية البحث التقني.\n"
-            "   - لا تُعد كتابة البحث الأصلي كاملًا؛ حرّر الاستدراك المطلوب بدقة وعمق علمي.\n\n"
+            "   - اكتب الاستدراك بوصفه مادةً علميةً محكمةً مركّزة جاهزةً للدمج في البحث مباشرة، منظّمةً بعناوين علمية واضحة وفق الملاحظات المختارة، وموثَّقةً بنقول حرفية من الأصول وحواشٍ مرقمة.\n"
+            "   - يُمنع منعًا باتًا ذكر أي لغة إجرائية أو إدارية أو داخلية من قبيل: «ما أضافه كل طلب»، «وكيل»، «حزمة»، «التقرير»، «اتفقنا على»، «بقي مفتوحًا»، «سيتغير في الصياغة النهائية»، «أُضيف الكتاب حفظًا دائمًا»، أو أي شرح لكيفية البحث التقني.\n\n"
             + _AMENDMENT_CRITICAL_VERIFY_RULE + "\n\n"
             + _MCP_PRINT_RULE
-            + _rpkg_hint
         )
 
         server_inst = ""
@@ -28733,7 +28733,7 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
                 server_inst = str(_mv.get("instructions") or "").strip()
                 break
 
-        print(f"🧠 [Critique Amend MCP] تشغيل الاستدراك المباشر عبر MCP بنموذج {model} على {len(audit_items)} ملاحظة", flush=True)
+        print(f"🧠 [Critique Amend MCP] تشغيل الاستدراك السريع المباشر عبر MCP بنموذج {model} على {len(audit_items)} ملاحظة", flush=True)
         out = _mcp_model_loop(
             key=key,
             model=model,
@@ -28741,10 +28741,10 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
             messages=messages,
             tools=tools,
             mapping=mapping,
-            thinking_level=req.thinking_level or "medium",
+            thinking_level="low",
             guidance=amend_guidance,
             server_instructions=server_inst or None,
-            max_rounds=6,
+            max_rounds=4,
             temperature=float(req.temperature if req.temperature is not None else 0.2),
             enforced_death_max=enforced_death_max,
             tavily_key=tavily_key if (want_web and tavily_key) else None,
@@ -29345,13 +29345,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     if req.reading_assistant:
         # مساعدو القراءة لا يدخلون خط البحث البحثي (لجنة المراسي، الوكلاء، التوليف الإضافي، مكتب المخاطر).
         req.agent_group = None
+    _last_user_peek = next(
+        (str(m.content or "").strip() for m in reversed(req.messages or []) if m.role == "user"),
+        "",
+    )
     if (
-        req.risk_control
-        and (req.risk_control.get("audit_items") or [])
-        and not (req.risk_control.get("items") or [])
+        (req.risk_control and (req.risk_control.get("audit_items") or []) and not (req.risk_control.get("items") or []))
+        or getattr(req, "is_amendment", False)
+        or _last_user_peek.startswith("🧠 استدراك ومعالجة")
     ):
-        # 1.11.4: مسار الاستدراك العلمي المباشر عبر MCP (يفتح الأصول والصفحات الفعلية
-        # ويُخرج استدراكًا علميًا محررًا وموثقًا بالحواشي بلا أي لغة مناقشة إدارية).
+        # 1.11.5: مسار الاستدراك العلمي السريع والمباشر عبر MCP (يشمل الإرسال المباشر
+        # من «التعقب العلمي المحكّم» وزر «↩️ استدراك» و«مسح وإعادة توليد» — بلا إعادة تشغيل الفريق!)
         return _critique_amendment_mcp_sync(req, request)
     if req.mcp_direct:
         # اختيار صريح لخوادم MCP بنماذجها المحددة عند إضافتها — يسبق
