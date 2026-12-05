@@ -3681,6 +3681,11 @@ def resolve_book(book: Any) -> Dict[str, Any]:
     """حلّ كتاب إلى رقمه المعياري ومساره. الرقم هو المفتاح الوحيد لبقية الأدوات.
     عند اشتراك الاسم بين كتب لمؤلفين مختلفين يُكشف الالتباس صراحة مع البدائل،
     بدل حلّ صامت قد يقع على كتاب آخر بالاسم نفسه."""
+    _raw_b = str(book or "").strip()
+    if not (_raw_b.isdigit() or (_raw_b.startswith("#") and _raw_b[1:].strip().isdigit())):
+        _letters = re.findall(r"[\u0621-\u064A\u0671-\u06D3A-Za-z]", _raw_b)
+        if len(_letters) < 3:
+            return _error("BOOK_NOT_FOUND", f"اسم كتاب أقصر من الحد الأدنى المعتبر: {book}")
     row = _book_row(book)
     if not row:
         return _error("BOOK_NOT_FOUND", f"تعذر العثور على الكتاب: {book}")

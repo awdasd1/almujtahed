@@ -4123,8 +4123,10 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         key = (candidate or "").strip()
         if key in _cache:
             return _cache[key]
-        # حارس الطول الفيزيائي: حرف عطف أو أداة قصيرة («و»، «في»، «أو») ليست اسم كتاب أبدًا.
-        if len(_stamp_title_key(key)) < 3:
+        # حارس الطول الفيزيائي: حرف عطف أو أداة قصيرة («و»، «في»، «أو») ليست اسم كتاب أبدًا
+        # مع استثناء المعرفات الرقمية الصريحة (#4548) لئلا تُرفض عند عطف موضع ثانٍ على نفس الكتاب.
+        _is_explicit_id = key.isdigit() or (key.startswith("#") and key[1:].strip().isdigit())
+        if not _is_explicit_id and len(_stamp_title_key(key)) < 3:
             _cache[key] = None
             return None
         # بوابة هوية قبل أي ختم: الاسم المشترك بين مؤلفين («فتح الباري»)
@@ -4275,15 +4277,20 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             _emitted_so_far = "".join(out) + chunk[pos:match.start()]
             for _sm in re.finditer(r'<span class="cit-src"[^>]*>', _emitted_so_far):
                 _prior_src = _sm
+            _prior_tag = _prior_src.group(0) if _prior_src else (_last_li_cit_tag[0] if _last_li_cit_tag[0] else "")
             # عطف موضع ثانٍ على نفس الكتاب السابق مباشرة («بدائع الصنائع (1-172) و(1-173)»
-            # أو «المغني (2-407) و(2-418)»): لا يُبحث «و» كاسم كتاب، بل يُختم على الكتاب السابق نفسه.
+            # أو «المغني (2-407)؛ و(2-418)»): لا يُبحث «و» كاسم كتاب، بل يُختم على الكتاب السابق نفسه.
             _raw_stripped = raw_title.strip(" ،,؛:.-")
-            if (_prior_src and not id_match
+            _same_line_ok = (
+                ("\n" not in _emitted_so_far[_prior_src.end():] and "</li>" not in _emitted_so_far[_prior_src.end():].lower())
+                if _prior_src
+                else ("\n" not in _emitted_so_far and "</li>" not in _emitted_so_far.lower())
+            )
+            if (_prior_tag and not id_match
                     and _raw_stripped in ("", "و", "أو", "ثم")
-                    and "\n" not in _emitted_so_far[_prior_src.end():]
-                    and "</li>" not in _emitted_so_far[_prior_src.end():].lower()):
+                    and _same_line_ok):
                 _pattr = {mm.group(1).lower(): html.unescape(mm.group(2))
-                          for mm in re.finditer(r'data-([a-z-]+)="([^"]*)"', _prior_src.group(0), re.I)}
+                          for mm in re.finditer(r'data-([a-z-]+)="([^"]*)"', _prior_tag, re.I)}
                 if _pattr.get("book-id"):
                     _trow = _resolve(f"#{_pattr['book-id']}")
                     if _trow and _part_plausible(_trow, part):
@@ -4443,24 +4450,31 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
     parts = re.split(r"(<[^>]+>)", text)
     out_parts = []
     inside_cit = 0
+    _last_li_cit_tag = [""]
     for part in parts:
         if part.startswith("<"):
             low = part.lower()
             if low.startswith("<li"):
+                _last_li_cit_tag[0] = ""
                 _fm_li = re.search(r'\bid=["\']fn(\d+)["\']', low)
                 if _fm_li:
                     _current_fn[0] = int(_fm_li.group(1))
             elif low.startswith("</li"):
                 _current_fn[0] = 0
+                _last_li_cit_tag[0] = ""
             if low.startswith("<span") and "cit-src" in low:
                 inside_cit += 1
+                _last_li_cit_tag[0] = part
             elif low.startswith("</span") and inside_cit:
                 inside_cit -= 1
             out_parts.append(part)
         elif inside_cit:
             out_parts.append(part)
         else:
-            out_parts.append(enrich_chunk(part))
+            _enriched_part = enrich_chunk(part)
+            for _sm_e in re.finditer(r'<span class="cit-src"[^>]*>', _enriched_part):
+                _last_li_cit_tag[0] = _sm_e.group(0)
+            out_parts.append(_enriched_part)
     return _validate_citation_stamps(
         _realign_citation_stamps("".join(out_parts))), _unresolved[0]
 
@@ -16213,6 +16227,462 @@ def _full_page_snippet(c: Dict[str, Any], cap: int = 3500, with_next: bool = Fal
             out += "\n— تتمة الصفحة التالية —\n" + nxt
     out = out[:cap]
     return out if len(out) > len(snip) else snip
+
+
+# ─────────────────────────────────────────────────────────────────────────────
+# 1.10.992: منظومة المقايسة المسبقة (Pre-Research Benchmark) + الاسترجاع الطبقي
+# للحديث والآثار وجذور اللغة والخلاف + مراقب الجودة قبل التوليف النهائي (MCP v2)
+# ─────────────────────────────────────────────────────────────────────────────
+
+_HADITH_TIER1_SAHIHAYN = [1228, 1481]  # البخاري، مسلم
+_HADITH_TIER2_NINE_SAHIH = [8151, 1220, 1197, 1092, 1468, 6193, 5869, 1290, 1482, 1268]
+_HADITH_TIER3_SUNAN_MUSANNAFAT = [8445, 2975, 3510, 4865, 315, 79, 1484, 6501, 4819, 172, 4743, 1368]
+_HADITH_TIER4_SHURUH_TAKHRIIJ_ILAL = [
+    1455, 1473, 3998, 222,       # فتح الباري، شرح النووي، طرح التثريب، التمهيد
+    2025, 1389, 4276, 2017, 8040,  # البدر المنير، التلخيص الحبير، نصب الراية، الدراية، مجمع الزوائد
+    3241, 1207, 4873, 2593, 1636,  # العلل للدارقطني وابن أبي حاتم والترمذي وابن الجوزي وأحمد
+    4255, 6238, 3903,            # تحفة الأشراف، إتحاف المهرة، المعجم المفهرس لابن حجر
+]
+_SALAF_ATHAR_BOOKS = [315, 79, 1468, 4865, 8445, 1368, 5653, 1478, 222, 2437, 5991]
+_LEXICON_CORE_BOOKS = [1462, 6151, 4518, 264, 1511, 6064, 1253]
+_KHILAF_BENCHMARK_BOOKS = [5841, 5653, 1478, 8516, 4989, 4973, 5068, 4591, 1378, 5414]
+_KUWAITI_ENCYCLOPEDIA_ID = 4278  # بنش مارك داخلي للخطة والمصادر فقط — يُمنع ذكره أو الإحالة إليه في الجواب
+
+
+def _split_arabic_root_spaced(word: str) -> str:
+    """تقطيع الكلمة العربية أو جذرها إلى حروف مفصولة بمسافة لتطابق أبواب المعاجم مثل «ع ه ر» و«ل و ط»."""
+    w = re.sub(r"[ً-ٰٟـ\s]", "", str(word or ""))
+    w = re.sub(r"[أإآ]", "ا", w)
+    letters = re.findall(r"[\u0621-\u064A]", w)
+    if not letters:
+        return ""
+    s = "".join(letters)
+    # إذا كان جذرًا ثلاثيًا جاهزًا مثل «عهر» أو «فرش»
+    if len(s) == 3:
+        return " ".join(list(s))
+    # تجريد اللواصق الشائعة للوصول إلى الجذر الثلاثي التقريبي
+    for pref in ("الاست", "است", "المست", "مست", "ال", "وال", "فال", "بال", "لل", "مت", "تت", "يت", "نت", "ات"):
+        if s.startswith(pref) and len(s) - len(pref) >= 3:
+            s = s[len(pref):]
+            break
+    for suf in ("ات", "ون", "ين", "ان", "ها", "هم", "هن", "كم", "ة", "ه", "ي"):
+        if s.endswith(suf) and len(s) - len(suf) >= 3:
+            s = s[:-len(suf)]
+            break
+    # حذف ألف فاعل/مفعول أو واو/ياء الزائدة إذا بقي 4 حروف
+    if len(s) == 4 and s[1] == "ا":
+        s = s[0] + s[2:]
+    elif len(s) == 4 and s[0] in ("م", "ي", "ت", "ن", "ا"):
+        s = s[1:]
+    elif len(s) == 4 and s[2] in ("ا", "و", "ي"):
+        s = s[:2] + s[3]
+    if 3 <= len(s) <= 4:
+        return " ".join(list(s[:3]))
+    return ""
+
+
+def _fts_fetch_passages_for_books(
+    queries: List[str],
+    book_ids: List[int],
+    *,
+    limit_per_book: int = 2,
+    max_total: int = 16,
+    layer_label: str = "",
+    mode: str = "phrase",
+    death_max: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """استرجاع صفحات كاملة محققة عبر البحث اللفظي المحلي (FTS) داخل قائمة كتب محددة بحد أقصى لكل كتاب."""
+    if not queries or not book_ids:
+        return []
+    out: List[Dict[str, Any]] = []
+    seen_pages: set = set()
+    per_book_cnt: Dict[int, int] = {}
+    clean_queries = []
+    for q in queries:
+        qs = re.sub(r"\s+", " ", str(q or "")).strip()
+        if qs and qs not in clean_queries:
+            clean_queries.append(qs)
+    for q in clean_queries:
+        if len(out) >= max_total:
+            break
+        try:
+            res = shamela_local_mcp.execute_mcp_tool(
+                "search_library",
+                {
+                    "query": q,
+                    "mode": mode,
+                    "book_ids": list(book_ids),
+                    "death_max": int(death_max) if death_max else None,
+                    "limit": min(24, max(8, max_total)),
+                },
+            )
+            items = (res or {}).get("results") or []
+            if not items and mode == "phrase" and len(q.split()) >= 2:
+                res2 = shamela_local_mcp.execute_mcp_tool(
+                    "search_library",
+                    {
+                        "query": q,
+                        "mode": "words",
+                        "book_ids": list(book_ids),
+                        "death_max": int(death_max) if death_max else None,
+                        "limit": min(20, max(8, max_total)),
+                    },
+                )
+                items = (res2 or {}).get("results") or []
+        except Exception:
+            items = []
+        for it in items:
+            if len(out) >= max_total:
+                break
+            bid = _book_id_value(it.get("book_id"))
+            if not bid:
+                continue
+            if per_book_cnt.get(bid, 0) >= limit_per_book:
+                continue
+            part_v = str(it.get("part") or "").strip()
+            page_v = it.get("page_num") or it.get("page")
+            pkey = (bid, part_v, str(page_v or ""))
+            if pkey in seen_pages:
+                continue
+            seen_pages.add(pkey)
+            per_book_cnt[bid] = per_book_cnt.get(bid, 0) + 1
+            cit = {
+                "book_id": bid,
+                "title": str(it.get("title") or "").strip(),
+                "author": str(it.get("author") or "").strip(),
+                "death_year": it.get("author_death_hijri"),
+                "part": part_v,
+                "part_raw": part_v,
+                "vol": part_v,
+                "page": page_v,
+                "page_num": page_v,
+                "page_num_raw": page_v,
+                "snippet": str(it.get("snippet") or "").strip(),
+                "authority_layer": layer_label or str(it.get("category") or ""),
+                "targeted_madhhab": True,
+            }
+            try:
+                cit["snippet"] = _full_page_snippet(cit, cap=2400, with_next=True)
+            except Exception:
+                pass
+            out.append(cit)
+    return out
+
+
+def _build_pre_research_benchmark(
+    query: str,
+    api_key: str,
+    model_id: str = "",
+    death_max: Optional[int] = None,
+) -> Dict[str, Any]:
+    """بناء خطة وبنش مارك مسبق قبل بدء الوكلاء: يستطلع الموسوعة الفقهية الكويتية (#4278 — للاستدلال
+    الداخلي على الفروع والمسائل والأدلة ومذاهب السلف والصحابة والجذور اللغوية فقط دون ذكرها في البحث)
+    مع بداية المجتهد (#5841) والأوسط (#5653) والاستذكار (#1478) والإشراف (#5068)، ثم يستخرج خريطة
+    مرجعية منظمة (JSON) تُسلَّم للوكلاء ولمراقب الجودة ولمدير المشروع."""
+    if not (query or "").strip() or not (api_key or "").strip():
+        return {}
+    _toks = [w for w in re.findall(r"[\u0621-\u064A]{2,}", query) if w not in ("حكم", "مسألة", "مسالة", "في", "من", "على", "عن", "إلى", "الى", "ما", "هل", "هو", "هي")]
+    _q_variants = [query.strip()]
+    if len(_toks) >= 2:
+        _q_variants.append(" ".join(_toks[:3]))
+        _q_variants.append(" ".join(_toks[:2]))
+        if len(_toks) >= 3:
+            _q_variants.append(" ".join(_toks[-2:]))
+    # 1) استطلاع صامت للموسوعة الفقهية الكويتية (#4278) — داخلي فقط لا يُضاف للشواهد أبدًا!
+    _kuwaiti_pages = _fts_fetch_passages_for_books(
+        _q_variants, [_KUWAITI_ENCYCLOPEDIA_ID], limit_per_book=4, max_total=4,
+        layer_label="بنش مارك داخلي", mode="words", death_max=None,
+    )
+    # 2) استطلاع بداية المجتهد والأوسط والاستذكار والإشراف
+    _khilaf_pages = _fts_fetch_passages_for_books(
+        _q_variants, [5841, 5653, 1478, 5068], limit_per_book=2, max_total=6,
+        layer_label="خلاف عالٍ مرجعي", mode="words", death_max=death_max,
+    )
+    _ctx_blocks: List[str] = []
+    if _kuwaiti_pages:
+        _ctx_blocks.append("### مادة المقايسة الداخلية (لرسم الخطة والفروع ومواضع الأدلة فقط — يُمنع ذكر اسمها أو الإحالة إليها في البحث النهائي):")
+        for _kp in _kuwaiti_pages[:4]:
+            _ctx_blocks.append(f"- ({_kp.get('part')}-{_kp.get('page')}): {str(_kp.get('snippet') or '')[:1600]}")
+    if _khilaf_pages:
+        _ctx_blocks.append("\n### مادة أمهات الخلاف (بداية المجتهد / الأوسط / الاستذكار / الإشراف):")
+        for _xp in _khilaf_pages[:6]:
+            _ctx_blocks.append(f"- {_xp.get('title')} ({_xp.get('part')}-{_xp.get('page')}): {str(_xp.get('snippet') or '')[:1200]}")
+
+    _sys = (
+        "أنت مهندس خطة البحث الفقهي والمقايسة العلمية (Benchmark Architect). لا تكتب بحثًا.\n"
+        "مهمتك قبل انطلاق فريق الوكلاء: استخلص من مادة المقايسة المرفقة (مع معرفتك بالبنية الفقهية وأبواب التراث) "
+        "خريطة قياس دقيقة بصيغة JSON صافية (بلا شروح خارج JSON) تضم الحقول الستة الآتية:\n"
+        '{\n'
+        '  "plan_outline": "خطة البحث السباعية المعيارية على نسق ابن رشد في بداية المجتهد (١- صورة المسألة والتعريف اللغوي والاصطلاحي، ٢- تحرير محل النزاع والأقوال إجمالًا، ٣- سبب الخلاف، ٤- الأقوال تفصيلًا [مذاهب الصحابة والسلف أولًا ثم المذاهب الخمسة بتسلسل زمني ثم دعاوى الإجماع]، ٥- الأدلة، ٦- مناقشة الأدلة والقواعد والأصول، ٧- الراجح) مع إدراج الفروع المتصلة بالمسألة — بلا أي ذكر لاسم الموسوعة الفقهية الكويتية مطلقًا.",\n'
+        '  "sub_issues": ["فرع 1", "فرع 2", ...],\n'
+        '  "required_hadiths": ["عبارة قصيرة 2-4 كلمات من متن كل حديث محوري للبحث في الصحيحين والتسعة مثل: الولد للفراش", ...],\n'
+        '  "required_athars_salaf": ["عبارة تراثية قصيرة 2-4 كلمات لكل أثر صحابي أو قول سلف محوري في المصنفات مثل: يليط أولاد الجاهلية", ...],\n'
+        '  "required_roots": ["جذر ثلاثي صرفي لكل مصطلح محوري في المسألة مثل: عهر، فرش، زني، لوط، نسب، لحق"],\n'
+        '  "classical_anchors": ["عبارات تراثية قصيرة من لغة الفقهاء للبحث في المذاهب مثل: استلحاق ولد الزنا، لا يلحق بالزاني، ماء الزنا"]\n'
+        '}\n'
+        "شروط صارمة:\n"
+        "- في required_hadiths اكتب ألفاظًا موجزة (2-4 كلمات) تقع حرفيًا في متون الصحيحين والسنن.\n"
+        "- في required_athars_salaf اذكر آثار الصحابة والتابعين المشهورة في المسألة (كأثر عمر «يليط أولاد الجاهلية» وأقوال عروة وسليمان بن يسار والحسن وإسحاق في مسألة ولد الزنا).\n"
+        "- في required_roots اكتب الجذور الثلاثية صافيةً (3 حروف لكل جذر) ليتم تقطيعها في المعاجم (ع ه ر، ل و ط...).\n"
+        "- يُمنع تمامًا ذكر عبارة «الموسوعة الفقهية الكويتية» في plan_outline."
+    )
+    _use_model = model_id or "google/gemini-2.5-pro"
+    try:
+        _raw = call_openrouter_raw(
+            model_id=_use_model,
+            messages=[
+                {"role": "system", "content": _sys},
+                {"role": "user", "content": f"المسألة: {query}\n\n" + "\n".join(_ctx_blocks)},
+            ],
+            api_key=api_key,
+            temperature=0.1,
+            max_tokens=1800,
+            timeout=55,
+            thinking_level="low",
+        ) or ""
+        _jm = re.search(r"\{[\s\S]*\}", _raw)
+        if _jm:
+            _parsed = json.loads(_jm.group(0))
+            if isinstance(_parsed, dict):
+                # تنظيف صارم: ضمان عدم تسرّب اسم الموسوعة الفقهية الكويتية
+                if isinstance(_parsed.get("plan_outline"), str):
+                    _parsed["plan_outline"] = re.sub(
+                        r"الموسوعة الفقهية الكويتية", "مصادر الفقه المقارن", _parsed["plan_outline"]
+                    )
+                _parsed["_kuwaiti_hits"] = len(_kuwaiti_pages)
+                _parsed["_khilaf_hits"] = len(_khilaf_pages)
+                return _parsed
+    except Exception as _be:
+        print(f"📐 [Benchmark] تعذر بناء المقايسة المسبقة: {_be}", flush=True)
+    return {}
+
+
+def _targeted_specialist_passages(
+    agent_obj: Dict[str, Any],
+    query: str,
+    anchors: List[str],
+    benchmark_plan: Dict[str, Any],
+    *,
+    death_max: Optional[int] = None,
+) -> List[Dict[str, Any]]:
+    """استرجاع طبقي حتمي مسبق للوكلاء التخصصيين غير المذهبيين (الحديث بسُلّمه الرباعي بدءًا بالصحيحين،
+    وآثار الصحابة ومذاهب السلف من المصنفات، وجذور اللغة المقطّعة في المعاجم، والخلاف والإجماع)."""
+    name = str(agent_obj.get("name") or "")
+    aid = str(agent_obj.get("id") or "")
+    ag_books_raw = [str(b).strip() for b in (agent_obj.get("booksScope") or agent_obj.get("books") or []) if str(b).strip()]
+    scoped_ids = _extract_agent_book_ids(ag_books_raw, death_max=death_max) if ag_books_raw else []
+    scoped_set = set(scoped_ids)
+
+    def _keep(tier_ids: List[int]) -> List[int]:
+        return [b for b in tier_ids if (not scoped_set or b in scoped_set)]
+
+    bp = benchmark_plan or {}
+    req_hadiths = [str(x).strip() for x in (bp.get("required_hadiths") or []) if str(x).strip()]
+    req_athars = [str(x).strip() for x in (bp.get("required_athars_salaf") or []) if str(x).strip()]
+    req_roots = [str(x).strip() for x in (bp.get("required_roots") or []) if str(x).strip()]
+    cls_anchors = [str(x).strip() for x in (bp.get("classical_anchors") or []) if str(x).strip()]
+    all_anchors = cls_anchors + [a for a in (anchors or []) if a not in cls_anchors] + [query]
+
+    # 1) وكيل الحديث وعلله وتخريجه — السُلّم الرباعي (الصحيحان أولًا حتميًا!)
+    if ("حديث" in name or "تخريج" in name or "hadith" in aid.lower()):
+        h_queries = req_hadiths + req_athars[:2] + all_anchors[:4]
+        out: List[Dict[str, Any]] = []
+        # Tier 1: الصحيحان (#1228 البخاري، #1481 مسلم) — أولوية مطلقة لا يزاحمها كتاب آخر!
+        t1 = _keep(_HADITH_TIER1_SAHIHAYN)
+        if t1:
+            out.extend(_fts_fetch_passages_for_books(
+                h_queries, t1, limit_per_book=3, max_total=6,
+                layer_label="الصحيحان (أولوية التخريج العليا)", mode="phrase", death_max=death_max,
+            ))
+        # Tier 2: بقية التسعة + ابن خزيمة وابن حبان والحاكم
+        t2 = _keep(_HADITH_TIER2_NINE_SAHIH)
+        if t2:
+            out.extend(_fts_fetch_passages_for_books(
+                h_queries, t2, limit_per_book=2, max_total=10,
+                layer_label="بقية الكتب التسعة والصحاح والمستدرك", mode="phrase", death_max=death_max,
+            ))
+        # Tier 3: السنن الكبرى والدارقطني والمصنفات والمعاجم
+        t3 = _keep(_HADITH_TIER3_SUNAN_MUSANNAFAT)
+        if t3:
+            out.extend(_fts_fetch_passages_for_books(
+                req_athars + h_queries, t3, limit_per_book=2, max_total=8,
+                layer_label="السنن الكبرى والمصنفات والمعاجم", mode="phrase", death_max=death_max,
+            ))
+        # Tier 4: الشروح المحكّمة + كتب التخريج + العلل + الأطراف (للتصحيح والتضعيف وبيان الدرجة!)
+        t4 = _keep(_HADITH_TIER4_SHURUH_TAKHRIIJ_ILAL)
+        if t4:
+            out.extend(_fts_fetch_passages_for_books(
+                h_queries, t4, limit_per_book=2, max_total=12,
+                layer_label="الشروح المحكّمة والتخريج والعلل والأطراف", mode="phrase", death_max=death_max,
+            ))
+        return out
+
+    # 2) وكيل آثار الصحابة ومذاهب السلف
+    if ("سلف" in name or "صحابة" in name or "آثار" in name or "salaf" in aid.lower()):
+        s_queries = req_athars + req_hadiths[:2] + all_anchors[:6]
+        s_ids = _keep(_SALAF_ATHAR_BOOKS) or scoped_ids
+        return _fts_fetch_passages_for_books(
+            s_queries, s_ids, limit_per_book=2, max_total=18,
+            layer_label="آثار الصحابة ومذاهب السلف في المصنفات", mode="phrase", death_max=death_max,
+        )
+
+    # 3) وكيل اللغة والأصول والقواعد وآيات الأحكام — تقطيع الجذور تلقائيًا في المعاجم!
+    if ("لغة" in name or "اللغة" in name or "أصول" in name or "lang" in aid.lower() or "usul" in aid.lower()):
+        out = []
+        lex_ids = _keep(_LEXICON_CORE_BOOKS)
+        if lex_ids:
+            root_queries: List[str] = []
+            # استخراج جذور إضافية من السؤال إذا لم يكفِ البنش مارك
+            seed_roots = list(req_roots)
+            for _tw in re.findall(r"[\u0621-\u064A]{3,}", query):
+                if _tw not in ("نسبة", "حكم", "مسألة", "لوالده", "والده") and len(seed_roots) < 7:
+                    seed_roots.append(_tw)
+            for r in seed_roots[:7]:
+                sp = _split_arabic_root_spaced(r)
+                if sp and sp not in root_queries:
+                    root_queries.append(sp)
+                rw = re.sub(r"[ً-ٰٟ\s]", "", r)
+                if len(rw) >= 3 and rw not in root_queries:
+                    root_queries.append(rw)
+            # إضافة الألفاظ التراثية النادرة من آثار السلف مثل «يليط»
+            for _aq in req_athars[:3]:
+                _aw = [w for w in _aq.split() if len(w) >= 4]
+                if _aw:
+                    root_queries.append(_aw[0])
+            out.extend(_fts_fetch_passages_for_books(
+                root_queries, lex_ids, limit_per_book=2, max_total=10,
+                layer_label="المعاجم وكتب الغريب (بتقطيع الجذور)", mode="words", death_max=death_max,
+            ))
+        usul_ids = [b for b in scoped_ids if b not in set(_LEXICON_CORE_BOOKS)]
+        if usul_ids:
+            out.extend(_fts_fetch_passages_for_books(
+                all_anchors[:6] + req_hadiths[:2], usul_ids, limit_per_book=2, max_total=10,
+                layer_label="الأصول والقواعد وآيات الأحكام", mode="words", death_max=death_max,
+            ))
+        return out
+
+    # 4) محرر أسباب الخلاف والإجماع
+    if ("خلاف" in name or "إجماع" in name or "khilaf" in aid.lower()):
+        k_ids = _keep(_KHILAF_BENCHMARK_BOOKS) or scoped_ids
+        return _fts_fetch_passages_for_books(
+            all_anchors[:6] + req_athars[:2], k_ids, limit_per_book=2, max_total=16,
+            layer_label="أمهات الخلاف العالي والإجماع", mode="words", death_max=death_max,
+        )
+
+    return []
+
+
+def _post_collection_benchmark_audit(
+    benchmark_plan: Dict[str, Any],
+    dossiers: List[Dict[str, Any]],
+    query: str,
+    *,
+    death_max: Optional[int] = None,
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """مراقب الجودة والمقايسة بعد جمع الوكلاء وقبل المدير:
+    يفحص تقارير وشواهد الفريق مقابل خطة البنش مارك؛ فإن غاب تخريج حديثٍ موجود في الصحيحين
+    (#1228 البخاري أو #1481 مسلم)، أو غاب أثر صحابي محوري (مثل أثر عمر «يليط أولاد الجاهلية»)،
+    أو غاب جذر لغوي من المعاجم، يستدركها فورًا عبر البحث المحلي ويُسلّمها للمدير مع مذكرة جودة."""
+    if not benchmark_plan:
+        return None, ""
+    all_cits = []
+    all_text_parts = []
+    for d in dossiers or []:
+        all_cits.extend(d.get("citations") or [])
+        all_text_parts.append(str(d.get("report") or ""))
+    joined_text = "\n".join(all_text_parts)
+    present_book_ids = {_book_id_value(c.get("book_id")) for c in all_cits if _book_id_value(c.get("book_id"))}
+
+    rescued_cits: List[Dict[str, Any]] = []
+    audit_lines: List[str] = []
+
+    # 1) فحص الصحيحين (#1228 البخاري، #1481 مسلم) لكل حديث محوري في البنش مارك
+    req_hadiths = [str(x).strip() for x in (benchmark_plan.get("required_hadiths") or []) if str(x).strip()]
+    if req_hadiths:
+        has_bukhari = 1228 in present_book_ids
+        has_muslim = 1481 in present_book_ids
+        if not (has_bukhari and has_muslim):
+            _need_s = ([1228] if not has_bukhari else []) + ([1481] if not has_muslim else [])
+            _sahih_hits = _fts_fetch_passages_for_books(
+                req_hadiths[:4], _need_s, limit_per_book=3, max_total=6,
+                layer_label="استدراك مراقب الجودة — الصحيحان", mode="phrase", death_max=death_max,
+            )
+            if _sahih_hits:
+                rescued_cits.extend(_sahih_hits)
+                _sbks = sorted({str(x.get("title") or "") for x in _sahih_hits})
+                audit_lines.append(f"✅ استُدرك تخريج أحاديث المسألة مباشرةً من الصحيحين ({'، '.join(_sbks)}) — يُلزم العزو إليهما أولًا!")
+            # كما نستدرك من فتح الباري وطرح التثريب والتلخيص الحبير للحكم والعلل إن غابت
+            _grading_hits = _fts_fetch_passages_for_books(
+                req_hadiths[:3], [1455, 1473, 3998, 1389, 2025, 4276, 3241],
+                limit_per_book=1, max_total=6,
+                layer_label="استدراك مراقب الجودة — شروح الحديث والتخريج والعلل", mode="phrase", death_max=death_max,
+            )
+            if _grading_hits:
+                rescued_cits.extend(_grading_hits)
+        else:
+            audit_lines.append("✅ تخريج أحاديث الصحيحين حاضر وموثق من البخاري ومسلم.")
+
+    # 2) فحص آثار الصحابة ومذاهب السلف
+    req_athars = [str(x).strip() for x in (benchmark_plan.get("required_athars_salaf") or []) if str(x).strip()]
+    missing_athars = []
+    for _ath in req_athars[:5]:
+        _key_toks = [w for w in re.findall(r"[\u0621-\u064A]{3,}", _ath) if w not in ("أثر", "اثر", "قول", "مذهب", "عمر", "علي", "ابن")]
+        if _key_toks and not any(t in joined_text for t in _key_toks[:2]):
+            missing_athars.append(_ath)
+    if missing_athars:
+        _ath_hits = _fts_fetch_passages_for_books(
+            missing_athars, _SALAF_ATHAR_BOOKS, limit_per_book=2, max_total=8,
+            layer_label="استدراك مراقب الجودة — آثار الصحابة ومذاهب السلف", mode="words", death_max=death_max,
+        )
+        if _ath_hits:
+            rescued_cits.extend(_ath_hits)
+            audit_lines.append(f"✅ استُدركت آثار الصحابة والسلف الغائبة ({'؛ '.join(missing_athars[:3])}) من المصنفات والموطأ والأمهات.")
+        else:
+            audit_lines.append(f"⚠ لم تثبت نصوص مباشرة لآثار ({'؛ '.join(missing_athars[:3])})؛ يُذكر ما ثبت فقط دون تخمين.")
+
+    # 3) فحص تقطيع الجذور اللغوية في المعاجم
+    req_roots = [str(x).strip() for x in (benchmark_plan.get("required_roots") or []) if str(x).strip()]
+    has_lex = bool(present_book_ids & set(_LEXICON_CORE_BOOKS))
+    missing_roots = [r for r in req_roots[:5] if not (has_lex and r[:3] in joined_text)]
+    if missing_roots:
+        _r_queries = []
+        for r in missing_roots:
+            sp = _split_arabic_root_spaced(r)
+            if sp:
+                _r_queries.append(sp)
+            _r_queries.append(r)
+        _lex_hits = _fts_fetch_passages_for_books(
+            _r_queries, _LEXICON_CORE_BOOKS, limit_per_book=2, max_total=8,
+            layer_label="استدراك مراقب الجودة — المعاجم بتقطيع الجذور", mode="words", death_max=death_max,
+        )
+        if _lex_hits:
+            rescued_cits.extend(_lex_hits)
+            audit_lines.append(f"✅ استُدركت شواهد المعاجم اللغوية بتقطيع الجذور ({'، '.join(missing_roots[:4])}) من لسان العرب والنهاية والمصباح المنير.")
+
+    rescue_dossier = None
+    if rescued_cits:
+        _cards = [
+            "### بطاقات استدراك مراقب الجودة والمقايسة (شواهد أصلية موثقة استُدركت قبل التحرير النهائي):"
+        ]
+        for _ri, _rc in enumerate(rescued_cits, 1):
+            _rlbl = _approved_citation_label(_rc)
+            _rlay = str(_rc.get("authority_layer") or "")
+            _rsnip = str(_rc.get("snippet") or "")[:1800]
+            _cards.append(f"{_ri}. **الإحالة المعتمدة:** {_rlbl} [{_rlay}]\n   **النص:** {_rsnip}")
+        rescue_dossier = {
+            "name": "مراقب الجودة والمقايسة (استدراك حتمي من الأمهات)",
+            "model": "deterministic-quality-gate",
+            "report": "\n\n".join(_cards),
+            "citations": rescued_cits,
+            "failed": False,
+        }
+
+    memo_lines = ["🔎 [تقرير مراقب الجودة والمقايسة العلمية قبل التحرير النهائي]:"]
+    if benchmark_plan.get("sub_issues"):
+        memo_lines.append("• الفروع والمسائل الواجب استيعابها وفق خطة المقايسة: " + "؛ ".join(str(x) for x in benchmark_plan["sub_issues"][:10]))
+    memo_lines.extend(audit_lines)
+    memo_lines.append("• إلزام قطعي: كل حديث في الصحيحين يُعزى مباشرةً إلى صحيح البخاري وصحيح مسلم (لا بالاكتفاء بنقل البيهقي أو غيره عنه)، وتُفرد فقرة لمذاهب الصحابة والسلف مخرّجةً من المصنفات والموطأ، ويُمنع منعًا باتًا ذكر اسم «الموسوعة الفقهية الكويتية» في المتن أو الحواشي.")
+    return rescue_dossier, "\n".join(memo_lines)
 
 
 def _extract_classical_terms(query: str, api_key: str) -> List[str]:
@@ -29571,15 +30041,46 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             )
 
     _mark("retrieval")
-    # استرجاع موجّه لوكلاء المذاهب (الفرديين والمجمّعين): مراسي المسألة داخل كتب
-    # طبقات كل مذهب بعينه، بصفحات كاملة متوازنة، تُقدَّم على مقاطع الوكيل.
+    # 📐 1.10.992: المقايسة والبنش مارك المسبق قبل انطلاق الوكلاء (للفرق السريعة MCP):
+    # استطلاع صامت للموسوعة الفقهية الكويتية (#4278 — للخطة والفروع ومواضع الأدلة فقط دون ذكرها)
+    # مع بداية المجتهد والأوسط والاستذكار والإشراف؛ لاستخراج الأحاديث المحورية وآثار السلف والجذور اللغوية.
+    _benchmark_plan: Dict[str, Any] = {}
+    _quality_gate_memo: str = ""
+    if _is_scoped_mcp_team and is_parallel_dispatch and not _reuse_package and not req.context_only:
+        try:
+            _bp_model = normalize_model_id(
+                (_planner_agent.get("model") if _planner_agent else "") or "google/gemini-2.5-pro"
+            )
+            _benchmark_plan = _build_pre_research_benchmark(
+                search_query,
+                owner_openrouter_key(request, req.api_key),
+                model_id=_bp_model,
+                death_max=_parse_death_year(req.death_max),
+            ) or {}
+            if _benchmark_plan:
+                print(
+                    f"📐 [Benchmark] بنش مارك مسبق جاهز: "
+                    f"{len(_benchmark_plan.get('sub_issues') or [])} فرعًا، "
+                    f"{len(_benchmark_plan.get('required_hadiths') or [])} أحاديث، "
+                    f"{len(_benchmark_plan.get('required_athars_salaf') or [])} آثار سلف، "
+                    f"{len(_benchmark_plan.get('required_roots') or [])} جذور لغوية "
+                    f"(كويتية={_benchmark_plan.get('_kuwaiti_hits', 0)}، خلاف={_benchmark_plan.get('_khilaf_hits', 0)})",
+                    flush=True,
+                )
+        except Exception as _bp_err:
+            print(f"📐 [Benchmark] تعذّر البنش مارك المسبق: {_bp_err}", flush=True)
+
+    # استرجاع موجّه لوكلاء المذاهب (الفرديين والمجمّعين) والوكلاء التخصصيين (الحديث بسُلّمه الرباعي،
+    # وآثار السلف من المصنفات، وجذور اللغة المقطّعة، والخلاف والإجماع).
     _targeted_map: Dict[str, Dict[str, Any]] = {}
     if is_parallel_dispatch and anchor_prefetch is not None and not _reuse_package:
-        # مراسي وكيل الألفاظ الدلالية تتقدم استرجاع المذاهب الموجّه: فهي
-        # بصيغ المصنفين وضمائرهم، وهي التي تمسك نصوص كتب الطبقات بعينها.
-        _anchors_for_target = list(locals().get("_semantic_terms") or []) + [
-            a for a in (list(locals().get("_used_anchors") or []) or list(req.retrieval_anchors or []))
-            if a not in (locals().get("_semantic_terms") or [])]
+        # مراسي وكيل الألفاظ الدلالية + مراسي البنش مارك المسبق تتقدم الاسترجاع الموجّه
+        _bp_anchors = [str(x).strip() for x in (_benchmark_plan.get("classical_anchors") or []) if str(x).strip()]
+        _anchors_for_target = _bp_anchors + [
+            a for a in (list(locals().get("_semantic_terms") or [])
+                        + (list(locals().get("_used_anchors") or []) or list(req.retrieval_anchors or [])))
+            if a not in _bp_anchors
+        ]
         if not _anchors_for_target and search_query:
             _anchors_for_target = [search_query]
         _madhhab_agents = {}
@@ -29643,6 +30144,35 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                 _seen.add(_cid_i)
                                 _interleaved.append(_item)
                 anchor_prefetch[_key] = _interleaved + _existing
+
+        # 🎯 1.10.992: استرجاع طبقي حتمي مسبق للوكلاء التخصصيين غير المذهبيين
+        # (الحديث بدءًا بالصحيحين #1228 و#1481، آثار الصحابة والسلف، المعاجم بتقطيع الجذور، والخلاف والإجماع)
+        if _is_scoped_mcp_team:
+            _non_md_idxs = [
+                _i for _i, _a in enumerate(active_agents)
+                if not _agent_madhhabs_list(_a)
+            ]
+            if _non_md_idxs:
+                def _fetch_spec(_idx_s: int):
+                    _ag_s = active_agents[_idx_s]
+                    _t_dm_s = _parse_death_year(req.death_max)
+                    return _idx_s, _targeted_specialist_passages(
+                        _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
+                    )
+                with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_non_md_idxs), 5)) as _sex:
+                    for _s_idx, _s_passages in _sex.map(_fetch_spec, _non_md_idxs):
+                        if not _s_passages:
+                            continue
+                        _skey = str(_s_idx)
+                        _sexist = anchor_prefetch.get(_skey) or []
+                        _sseen = {_citation_identity(x) for x in _sexist}
+                        _snew = [x for x in _s_passages if _citation_identity(x) not in _sseen]
+                        anchor_prefetch[_skey] = _snew + _sexist
+                        print(
+                            f"🎯 [Targeted Specialist] «{active_agents[_s_idx].get('name')}»: "
+                            f"{len(_snew)} صفحة كاملة من الأمهات ({len({x.get('book_id') for x in _snew})} كتابًا)",
+                            flush=True,
+                        )
 
     _mark("targeted")
     # استلام المجلس الموازي قبل الإرسال: بناء الذهبي/الفضي، تسخين كتبهما،
@@ -29805,22 +30335,36 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 scoped_book_ids: List[int] = []
                 max_rnds = int(ag.get("max_rounds") or 6)
             elif _hybrid_prefed:
-                # أدوات استكمال جراحية خفيفة فقط: إتمام صفحة مبتورة أو التحقق الموضعي في كتاب محدد
+                # 1.10.992: تزويد وكيل الحديث بأدوات السُلّم الحديثي (hadith_loci, trace_hadith)
+                # ووكيل اللغة بأداة المعاجم (lugha_search) مع جولات كافية للاستكمال الجراحي الدقيق
+                _is_hadith_ag = ("حديث" in ag_name_l or "تخريج" in ag_name_l or "hadith" in str(ag.get("id") or "").lower())
+                _is_lang_ag = ("لغة" in ag_name_l or "اللغة" in ag_name_l or "lang" in str(ag.get("id") or "").lower())
                 want_tools = ["read_pages_batch", "locate_in_book", "search_library", "search_headings"]
+                if _is_hadith_ag:
+                    want_tools.extend(["hadith_loci", "trace_hadith"])
+                elif _is_lang_ag:
+                    want_tools.append("lugha_search")
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
-                max_rnds = max(2, min(int(ag.get("max_rounds") or 2), 3))
+                _def_h_rnds = 4 if (_is_hadith_ag or _is_lang_ag) else 3
+                max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 5))
             else:
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
                 if scoped_book_ids:
-                    # 1.10.989: متى حدّد الباحث كتبًا صريحة للوكيل، تُعطَّل أدوات الدوسيهات العامة
-                    # العابرة للمكتبة تمامًا ويُلزم الوكيل بالبحث المقيّد داخل كتبه المحددة فقط.
+                    # 1.10.989+992: إبقاء الأدوات التخصصية الدقيقة (hadith_loci/trace_hadith للحديث، lugha_search للغة)
+                    # وتعطيل الدوسيهات العامة العابرة للمكتبة.
+                    _is_hadith_ag = ("حديث" in ag_name_l or "تخريج" in ag_name_l or "hadith" in str(ag.get("id") or "").lower())
+                    _is_lang_ag = ("لغة" in ag_name_l or "اللغة" in ag_name_l or "lang" in str(ag.get("id") or "").lower())
                     want_tools = ["search_library", "search_headings", "locate_in_book", "read_pages_batch"]
+                    if _is_hadith_ag:
+                        want_tools.extend(["hadith_loci", "trace_hadith"])
+                    elif _is_lang_ag:
+                        want_tools.append("lugha_search")
                 else:
                     want_tools = _select_scoped_mcp_tool_names(ag, include_web=bool(_tav_key_l))
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 _dm_depth = _normalize_research_depth(req.research_depth)
-                _default_rnds = 2 if _dm_depth == "brief" else (3 if _dm_depth == "medium" else 4)
+                _default_rnds = 3 if _dm_depth == "brief" else (4 if _dm_depth == "medium" else 5)
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _default_rnds), 6))
             if not tools:
                 return "تعذر فتح أدوات MCP لهذا الوكيل الجامع.", _pre_cits
@@ -29829,8 +30373,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 _scope_preview = "، ".join(ag_books_l[:50])
                 _scope_note = (
                     f"\nنطاق كتبك المخصص ({len(scoped_book_ids)} كتابًا، يُفرض تلقائيًا على أدوات البحث): "
-                    f"{_scope_preview}" + (" …" if len(ag_books_l) > 14 else "")
+                    f"{_scope_preview}" + (" …" if len(ag_books_l) > 50 else "")
                 )
+            _bp_note = ""
+            if _benchmark_plan:
+                _bp_bits = []
+                if ("حديث" in ag_name_l or "تخريج" in ag_name_l) and _benchmark_plan.get("required_hadiths"):
+                    _bp_bits.append("أحاديث محورية يُلزم تخريجها أولًا من الصحيحين (#1228 البخاري، #1481 مسلم) إن ثبتت فيهما ثم بيان درجة غيرهما من فتح الباري وطرح التثريب والتخريج والعلل: " + "؛ ".join(_benchmark_plan["required_hadiths"][:6]))
+                if ("سلف" in ag_name_l or "صحابة" in ag_name_l or "آثار" in ag_name_l or "حديث" in ag_name_l) and _benchmark_plan.get("required_athars_salaf"):
+                    _bp_bits.append("آثار الصحابة ومذاهب السلف المطلوب تخريجها من المصنفات والموطأ: " + "؛ ".join(_benchmark_plan["required_athars_salaf"][:6]))
+                if ("لغة" in ag_name_l or "اللغة" in ag_name_l) and _benchmark_plan.get("required_roots"):
+                    _bp_bits.append("الجذور اللغوية المطلوب ضبطها من المعاجم بتقطيع الجذر (`ع ه ر` مثلًا) وأداة `lugha_search`: " + "، ".join(_benchmark_plan["required_roots"][:6]))
+                if _benchmark_plan.get("sub_issues"):
+                    _bp_bits.append("فروع المسألة الواجب التحقق من نصوصها في نطاقك: " + "؛ ".join(_benchmark_plan["sub_issues"][:8]))
+                if _bp_bits:
+                    _bp_note = "\n📐 [مؤشرات المقايسة المسبقة لتخصصك — بلا ذكر لأي موسوعة معاصرة]:\n- " + "\n- ".join(_bp_bits)
+            _scope_note = _scope_note + _bp_note
             _dm_note = (
                 f"\nسقف الوفاة الزمني الإلزامي: لا يُعتدّ بأي كتاب توفي مؤلفه بعد عام {_eff_dm}هـ "
                 f"(مفروض حتميًا على الأدوات؛ ويُحظر ذكر أو نسبة أي نقل لكتاب متأخر عن هذا العام)."
@@ -30431,6 +30989,25 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                     break
         except Exception as _bal_err:
             print(f"⚖️ [Balance] تعذرت جولة الضبط: {_bal_err}", flush=True)
+        # 🔎 1.10.992: مراقب الجودة والمقايسة بعد جمع الوكلاء وقبل المدير:
+        # يتحقق من استيفاء الصحيحين وآثار الصحابة والسلف وجذور اللغة مقابل خطة البنش مارك ويستدرك أي نقص حتميًا.
+        if _is_scoped_mcp_team and _benchmark_plan and len(subagents_dossiers) >= 2:
+            try:
+                _rescue_d, _quality_gate_memo = _post_collection_benchmark_audit(
+                    _benchmark_plan,
+                    subagents_dossiers,
+                    search_query,
+                    death_max=_parse_death_year(req.death_max),
+                )
+                if _rescue_d:
+                    subagents_dossiers.append(_rescue_d)
+                    print(
+                        f"🔎 [Quality Gate] أُضيف استدراك حتمي لمراقب الجودة ({len(_rescue_d.get('citations') or [])} شاهدًا)",
+                        flush=True,
+                    )
+            except Exception as _qg_err:
+                print(f"🔎 [Quality Gate] تعذّر فحص مراقب الجودة: {_qg_err}", flush=True)
+
         # 📒 محرّر سجل الأدلة: طبقة تنظيمية حتمية فورية (50 مللي ثانية بلا استدعاء LLM)
         # توحّد بطاقات التقارير وخريطة الإحالات المعيارية (#book_id العنوان | مواضع الشواهد (ج-ص))
         # قبل توليف المدير — تعمل للمسار الكلاسيكي والهجين معًا حتى لا تضيع الأجزاء والصفحات!
@@ -30443,12 +31020,15 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     subagents_dossiers, search_query, str(req.model or ""), api_key_to_use)
             _mark("ledger")
             # 🗺 وكيل الخطة يضع هيكل البحث من السجل قبل أن يكتب المدير:
-            # مقدمة بعناصرها وصلب مفصّل وخاتمة بنتائج وتوصيات. وخيار الباحث
-            # «رسم خطة البحث وفهارسها» إن عطّله سقطت الخطة ومراجعتها وفهرسها.
+            # مقدمة بعناصرها وصلب مفصّل وخاتمة بنتائج وتوصيات. وفي فرق MCP السريعة نُغذّي
+            # المدير تلقائيًا بخطة البنش مارك المسبقة إن لم تكن خطة إضافية مفعّلة.
             if _planner_agent and req.plan_indexes:
                 _research_plan = _build_research_plan(
                     search_query, _evidence_ledger, subagents_dossiers,
                     normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
+                _mark("plan")
+            elif _is_scoped_mcp_team and _benchmark_plan.get("plan_outline"):
+                _research_plan = str(_benchmark_plan.get("plan_outline") or "").strip()
                 _mark("plan")
 
         # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة (مع حارس الفترة الزمنية وتوحيد الطبعات وتوازن المصادر)
@@ -30684,7 +31264,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             + (f"8. قرارات نطاق المستخدم (تُطاع حرفيًا ويُعلن أثرها): عطّل المستخدم قصدًا هؤلاء الوكلاء لأنه لا يحتاجهم في هذا البحث: {'؛ '.join(d['name'] for d in _disabled_agents)}. لا تطلب منهم شيئًا، ولا تعوّض أدوارهم من عندك ولا من تقارير غيرهم، ولا تنسب إليهم عملًا، وابنِ البحث على النطاق المقلّص كما هو. وصرّح في موضعه بأثر القرار على بنية البحث (نحو: بلا هيئة مناظرة في هذا البحث بقرار الباحث، أو عُرض قول بلا مقابله المناظر)، ولا توهم اكتمالًا ألغاه المستخدم بيده.\n" if _disabled_agents else "")
             + "9. متون الصحيحين والسنن والمسانيد والمصنفات تُستدعى من دواوينها الأصلية في بطاقات الفريق، لا من الشروح الناقلة (فتح الباري، شرح النووي على مسلم، عون المعبود، تحفة الأحوذي)؛ الشروح للتوجيه والجمع والتعليق وبيان درجة الحديث لا بدلًا من المتن.\n"
             + "10. ضبط المنهج الفقهي وأسباب الخلاف وسرد المذاهب ودعاوى الإجماع والحواشي (1.10.991 — ملزم):\n"
-            + "   (أ) **الترتيب المعياري للمسألة الفقهية**: التزم هذا الترتيب المحكّم: (١) صورة المسألة والتعريف اللغوي والاصطلاحي، (٢) تحرير محل النزاع مع ذكر الأقوال على سبيل الإجمال، (٣) **سبب الخلاف** (بعد الأقوال إجمالًا على منهج ابن رشد في «بداية المجتهد»: إن وُجد في بداية المجتهد أو غيره فنقله، **وإن لم يوجد فيها فيُمنع منعًا باتًا ذكر عدم وجوده أو قول «لم يرد في بداية المجتهد»؛ بل يستنبط المدير سبب الخلاف علميًا بدقة من مآخذ الأدلة والأصول على نسق ابن رشد**)، (٤) الأقوال تفصيلًا (مذاهب الفقهاء ودعاوى الإجماع)، (٥) الأدلة (استدل أصحاب القول الأول... ثم الثاني... وهكذا)، (٦) مناقشة الأدلة (كل دليل والاعتراض والجواب والرد مع إدماج القواعد الأصولية والفقهية)، (٧) الراجح وثمرة الخلاف.\n"
+            + "   (أ) **الترتيب المعياري للمسألة الفقهية**: التزم هذا الترتيب المحكّم: (١) صورة المسألة والتعريف اللغوي والاصطلاحي (من المعاجم المختصة بضبط الجذر)، (٢) تحرير محل النزاع مع ذكر الأقوال على سبيل الإجمال، (٣) **سبب الخلاف** (بعد الأقوال إجمالًا على منهج ابن رشد في «بداية المجتهد»: إن وُجد في بداية المجتهد أو غيره فنقله، **وإن لم يوجد فيها فيُمنع منعًا باتًا ذكر عدم وجوده أو قول «لم يرد في بداية المجتهد»؛ بل يستنبط المدير سبب الخلاف علميًا بدقة من مآخذ الأدلة والأصول على نسق ابن رشد**)، (٤) الأقوال تفصيلًا (ابدأ إلزامًا بـ**مذاهب الصحابة والسلف والتابعين مخرّجةً من المصنفات والموطأ** ثم المذاهب الفقهية الخمسة بتسلسل زمني ثم دعاوى الإجماع)، (٥) الأدلة (استدل أصحاب القول الأول... ثم الثاني... وهكذا، مع العزو المباشر للصحيحين #1228 البخاري و#1481 مسلم لكل حديث فيهما، وبيان درجة ما عداهما من كتب التخريج والعلل وفتح الباري وطرح التثريب)، (٦) مناقشة الأدلة (كل دليل والاعتراض والجواب والرد مع إدماج القواعد الأصولية والفقهية)، (٧) الراجح وثمرة الخلاف. ويُمنع منعًا باتًا ذكر اسم «الموسوعة الفقهية الكويتية» أو الإحالة إليها في المتن أو الحواشي.\n"
             + "   (ب) **سرد المذاهب بتسلسل زمني ومنهجي دون عنونة للطبقات**: استوعب كتب كل مذهب المتدرجة في السجل من الأقدم فالأحدث حتى المعتمد في المذهب، **ولكن لا تُعنون أبدًا بـ«طبقة المتون» أو «طبقة الشروح» أو «طبقة المحققين» أو «طبقة الأمهات»**؛ بل اسردها سردًا علميًا مترابطًا مرتبًا حسب أقدميتها، وفي نهاية عرض كل مذهب صرّح بالمعتمد والمفتى به فيه بتسلسل لفظي وزمني رشيق؛ ويُحظر تجاوز 3–4 إحالات للكتاب الواحد أو إبدال كتب المذهب بكتاب خلاف عالٍ.\n"
             + "   (ج) **توثيق كل دعوى إجماع بحاشيتها فورًا**: كل نقل لإجماع أو قول عن عالم (ابن عبد البر، القرافي، القاضي عبد الوهاب، ابن المنذر، ابن حزم) يُقترن فورًا في المتن برقم حاشيته <sup><small>(ن)</small></sup> الموثقة بمصدره وجزئه وصفحته؛ ويُمنع ذكر دعوى القرافي أو القاضي عبد الوهاب أو ابن عبد البر في قسم الإجماع عاريةً بلا حاشية.\n"
             + "   (د) **منع تكرار المصدر والموضع في الحاشية الواحدة**: في حاشية التخريج الحديثي يُكتب `#book_id` والموضع `(الجزء-الصفحة)` **مرة واحدة فقط** في الذيل (مثل: `أخرجه البيهقي في السنن الكبرى، باب ...، حديث رقم (2002)، #8445 السنن الكبرى - البيهقي (3-184).`)، و**يُحظر** إردافها بـ `. انظر: السنن الكبرى للبيهقي (3-184).` مرة ثانية لئلا تتكرر أيقونة الكتاب لنفس الموضع في الحاشية الواحدة.\n"
@@ -30712,12 +31292,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             )
         if _research_plan:
             agent_routing_instruction += (
-                "\n🗺 [خطة البحث الملزمة — وضعها وكيل خطة البحث من سجل الأدلة]:\n"
+                "\n🗺 [خطة البحث الملزمة — المقايسة المسبقة]:\n"
                 + _research_plan
-                + "\nالتزم هذه الخطة هيكلًا وعناوين وترتيبًا: مقدمة بعناصرها المذكورة، وفصول ومباحث بعناوينها، "
-                "وخاتمة بأهم النتائج مرقمة ثم التوصيات؛ ولا تستحدث مبحثًا خارجها ولا تحذف مبحثًا منها بصمت — "
-                "إن اضطرتك المادة إلى دمج أو تقديم فاذكره في موضعه.\n"
+                + "\nالتزم هذه الخطة هيكلًا وعناوين وترتيبًا؛ ولا تستحدث مبحثًا خارجها ولا تحذف مبحثًا منها بصمت.\n"
             )
+        if _quality_gate_memo:
+            agent_routing_instruction += "\n" + _quality_gate_memo + "\n"
         agent_routing_instruction += (
             "\n🚫 [قاعدة المكتبة الحاكمة]: النقل والاستشهاد من كتب مكتبة الشاملة وحدها؛ ما كان خارجها يُستبعد فورًا ولا يُنقل منه ولا يُحال إليه ولو صحّ في نفسه. "
             "إن لم تجد نقلًا إلا خارج الشواهد فاحذفه من بحثك ولا تسدّه من ذاكرتك، ويكفيك ما ثبت في كتب المكتبة.\n"
