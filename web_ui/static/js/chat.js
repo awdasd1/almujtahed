@@ -2428,11 +2428,8 @@ function renderSessionMessages(sessionId, options) {
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px;"><circle cx="7" cy="15" r="4"/><circle cx="17" cy="15" r="4"/><path d="M7 11V5h3v6M17 11V5h-3v6M11 8h2"/></svg>
           بحث في الإجابة
         </button>
-        <button type="button" class="btn-msg-export" onclick="downloadChatResearchReport(${idx})" title="تقرير هذا البحث كاملًا في ملف منفصل: مؤشراته وملحوظاته وبدائله وسجل تدقيقه الآلي">
-          📏 تقرير البحث
-        </button>
         ${(() => {
-          // في جواب الاستدراك: يُزال زر «تدقيق البحث» منعًا للتتابع غير المنتهي ويحل محله «إغلاق البحث» (1.10.960)
+          // في جواب الاستدراك: يُزال زر اللوحة منعًا للتتابع غير المنتهي ويحل محله «إغلاق البحث» (1.10.960)
           if (msg.is_amendment_reply) {
             return `<button type="button" class="btn-msg-export btn-msg-close-research" onclick="closeAndConsolidateResearch(${idx})" title="إغلاق البحث ودمج الاستدراكات وإعادة تنسيق البحث بالكامل عبر النموذج الأساسي دون إرسال طلبات للـ MCP">✅ إغلاق البحث</button>`;
           }
@@ -2441,7 +2438,7 @@ function renderSessionMessages(sessionId, options) {
           const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
           const _cls = _sc === null ? '' : (_mism > 0 || _sc < 70 ? 'is-low' : (_sc >= 88 ? 'is-high' : 'is-mid'));
           const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
-          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="لوحة تدقيق البحث التفاعلية: قيجات الجودة، خط سير الجولات، توزيع المصادر، النجاحات والتنبيهات">🧭 تدقيق البحث ${_pill}</button>`;
+          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="اللوحة الموحّدة: تقرير البحث، تدقيق الحواشي، التعقب العلمي المحكّم، وحوكمة البحث وسجل المخاطر">🧭 تقرير وتدقيق وحوكمة البحث ${_pill}</button>`;
         })()}
         ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
@@ -4362,7 +4359,17 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         research_depth: freeMode ? null : (typeof chatResearchDepth === 'function' ? chatResearchDepth() : 'medium'),
         research_command: freeMode ? null : ((options && options.researchCommand) || null),
         discussion_mode: (options && options.discussionMode) || (discussionState(session.id) === 'open' ? 'open' : null),
-        risk_control: (options && options.riskControl && options.riskControl.length) ? { items: options.riskControl } : null,
+        risk_control: (() => {
+          const rc = options && options.riskControl;
+          if (!rc) return null;
+          if (Array.isArray(rc)) return rc.length ? { items: rc } : null;
+          if (typeof rc === 'object') {
+            const items = Array.isArray(rc.items) ? rc.items : [];
+            const audit_items = Array.isArray(rc.audit_items) ? rc.audit_items : [];
+            return (items.length || audit_items.length) ? { items, audit_items } : null;
+          }
+          return null;
+        })(),
         semantic_enhanced: isSemanticEnhancedEnabled,
         providers: readProviderKeys(),
         agent_group: (freeMode || customMode) ? null : ((useRawMcp || useMcpDirect) ? null : assignedGroupPayload),
@@ -12905,11 +12912,22 @@ function _raRenderAuditData(audit, msg) {
   });
   _raRenderFootnotesTable(audit.footnotes_table || [], 'all');
 
+  // تحديث شارات التبويبات الموحّدة (1.10.989)
+  const fnBadge = document.getElementById('raTabFnBadge');
+  if (fnBadge) {
+    const _issN = (m.mismatches || 0) + (m.unresolved || 0);
+    fnBadge.textContent = _issN > 0 ? `${m.stamps || 0} (⚠${_issN})` : `${m.stamps || 0}`;
+  }
+
   // تهيئة قسم «تحليل ونقد» المستقل عن المحرك الحتمي (1.10.957)
   _raPopulateCritiqueModels(msg && msg.model ? msg.model : (m.model || ''));
   _raRenderCritique(audit.critique || null);
 
-  // رسم ECharts بعد إظهار الحاوية
+  // تهيئة تبويب الحوكمة وسجل المخاطر تلقائيًا
+  _raLoadGovernanceTab();
+
+  // إظهار التبويب الافتراضي (أو الحالي) ورسم ECharts بعد إظهار الحاوية
+  switchResearchAuditTab(_raState.activeTab || 'overview', true);
   const th = _raThemeColors();
   _raDisposeCharts();
   setTimeout(() => {
@@ -12921,6 +12939,178 @@ function _raRenderAuditData(audit, msg) {
     _raRenderCategories(audit.categories || [], audit.top_books || [], th);
   }, 40);
 }
+
+function switchResearchAuditTab(tabKey, silent) {
+  const key = tabKey || 'overview';
+  _raState.activeTab = key;
+  document.querySelectorAll('#raTabsBar .ra-tab-btn').forEach(b => {
+    b.classList.toggle('is-active', b.getAttribute('data-ra-tab') === key);
+  });
+  document.querySelectorAll('#raContentWrap .ra-tab-panel').forEach(p => {
+    p.classList.toggle('is-active', p.getAttribute('data-ra-panel') === key);
+  });
+  if (key === 'overview' && !silent) {
+    setTimeout(() => {
+      for (const ch of (_raState.charts || [])) {
+        try { ch && ch.resize(); } catch (_) {}
+      }
+    }, 30);
+  } else if (key === 'governance' && !silent) {
+    _raLoadGovernanceTab();
+  }
+}
+
+function _raSelectedCritiqueItems() {
+  const checks = Array.from(document.querySelectorAll('.ra-crit-gov-check:checked'));
+  return checks.map(el => String(el.getAttribute('data-crit-text') || '').trim()).filter(Boolean);
+}
+
+function _raUpdateCritiqueSelectionBadge() {
+  const sel = _raSelectedCritiqueItems();
+  const bar = document.getElementById('raCritiqueGovBar');
+  const sum = document.getElementById('raCritiqueSelSummary');
+  if (bar) bar.style.display = sel.length ? 'flex' : 'none';
+  if (sum) sum.textContent = `تم تحديد ${sel.length} ملاحظة من التعقب العلمي لإرسالها مع بنود الحوكمة إلى مدير المشروع`;
+  const govSlot = document.getElementById('raGovAuditItemsSlot');
+  if (govSlot) _raRenderGovAuditItemsSlot(govSlot);
+}
+
+function _raRenderGovAuditItemsSlot(slot) {
+  if (!slot) return;
+  const sel = _raSelectedCritiqueItems();
+  if (!sel.length) {
+    slot.innerHTML = '<div class="ra-gov-subnote">يمكنك أيضًا تعليم أي فجوة علمية أو ملاحظة نسبة من تبويب <b>«🧠 التعقب العلمي المحكّم»</b> ليُرسل مع بنود سجل المخاطر في جولة واحدة إلى مدير المشروع.</div>';
+    return;
+  }
+  slot.innerHTML = `<div class="ra-gov-audit-box">
+    <div style="font-weight:700; margin-bottom:6px;">🧠 ملاحظات التعقب العلمي المحددة للإرسال (${sel.length}):</div>
+    <ul style="margin:0; padding-right:18px; display:flex; flex-direction:column; gap:4px; font-size:12.5px;">
+      ${sel.map(t => `<li>${escapeHtml(t)}</li>`).join('')}
+    </ul>
+  </div>`;
+}
+
+async function _raLoadGovernanceTab() {
+  const host = document.getElementById('raGovernanceBody');
+  const badge = document.getElementById('raTabGovBadge');
+  if (!host) return;
+  const sid = String(activeSessionId || '');
+  const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  if (!sid || !session) {
+    host.innerHTML = '<div class="ra-critique-empty">لا توجد جلسة نشطة محمّلة.</div>';
+    return;
+  }
+  host.innerHTML = '<div class="ra-critique-empty">جارٍ جلب حزمة الحوكمة وسجل المخاطر لهذه المحادثة…</div>';
+  let pkg = (typeof registerForSession === 'function') ? registerForSession(session) : null;
+  try {
+    const res = await fetch('/api/research-package/' + encodeURIComponent(sid));
+    if (res.ok) {
+      const remote = await res.json();
+      if (remote && remote.found && String(remote.chat_id || sid) === sid) {
+        pkg = remote;
+        if (typeof attachResearchRegister === 'function') attachResearchRegister(session, remote);
+      }
+    }
+  } catch (_) {}
+
+  const events = (pkg && Array.isArray(pkg.risk_events)) ? pkg.risk_events : [];
+  const isDone = e => (typeof riskItemProgress === 'function' ? riskItemProgress(e) : 0) >= 100;
+  const openEvents = events.map((e, i) => [e, i]).filter(([e]) => !isDone(e));
+  const doneN = events.length - openEvents.length;
+  const pct = (typeof riskRegisterPct === 'function') ? riskRegisterPct(events) : 100;
+  if (badge) badge.textContent = events.length ? `${openEvents.length} مفتوح` : 'سليم';
+
+  const treats = (pkg && Array.isArray(pkg.risk_treatments)) ? pkg.risk_treatments : [];
+  const lastTreat = treats.length ? treats[treats.length - 1] : null;
+  const verdict = (pkg && pkg.risk_verdict) ? pkg.risk_verdict : (events.length ? 'قيد المتابعة' : 'لا مخاطر مسجلة');
+
+  let html = `<div class="ra-gov-card">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px;">
+      <div><b>🏛 حالة حوكمة البحث:</b> <span>${escapeHtml(verdict)}</span></div>
+      <div style="font-size:12.5px;"><b>📊 نسبة الإغلاق: ${pct}٪</b> · أُغلق ${doneN} · مفتوح ${openEvents.length} من ${events.length}</div>
+    </div>
+    <div style="height:8px; background:rgba(150,130,90,.18); border-radius:6px; margin-top:8px; overflow:hidden;">
+      <div style="height:100%; width:${pct}%; background:linear-gradient(90deg,#b98a2f,#16a34a); transition:width .3s ease;"></div>
+    </div>`;
+  if (lastTreat) {
+    const closedT = (lastTreat.items || []).filter(t => t.verdict === 'مُغلق').length;
+    const partT = (lastTreat.items || []).filter(t => t.verdict === 'جزئي' || (t.progress > 0 && t.verdict !== 'مُغلق')).length;
+    const src = lastTreat.source === 'autofix' ? 'الإصلاح الآلي' : 'مدير المشروع ومسؤول المخاطر';
+    html += `<div style="font-size:12px; margin-top:7px; opacity:.9;">آخر جولة معالجة عبر ${src} (${escapeHtml(String(lastTreat.ts || '').slice(0, 16).replace('T', ' '))}): أُغلق ${closedT} · جزئي ${partT} من ${(lastTreat.items || []).length} بندًا.</div>`;
+  }
+  html += `<div style="display:flex; gap:8px; flex-wrap:wrap; margin-top:10px;">
+    <button type="button" class="ra-btn-action" onclick="closeResearchAuditModal(); runResearchAutofix();" title="إصلاح آلي حتمي من الحزمة المحفوظة في ثوانٍ">🔧 إصلاح آلي شامل</button>
+    <button type="button" class="ra-btn-action" onclick="closeResearchAuditModal(); produceFinalResearch();" title="إقفال جلسة الحوكمة وإعداد النسخة النهائية القابلة للطباعة">🔒 إعداد النسخة النهائية للطباعة</button>
+  </div></div>`;
+
+  if (pkg && pkg.risk_memo) {
+    html += `<details class="ra-gov-card" style="cursor:pointer;"><summary style="font-weight:700;">📋 مذكرة مسؤول المخاطر (${escapeHtml(pkg.risk_officer || 'إدارة المخاطر')})</summary><div style="margin-top:8px; white-space:pre-wrap; font-size:12.5px; line-height:1.7;">${escapeHtml(String(pkg.risk_memo || ''))}</div></details>`;
+  }
+
+  html += '<div class="ra-gov-card"><div style="font-weight:700; margin-bottom:8px;">⚠️ بنود سجل المخاطر المفتوحة (علّم ما تريد إرساله إلى مدير المشروع للمعالجة والمحاسبة):</div>';
+  if (!openEvents.length) {
+    html += '<div style="font-size:13px; color:#15803d; font-weight:600;">✨ لا توجد بنود مخاطر مفتوحة في سجل هذا البحث.</div>';
+  } else {
+    html += openEvents.map(([e, i]) => {
+      const dot = e.cls === 'عالية' ? '#dc2626' : (e.cls === 'متوسطة' ? '#d9a400' : '#9ca3af');
+      const ip = (typeof riskItemProgress === 'function') ? riskItemProgress(e) : 0;
+      const note = String(e.status || '').replace(/^مفتوح[:：]?\s*/, '');
+      return `<label class="ra-gov-item">
+        <input type="checkbox" class="ra-gov-risk-check" value="${i}" checked style="margin-top:4px;">
+        <span style="flex:1;">
+          <span style="display:inline-block; width:9px; height:9px; border-radius:50%; background:${dot}; margin-left:5px;"></span>
+          <b>${escapeHtml(e.title || '')}</b>
+          <span style="font-size:11px; opacity:.8; margin-right:6px;">(${escapeHtml(e.cls || '')} · ${ip}٪)</span>
+          <div style="font-size:12px; opacity:.9; margin-top:2px;">${escapeHtml(e.evidence || '')}</div>
+          ${note ? `<div style="font-size:11.5px; color:#b3541e; margin-top:2px;">آخر قياس: ${escapeHtml(note.slice(0, 220))}</div>` : ''}
+        </span>
+      </label>`;
+    }).join('');
+  }
+  html += '</div>';
+
+  html += '<div id="raGovAuditItemsSlot" class="ra-gov-card"></div>';
+  html += `<div class="ra-gov-action-bar">
+    <span style="font-size:12.5px; opacity:.9;">تُرسل البنود المحددة مع حزمة البحث المحفوظة مباشرةً إلى مدير المشروع للمعالجة من المحفوظ أو تكليف الوكيل المعني — دون إعادة البحث من الصفر.</span>
+    <button type="button" class="ra-btn-action is-primary" onclick="sendUnifiedGovernanceItems()">🏛 إرسال البنود المحددة إلى مدير المشروع للمعالجة والمحاسبة</button>
+  </div>`;
+
+  host.innerHTML = html;
+  _raRenderGovAuditItemsSlot(document.getElementById('raGovAuditItemsSlot'));
+}
+
+async function sendUnifiedGovernanceItems() {
+  const riskItems = Array.from(document.querySelectorAll('.ra-gov-risk-check:checked')).map(c => parseInt(c.value, 10)).filter(n => !isNaN(n));
+  const auditItems = _raSelectedCritiqueItems();
+  if (!riskItems.length && !auditItems.length) {
+    if (typeof showToast === 'function') showToast('علّم بندًا واحدًا على الأقل من سجل المخاطر أو من التعقب العلمي أولًا', 3500);
+    return;
+  }
+  const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  if (!session) return;
+  if (typeof discussionState === 'function' && discussionState(activeSessionId) !== 'open') {
+    setDiscussionState(activeSessionId, 'open');
+  }
+  const parts = [];
+  if (riskItems.length) parts.push(`${riskItems.length} بندًا من سجل المخاطر`);
+  if (auditItems.length) parts.push(`${auditItems.length} ملاحظة من التعقب العلمي المحكّم`);
+  session.messages.push({
+    role: 'user',
+    content: `🏛 أرسلتُ عبر الحوكمة الموحّدة (${parts.join(' + ')}) إلى مدير المشروع للمعالجة الفورية ومحاسبة المتسبب فيها، على أن يعالجها من حزمة البحث المحفوظة أو يكلّف الوكيل المختص بسدّ ما قصّر فيه.`,
+  });
+  closeResearchAuditModal();
+  renderSessionMessages(activeSessionId);
+  if (typeof saveChatSessions === 'function') saveChatSessions();
+  await triggerChatCompletion(session, [], {
+    discussionMode: 'open',
+    riskControl: { items: riskItems, audit_items: auditItems },
+  });
+  if (typeof showToast === 'function') showToast('🏛 أُرسلت بنود الحوكمة والتدقيق إلى مدير المشروع — راجع الرد ثم افتح لوحة الحوكمة لمتابعة نسب الإغلاق', 4500);
+}
+
+window.switchResearchAuditTab = switchResearchAuditTab;
+window._raUpdateCritiqueSelectionBadge = _raUpdateCritiqueSelectionBadge;
+window.sendUnifiedGovernanceItems = sendUnifiedGovernanceItems;
 
 async function openResearchAuditDashboard(idx, forceRefresh = false) {
   const session = chatSessions.find(s => s.id === activeSessionId);
@@ -13077,14 +13267,21 @@ function _raRenderCritique(crit) {
   const _activeSess = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
   const _curMsg = (_activeSess && _activeSess.messages && _raState.msgIdx !== null) ? _activeSess.messages[_raState.msgIdx] : null;
   const _allowFollowup = !(_curMsg && (_curMsg.research_closed || _curMsg.is_amendment_reply));
-  const renderItems = (arr, emptyMsg, withApply) => {
+  const critBadge = document.getElementById('raTabCritBadge');
+  if (critBadge) critBadge.textContent = sc !== '—' ? sc : '';
+  const renderItems = (arr, emptyMsg, withApply, govTag) => {
     const list = Array.isArray(arr) ? arr.filter(Boolean) : [];
     if (!list.length) return `<li style="opacity:.72">${emptyMsg}</li>`;
     return list.map((txt, i) => {
+      const sTxt = String(txt);
       const btnHtml = (withApply && _allowFollowup)
         ? `<button type="button" class="ra-apply-btn" data-crit-step="${i}" onclick="applyCritiqueFollowup(${i})" title="وضع الاستدراك في مربع المحادثة">↩️ استدراك</button>`
         : '';
-      return `<li><span>${escapeHtml(String(txt))}</span>${btnHtml}</li>`;
+      if (govTag) {
+        const payload = `${govTag}: ${sTxt}`;
+        return `<li class="ra-crit-check-item"><label style="display:flex;align-items:flex-start;gap:8px;flex:1;cursor:pointer;"><input type="checkbox" class="ra-crit-gov-check" data-crit-text="${escapeHtml(payload)}" onchange="_raUpdateCritiqueSelectionBadge()" style="margin-top:4px;flex-shrink:0;"><span>${escapeHtml(sTxt)}</span></label>${btnHtml}</li>`;
+      }
+      return `<li><span>${escapeHtml(sTxt)}</span>${btnHtml}</li>`;
     }).join('');
   };
 
@@ -13102,22 +13299,23 @@ function _raRenderCritique(crit) {
     <div class="ra-critique-grid">
       <div class="ra-critique-box is-gaps">
         <h4>🕳️ الفجوات العلمية والنواقص</h4>
-        <ul>${renderItems(crit.gaps, 'لم يرصد الناقد فجوات علمية جوهرية.', false)}</ul>
+        <ul>${renderItems(crit.gaps, 'لم يرصد الناقد فجوات علمية جوهرية.', false, 'فجوة علمية')}</ul>
       </div>
       <div class="ra-critique-box is-attr">
         <h4>⚖️ دقة النسبة وتحرير محل النزاع</h4>
-        <ul>${renderItems(crit.attribution_notes, 'لم تُرصد ملاحظات على دقة النسبة أو تحرير محل النزاع.', false)}</ul>
+        <ul>${renderItems(crit.attribution_notes, 'لم تُرصد ملاحظات على دقة النسبة أو تحرير محل النزاع.', false, 'دقة النسبة')}</ul>
       </div>
       <div class="ra-critique-box is-str">
         <h4>🌟 نقاط القوة العلمية</h4>
-        <ul>${renderItems(crit.strengths, '—', false)}</ul>
+        <ul>${renderItems(crit.strengths, '—', false, '')}</ul>
       </div>
       <div class="ra-critique-box is-act">
         <h4>🛠️ توصيات عملية لسد الفجوات</h4>
-        <ul>${renderItems(crit.actionable_steps, 'المسألة مستوفاة ولا توجد استدراكات عاجلة.', true)}</ul>
+        <ul>${renderItems(crit.actionable_steps, 'المسألة مستوفاة ولا توجد استدراكات عاجلة.', true, 'توصية استدراك')}</ul>
       </div>
     </div>
   `;
+  _raUpdateCritiqueSelectionBadge();
 }
 
 async function runResearchAuditCritique() {

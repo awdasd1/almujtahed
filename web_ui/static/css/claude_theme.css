@@ -12596,6 +12596,25 @@ html[data-visual-lab="on"] .compare-msg {
 .ra-modal-overlay { position: fixed; inset: 0; z-index: 10040; background: rgba(20, 16, 10, 0.62); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px 12px; }
 .ra-modal-box { background: var(--bg-surface, #fdf8ec); color: var(--text-primary, #2b2110); width: min(1220px, 96vw); max-height: 92vh; border-radius: 16px; border: 1px solid rgba(184, 150, 60, 0.55); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4); display: flex; flex-direction: column; overflow: hidden; }
 .ra-modal-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 14px 20px; border-bottom: 1px solid var(--border-subtle, rgba(150, 130, 90, 0.35)); background: linear-gradient(180deg, rgba(184, 150, 60, 0.12), transparent); flex-shrink: 0; }
+/* شريط التبويبات الموحّد للوحة تقرير وتدقيق وحوكمة البحث (1.10.989) */
+.ra-tabs-bar { display: flex; align-items: center; gap: 6px; padding: 8px 20px; border-bottom: 1px solid var(--border-subtle, rgba(150, 130, 90, 0.3)); background: rgba(184, 150, 60, 0.05); flex-wrap: wrap; flex-shrink: 0; }
+.ra-tab-btn { border: 1px solid transparent; background: transparent; color: var(--text-secondary, #5c5346); padding: 7px 14px; border-radius: 9px; font-size: 13px; font-weight: 600; cursor: pointer; display: inline-flex; align-items: center; gap: 6px; transition: all 0.16s ease; }
+.ra-tab-btn:hover { background: rgba(184, 150, 60, 0.12); color: var(--text-primary, #2c2419); }
+.ra-tab-btn.is-active { background: var(--bg-canvas, #fff); border-color: rgba(184, 150, 60, 0.45); color: #8c5a0b; box-shadow: 0 1px 4px rgba(0,0,0,0.06); }
+.ra-tab-badge { font-size: 11px; padding: 1px 6px; border-radius: 999px; background: rgba(184, 150, 60, 0.16); color: inherit; font-weight: 700; }
+.ra-tab-badge:empty { display: none; }
+.ra-tab-panel { display: none; flex-direction: column; gap: 14px; }
+.ra-tab-panel.is-active { display: flex; }
+.ra-gov-wrap { display: flex; flex-direction: column; gap: 12px; }
+.ra-gov-card { border: 1px solid var(--border-subtle, rgba(150, 130, 90, 0.32)); border-radius: 11px; padding: 12px 14px; background: var(--bg-canvas, rgba(255, 255, 255, 0.65)); }
+.ra-gov-item { display: flex; align-items: flex-start; gap: 9px; padding: 8px 10px; border: 1px solid rgba(150, 130, 90, 0.28); border-radius: 9px; margin-bottom: 6px; cursor: pointer; background: rgba(184, 150, 60, 0.03); }
+.ra-gov-item:hover { background: rgba(184, 150, 60, 0.09); }
+.ra-gov-action-bar { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 10px; padding: 11px 14px; border-radius: 10px; border: 1px solid rgba(184, 150, 60, 0.45); background: linear-gradient(90deg, rgba(184, 150, 60, 0.12), rgba(124, 58, 237, 0.07)); }
+.ra-gov-subnote { font-size: 12.5px; opacity: 0.85; line-height: 1.6; }
+.ra-gov-audit-box { border-right: 3px solid #7c3aed; padding-right: 10px; }
+.ra-btn-action.is-primary { background: linear-gradient(135deg, #9a6700, #b8860b); color: #fff !important; border-color: #8c5a0b; font-weight: 700; }
+.ra-btn-action.is-primary:hover { filter: brightness(1.08); }
+.ra-crit-check-item { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; }
 .ra-head-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
 .ra-head-title-row h3 { margin: 0; font-size: 16.5px; font-weight: 800; }
 .ra-head-icon { font-size: 19px; }

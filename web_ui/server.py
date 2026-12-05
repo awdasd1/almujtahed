@@ -3569,12 +3569,17 @@ def stamp_citation_sources(text: str, rows: List[dict]) -> str:
             prefix_end = pos + cut
             display_text = None
             if id_match:
-                # الرقم الفريد حاسم: يُحذف من العرض، ويُعرض عنوان قاعدة الكتب المضبوط.
+                # الرقم الفريد يُختبر بحارس منع التسرب قبل اعتماده: إن خالف العنوان المكتوب
+                # بجانبه كليًا (كـ #3707 بجانب «المصنف لابن أبي شيبة») يُرفض الرقم ويُحلّ بالعنوان.
                 after_id = raw_title[id_match.end():]
                 candidate = _stamp_candidate(after_id)
                 title_start = pos + cut + id_match.end() + (len(after_id) - len(after_id.lstrip()))
                 prefix_end = pos + cut + id_match.start()
                 row = choose_by_id(id_match.group(1), part, page)
+                if row and candidate and not _id_row_fits_written_title(row, candidate):
+                    row = None
+                if not row and candidate:
+                    row = choose(candidate, part, page)
                 if row and not match.group("comma_page"):
                     display_text = f"{row.get('title') or candidate} {match.group(0)}".strip()
             else:
@@ -3752,7 +3757,41 @@ def _contextual_page_quote(body: str, ctx_str: str = "", max_len: int = 120) -> 
     return body[orig_start:orig_start + max_len].strip()
 
 
-def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
+def _id_row_fits_written_title(row: Optional[dict], written_title: str, death_max: Optional[int] = None) -> bool:
+    """حارس منع التسرّب في الختم (1.10.989): لا يُقبل `#book_id` بالثقة العمياء إذا:
+    ١- خالف سقف الوفاة الزمني (death_max) المحدد في البحث (مثل مؤلف ت 1420هـ في بحث سقفه 1000هـ)، أو
+    ٢- تعارض عنوانه ومؤلفه كليًا (0% تقاطع) مع اسم الكتاب الصريح المكتوب بجانبه في الحاشية
+       (مثل رقم خاطئ #3707 «جولة في كتابي الأغاني» بجانب «المصنف لابن أبي شيبة»)."""
+    if not row or not isinstance(row, dict):
+        return False
+    bid = _book_id_value(row.get("book_id"))
+    if death_max and bid:
+        try:
+            ok_dm, _ = _mcp_book_passes_death_max(bid, int(death_max))
+            if not ok_dm:
+                return False
+        except Exception:
+            pass
+    wt = _stamp_title_key(written_title or "")
+    wt_words = [w for w in wt.split() if len(w) >= 3 and w not in _STAMP_GENERIC_WORDS and w not in _STAMP_EDITION_WORDS]
+    if len(wt_words) >= 2:
+        hay = _stamp_title_key(f"{row.get('title') or ''} {row.get('author') or ''}")
+        hay_words = set(hay.split())
+        # نتحقق من تقاطع لفظي حقيقي واحد على الأقل (أو جذر/احتواء) بين المكتوب وبيانات رقم الكتاب
+        matched = False
+        for w in wt_words:
+            if w in hay_words or (len(w) >= 4 and w in hay):
+                matched = True
+                break
+            if w.startswith("ال") and len(w) >= 5 and w[2:] in hay:
+                matched = True
+                break
+        if not matched:
+            return False
+    return True
+
+
+def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) -> Tuple[str, int]:
     """ختم الإحالات التي لم يطابقها شاهد مستخرج: تُحلّ من قاعدة الشاملة
     بطبعتها المذكورة في النص نفسه (فالموضع المطبوع موضع تلك الطبعة)، ليكون
     لكل حاشية تسمّي كتابًا موجودًا وموضعًا زرُّ تصفح على نسق واحد. وما لم
@@ -4256,12 +4295,18 @@ def enrich_unstamped_citations(text: str) -> Tuple[str, int]:
             title_start = pos + cut
             prefix_end = None
             if id_match:
+                after_id = segment[id_match.end():]
+                candidate_after_id = _stamp_candidate(after_id)
                 row = _resolve(f"#{id_match.group(1)}")
+                # حارس منع التسرّب (1.10.989): رفض #book_id إذا خالف سقف الوفاة أو تعارض كليًا مع العنوان المكتوب
+                if row and not _id_row_fits_written_title(row, candidate_after_id, death_max=death_max):
+                    row = None
+                if not row and candidate_after_id:
+                    row = _resolve(candidate_after_id)
                 if row and _tk_hit and not _citation_fits_named(
                         row.get("title") or "", row.get("author") or "",
                         _tk_hit[1], _tk_hit[0]):
                     row = _resolve_takhrij(_tk_hit[1], segment, part, page)
-                after_id = segment[id_match.end():]
                 title_start = pos + id_match.end() + (len(after_id) - len(after_id.lstrip()))
                 prefix_end = pos + id_match.start()
             else:
@@ -15894,18 +15939,20 @@ def _agent_madhhabs_list(agent: Dict[str, Any]) -> List[str]:
 
 def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
                                limit: int = 14,
-                               death_max: Optional[int] = None) -> List[Dict[str, Any]]:
+                               death_max: Optional[int] = None,
+                               allowed_book_ids: Optional[List[int]] = None) -> List[Dict[str, Any]]:
     """استرجاع موجّه داخل كتب طبقات المذهب نفسه من فهرس الضبط: بحث بمراسي
     المسألة في تلك الكتب حصرًا، ثم جلب الصفحات كاملة لا مقتطفات مبتورة.
 
-    هذا هو إمداد بطاقات الأدلة: من لم يجد هنا بعد بحث موجّه في كتب طبقاته
-    فصفره موثق، لا فراغ تملؤه الذاكرة."""
+    عند تحديد `allowed_book_ids` (كتب نطاق الوكيل التي اختارها الباحث صراحة)،
+    يُقصر الاسترجاع حتميًا على تلك الكتب وحدها دون تسريب أي كتاب خارجها."""
     try:
         import library_search
         data = library_search.madhhab_authorities(madhhab) or {}
     except Exception:
         return []
     _tm_dm = _parse_death_year(death_max)
+    _allowed_set = {int(b) for b in (allowed_book_ids or []) if isinstance(b, int) or str(b).isdigit()}
     books = []  # (book_id, title, author, layer)
     for layer in data.get("layers") or []:
         # طبقة الضبط الاصطلاحي ليست ميدان استرجاع أحكام: كتبها مداخل
@@ -15915,12 +15962,28 @@ def _targeted_madhhab_passages(madhhab: str, anchors: List[str],
         for b in layer.get("books") or []:
             if b.get("book_id"):
                 _bid_i = int(b["book_id"])
+                if _allowed_set and _bid_i not in _allowed_set:
+                    continue
                 if _tm_dm:
                     _ok_dm, _ = _mcp_book_passes_death_max(_bid_i, _tm_dm)
                     if not _ok_dm:
                         continue
                 books.append((_bid_i, b.get("title") or "",
                               b.get("author") or "", layer.get("name") or ""))
+    # إذا حدد الباحث كتبًا صريحة للوكيل ولم تتقاطع مع فهرس الطبقات الافتراضي،
+    # نبحث في كتب الوكيل المحددة نفسها احترامًا لنطاقه الحصري.
+    if not books and _allowed_set:
+        try:
+            for _bid_i in sorted(_allowed_set):
+                if _tm_dm:
+                    _ok_dm, _ = _mcp_book_passes_death_max(_bid_i, _tm_dm)
+                    if not _ok_dm:
+                        continue
+                _rm = shamela_local_mcp.resolve_book(f"#{_bid_i}")
+                if _rm and _rm.get("status") == "ok":
+                    books.append((_bid_i, _rm.get("title") or "", _rm.get("author") or "", "نطاق الوكيل"))
+        except Exception:
+            pass
     if not books:
         return []
     book_ids = [b[0] for b in books]
@@ -24220,14 +24283,54 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             if mapped:
                 mname = mapped["name"]
                 is_err = False
-                # فرض نطاق كتب الوكيل (enforced_book_ids) على أدوات البحث إن وُجد
-                if _scoped_ids and mapped.get("kind") != "tavily" and mname in _MCP_SCOPED_SEARCH_TOOLS:
-                    if mname == "search_batch" and isinstance(args.get("queries"), list):
-                        for _qi in args["queries"]:
-                            if isinstance(_qi, dict) and not _qi.get("book_ids"):
-                                _qi["book_ids"] = list(_scoped_ids)
-                    elif not args.get("book_ids"):
-                        args["book_ids"] = list(_scoped_ids)
+                # فرض نطاق كتب الوكيل (enforced_book_ids) حتميًا على أدوات البحث والفتح الموضعي
+                _blocked_scope_resp = None
+                if _scoped_ids and mapped.get("kind") != "tavily":
+                    _scoped_set = set(_scoped_ids)
+                    if mname in _MCP_SCOPED_SEARCH_TOOLS:
+                        if mname == "search_batch" and isinstance(args.get("queries"), list):
+                            for _qi in args["queries"]:
+                                if isinstance(_qi, dict):
+                                    _req_b = [int(x) for x in (_qi.get("book_ids") or []) if str(x).isdigit()]
+                                    _kept_b = [x for x in _req_b if x in _scoped_set]
+                                    _qi["book_ids"] = _kept_b if _kept_b else list(_scoped_ids)
+                        else:
+                            _req_b = [int(x) for x in (args.get("book_ids") or []) if str(x).isdigit()]
+                            _kept_b = [x for x in _req_b if x in _scoped_set]
+                            args["book_ids"] = _kept_b if _kept_b else list(_scoped_ids)
+                    elif mname == "locate_in_book":
+                        _lb = _book_id_value(args.get("book_id"))
+                        if _lb and _lb not in _scoped_set:
+                            _blocked_scope_resp = {
+                                "status": "blocked_by_scope",
+                                "message": f"الكتاب #{_lb} خارج نطاق الكتب المحدد لهذا الوكيل.",
+                                "allowed_book_ids": list(_scoped_ids)[:25],
+                            }
+                    elif mname == "read_pages_batch" and isinstance(args.get("items"), list):
+                        _orig_items = args.get("items") or []
+                        _kept_items = [
+                            it for it in _orig_items
+                            if isinstance(it, dict) and (_book_id_value(it.get("book_id")) in _scoped_set)
+                        ]
+                        if _orig_items and not _kept_items:
+                            _blocked_scope_resp = {
+                                "status": "blocked_by_scope",
+                                "message": "جميع الكتب المطلوبة في read_pages_batch خارج نطاق الوكيل المحدد.",
+                                "allowed_book_ids": list(_scoped_ids)[:25],
+                            }
+                        else:
+                            args["items"] = _kept_items
+                    elif mname in (
+                        "fiqh_dossier", "hadith_dossier", "hadith_sciences_dossier",
+                        "word_dossier", "lugha_dossier", "usul_dossier", "qawaid_dossier",
+                        "ayah_dossier", "tafsir_dossier", "aqeedah_dossier",
+                        "creed_issue", "nawazil_dossier", "tarikh_dossier",
+                    ):
+                        _blocked_scope_resp = {
+                            "status": "blocked_by_scope",
+                            "message": f"عُطّلت أداة الدوسيه العام ({mname}) لوجود نطاق كتب محدد لهذا الوكيل؛ التزم بالبحث في كتب النطاق فقط.",
+                            "allowed_book_ids": list(_scoped_ids)[:25],
+                        }
                 # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة (البحث والدوسيهات وفتح الصفحات والتحقق)
                 _blocked_dm_resp = None
                 _blocked_dm_items: List[Dict[str, Any]] = []
@@ -24251,7 +24354,10 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                 _cached_hit = False
                 _res_hint = ""
                 try:
-                    if _blocked_dm_resp is not None:
+                    if _blocked_scope_resp is not None:
+                        _res_hint = "حُجب خارج نطاق كتب الوكيل"
+                        content = json.dumps(_blocked_scope_resp, ensure_ascii=False)
+                    elif _blocked_dm_resp is not None:
                         _res_hint = f"حُجب بالسقف الزمني ({int(enforced_death_max)}هـ)"
                         content = json.dumps(_blocked_dm_resp, ensure_ascii=False)
                     elif mapped.get("kind") == "tavily":
@@ -29055,24 +29161,37 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
 
     # حزمة بحث مغلقة مكتملة لهذه المحادثة: أي متابعة تولّف من المقاطع المحفوظة
     # فقط — بلا جولات مراسٍ ولا لجنة ولا وكلاء — إلا إذا طلب المستخدم بحثًا
-    # جديدًا صراحة. (إعادة الإرسال الصامتة كانت تحرق رصيد النماذج بلا فائدة.)
+    # جديدًا صراحة. (1.10.989: يتحقق أيضًا من حزمة البحث المحفوظة في
+    # _load_research_package لئلا تتعطل الحوكمة والمناقشة حين تُعطَّل لجنة المراسي!)
     _closed_run = _research_run_load(req.chat_id) if req.chat_id else None
-    _reuse_package = bool(_closed_run and _closed_run.get("status") in ("done", "closed"))
-    if _reuse_package and any(p in (last_user_msg or "") for p in (
+    _saved_rpkg_meta = _load_research_package(current_owner_id(request), req.chat_id) if req.chat_id else None
+    _has_saved_package = bool(
+        (_closed_run and _closed_run.get("status") in ("done", "closed"))
+        or (_saved_rpkg_meta and isinstance(_saved_rpkg_meta, dict) and (
+            _saved_rpkg_meta.get("dossiers") or _saved_rpkg_meta.get("ledger") or _saved_rpkg_meta.get("risk_events")
+        ))
+    )
+    _req_disc_mode = str(req.discussion_mode or "").strip().lower()
+    _explicit_gov_turn = bool(req.risk_control or _req_disc_mode in ("open", "finalize"))
+    _reuse_package = bool(
+        (_closed_run and _closed_run.get("status") in ("done", "closed"))
+        or (_explicit_gov_turn and (_has_saved_package or bool(req.risk_control)))
+    )
+    if _reuse_package and not _explicit_gov_turn and any(p in (last_user_msg or "") for p in (
             "أعد البحث", "اعد البحث", "بحث جديد", "ابحث من جديد",
             "ابحث مجددًا", "ابحث مجددا", "إعادة البحث")):
         _reuse_package = False
         print("📦 [Research Package] طلب بحث جديد صريح: تُعاد الجولات رغم اكتمال الحزمة", flush=True)
     elif _reuse_package:
-        print("📦 [Research Package] حزمة مغلقة مكتملة: توليف من المحفوظ بلا جولات ولا وكلاء", flush=True)
+        print("📦 [Research Package] حزمة بحث محفوظة نشطة: توليف/حوكمة من المحفوظ بلا جولات بحث جديدة", flush=True)
 
-    # 🗣️ جلسة مناقشة الباحث مع قائد الفريق حول الحزمة المغلقة: استكمال
-    # وبيان لا بحث جديد من الصفر؛ المدير يحاور، ويطلب وكلاء بعينهم عند
-    # الحاجة، وعند الإقفال يعيد الصياغة النهائية من المحادثة المحفوظة.
+    # 🗣️ جلسة مناقشة الباحث أو حوكمة المخاطر مع قائد الفريق حول الحزمة المحفوظة:
+    # استكمال ومعالجة ومحاسبة لا بحث جديد من الصفر؛ المدير يحاور ويُصلح من الحزمة
+    # ويطلب وكلاء بعينهم عند الحاجة، وعند الإقفال يعيد الصياغة النهائية من المحفوظ.
     _discussion = ""
-    if _reuse_package and str(req.discussion_mode or "").strip().lower() in ("open", "finalize"):
-        _discussion = str(req.discussion_mode).strip().lower()
-        print(f"🗣️ [Director Discussion] جلسة مناقشة ({_discussion}) مع قائد الفريق حول الحزمة المغلقة {req.chat_id}", flush=True)
+    if _reuse_package and (_req_disc_mode in ("open", "finalize") or req.risk_control):
+        _discussion = _req_disc_mode if _req_disc_mode in ("open", "finalize") else "open"
+        print(f"🗣️ [Director Discussion] جلسة حوكمة/مناقشة ({_discussion}) مع قائد الفريق حول الحزمة المحفوظة {req.chat_id}", flush=True)
 
     # قاطع اكتفاء التخريج المسمّى: سلّم الطبقات حتى أول وجود ثم توقف — بلا لجنة ولا وكلاء.
     # يُشغَّل من عدسة ملف الطلب في المحادثة بلا فريق فقط. مجموعة الوكلاء
@@ -29390,16 +29509,26 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
 
             def _fetch_target(_md):
                 _t_dm = _parse_death_year(req.death_max)
-                _t_lim = 10 if _idx_md_counts.get(_madhhab_agents[_md], 1) > 1 else 14
-                _ps = _targeted_madhhab_passages(_md, _anchors_for_target, limit=_t_lim, death_max=_t_dm)
+                _ag_i = _madhhab_agents[_md]
+                _ag_obj = active_agents[_ag_i] if 0 <= _ag_i < len(active_agents) else {}
+                _ag_books_raw = [str(b).strip() for b in (_ag_obj.get("booksScope") or _ag_obj.get("books") or []) if str(b).strip()]
+                _ag_allowed_ids = _extract_agent_book_ids(_ag_books_raw, death_max=_t_dm) if _ag_books_raw else []
+                _t_lim = 10 if _idx_md_counts.get(_ag_i, 1) > 1 else 14
+                _ps = _targeted_madhhab_passages(
+                    _md, _anchors_for_target, limit=_t_lim, death_max=_t_dm,
+                    allowed_book_ids=_ag_allowed_ids or None,
+                )
                 if not _ps:
                     # حد أدنى مذهبي مضمون: صفر الموجّه بالمراسي لا يعني صفر
                     # المذهب؛ جولة ثانية بمفردات المسألة القوية وأزواجها داخل
-                    # كتب الطبقات (عبارة المسألة كاملة بصيغة AND لا تمسك شيئًا).
+                    # كتب الوكيل / الطبقات (عبارة المسألة كاملة بصيغة AND لا تمسك شيئًا).
                     _toks = [w for w in re.findall(r"[\u0600-\u06FF]{3,}", search_query or "")]
                     _gen = ([" ".join(_toks[i:i + 2]) for i in range(max(0, len(_toks) - 1))]
                             + sorted(set(_toks), key=len, reverse=True)[:2])
-                    _ps = _targeted_madhhab_passages(_md, _anchors_for_target + _gen, limit=_t_lim, death_max=_t_dm)
+                    _ps = _targeted_madhhab_passages(
+                        _md, _anchors_for_target + _gen, limit=_t_lim, death_max=_t_dm,
+                        allowed_book_ids=_ag_allowed_ids or None,
+                    )
                 return _md, _ps
             _per_idx_buckets: Dict[int, List[List[Dict[str, Any]]]] = {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=min(len(_madhhab_agents), 5)) as _tex:
@@ -29592,14 +29721,19 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 max_rnds = int(ag.get("max_rounds") or 6)
             elif _hybrid_prefed:
                 # أدوات استكمال جراحية خفيفة فقط: إتمام صفحة مبتورة أو التحقق الموضعي في كتاب محدد
-                want_tools = ["read_pages_batch", "locate_in_book", "search_library"]
+                want_tools = ["read_pages_batch", "locate_in_book", "search_library", "search_headings"]
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
-                max_rnds = 2
+                max_rnds = max(2, min(int(ag.get("max_rounds") or 2), 3))
             else:
-                want_tools = _select_scoped_mcp_tool_names(ag, include_web=bool(_tav_key_l))
-                tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
+                if scoped_book_ids:
+                    # 1.10.989: متى حدّد الباحث كتبًا صريحة للوكيل، تُعطَّل أدوات الدوسيهات العامة
+                    # العابرة للمكتبة تمامًا ويُلزم الوكيل بالبحث المقيّد داخل كتبه المحددة فقط.
+                    want_tools = ["search_library", "search_headings", "locate_in_book", "read_pages_batch"]
+                else:
+                    want_tools = _select_scoped_mcp_tool_names(ag, include_web=bool(_tav_key_l))
+                tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 _dm_depth = _normalize_research_depth(req.research_depth)
                 _default_rnds = 2 if _dm_depth == "brief" else (3 if _dm_depth == "medium" else 4)
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _default_rnds), 6))
@@ -30232,10 +30366,44 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     normalize_model_id(_planner_agent.get("model") or ""), api_key_to_use)
                 _mark("plan")
 
-        # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة (مع حارس الفترة الزمنية وتوازن المصادر)
+        # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة (مع حارس الفترة الزمنية وتوحيد الطبعات وتوازن المصادر)
         seen_snippets = set()
         _merged_book_counts: Dict[int, int] = {}
         _per_book_merge_cap = 8
+        # 1.10.989: توحيد الطبعة للكتاب الواحد (مثلاً مصنف عبد الرزاق #79 و#4912)
+        # بتفضيل الطبعة ذات مصوّر PDF أو الأكثر تكرارًا في شواهد الوكلاء.
+        _edition_work_counts: Dict[str, Dict[int, int]] = {}
+        for _dw in subagents_dossiers:
+            for _cw in (_dw.get("citations") or []):
+                _wbid = _book_id_value(_cw.get("book_id"))
+                _wtitle = str(_cw.get("title") or _cw.get("book_title") or "").strip()
+                if not (_wbid and _wtitle):
+                    continue
+                _wbase = re.sub(r"\s*[-–—]\s*(?:ط|ت|دار|الطبعة|تحقيق|مع|وبهامشه|مطبوع).*$", "", _wtitle).strip()
+                _wkey = _stamp_title_key(_wbase)
+                if len(_wkey) >= 6:
+                    _edition_work_counts.setdefault(_wkey, {})
+                    _edition_work_counts[_wkey][_wbid] = _edition_work_counts[_wkey].get(_wbid, 0) + 1
+        try:
+            import shamela_pdf as _spdf_ed
+            _ed_pdf_ids = _spdf_ed.pdf_book_ids()
+            _ed_canon_ids = _spdf_ed.CANONICAL_EDITION_IDS
+        except Exception:
+            _ed_pdf_ids, _ed_canon_ids = frozenset(), frozenset()
+        _preferred_edition_by_work: Dict[str, int] = {}
+        for _wk, _bmap in _edition_work_counts.items():
+            if len(_bmap) <= 1:
+                continue
+            _best_bid = max(
+                _bmap.keys(),
+                key=lambda bid: (
+                    1 if bid in _ed_canon_ids else 0,
+                    1 if bid in _ed_pdf_ids else 0,
+                    _bmap.get(bid, 0),
+                    -bid,
+                ),
+            )
+            _preferred_edition_by_work[_wk] = _best_bid
         for d in subagents_dossiers:
             for c in d.get("citations", []):
                 h = c.get("snippet", "")[:100]
@@ -30247,6 +30415,13 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _cbid_m = int(str(c.get("book_id") or "").lstrip("#"))
                 except Exception:
                     _cbid_m = 0
+                if _cbid_m and _preferred_edition_by_work:
+                    _ctitle = str(c.get("title") or c.get("book_title") or "").strip()
+                    _cbase = re.sub(r"\s*[-–—]\s*(?:ط|ت|دار|الطبعة|تحقيق|مع|وبهامشه|مطبوع).*$", "", _ctitle).strip()
+                    _ckey = _stamp_title_key(_cbase)
+                    _pref_bid = _preferred_edition_by_work.get(_ckey)
+                    if _pref_bid and _pref_bid != _cbid_m:
+                        continue
                 if _cbid_m and _merged_book_counts.get(_cbid_m, 0) >= _per_book_merge_cap:
                     continue
                 if _cbid_m:
@@ -30844,11 +31019,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             messages_payload[_mi] = {"role": "user", "content": _nc}
                         break
 
-            # 🏛 ضبط المخاطر في المناقشة: بنود علّمها الباحث من سجل مخاطر
-            # بحثه، فتصل المدير بتوجيه محاسبة قوي يُبنى هنا ولا يُعرض
-            # للباحث بصياغته، ومعه حزمة البحث المحفوظة مادةً للإصلاح.
+            # 🏛 ضبط المخاطر والحوكمة الموحدة في المناقشة (1.10.989):
+            # يستقبل بنود سجل المخاطر (`items`) وبنود التعقب العلمي المحكّم (`audit_items`)
+            # معًا في توجيه محاسبة ومعالجة واحد إلى مدير المشروع، مرفقًا بحزمة البحث المحفوظة.
             _risk_control_indexes: List[int] = []
             _risk_control_selected: List[dict] = []
+            _audit_control_items: List[str] = []
             if req.risk_control and _discussion == "open" and req.chat_id:
                 try:
                     _rpkg = _load_research_package(current_owner_id(request), req.chat_id)
@@ -30857,39 +31033,53 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         if isinstance(_i, int) and 0 <= _i < len(_rev):
                             _risk_control_indexes.append(_i)
                             _risk_control_selected.append(_rev[_i])
-                    if _risk_control_selected and _rpkg is not None:
-                        for _i in _risk_control_indexes:
-                            if _risk_progress_of(_rev[_i]) >= 100:
-                                continue
-                            _set_risk_progress(
-                                _rev[_i], max(_risk_progress_of(_rev[_i]), 10),
-                                note="أرسلها صاحب البحث إلى مدير المشروع", source="queued")
-                        _save_research_package(current_owner_id(request), req.chat_id, _rpkg)
-                        _items_txt = "\n".join(
-                            f"{n}. [{_RISK_ICONS.get(e.get('cls'), '')} {e.get('cls')}] {e.get('title')} — الدليل: {e.get('evidence')} — حالته قبل الإرسال: {e.get('status')}"
-                            for n, e in enumerate(_risk_control_selected, 1))
+                    for _ai in (req.risk_control.get("audit_items") or []):
+                        _ai_s = str(_ai.get("text") if isinstance(_ai, dict) else _ai or "").strip()
+                        if _ai_s:
+                            _audit_control_items.append(_ai_s[:600])
+                    if (_risk_control_selected or _audit_control_items):
+                        if _risk_control_selected and _rpkg is not None:
+                            for _i in _risk_control_indexes:
+                                if _risk_progress_of(_rev[_i]) >= 100:
+                                    continue
+                                _set_risk_progress(
+                                    _rev[_i], max(_risk_progress_of(_rev[_i]), 10),
+                                    note="أرسلها صاحب البحث إلى مدير المشروع", source="queued")
+                            _save_research_package(current_owner_id(request), req.chat_id, _rpkg)
+                        _items_lines: List[str] = []
+                        _n_seq = 0
+                        for e in _risk_control_selected:
+                            _n_seq += 1
+                            _items_lines.append(
+                                f"{_n_seq}. [{_RISK_ICONS.get(e.get('cls'), '')} سجل المخاطر — {e.get('cls')}] "
+                                f"{e.get('title')} — الدليل: {e.get('evidence')} — حالته قبل الإرسال: {e.get('status')}"
+                            )
+                        for _ai_s in _audit_control_items:
+                            _n_seq += 1
+                            _items_lines.append(f"{_n_seq}. [🔍 تعقب علمي / تدقيق محكّم] {_ai_s}")
+                        _items_txt = "\n".join(_items_lines)
                         _pkg_ctx = ""
-                        if _rpkg.get("ledger"):
+                        if _rpkg and _rpkg.get("ledger"):
                             _pkg_ctx += "\n\n— سجل الأدلة المنظم من الحزمة المحفوظة —\n" + str(_rpkg["ledger"])
-                        for _d in (_rpkg.get("dossiers") or []):
+                        for _d in ((_rpkg or {}).get("dossiers") or []):
                             _rep = str(_d.get("report") or "")
                             if _rep:
                                 _pkg_ctx += (f"\n\n— تقرير «{_d.get('name', '')}» من الحزمة المحفوظة "
                                              f"(نموذجه {_d.get('model', '')}) —\n" + _rep[:5000])
                         _pkg_ctx = _pkg_ctx[:90000]
                         messages_payload.append({"role": "system", "content": (
-                            "🏛 [توجيه إدارة المخاطر إلى مدير المشروع — صياغة رقابية داخلية لا تُنقل للباحث ولا تُقتبس في ردك]\n"
-                            "بصفتك مدير المشروع والمسؤول الأول عن الفريق، فقد وصلك تقرير إدارة المخاطر لهذا البحث، "
+                            "🏛 [توجيه حوكمة البحث وإدارة المخاطر إلى مدير المشروع — صياغة رقابية داخلية لا تُنقل للباحث ولا تُقتبس في ردك]\n"
+                            "بصفتك مدير المشروع والمسؤول الأول عن الفريق، فقد وصلتك بنود الحوكمة والتدقيق العلمي لهذا البحث، "
                             "واختار صاحب البحث بنفسه معالجة البنود الآتية فورًا:\n" + _items_txt + "\n"
                             "التزم بما يأتي حرفيًا:\n"
                             "١) عالج أولًا من حزمة البحث المحفوظة المرفقة بعد هذا التوجيه (سجل الأدلة وتقارير الوكلاء بنصوصها وبطاقاتها) بلا بحث جديد؛ فهي قاعدة الشواهد المحفوظة لهذا البحث. ولا تُدخل في ردك كتابًا من ذاكرتك خارج الحزمة والتقارير المرفقة، ولا سيما كتبًا معاصرة في غير فنّ المسألة.\n"
-                            "٢) فإن كان بندٌ قصورًا في مادة البحث نفسها لا يُسدّ من الحزمة، فأصدر للوكيل المعني طلبًا بصيغة ⟦طلب-وكيل: اسم الوكيل | المهمة⟧ واذكر صراحة في صلب مهمته: «هذا قد لُوحظ عليك من إدارة المخاطر». وإن كان البند نقلًا بالواسطة وأصله في المكتبة: يُمنع إسقاط النقل قبل جلب أصله؛ استخرج الكتاب الذي ذكرته الواسطة ثم ⟦طلب-كتاب: العنوان | المختص | المهمة⟧ أو ⟦طلب-وكيل-مؤقت: الكتب | المهمة⟧، وبعد التقرير أبدل العزو في ⟦إدراج-نهائي⟧.\n"
+                            "٢) فإن كان بندٌ قصورًا في مادة البحث نفسها لا يُسدّ من الحزمة، فأصدر للوكيل المعني طلبًا بصيغة ⟦طلب-وكيل: اسم الوكيل | المهمة⟧ واذكر صراحة في صلب مهمته: «هذا قد لُوحظ عليك من حوكمة البحث وإدارة المخاطر». وإن كان البند نقلًا بالواسطة وأصله في المكتبة: يُمنع إسقاط النقل قبل جلب أصله؛ استخرج الكتاب الذي ذكرته الواسطة ثم ⟦طلب-كتاب: العنوان | المختص | المهمة⟧ أو ⟦طلب-وكيل-مؤقت: الكتب | المهمة⟧، وبعد التقرير أبدل العزو في ⟦إدراج-نهائي⟧.\n"
                             "٣) حاسِب المتسبب: بيّن لكل بند سبب وقوعه ومن يتحمله (نموذج توليف، أو وكيل بعينه، أو نطاق كتب، أو بوابة من بوابات المنظومة).\n"
                             "٤) لا تُصدر الصياغة النهائية في هذا الرد؛ هذه جولة معالجة ومحاسبة.\n"
                             "٥) قِس لكل بند نسبة معالجة من 0 إلى 100 مما أنجزتَه فعلًا في هذه الجولة لا أمنية: 0 لم يُمسّ، 30–70 معالجة جزئية موثقة بدليل في ردك أو تقارير الوكلاء، 100 أُغلق الخطر. أعلنها في سطر الختام حصرًا: «البند: [رقم] العنوان | ما فُعل: ... | نسبة المعالجة: NN٪ | يحتاج قرار الباحث: نعم/لا». بلا هذه النسبة لا تُحتسب المعالجة في شريط التقدم."
                             + ("\n\n═══ حزمة البحث المحفوظة (مادة الإصلاح) ═══" + _pkg_ctx if _pkg_ctx else "")
                         )})
-                        print(f"🏛 [Risk Control] أُرسل {len(_risk_control_selected)} بند ضبط مخاطر إلى المدير مع الحزمة المحفوظة", flush=True)
+                        print(f"🏛 [Risk Control] أُرسل {len(_risk_control_selected)} بند مخاطر + {len(_audit_control_items)} بند تدقيق علمي إلى المدير مع الحزمة المحفوظة", flush=True)
                 except Exception as _rc_err:
                     print(f"🏛 [Risk Control] تعذر تجهيز توجيه الضبط: {_rc_err}", flush=True)
 
@@ -31781,7 +31971,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 return txt
             _clean_live = _drop_proc_head(_clean_live)
             _stamped, _unresolved_citations = enrich_unstamped_citations(
-                stamp_citation_sources(enforce_standard_citations(_clean_live), witness_rows))
+                stamp_citation_sources(enforce_standard_citations(_clean_live), witness_rows),
+                death_max=_parse_death_year(req.death_max),
+            )
             if _unresolved_citations:
                 print(f"⚠ [Citations] {_unresolved_citations} إحالة بموضع لم تُحلّ في قاعدة المكتبة — مُيّزت بعلامة ⚠ في المتن", flush=True)
             # خط المشاريع والوكلاء: لا ترشيح مدمّرًا للحواشي؛ بطاقات الأدلة
@@ -31979,6 +32171,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 _risk_events = [e for e in _risk_events if e.get("kind") not in (
                     "verified_ratio", "hadith_core_gap", "draft_unbundled",
                     "synthesis_collapse", "book_dominance", "agent_short_report",
+                )]
+            if _is_scoped_mcp_team:
+                # 1.10.989: في المسار الهجين / Scoped MCP يسترجع الوكلاء شواهدهم مباشرةً بأدوات MCP
+                # فلا يُعدّ غياب «مدير أدوات» مستقلًا خطرًا حقيقيًا (إزالة التنبيهات الكاذبة القديمة).
+                _risk_events = [e for e in _risk_events if e.get("kind") not in (
+                    "no_tools_manager", "draft_unbundled",
                 )]
             _mark("synthesis")
             print("⏱ [Stage Times Final] " + " | ".join(
