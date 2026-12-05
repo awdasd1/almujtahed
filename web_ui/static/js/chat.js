@@ -2435,9 +2435,6 @@ function renderSessionMessages(sessionId, options) {
         <button type="button" class="btn-msg-export" style="display:none" onclick="openChatTranslatePicker(${idx})" title="ترجمة هذه الإجابة بعد اختصارها" ${msg.rewriting ? 'disabled' : ''}>
           ترجمة
         </button>
-        <button type="button" class="btn-msg-export" onclick="openDiscussion(${idx})" title="فتح جلسة مناقشة مع مدير المشروع حول هذا البحث: حوار واستكمال للنواقص بلا بحث جديد، وله أن يطلب وكيلًا بعينه للتحقق، ثم يقفل الجلسة ويعيد الصياغة النهائية">
-          🗣️ المناقشة
-        </button>
         <button type="button" class="btn-msg-export" onclick="openAnswerSearch(${idx})" title="بحث مفلتر داخل نص هذه الإجابة نفسها: عدّادات وتظليل تلقائي للمواضع وتنقل بينها">
           <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" style="vertical-align: -2px;"><circle cx="7" cy="15" r="4"/><circle cx="17" cy="15" r="4"/><path d="M7 11V5h3v6M17 11V5h-3v6M11 8h2"/></svg>
           بحث في الإجابة
@@ -2452,7 +2449,7 @@ function renderSessionMessages(sessionId, options) {
           const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
           const _cls = _sc === null ? '' : (_mism > 0 || _sc < 70 ? 'is-low' : (_sc >= 88 ? 'is-high' : 'is-mid'));
           const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
-          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="اللوحة الموحّدة: تقرير البحث، تدقيق الحواشي، التعقب العلمي المحكّم، وحوكمة البحث وسجل المخاطر">🧭 تقرير وتدقيق وحوكمة البحث ${_pill}</button>`;
+          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي المحكّم">🧭 تقرير وتدقيق البحث ${_pill}</button>`;
         })()}
         ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
@@ -4679,24 +4676,14 @@ function editAgentFromChat(groupId, agentId) {
 // يعيد الصياغة النهائية من المحادثة المحفوظة، وتُستأنف الجلسة متى شاء الباحث.
 // =============================================================================
 function discussionState(sid) {
-  try { return localStorage.getItem('almojtahed_discussion_' + sid) || ''; } catch (e) { return ''; }
+  return '';
 }
 function setDiscussionState(sid, v) {
-  try {
-    if (v) localStorage.setItem('almojtahed_discussion_' + sid, v);
-    else localStorage.removeItem('almojtahed_discussion_' + sid);
-  } catch (e) { }
-  refreshDiscussionBar();
+  try { localStorage.removeItem('almojtahed_discussion_' + sid); } catch (e) { }
 }
 function refreshDiscussionBar() {
   const bar = document.getElementById('discussionBar');
-  if (!bar) return;
-  const open = (typeof activeSessionId !== 'undefined') && discussionState(activeSessionId) === 'open';
-  bar.style.display = open ? 'block' : 'none';
-  const ov = document.getElementById('riskRegisterOverlay');
-  if (ov && ov.dataset.bound && ov.dataset.bound !== String(activeSessionId || '')) {
-    closeRiskRegisterOverlay();
-  }
+  if (bar) bar.style.display = 'none';
 }
 function openDiscussion(idx) {
   if (typeof activeSessionId === 'undefined' || !activeSessionId) return;
@@ -12951,11 +12938,9 @@ function _raRenderAuditData(audit, msg) {
   _raPopulateCritiqueModels(msg && msg.model ? msg.model : (m.model || ''));
   _raRenderCritique(audit.critique || null);
 
-  // تهيئة تبويب الحوكمة وسجل المخاطر تلقائيًا
-  _raLoadGovernanceTab();
-
   // إظهار التبويب الافتراضي (أو الحالي) ورسم ECharts بعد إظهار الحاوية
-  switchResearchAuditTab(_raState.activeTab || 'overview', true);
+  const _tabKey = (_raState.activeTab && _raState.activeTab !== 'governance') ? _raState.activeTab : 'overview';
+  switchResearchAuditTab(_tabKey, true);
   const th = _raThemeColors();
   _raDisposeCharts();
   setTimeout(() => {
@@ -12983,8 +12968,6 @@ function switchResearchAuditTab(tabKey, silent) {
         try { ch && ch.resize(); } catch (_) {}
       }
     }, 30);
-  } else if (key === 'governance' && !silent) {
-    _raLoadGovernanceTab();
   }
 }
 
@@ -12998,9 +12981,7 @@ function _raUpdateCritiqueSelectionBadge() {
   const bar = document.getElementById('raCritiqueGovBar');
   const sum = document.getElementById('raCritiqueSelSummary');
   if (bar) bar.style.display = sel.length ? 'flex' : 'none';
-  if (sum) sum.textContent = `تم تحديد ${sel.length} ملاحظة من التعقب العلمي لإرسالها مع بنود الحوكمة إلى مدير المشروع`;
-  const govSlot = document.getElementById('raGovAuditItemsSlot');
-  if (govSlot) _raRenderGovAuditItemsSlot(govSlot);
+  if (sum) sum.textContent = `تم تحديد ${sel.length} ملاحظة من التعقب العلمي المحكّم للاستدراك والمعالجة`;
 }
 
 function _raRenderGovAuditItemsSlot(slot) {
@@ -13108,32 +13089,29 @@ async function _raLoadGovernanceTab() {
 }
 
 async function sendUnifiedGovernanceItems() {
-  const riskItems = Array.from(document.querySelectorAll('.ra-gov-risk-check:checked')).map(c => parseInt(c.value, 10)).filter(n => !isNaN(n));
   const auditItems = _raSelectedCritiqueItems();
-  if (!riskItems.length && !auditItems.length) {
-    if (typeof showToast === 'function') showToast('علّم بندًا واحدًا على الأقل من سجل المخاطر أو من التعقب العلمي أولًا', 3500);
+  if (!auditItems.length) {
+    if (typeof showToast === 'function') showToast('حدّد ملاحظة واحدة على الأقل من التعقب العلمي المحكّم أولًا', 3500);
     return;
   }
   const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
   if (!session) return;
-  if (typeof discussionState === 'function' && discussionState(activeSessionId) !== 'open') {
-    setDiscussionState(activeSessionId, 'open');
-  }
-  const parts = [];
-  if (riskItems.length) parts.push(`${riskItems.length} بندًا من سجل المخاطر`);
-  if (auditItems.length) parts.push(`${auditItems.length} ملاحظة من التعقب العلمي المحكّم`);
+  const parentIdx = _raState.msgIdx;
+  const listTxt = auditItems.map((it, idx) => `${idx + 1}. ${it}`).join('\n');
   session.messages.push({
     role: 'user',
-    content: `🏛 أرسلتُ عبر الحوكمة الموحّدة (${parts.join(' + ')}) إلى مدير المشروع للمعالجة الفورية ومحاسبة المتسبب فيها، على أن يعالجها من حزمة البحث المحفوظة أو يكلّف الوكيل المختص بسدّ ما قصّر فيه.`,
+    content: `🧠 استدراك ومعالجة (${auditItems.length}) ملاحظة مختارة من التعقب العلمي المحكّم:\n${listTxt}`,
   });
   closeResearchAuditModal();
   renderSessionMessages(activeSessionId);
   if (typeof saveChatSessions === 'function') saveChatSessions();
   await triggerChatCompletion(session, [], {
     discussionMode: 'open',
-    riskControl: { items: riskItems, audit_items: auditItems },
+    riskControl: { items: [], audit_items: auditItems },
+    isAmendment: true,
+    amendmentParentIdx: (typeof parentIdx === 'number') ? parentIdx : undefined,
   });
-  if (typeof showToast === 'function') showToast('🏛 أُرسلت بنود الحوكمة والتدقيق إلى مدير المشروع — راجع الرد ثم افتح لوحة الحوكمة لمتابعة نسب الإغلاق', 4500);
+  if (typeof showToast === 'function') showToast('🧠 تم استكمال الاستدراكات العلمية — يمكنك دمجها في نسخة واحدة عبر زر «✅ إغلاق البحث» متى شئت', 4500);
 }
 
 window.switchResearchAuditTab = switchResearchAuditTab;
