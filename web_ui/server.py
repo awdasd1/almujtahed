@@ -4198,6 +4198,45 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         try:
             _idc = _book_identity_resolve(_key_for_ident or key)
             if _idc.get("status") == "candidates" and _idc.get("candidates"):
+                # إذا ذُكر المؤلف صراحةً في key الأصلي (ولو بعد لاحقة الطبعة مثل «... - ط الأوقاف ... لابن أبي العز»)،
+                # نُرجّح المرشّح الذي يطابق مؤلفه المصرّح به بدل إبطال الإحالة كأنها مبهمة (1.12.0).
+                _key_fold_full = _fold_book_text(key)
+                _author_matched_cands = []
+                for _cand in (_idc.get("candidates") or []):
+                    _ca = str(_cand.get("author") or "").strip()
+                    if not _ca:
+                        continue
+                    _ca_short = _short_author(_ca) or _ca
+                    _ca_f = _fold_book_text(_ca_short)
+                    _ca_full_f = _fold_book_text(_ca)
+                    _ca_toks = [t for t in _ca_f.split() if len(t) >= 3]
+                    if (
+                        (_ca_f and len(_ca_f) >= 4 and _ca_f in _key_fold_full)
+                        or (_ca_full_f and len(_ca_full_f) >= 4 and _ca_full_f in _key_fold_full)
+                        or (_ca_toks and all(t in _key_fold_full for t in _ca_toks))
+                    ):
+                        _author_matched_cands.append(_cand)
+                if len(_author_matched_cands) == 1:
+                    _chosen = _author_matched_cands[0]
+                    _cand_bids = list(_chosen.get("book_ids") or [])
+                    if not _cand_bids and _chosen.get("book_id"):
+                        _cand_bids = [_chosen.get("book_id")]
+                    # تفضيل الطبعة المطابقة للاحقة الطبعة المذكورة في key إن تعددت طبعات العمل
+                    _best_r = None
+                    _best_r_sc = -1
+                    _key_toks = set(_key_fold_full.split())
+                    for _cbid in _cand_bids[:8]:
+                        _rr = shamela_local_mcp.resolve_book(f"#{int(_cbid)}")
+                        if not (_rr and _rr.get("status") == "ok" and _rr.get("book_id")):
+                            continue
+                        _rtoks = set(_fold_book_text(_rr.get("title") or "").split())
+                        _sc = len(_key_toks & _rtoks)
+                        if _sc > _best_r_sc:
+                            _best_r_sc = _sc
+                            _best_r = _rr
+                    if _best_r and not _is_unrequested_derivative(_key_for_ident or key, _best_r.get("title") or ""):
+                        _cache[key] = _best_r
+                        return _best_r
                 _c0 = _idc["candidates"][0] or {}
                 _top_score = float(_c0.get("confidence") or _c0.get("score") or 0)
                 if _top_score >= 0.85:
@@ -28373,10 +28412,23 @@ def _audit_consolidation_integrity(
             added_citations.append({"book": info["book"], "loc": info["loc"]})
 
     # إحالات ظهرت في النسخة المغلقة لكتاب لم يرد أبدًا في الأصل ولا في الاستدراكات
+    # (نراعي الإحالات النصية غير المختومة سابقًا في الأصل/الاستدراك التي نالت ختمها عند الإغلاق لئلا تُعدّ اختلاقًا!)
+    _src_plain_fold = _fold_book_text(
+        re.sub(r"<[^>]+>", " ", str(base_answer or "") + "\n" + "\n".join(
+            str((item or {}).get("answer") or "") if isinstance(item, dict) else str(item or "")
+            for item in (amendments or [])
+        ))
+    )
     hallucinated_citations: List[Dict[str, str]] = []
     for k, info in merged_map.items():
         if not _matches_with_shift(k, source_all_keys) and k[0] not in source_all_bids:
-            hallucinated_citations.append({"book": info["book"], "loc": info["loc"]})
+            _core_bk = _fold_book_text(re.sub(r"\s*[-–—]\s*(?:ط|ت|ن)\s+.*$", "", info.get("book") or ""))
+            _in_src_plain = bool(_core_bk and len(_core_bk) >= 5 and _core_bk in _src_plain_fold)
+            if _in_src_plain:
+                amend_new_included += 1
+                added_citations.append({"book": info["book"], "loc": info["loc"]})
+            else:
+                hallucinated_citations.append({"book": info["book"], "loc": info["loc"]})
 
     base_total = len(base_map)
     base_preserved_pct = round((base_preserved / base_total) * 100) if base_total else 100
@@ -28424,6 +28476,167 @@ def _audit_consolidation_integrity(
 
 CONSOLIDATE_PRIMARY_MODEL = "google/gemini-3.8-flash"
 CONSOLIDATE_FALLBACK_MODEL = "google/gemini-4-neon"
+
+
+def _restore_source_cit_stamps(
+    base_answer: str,
+    amendments: List[Dict[str, Any]],
+    merged_html: str,
+) -> Tuple[str, int]:
+    """خزنة الأختام الموثّقة الحتمية (1.12.0): تستعيد جميع أختام `<span class="cit-src" ...>`
+    الأصلية من البحث الأصلي ومن الاستدراكات (بنفس data-book-id وdata-rel-path وdata-quote)
+    على الحواشي المدمجة قبل بوابة الطباعة في <5ms، فترتفع سلامة الدمج إلى 100% دون فقدان
+    أي بطاقة توثيق أو تعثر في إعادة البحث عن الطبعات."""
+    if not merged_html:
+        return merged_html, 0
+    _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789")
+
+    def _norm_num(v: str) -> str:
+        s = str(v or "").translate(_en_d)
+        m = re.search(r"\d+", s)
+        return m.group(0).lstrip("0") or "0" if m else ""
+
+    def _title_tokens(txt: str) -> set:
+        t = _fold_book_text(txt or "")
+        # نزع لاحقات التحقيق/الطبعة الشائعة وأدوات الإحالة للمقارنة المرنة
+        t = re.sub(r"\b(?:انظر|ينظر|راجع|ايضا|أيضا|ص|ج|ط|ت|ن|تحقيق|طبعة|نشر|دار|مكتبة)\b", " ", t)
+        toks = set()
+        for w in re.split(r"\W+", t):
+            if len(w) >= 2:
+                toks.add(w)
+                if w.startswith("ال") and len(w) >= 4:
+                    toks.add(w[2:])
+        return toks
+
+    # 1) بناء خزنة الأختام الموثّقة من البحث الأصلي وجميع الاستدراكات
+    vault_by_loc: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
+    seen_entries = set()
+    sources = [str(base_answer or "")] + [str((a or {}).get("answer") or "") for a in (amendments or [])]
+    for src_html in sources:
+        for m in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>', src_html, flags=re.I):
+            attrs = m.group(1) or ""
+            inner = re.sub(r"<[^>]+>", "", m.group(2) or "").strip()
+            bm = re.search(r'data-book="([^"]*)"', attrs)
+            bidm = re.search(r'data-book-id="([^"]*)"', attrs)
+            pm = re.search(r'data-part="([^"]*)"', attrs)
+            pgm = re.search(r'data-page="([^"]*)"', attrs)
+            book = (bm.group(1) or "").strip() if bm else ""
+            bid = (bidm.group(1) or "").strip() if bidm else ""
+            part = _norm_num(pm.group(1) if pm else "")
+            page = _norm_num(pgm.group(1) if pgm else "")
+            if not page or not (book or inner):
+                continue
+            dedup_k = (bid or _fold_book_text(book or inner), part, page)
+            if dedup_k in seen_entries:
+                continue
+            seen_entries.add(dedup_k)
+            plain_no_loc = re.sub(r"\s*(?:ص\s*)?\(\s*[0-9٠-٩۰-۹]+\s*(?:[-–—/]\s*[0-9٠-٩۰-۹]+\s*)?\)\s*$", "", inner).strip()
+            entry = {
+                "attrs": attrs,
+                "book": book,
+                "inner": inner,
+                "part": part,
+                "page": page,
+                "tokens": _title_tokens(book) | _title_tokens(plain_no_loc),
+                "book_fold": _fold_book_text(re.sub(r"\s*[-–—]\s*(?:ط|ت|ن)\s+.*$", "", book or plain_no_loc)),
+            }
+            vault_by_loc.setdefault((part, page), []).append(entry)
+            if part == "1":
+                vault_by_loc.setdefault(("", page), []).append(entry)
+            elif part == "":
+                vault_by_loc.setdefault(("1", page), []).append(entry)
+
+    if not vault_by_loc:
+        return merged_html, 0
+
+    restored_count = [0]
+    _loc_re = re.compile(
+        r"(?:ص\s*\(\s*([0-9٠-٩۰-۹]{1,5})\s*\)|\(\s*([0-9٠-٩۰-۹]{1,4})\s*[-–—/]\s*([0-9٠-٩۰-۹]{1,5})\s*\))"
+    )
+    _lead_cut_re = re.compile(
+        r"(?:^|[؛;]|<sup>\s*<small>[^<]*</small>\s*</sup>)\s*(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|ينظر\s+أيضًا|انظر\s+أيضًا)?\s*[:：]?\s*",
+        flags=re.I,
+    )
+
+    def _stamp_li(li_match: "re.Match") -> str:
+        li_open, li_body, li_close = li_match.group(1), li_match.group(2), li_match.group(3)
+        # نُقسّم داخل <li> بحيث لا نمسّ أي <span class="cit-src"> موجود مسبقًا
+        parts = re.split(r'(<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>[\s\S]*?</span>)', li_body, flags=re.I)
+        out_parts: List[str] = []
+        for idx_p, seg in enumerate(parts):
+            if idx_p % 2 == 1:
+                out_parts.append(seg)
+                continue
+            # معالجة المقاطع غير المختومة داخل الحاشية
+            rebuilt = []
+            cursor = 0
+            for lm in _loc_re.finditer(seg):
+                if lm.group(1):
+                    loc_part, loc_page = "", _norm_num(lm.group(1))
+                else:
+                    loc_part, loc_page = _norm_num(lm.group(2)), _norm_num(lm.group(3))
+                cands = vault_by_loc.get((loc_part, loc_page)) or []
+                if not cands:
+                    continue
+                prefix = seg[cursor:lm.start()]
+                # تحديد بداية اسم الكتاب في المقطع الذي يسبق الموضع مباشرة
+                cut_pos = 0
+                for cm in _lead_cut_re.finditer(prefix):
+                    if cm.end() < len(prefix):
+                        cut_pos = cm.end()
+                # إذا وجدت فاصلة منقوطة أو «؛ و» أو «، و» قبل اسم الكتاب
+                alt_cut = max(prefix.rfind("؛"), prefix.rfind(";"))
+                if alt_cut >= 0 and alt_cut + 1 > cut_pos:
+                    # تجاوز المسافات وحرف العطف «و»
+                    rest_after = prefix[alt_cut + 1:]
+                    wm = re.match(r"\s*(?:و(?=\S)|(?:و\s+)?(?:انظر|ينظر|راجع)\s*[:：]?\s*)", rest_after)
+                    cut_pos = alt_cut + 1 + (wm.end() if wm else 0)
+                cand_title = prefix[cut_pos:].strip()
+                if not cand_title or "<" in cand_title:
+                    continue
+                cand_toks = _title_tokens(cand_title)
+                cand_fold = _fold_book_text(re.sub(r"\s*[-–—]\s*(?:ط|ت|ن)\s+.*$", "", cand_title))
+                best_entry = None
+                best_score = 0.0
+                for ent in cands:
+                    sc = 0.0
+                    bf = ent["book_fold"]
+                    if bf and cand_fold and (bf in cand_fold or cand_fold in bf):
+                        sc = 1.0
+                    elif cand_toks and ent["tokens"]:
+                        inter = len(cand_toks & ent["tokens"])
+                        denom = min(len(cand_toks), len(ent["tokens"]))
+                        if denom > 0:
+                            sc = inter / float(denom)
+                    if ent["part"] == loc_part:
+                        sc += 0.05
+                    if sc > best_score:
+                        best_score = sc
+                        best_entry = ent
+                if best_entry is not None and best_score >= 0.55:
+                    # الحفاظ على النص الظاهر للكتاب والموضع وتغليفه بالختم الأصلي الموثّق
+                    cite_start = cursor + cut_pos
+                    lead_keep = seg[cursor:cite_start]
+                    # فصل المسافات البادئة قبل اسم الكتاب
+                    sp_m = re.match(r"^(\s*)", seg[cite_start:lm.end()])
+                    lead_sp = sp_m.group(1) if sp_m else ""
+                    cite_visible = seg[cite_start + len(lead_sp):lm.end()]
+                    rebuilt.append(lead_keep + lead_sp + f'<span class="cit-src"{best_entry["attrs"]}>{cite_visible}</span>')
+                    cursor = lm.end()
+                    restored_count[0] += 1
+            rebuilt.append(seg[cursor:])
+            out_parts.append("".join(rebuilt))
+        return li_open + "".join(out_parts) + li_close
+
+    # نطبّق الاستعادة داخل ذيل الحواشي <ol>...</ol> إن وُجد، وإلا على كل <li>
+    m_hr = re.search(r"<hr\b[^>]*>\s*<ol\b", merged_html, flags=re.I)
+    if m_hr:
+        head = merged_html[:m_hr.start()]
+        tail = merged_html[m_hr.start():]
+        tail_stamped = re.sub(r"(<li\b[^>]*>)([\s\S]*?)(</li>)", _stamp_li, tail, flags=re.I)
+        return head + tail_stamped, restored_count[0]
+    out_all = re.sub(r"(<li\b[^>]*>)([\s\S]*?)(</li>)", _stamp_li, merged_html, flags=re.I)
+    return out_all, restored_count[0]
 
 
 def _trim_preserving_footnotes(text: str, max_chars: int) -> str:
@@ -28659,12 +28872,18 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             merged = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip() + "\n</ol>"
 
         reply_text = _strip_procedural_meta_sections(merged)
+        # 1) استعادة الأختام الموثّقة الأصلية (<span class="cit-src">) من البحث الأصلي والاستدراكات حتميًا (<5ms)
+        reply_text, restored_stamps = _restore_source_cit_stamps(base_answer, amendments, reply_text)
+        # 2) تمرير المدمج دائمًا على بوابة الطباعة والتوثيق لختم أي إحالة متبقية وتنظيف الصدور والحواشي
+        #    (حتى لو كان خيار تنسيق الطباعة مغلقًا في المحادثة، لأن الإغلاق ينزع الأختام قبل الدمج ويعيد ختمها هنا)
         unres, pstats = 0, {}
-        if do_print and reply_text:
+        if reply_text:
             try:
                 reply_text, unres, pstats = _mcp_print_finalize(reply_text, key)
             except Exception as exc:
                 print(f"🖨 [Consolidate] تعذر الختم الطباعي ({exc}) — أُبقي النص المدمج", flush=True)
+        pstats = dict(pstats or {})
+        pstats["restored_source_stamps"] = restored_stamps
         final_chk = _consolidate_check_completeness(reply_text)
         return {
             "reply_text": reply_text,

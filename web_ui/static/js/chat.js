@@ -13525,7 +13525,7 @@ async function closeAndConsolidateResearch(amendIdx) {
         amendments,
         model: primaryModel,
         api_key: _apiKey || null,
-        print_format: (typeof chatResearchOption === 'function') ? chatResearchOption('print') : true,
+        print_format: true,
       }),
     });
     const data = await resp.json();
