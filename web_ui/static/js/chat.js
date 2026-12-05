@@ -2115,10 +2115,10 @@ function attachFootnoteHover(container) {
     const def = findDef(bubble, n);
     let html = `<div class="fn-hover-head">حاشية (${arabic(n)}) — الشاهد المنقول</div>`;
     const entries = [];
+    const seenKeys = new Map();
     if (def) {
       def.querySelectorAll('.cit-src').forEach((span) => {
-        if (entries.length >= 3) return;
-        entries.push({
+        const entry = {
           book: span.getAttribute('data-book') || span.textContent || '',
           part: span.getAttribute('data-part') || '',
           page: span.getAttribute('data-page') || '',
@@ -2126,7 +2126,21 @@ function attachFootnoteHover(container) {
           bookId: span.getAttribute('data-book-id') || '',
           rel: span.getAttribute('data-rel-path') || '',
           verifyMismatch: span.getAttribute('data-verify') === 'mismatch',
-        });
+        };
+        const dedupKey = `${entry.bookId || entry.book.trim()}|${entry.part.trim()}|${entry.page.trim()}`;
+        if (seenKeys.has(dedupKey)) {
+          const prev = seenKeys.get(dedupKey);
+          if (entry.quote && (!prev.quote || entry.quote.length > prev.quote.length)) {
+            prev.quote = entry.quote;
+          }
+          if (!entry.verifyMismatch && prev.verifyMismatch) {
+            prev.verifyMismatch = false;
+          }
+          return;
+        }
+        if (entries.length >= 3) return;
+        seenKeys.set(dedupKey, entry);
+        entries.push(entry);
       });
       if (!entries.length) {
         const un = def.querySelector('.cit-unresolved');
