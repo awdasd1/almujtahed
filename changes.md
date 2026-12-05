@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.11.6 (نسخة تجريبية)
+
+- **إصلاح خطأ `HTTP Error 400: Bad Request` عند الضغط على زر «✅ إغلاق البحث» ودمج الاستدراكات** (`web_ui/static/js/chat.js`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - كان زر «إغلاق البحث» يمرر حقل `baseMsg.model` كما هو إلى OpenRouter، وإذا كانت الرسالة الأساسية تحمل تسمية عربية وصفية مثل «إعداد نهائي من المحفوظ (بوابة التوثيق)» يرفضها OpenRouter بـ `400 Bad Request`.
+  - أُضيف فحص لصلاحية معرّف النموذج في الواجهة والخادم (`/api/chat/consolidate`) لتجاوز أي تسمية وصفية عربية تلقائيًا واختيار نموذج الاستدراك أو النموذج الافتراضي الصالح (`~anthropic/claude-sonnet-latest`).
+
 ## 1.11.5 (نسخة تجريبية)
 
 - **منع إعادة تشغيل فريق الوكلاء بالكامل عند الاستدراك أو «مسح وإعادة توليد» الاستدراك وتسريع الاستدراك إلى ثوانٍ معدودة** (`web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

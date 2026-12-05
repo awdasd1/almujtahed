@@ -28450,7 +28450,10 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=400, detail="تعذر العثور على نص البحث الأصلي للدمج.")
     if not amendments:
         raise HTTPException(status_code=400, detail="لا توجد استدراكات لدمجها.")
-    model_id = normalize_model_id(str(p.get("model") or "anthropic/claude-sonnet-5.5").strip())
+    _raw_cons_model = str(p.get("model") or "").strip()
+    if not re.match(r"^[~]?[A-Za-z0-9._-]+/[A-Za-z0-9._:-]+$", _raw_cons_model):
+        _raw_cons_model = "~anthropic/claude-sonnet-latest"
+    model_id = normalize_model_id(_raw_cons_model)
     do_print = bool(p.get("print_format", True))
     tr_id = str(p.get("trace_id") or "").strip() or None
 

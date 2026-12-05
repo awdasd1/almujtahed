@@ -13479,8 +13479,11 @@ async function closeAndConsolidateResearch(amendIdx) {
     return;
   }
 
-  // النموذج الأساسي للبحث الأصلي (بدون أي طلبات MCP)
-  const primaryModel = baseMsg.model || amendMsg.model || selectedModel || 'anthropic/claude-sonnet-5.5';
+  // اختيار نموذج أساسي صالح للدمج (تجاوز التسميات العربية مثل «إعداد نهائي من المحفوظ»)
+  const _isValidModelId = (m) => /^[~]?[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+$/.test(String(m || '').trim());
+  const primaryModel = [baseMsg.model, amendMsg.model, selectedModel, '~anthropic/claude-sonnet-latest']
+    .map(m => String(m || '').trim())
+    .find(_isValidModelId) || '~anthropic/claude-sonnet-latest';
   const _provKeys = (typeof readProviderKeys === 'function') ? readProviderKeys() : {};
   const _apiKey = (_provKeys && _provKeys.openrouter) || localStorage.getItem('almojtahed_openrouter_key') || '';
   const container = document.getElementById('chatMessagesContainer') || document.getElementById('chatMessages');
