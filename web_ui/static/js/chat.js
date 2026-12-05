@@ -13480,8 +13480,11 @@ async function closeAndConsolidateResearch(amendIdx) {
   }
 
   // اختيار نموذج أساسي صالح للدمج (تجاوز التسميات العربية مثل «إعداد نهائي من المحفوظ»)
+  const _uiSelectedModel = (document.getElementById('chatModelSelect') && document.getElementById('chatModelSelect').value)
+    || localStorage.getItem('almojtahed_active_chat_model')
+    || '';
   const _isValidModelId = (m) => /^[~]?[a-zA-Z0-9._-]+\/[a-zA-Z0-9._:-]+$/.test(String(m || '').trim());
-  const primaryModel = [baseMsg.model, amendMsg.model, selectedModel, '~anthropic/claude-sonnet-latest']
+  const primaryModel = [baseMsg.model, amendMsg.model, _uiSelectedModel, '~anthropic/claude-sonnet-latest']
     .map(m => String(m || '').trim())
     .find(_isValidModelId) || '~anthropic/claude-sonnet-latest';
   const _provKeys = (typeof readProviderKeys === 'function') ? readProviderKeys() : {};

@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.11.7 (نسخة تجريبية)
+
+- **إصلاح توقّف زر «✅ إغلاق البحث» (`ReferenceError: selectedModel is not defined`)** (`web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - استبدال المتغير غير المعرّف `selectedModel` داخل `closeAndConsolidateResearch` بقراءة آمنة من قائمة النموذج الحالية (`chatModelSelect`) أو التخزين المحلي مع التراجع الآلي إلى نموذج الاستدراك أو `~anthropic/claude-sonnet-latest`.
+
 ## 1.11.6 (نسخة تجريبية)
 
 - **إصلاح خطأ `HTTP Error 400: Bad Request` عند الضغط على زر «✅ إغلاق البحث» ودمج الاستدراكات** (`web_ui/static/js/chat.js`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
