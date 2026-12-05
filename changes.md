@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.11.8 (نسخة تجريبية)
+
+- **إصلاح خطأ `activeProvider is not defined` بعد اكتمال دمج الاستدراكات في «✅ إغلاق البحث» وتسريع عملية الدمج** (`web_ui/static/js/chat.js`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تعريف `_activeProvider` بأمان داخل `closeAndConsolidateResearch` بعد فحص جميع المتغيرات المرجعية في الدالة لضمان عدم إسقاط النسخة المدمجة عند حفظها في المحادثة.
+  - تعطيل طبقة التفكير الزائدة (`thinking_level=None`) في `/api/chat/consolidate` لتسريع دمج النصوص وإعادة ترقيم الحواشي وتقليل زمن الانتظار.
+
 ## 1.11.7 (نسخة تجريبية)
 
 - **إصلاح توقّف زر «✅ إغلاق البحث» (`ReferenceError: selectedModel is not defined`)** (`web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

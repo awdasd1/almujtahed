@@ -13539,11 +13539,12 @@ async function closeAndConsolidateResearch(amendIdx) {
     typingBubble.remove();
     if (!resp.ok) throw new Error(data.detail || 'تعذر إغلاق البحث ودمج الاستدراكات');
 
+    const _activeProvider = localStorage.getItem(ownerStorageKey('almojtahed_active_provider')) || 'openrouter';
     session.messages.push({
       role: 'assistant',
       content: data.reply || '',
       model: data.model || primaryModel,
-      provider: baseMsg.provider || activeProvider,
+      provider: baseMsg.provider || _activeProvider,
       agent_group: '🔒 إغلاق البحث ودمج الاستدراكات (بلا MCP)',
       duration_ms: durMs,
       stage: 'final',

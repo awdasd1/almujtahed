@@ -28489,7 +28489,7 @@ async def api_chat_consolidate(request: Request, payload: Dict[str, Any] = Body(
             temperature=0.2,
             max_tokens=model_max_tok,
             timeout=240,
-            thinking_level="low",
+            thinking_level=None,
         )
         if not (merged or "").strip():
             raise RuntimeError(f"لم يُخرج النموذج الأساسي ({model_id}) نصًا عند إغلاق البحث.")
