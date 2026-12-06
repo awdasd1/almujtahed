@@ -8390,40 +8390,56 @@ def _annals_exhaustive_harvest(
         except Exception:
             pass
 
-    # خريطة بديلة عبر مجلدات shamela4_data إذا لم تكن rel_path في DB
-    base_dir = Path(SHAMELA_DATA_DIR) if "SHAMELA_DATA_DIR" in globals() else Path("/Users/maa/almujtahed-v2/shamela4_data")
-    dir_lookup: Dict[int, Path] = {}
-    for sub in ("25__التاريخ", "26__التراجم-والطبقات", "24__السيرة-النبوية", "28__البلدان-والرحلات"):
-        sd = base_dir / sub
-        if not sd.exists():
-            continue
+    # حل مسارات ملفات pages.jsonl لكل حولية عبر محلّل الجذور المتعدد (_pages_for_book_id)
+    # الذي يدعم ويندوز (shamela_imported والاستخراج الكسول) وماك (shamela4_data) ودوكر بلا مسار ثابت (1.13.6)
+    resolved_dirs: Dict[int, Tuple[Path, str]] = {}
+
+    def _resolve_one_annal(bid_i: int) -> Tuple[int, Optional[Path], str]:
         try:
-            for item in sd.iterdir():
-                if item.is_dir() and "__" in item.name:
-                    p_id = item.name.split("__", 1)[0]
-                    if p_id.isdigit():
-                        dir_lookup[int(p_id)] = item
+            rel_f, pf = _pages_for_book_id(bid_i)
+            if pf is not None and pf.is_file():
+                return bid_i, pf.parent, (rel_f or f"{pf.parent.parent.name}/{pf.parent.name}")
         except Exception:
             pass
+        # مسار احتياطي مباشر عبر _shamela_roots إذا وُجدت rel_path
+        bmeta_i = meta_map.get(bid_i) or {}
+        rp_i = str(bmeta_i.get("rel_path") or "").replace("\\", "/").replace("shamela4_data/", "").strip("/")
+        if rp_i:
+            for _rt in _shamela_roots():
+                _cand = _rt / rp_i
+                if (_cand / "pages.jsonl").is_file():
+                    return bid_i, _cand, rp_i
+        return bid_i, None, ""
+
+    if cand_bids:
+        try:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(cand_bids))) as _rex:
+                for _rbid, _rbdir, _rrel in _rex.map(_resolve_one_annal, cand_bids):
+                    if _rbdir is not None:
+                        resolved_dirs[_rbid] = (_rbdir, _rrel)
+        except Exception:
+            for _rbid in cand_bids:
+                _, _rbdir, _rrel = _resolve_one_annal(_rbid)
+                if _rbdir is not None:
+                    resolved_dirs[_rbid] = (_rbdir, _rrel)
 
     all_records: List[Dict[str, Any]] = []
     books_scanned = 0
 
     for bid in cand_bids:
         bmeta = meta_map.get(bid) or {}
-        bdir = dir_lookup.get(bid)
-        if bdir is None and bmeta.get("rel_path"):
-            cand_p = base_dir / bmeta["rel_path"]
-            if cand_p.is_dir():
-                bdir = cand_p
-        if bdir is None or not (bdir / "pages.jsonl").exists():
+        _rinfo = resolved_dirs.get(bid)
+        if not _rinfo:
+            continue
+        bdir, _found_rel = _rinfo
+        if not (bdir / "pages.jsonl").is_file():
             continue
 
         books_scanned += 1
         btitle = bmeta.get("title") or bdir.name.split("__", 1)[-1].replace("-", " ")
         bauthor = bmeta.get("author") or ""
         bdeath = int(bmeta.get("death") or 0)
-        rel_path_str = bmeta.get("rel_path") or f"{bdir.parent.name}/{bdir.name}"
+        rel_path_str = _found_rel or bmeta.get("rel_path") or f"{bdir.parent.name}/{bdir.name}"
 
         try:
             pages_list: List[Dict[str, Any]] = []
@@ -8635,9 +8651,9 @@ def _annals_exhaustive_harvest(
                     "annal_header": ann_lbl,
                     "authority_layer": "الحوليات التاريخية الكبرى (الرصد الاستقصائي)",
                 })
-                if len(cits_out) >= 72:
+                if len(cits_out) >= 160:
                     break
-        if len(cits_out) >= 72:
+        if len(cits_out) >= 160:
             break
 
     dt = time.monotonic() - t0
@@ -33998,8 +34014,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _pre_cits = [c for c in (prefetched_cits or []) if isinstance(c, dict) and c.get("book_id")]
             # تطبيق حارس السقف الزمني (من–إلى) وحدّ التوازن للكتاب (5 مقاطع للأصول، وسقف 2 فقط لكتب الأطراف والتخريج الوسيطة — 1.13.5)
             _is_annals_ag = any(k in ag_name_l for k in ("حوليات", "الحوليات", "الوقائع")) or "tarikh_annals" in str(ag.get("id") or "").lower()
-            _bk_cap_pre = 10 if _is_annals_ag else (5 if _deep_mode_ag else 4)
-            _tot_cap_pre = 72 if _is_annals_ag else (68 if _deep_mode_ag else 48)
+            _bk_cap_pre = 22 if _is_annals_ag else (5 if _deep_mode_ag else 4)
+            _tot_cap_pre = 160 if _is_annals_ag else (68 if _deep_mode_ag else 48)
             _INDEX_MEDIATOR_BIDS = {4255, 2025, 5649, 8201, 1389, 5765, 4276, 5927, 2017, 8040}
             if _pre_cits:
                 _pre_kept: List[Dict[str, Any]] = []
@@ -34056,7 +34072,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 _def_h_rnds = 3 if (_deep_mode_ag or _is_hadith_ag) else 2
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 4))
                 # في الوضع العادي يكفي جولتان عند وفرة الشواهد؛ وفي الوضع العميق متى توفرت ≥ 16 صفحة مقلَّبة تكفي جولتان جراحيتان سريعتان بدل 3 (1.13.2)
-                if len(_pre_cits) >= 16:
+                if _is_annals_ag and isinstance(_benchmark_plan, dict) and int(_benchmark_plan.get("_annals_events_count") or 0) >= 20:
+                    max_rnds = 1
+                elif len(_pre_cits) >= 16:
                     max_rnds = min(max_rnds, 2)
                 elif _deep_mode_ag:
                     max_rnds = max(max_rnds, 3)
@@ -35134,8 +35152,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _ann_dig = str(_benchmark_plan["_annals_chronological_digest"])[:55000]
             _ann_cnt = int(_benchmark_plan.get("_annals_events_count") or 0)
             agent_routing_instruction += (
-                f"\n📅 [ميثاق الرصد الحولي الكرونولوجي الاستقصائي المجهَّز للحسابات الفلكية الحديثة (1.13.5 — {_ann_cnt} حادثة مؤرخة مستخرجة آليًا)]:\n"
-                "- **إلزام الاستيعاب الكرونولوجي الكامل:** أُرفق لك أدناه «السجل الحولي الكرونولوجي المستقصى» من أمهات الحوليات في الشاملة بعد التقليب العكسي لرأس الحولية «ثم دخلت سنة...» ومطلع الشهر الهجري والتحويل الميلادي التقريبي. يُمنع الاقتصار على 5 أو 10 أمثلة! استوعب **أوسع سجل كرونولوجي منظم** يشمل الحوادث المرصودة مرتبةً تصاعديًا حسب القرون والسنين والشهور.\n"
+                f"\n📅 [ميثاق الرصد الحولي الكرونولوجي الاستقصائي المجهَّز للحسابات الفلكية الحديثة (1.13.6 — {_ann_cnt} حادثة مؤرخة مستخرجة آليًا)]:\n"
+                "- **إلزام الاستيعاب الكرونولوجي الكامل (حتى في العمق المتوسط!):** أُرفق لك أدناه «السجل الحولي الكرونولوجي المستقصى» من أمهات الحوليات في الشاملة بعد التقليب العكسي لرأس الحولية «ثم دخلت سنة...» ومطلع الشهر الهجري والتحويل الميلادي التقريبي. **يُمنع منعًا باتًا الاقتصار على 5 أو 15 مثالًا أو الاعتذار عن قلة الشواهد أو ادعاء عدم وجود تقليب عكسي!** استوعب **كامل السجل الكرونولوجي** للحوادث المرصودة أدناه مرتبةً تصاعديًا حسب القرون والسنين والشهور في جدول HTML منظم وكامل.\n"
                 "- **الحقول الثمانية الإلزامية لجدول الرصد الصالح للحسابات الفلكية الحديثة (NASA Canon / Meeus):** اعرض في صلب البحث **جدولًا/سجلًا زمنيًا رئيسيًا شاملًا** يتضمن لكل حادثة: (١) السنة الهجرية ومطلع حوليتها، (٢) الشهر واليوم **ويوم الأسبوع** (مفتاح التحقق الفلكي)، (٣) التاريخ الميلادي التقريبي (يولياني/غريغوري)، (٤) نوع الظاهرة (كسوف شمس / خسوف قمر)، (٥) وقت اليوم ومدته، (٦) قرائن الكلية والشدة (إظلام، بدو النجوم، إيقاد السرج، مقدار المنكسف)، (٧) **مدينة/إقليم الرصد** (بغداد، دمشق، القاهرة، مكة، الأندلس...)، (٨) المصادر الموثقة بالجزء والصفحة مع التمييز الصريح بين **الشاهد المعاصر للحدث** و**الناقل المتأخر**.\n"
                 "- **التحليل النقدي المقارن بين الحوليات:** خصّص مبحثًا للمقارنة بين الحوليات في الحوادث المتكررة أو المتعارضة في السنة/الشهر/اليوم (مثل مقارنة الطبري والمنتظم والكامل والبداية والنهاية وتاريخ الإسلام والسلوك وإنباء الغمر وبدائع الزهور)، مع بيان القواعد المنهجية لمطابقة هذا الرصد التراثي بالحسابات الفلكية الحديثة (فرق الرؤية الشرعية، التقويم الهجري الاصطلاحي مقابل الرؤية، أثر خط العرض والطول على مسار الكسوف الكلي/الجزئي).\n"
                 "- **ضابط الصدق الحرفي:** لا تختلق تاريخًا ولا رقم صفحة ولا حسابًا فلكيًا غير موجود في السجل المرفق أدناه أو تقارير الوكلاء؛ وكل مصدر تُحيل إليه يكون بإحالته القياسية الحرفية (`#book_id العنوان (الجزء-الصفحة)`).\n\n"
