@@ -12966,8 +12966,8 @@ _MCP_CURATED_SURFACE = (
     # ملاحظة: fiqh_dossier يدعم discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'
     # مع بقاء الأدوات المباشرة usul_dossier/aqeedah_dossier/qawaid_dossier/tafsir_dossier متاحة عبر _mcp_dispatch
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
-    # 2) البحث الشامل والدفعي وفهرس العناوين الحقيقي (3)
-    "search_library", "search_batch", "search_headings",
+    # 2) الاستكشاف والبحث الشامل والدفعي والجرد الاستقصائي العام وفهرس العناوين الحقيقي (6)
+    "list_books", "search_library", "search_in_book", "scan_books_exhaustive", "search_batch", "search_headings",
     # 3) القراءة الدفعية والتحقق الدفعي والمرجعيات وفهرس الكتاب (4)
     "read_pages_batch", "verify_batch", "madhhab_authorities", "get_book_toc",
 )
@@ -27285,6 +27285,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                     max_rounds: int = 24,
                     temperature: float = 0.2,
                     read_fn: Any = None,
+                    enforced_death_min: Optional[int] = None,
                     enforced_death_max: Optional[int] = None,
                     enforced_book_ids: Optional[List[int]] = None,
                     allowed_read_book_ids: Optional[List[int]] = None,
@@ -27481,13 +27482,27 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             "message": f"عُطّلت أداة الدوسيه العام ({mname}) لوجود نطاق كتب محدد لهذا الوكيل؛ التزم بالبحث في كتب النطاق فقط.",
                             "allowed_book_ids": list(_scoped_ids)[:50],
                         }
-                # فرض سقف سنة الوفاة حتميًا على أدوات الشاملة (البحث والدوسيهات وفتح الصفحات والتحقق)
+                # فرض نطاق سنة الوفاة (من–إلى) حتميًا على أدوات الشاملة (البحث والاستكشاف والجرد وفتح الصفحات والتحقق — 1.14.0)
                 _blocked_dm_resp = None
                 _blocked_dm_items: List[Dict[str, Any]] = []
                 if enforced_death_max and mapped.get("kind") != "tavily":
                     args, _blocked_dm_resp, _blocked_dm_items = _enforce_mcp_call_death_max(
                         mname, args, int(enforced_death_max)
                     )
+                if (enforced_death_min or enforced_death_max) and mapped.get("kind") != "tavily":
+                    if mname in ("list_books", "scan_books_exhaustive"):
+                        if enforced_death_min:
+                            cur_dmin = args.get("death_min")
+                            args["death_min"] = max(int(cur_dmin or 0), int(enforced_death_min))
+                        if enforced_death_max:
+                            cur_dmax = args.get("death_max")
+                            args["death_max"] = min(int(cur_dmax), int(enforced_death_max)) if cur_dmax else int(enforced_death_max)
+                    elif enforced_death_min and mname in ("search_in_book", "locate_in_book", "get_book_toc"):
+                        _bchk = _book_id_value(args.get("book") or args.get("book_id"))
+                        if _bchk:
+                            _ok_r, _why_r = _mcp_book_passes_death_range(_bchk, death_min=int(enforced_death_min), death_max=int(enforced_death_max) if enforced_death_max else None)
+                            if not _ok_r:
+                                _blocked_dm_resp = {"status": "blocked_by_death_range", "message": f"الكتاب #{_bchk} خارج نطاق سنة الوفاة ({enforced_death_min}–{enforced_death_max or '∞'}هـ)."}
                 # ضبط وضع الاختصار التلقائي على الدوسيهات في مستوى «مختصر» للحفاظ على التوكنات
                 if depth_norm == "brief" and mname in _MCP_BRIEF_CAPABLE_TOOLS:
                     args["brief"] = True
@@ -27649,7 +27664,8 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                 with _collect_lock:
                                     _harvest_mcp_result_citations(
                                         _res_obj, collected_cites, collected_seen,
-                                        limit=(120 if depth_norm == "detailed" else 80),
+                                        limit=(200 if mname == "scan_books_exhaustive" else (140 if depth_norm == "detailed" else 90)),
+                                        per_book_cap=(24 if mname == "scan_books_exhaustive" else 8),
                                     )
                             _cached_hit = bool(_res_obj.get("_cached") or _res_obj.get("cached"))
                             if _res_obj.get("texts_attached") is not None:
@@ -32235,6 +32251,210 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
         return {**base, "reply": f"⚠️ تعذر إتمام الاستدراك العلمي عبر المكتبة الشاملة: {exc}"}
 
 
+_UNIFIED_MCP_CORE_TOOLS = [
+    "list_books",
+    "search_library",
+    "get_book_toc",
+    "search_in_book",
+    "read_pages_batch",
+    "scan_books_exhaustive",
+]
+
+
+def _run_unified_mcp_research(
+    req: "ChatRequest",
+    request: Request,
+    search_query: str,
+    mcp_contract: Dict[str, Any],
+    group_director: Optional[Dict[str, Any]],
+    active_agents: List[Dict[str, Any]],
+    api_key: str,
+) -> Dict[str, Any]:
+    """محرك MCP الموحد الخفيف الشامل لجميع الفنون (v1.14.0):
+    نموذج قائد واحد يقود 6 أدوات شاملة عامة خارقة (list_books, search_library, get_book_toc,
+    search_in_book, read_pages_batch بسلسلة العناوين الحاكمة، scan_books_exhaustive للجرد الاستقصائي
+    الشامل لأي موضوع أو فن) + ختم وتوثيق حواشٍ حتمي قابل للنقر — بلا كود مخصص لفن واحد ولا بطء تعدد الوكلاء."""
+    t0 = time.monotonic()
+    tid = _current_trace_id()
+    grp = req.agent_group if isinstance(req.agent_group, dict) else {}
+    group_name = str(grp.get("name") or mcp_contract.get("title") or "⚡ محرك MCP الموحد").strip()
+
+    # اختيار النموذج القائد (نموذج مدير المشروع أو نموذج المحادثة) ومستوى تفكيره
+    leader_model = normalize_model_id(
+        (group_director or {}).get("model")
+        or mcp_contract.get("engineer_model")
+        or req.model
+        or "~anthropic/claude-sonnet-latest"
+    )
+    leader_thinking = str(
+        (group_director or {}).get("thinking")
+        or req.thinking_level
+        or "medium"
+    ).strip() or "medium"
+
+    death_min = _parse_death_year(getattr(req, "death_min", None) or mcp_contract.get("death_min") or grp.get("death_min"))
+    death_max = _parse_death_year(req.death_max or mcp_contract.get("death_max") or grp.get("death_max"))
+    ev_min = getattr(req, "event_year_min", None) or mcp_contract.get("event_year_min") or grp.get("event_year_min")
+    ev_max = getattr(req, "event_year_max", None) or mcp_contract.get("event_year_max") or grp.get("event_year_max")
+    depth_norm = _normalize_research_depth(req.research_depth or mcp_contract.get("depth") or "medium") or "medium"
+    allow_tarjih = bool(mcp_contract.get("allow_tarjih", True))
+    output_format = str(mcp_contract.get("output_format") or ("footnotes" if req.print_format else "narrative")).strip().lower()
+    want_print = (output_format != "narrative")
+
+    # تجميع الكتب المرشحة في المشروع كرفّ انطلاق سريع (مع حرية النموذج في اكتشاف كتب إضافية بـ list_books)
+    seed_books: List[str] = []
+    seen_sb = set()
+    for _ag in ([group_director] if group_director else []) + list(active_agents or []):
+        for _b in ((_ag or {}).get("booksScope") or (_ag or {}).get("books") or []):
+            bs = str(_b or "").strip()
+            if bs and bs not in seen_sb:
+                seen_sb.add(bs)
+                seed_books.append(bs)
+
+    want_web = bool(getattr(req, "web_search", False))
+    tavily_key = _resolve_tavily_key_for_req(req, request) if want_web else ""
+    tools, mapping = _inmemory_almoghni_mcp_tools(_UNIFIED_MCP_CORE_TOOLS, include_web=bool(want_web and tavily_key))
+
+    if tid:
+        _trace_event(
+            tid, stage="server", action="unified_mcp_start",
+            label=f"انطلاق محرك MCP الموحد الخفيف ({leader_model} · {len(tools)} أدوات عامة)",
+            model=leader_model,
+            detail=f"عمق: {depth_norm} | وفاة: {death_min or '∞'}–{death_max or '∞'}هـ",
+        )
+
+    # ميثاق واحد صافٍ وعام لجميع الفنون (دون تضارب مواثيق ولا ترقيع خاص بموضوع)
+    time_line = ""
+    if death_min or death_max:
+        time_line = (
+            f"\n- **الحد الزمني للمؤلفين (مفروض حتميًا على الأدوات):** "
+            + (f"من سنة {death_min}هـ " if death_min else "")
+            + (f"حتى سنة {death_max}هـ" if death_max else "")
+            + " — لا تستشهد بأي مؤلف خارج هذا النطاق."
+        )
+    ev_line = ""
+    if ev_min or ev_max:
+        ev_line = f"\n- **نطاق سنوات الحوادث المطلوب:** من سنة {ev_min or 'البداية'}هـ إلى سنة {ev_max or 'النهاية'}هـ."
+    books_line = ""
+    if seed_books:
+        books_line = (
+            "\n- **رفّ الانطلاق المقترح للمشروع (ويمكنك اكتشاف كتب إضافية عبر `list_books` في أي قسم متى احتجت):**\n  "
+            + " ؛ ".join(seed_books[:24])
+        )
+    tarjih_line = (
+        "- **الموقف النقدي:** بيّن الأقوال أو الروايات ومستند كل منها، ثم رجّح بدليل علمي منضبط عند الاقتضاء."
+        if allow_tarjih else
+        "- **الموقف النقدي:** اعرض الأقوال والروايات بأمانة وتوثيق كامل دون ترجيح إلزامي (التزامًا برغبة الباحث)."
+    )
+    depth_line = {
+        "brief": "- **العمق:** مختصر مركز ومحكم (1000–2000 كلمة) مباشر في صلب المطلوب.",
+        "medium": "- **العمق:** متوسط متوازن ومستوعب (2500–5000 كلمة) يجمع الشمول والإحكام دون إطناب.",
+        "detailed": "- **العمق:** استقصائي معمّق (4500–9000 كلمة) مستوعب للأصول والفروع والشواهد بلا حشو إنشائي.",
+    }.get(depth_norm, "")
+
+    unified_guidance = (
+        "أنت باحث محقق رفيع المستوى تقود مكتبة الشاملة مباشرة عبر 6 أدوات MCP عامة عالية الدقة.\n\n"
+        "### منهجك البحثي الموحّد (صالح لكل فن وموضوع):\n"
+        "1. **اكتشاف الأصول (`list_books`):** إذا احتجت كتبًا أساسية إضافية في الفن أو القسم (تاريخ، فقه، حديث، علل، تفسير، أصول، عقيدة، لغة، بلدان، تراجم...) فاستدعِ `list_books` فورًا لاستكشاف أرقام الكتب المناسبة ضمن نطاق الوفاة.\n"
+        "2. **البحث والجرد الحقيقي (`search_library`, `search_in_book`, `scan_books_exhaustive`):**\n"
+        "   - للبحث اللفظي السريع استعمل `search_library` بعبارات قصيرة دلالية (2–3 كلمات) أو `search_in_book` داخل كتاب محدد.\n"
+        "   - **متى احتاج السؤال جردًا استقصائيًا عبر عشرات الكتب** (رصد حوادث عبر قرون، تتبع مصطلح، جرد روايات أو شواهد أو تراجم أو مسائل...)، استدعِ **`scan_books_exhaustive`** مرة أو مرتين مع قائمة `book_ids` (حتى 35 كتابًا) ونمط عربي مرن (`pattern`) و`exclude_pattern` عند استثناء نوع معين (مثل استثناء خسوف القمر عند طلب كسوف الشمس فقط) — ستُرجع الأداة النتائج من كل الكتب في ثوانٍ مرفقةً بسلسلة العناوين الحاكمة `heading_chain`!\n"
+        "3. **التحقق من السياق الكامل (`read_pages_batch`, `get_book_toc`):**\n"
+        "   - لفتح أي نص محوري أو التأكد من تمامه استدعِ `read_pages_batch` مع `prev_pages=1` و`next_pages=1` (أو `scope='section'`).\n"
+        "   - اعتمد دائمًا حقل **`heading_chain`** (سلسلة الأبواب أو مطلع الحولية والشهر) لتحديد موضع الخبر أو المسألة بدقة دون تخمين.\n"
+        "4. **التحرير العلمي المحكم والصدق الحرفي المطلق:**\n"
+        "   - ادخل في البحث مباشرةً بلا مقدمات إجرائية أو ذكر أسماء الأدوات.\n"
+        "   - إن كان المطلوب رصدًا زمنيًا أو مقارنة أو جردًا استقصائيًا، فاجعل **جدول HTML منظمًا كاملًا (`<table>`)** عمودَ البحث الفقري يشمل جميع العناصر المرصودة مرتبةً دون اختصار مخل ولا تكرار إنشائي ممل.\n"
+        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات؛ وكل إحالة تكون بالصيغة القياسية الحرفية كما أعادتها الأداة.\n"
+        f"\n### عقد هذا المشروع:\n"
+        f"- **المشروع:** {group_name}"
+        f"{time_line}{ev_line}{books_line}\n"
+        f"{tarjih_line}\n"
+        f"{depth_line}"
+    )
+    if want_print:
+        unified_guidance += "\n\n" + _MCP_PRINT_RULE
+    if getattr(req, "is_amendment", False):
+        unified_guidance += "\n\n" + _AMENDMENT_CRITICAL_VERIFY_RULE
+
+    # تحضير الرسائل مع توسيع الأمر القصير «ابحث» إلى عنوان المسألة
+    dialog_msgs = [{"role": m.role, "content": m.content} for m in req.messages
+                   if m.role in ("user", "assistant") and (m.content or "").strip()]
+    if dialog_msgs and dialog_msgs[-1]["role"] == "user" and len(dialog_msgs[-1]["content"].strip().split()) <= 3 and search_query:
+        dialog_msgs[-1] = {"role": "user", "content": search_query}
+
+    max_rnds = 16 if depth_norm == "detailed" else (12 if depth_norm == "medium" else 6)
+    out = _mcp_model_loop(
+        key=api_key,
+        model=leader_model,
+        request=request,
+        messages=dialog_msgs,
+        tools=tools,
+        mapping=mapping,
+        thinking_level=leader_thinking,
+        guidance=unified_guidance,
+        max_rounds=max_rnds,
+        temperature=float(req.temperature if req.temperature is not None else 0.2),
+        enforced_death_min=death_min,
+        enforced_death_max=death_max,
+        research_depth=depth_norm,
+        tavily_key=tavily_key or None,
+        collect_citations=True,
+    )
+
+    reply_text = _strip_procedural_meta_sections(out.get("text") or "")
+    _unres, _pstats = 0, {}
+    if want_print and reply_text:
+        try:
+            reply_text, _unres, _pstats = _mcp_print_finalize(reply_text, api_key)
+            print(
+                f"🖨 [Unified MCP Print] {group_name}: {_pstats.get('defs', 0)} حاشية، "
+                f"{_pstats.get('with_icon', 0)} مختومة بزر تصفح، {_unres} لم تُحلّ",
+                flush=True,
+            )
+        except Exception as exc:
+            print(f"🖨 [Unified MCP Print] تعذرت الطباعة ({exc}) — أُبقي الأصل", flush=True)
+
+    cits_collected = list(out.get("citations") or [])
+    dur_ms = int((time.monotonic() - t0) * 1000)
+    audit_obj = _build_research_audit(
+        reply_text,
+        round_log=out.get("round_log"),
+        print_stats=_pstats,
+        unresolved=_unres,
+        duration_sec=round(dur_ms / 1000.0, 1),
+        model=leader_model,
+        stages=["محرك MCP الموحد", depth_norm],
+    )
+    if tid:
+        _trace_event(
+            tid, stage="done", action="completed",
+            label=f"اكتمل البحث بالمحرك الموحد في {round(dur_ms / 1000.0, 1)}ث ({out.get('rounds', 0)} جولات، {len(cits_collected)} شاهدًا)",
+            model=leader_model,
+            latency_ms=float(dur_ms),
+        )
+    print(
+        f"⚡ [Unified MCP Done] «{group_name}» ({leader_model}) في {round(dur_ms / 1000.0, 1)}ث — "
+        f"{out.get('rounds', 0)} جولات، {len(cits_collected)} شاهدًا، {len(reply_text.split())} كلمة",
+        flush=True,
+    )
+    return {
+        "reply": reply_text,
+        "model": leader_model,
+        "provider": req.provider or "openrouter",
+        "thinking_level": leader_thinking,
+        "agent_group": group_name,
+        "witnesses": cits_collected[:80],
+        "citations": cits_collected[:80],
+        "tool_trace": out.get("trace") or [],
+        "round_log": out.get("round_log") or [],
+        "research_audit": audit_obj,
+        "duration_ms": dur_ms,
+        "unified_mcp": True,
+        "request_trace": _trace_snapshot(tid) if tid else None,
+    }
+
+
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
     إضافته (تفكيره وسياقه) بأدواته المختارة — مجردًا إن عُطّلت الأدوات
@@ -33240,6 +33460,28 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         _mc_ancs = [str(x).strip() for x in (_mc_brief.get("classical_anchors") or []) if str(x).strip()]
         if _mc_ancs and not req.retrieval_anchors:
             req.retrieval_anchors = _mc_ancs[:10]
+
+        # 🚀 محرك MCP الموحد الخفيف لجميع الفنون (v1.14.0):
+        # نموذج قائد واحد يقود 6 أدوات شاملة عامة (list_books, search_library, get_book_toc, search_in_book,
+        # read_pages_batch بسلسلة العناوين الحاكمة، scan_books_exhaustive للجرد الاستقصائي الشامل) + ختم حواشٍ حتمي!
+        _is_unified_mcp = bool(
+            _grp_engine == "unified_mcp"
+            or str((_mcp_contract or {}).get("execution_mode") or "").strip().lower() == "unified_mcp"
+        )
+        if _is_unified_mcp and not req.graph_only and not req.table_only and not req.reading_assistant:
+            _uni_key = owner_openrouter_key(request, req.api_key)
+            if not _uni_key:
+                raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الإعدادات.")
+            return _run_unified_mcp_research(
+                req=req,
+                request=request,
+                search_query=search_query,
+                mcp_contract=_mcp_contract,
+                group_director=_group_director,
+                active_agents=active_agents,
+                api_key=_uni_key,
+            )
+
         _is_scoped_mcp_team = bool(
             _grp_engine in ("mcp", "scoped_mcp", "mcp_fast")
             or bool(_mcp_contract)
@@ -47620,6 +47862,9 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     pace = str(spec.get("pace") or "balanced").strip().lower()
     if pace not in ("fast", "balanced", "deep"):
         pace = "balanced"
+    execution_mode = str(spec.get("execution_mode") or "unified_mcp").strip().lower()
+    if execution_mode not in ("unified_mcp", "multi_agent"):
+        execution_mode = "unified_mcp"
 
     domain_opts = [str(x).strip().lower() for x in (spec.get("domain_options") or []) if str(x).strip()]
     domain_custom = str(spec.get("domain_custom") or "").strip()
@@ -48187,11 +48432,16 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "issue_title": issue_title,
         "issue_briefing": issue_briefing,
         "output_format": output_format,
+        "execution_mode": execution_mode,
     }
 
+    _eff_dispatch_engine = "unified_mcp" if execution_mode == "unified_mcp" else "mcp"
     unique_models = list(dict.fromkeys([a["model"] for a in full_agents_list if a.get("model")]))
     group_id = f"group_mcp_eng_{ts_id}"
     group_desc = (
+        f"محرك MCP الموحد الخفيف لجميع الفنون: نموذج قائد واحد ({director_agent['model']}) يقود 6 أدوات شاملة عامة + توثيق حواشٍ حتمي "
+        f"({'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
+        if _eff_dispatch_engine == "unified_mcp" else
         f"فريق MCP هندسي متكامل: مدير مشروع + مدير أدوات + {len(workers)} وكيلًا تخصصيًا "
         f"({len(unique_models)} نماذج متنوعة حسب الاختصاص، {'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
     )
@@ -48200,7 +48450,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "name": f"⚡ {proj_title}",
         "desc": group_desc,
         "description": group_desc,
-        "dispatch_engine": "mcp",
+        "dispatch_engine": _eff_dispatch_engine,
         "death_min": death_min,
         "death_max": death_max,
         "event_year_min": event_year_min,
@@ -48235,7 +48485,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "id": group_id,
             "name": agent_group["name"],
             "desc": group_desc,
-            "dispatch_engine": "mcp",
+            "dispatch_engine": _eff_dispatch_engine,
             "death_min": death_min,
             "death_max": death_max,
             "event_year_min": event_year_min,

@@ -699,9 +699,73 @@ def get_page_range(book: Any, start_page: int, end_page: int, part: Optional[str
         "pages": pages_data
     }
 
-def get_book_toc(book: Any) -> Dict[str, Any]:
+def _heading_chain_for_page_id(toc_rows: List[Dict[str, Any]], target_page_id: Any) -> Dict[str, Any]:
+    """استخراج سلسلة العناوين الهرمية الحاكمة لأي صفحة في أي كتاب من فهرس toc.jsonl
+    مع فرز page_id والبحث الثنائي وتتبع parent_id — تعمل لكل الـ 40 قسمًا (حوليات، فقه، تفسير، تراجم، لغة...) (1.14.0)."""
+    if not toc_rows or target_page_id is None:
+        return {"heading": None, "heading_chain": [], "page_id": None}
+    try:
+        tpid = int(target_page_id)
+    except Exception:
+        return {"heading": None, "heading_chain": [], "page_id": None}
+
+    by_tid: Dict[Any, Dict[str, Any]] = {}
+    sortable: List[Tuple[int, int, Dict[str, Any]]] = []
+    for idx_r, row in enumerate(toc_rows):
+        if not isinstance(row, dict):
+            continue
+        tid = row.get("title_id")
+        if tid is not None:
+            by_tid[tid] = row
+        pid = row.get("page_id")
+        if pid is not None:
+            try:
+                sortable.append((int(pid), idx_r, row))
+            except Exception:
+                pass
+    if not sortable:
+        return {"heading": None, "heading_chain": [], "page_id": None}
+    sortable.sort(key=lambda x: (x[0], x[1]))
+
+    # بحث ثنائي عن آخر عنوان page_id <= target_page_id
+    lo, hi = 0, len(sortable) - 1
+    best_idx = -1
+    while lo <= hi:
+        mid = (lo + hi) // 2
+        if sortable[mid][0] <= tpid:
+            best_idx = mid
+            lo = mid + 1
+        else:
+            hi = mid - 1
+    if best_idx < 0:
+        return {"heading": None, "heading_chain": [], "page_id": None}
+
+    leaf_pid, _, leaf_row = sortable[best_idx]
+    chain: List[str] = []
+    seen_tids = set()
+    cur = leaf_row
+    for _ in range(6):
+        if not isinstance(cur, dict):
+            break
+        t_txt = str(cur.get("title_text") or "").strip()
+        if t_txt and (not chain or chain[-1] != t_txt):
+            chain.append(t_txt)
+        par_id = cur.get("parent_id")
+        if par_id is None or par_id in seen_tids:
+            break
+        seen_tids.add(par_id)
+        cur = by_tid.get(par_id)
+    chain.reverse()
+    return {
+        "heading": {"title": str(leaf_row.get("title_text") or "").strip(), "page_id": leaf_pid},
+        "heading_chain": chain,
+        "page_id": leaf_pid,
+    }
+
+
+def get_book_toc(book: Any, query: str = "", limit: int = 200) -> Dict[str, Any]:
     """
-    أداة 2: استخراج شجرة الأبواب وفهرس المحتويات للكتاب.
+    أداة 2: استخراج شجرة الأبواب وفهرس المحتويات للكتاب (مع دعم التصفية بكلمة query وترقيم الجزء والصفحة — 1.14.0).
     """
     rb = _readable_book(book)
     if not rb:
@@ -711,17 +775,54 @@ def get_book_toc(book: Any) -> Dict[str, Any]:
     if not rows:
         return {"status": "ok", "message": "لا يتوفر ملف فهرس أبواب منفصل لهذا الكتاب.", "toc": []}
 
-    toc_items = [{
-        "title": item.get("title_text", ""),
-        "page_id": item.get("page_id"),
-        "shamela_title_id": item.get("shamela_title_id")
-    } for item in rows]
+    # خريطة page_id -> (part, page_num) لكي يرى النموذج رقم الجزء والصفحة مباشرة في الفهرس
+    pid_to_loc: Dict[int, Tuple[Any, Any]] = {}
+    for e in (rb.get("entries") or []):
+        epid = e.get("page_id")
+        if epid is not None:
+            try:
+                pid_to_loc[int(epid)] = (e.get("part"), e.get("page_num"))
+            except Exception:
+                pass
 
+    q_clean = clean_arabic_text(query or "")
+    q_words = [w for w in q_clean.split() if len(w) >= 2]
+    sorted_rows = sorted(
+        [r for r in rows if isinstance(r, dict)],
+        key=lambda r: int(r["page_id"]) if str(r.get("page_id") or "").lstrip("-").isdigit() else 10**12,
+    )
+    toc_items = []
+    for item in sorted_rows:
+        t_raw = str(item.get("title_text") or "").strip()
+        if q_words:
+            t_norm = clean_arabic_text(t_raw)
+            if not (q_clean in t_norm or all(w in t_norm for w in q_words)):
+                continue
+        pid = item.get("page_id")
+        part_v, pnum_v = (None, None)
+        if pid is not None:
+            try:
+                part_v, pnum_v = pid_to_loc.get(int(pid), (None, None))
+            except Exception:
+                pass
+        rec = {
+            "title": t_raw,
+            "page_id": pid,
+            "shamela_title_id": item.get("shamela_title_id"),
+        }
+        if part_v not in (None, ""):
+            rec["part"] = part_v
+        if pnum_v is not None:
+            rec["page_num"] = pnum_v
+        toc_items.append(rec)
+
+    cap = max(10, min(int(limit or 200), 400))
     return {
         "status": "ok",
         "book_title": _readable_title(rb, book),
+        "query": query or "",
         "total_headings": len(toc_items),
-        "toc": toc_items[:400]  # إرجاع أول 400 عنوان وباب رئيسي
+        "toc": toc_items[:cap],
     }
 
 
@@ -2493,6 +2594,20 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
     entries = rb["entries"]
     clean_q = clean_arabic_text(query)
     q_words = clean_q.split()
+    _card_sb = resolve_book(book) or {}
+    _bid_sb = _card_sb.get("book_id")
+    _title_sb = _card_sb.get("title") or _readable_title(rb, book)
+    _author_sb = _card_sb.get("author") or _readable_author(rb, book)
+    _toc_sb = rb["toc"]() or []
+
+    def _enrich_hit(h_obj: Dict[str, Any], entry: Dict[str, Any]) -> Dict[str, Any]:
+        hc = _heading_chain_for_page_id(_toc_sb, entry.get("page_id"))
+        h_obj["book_id"] = _bid_sb
+        h_obj["title"] = _title_sb
+        h_obj["author"] = _author_sb
+        h_obj["heading_chain"] = hc.get("heading_chain") or []
+        h_obj["citation_markdown"] = _format_markdown_citation(_title_sb, h_obj.get("part"), h_obj.get("page_num"), _bid_sb)
+        return h_obj
 
     def _hit(entry, body):
         clean_b = clean_arabic_text(body)
@@ -2507,8 +2622,10 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
             m = re.search(flex, clean_plain)
             if m:
                 snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
-        return {"part": entry["part"], "page_num": entry["page_num"],
-                "seq": entry["seq"], "snippet": snippet}
+        return _enrich_hit(
+            {"part": entry["part"], "page_num": entry["page_num"], "seq": entry["seq"], "snippet": snippet},
+            entry,
+        )
 
     hits = []
     if rb.get("direct") and rb.get("search"):
@@ -2520,14 +2637,15 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
                 h = _index_hit(entry, (_fetched.get(entry["seq"]) or {}).get("body", ""),
                                clean_q, q_words)
                 if h:
-                    hits.append(h)
+                    hits.append(_enrich_hit(h, entry))
                     if len(hits) >= limit:
                         break
         except Exception as e:
             return {"error": f"فشل البحث داخل الكتاب: {e}"}
         return {
             "status": "ok",
-            "book_title": _readable_title(rb, book),
+            "book_id": _bid_sb,
+            "book_title": _title_sb,
             "query": query,
             "results_count": len(hits),
             "results": hits
@@ -2668,12 +2786,53 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
-            "name": "get_book_toc",
-            "description": "استعراض شجرة الأبواب وفهرس المحتويات للكتاب لمعرفة مواضع الأبواب والفصول وتوزيع المسائل.",
+            "name": "list_books",
+            "description": "استكشاف كتب المكتبة الشاملة وأقسامها الـ 40 بالبحث في العنوان أو المؤلف أو القسم مع تصفية حتمية بنطاق سنة الوفاة الهجرية (death_min..death_max). مرّر category='list' لعرض جميع الأقسام وأعداد كتبها.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "book": {"type": "string", "description": "اسم الكتاب أو رقمه المعياري في الشاملة"}
+                    "query": {"type": "string", "description": "كلمة أو جزء من عنوان الكتاب أو اسم المؤلف (اختياري)"},
+                    "category": {"type": "string", "description": "اسم القسم أو جزء منه مثل 'التاريخ' أو 'الفقه الشافعي' أو 'العلل' أو 'list' لعرض كل الأقسام"},
+                    "author": {"type": "string", "description": "اسم المؤلف أو شهرته مثل 'الطبري' أو 'ابن تيمية' (اختياري)"},
+                    "death_min": {"type": "integer", "description": "أدنى سنة وفاة هجرية للمؤلف (اختياري)"},
+                    "death_max": {"type": "integer", "description": "أقصى سنة وفاة هجرية للمؤلف (اختياري)"},
+                    "limit": {"type": "integer", "description": "الحد الأقصى لعدد الكتب المرجعة (1..80، الافتراضي 40)"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "scan_books_exhaustive",
+            "description": "أداة الجرد الاستقصائي الشامل العامة لكل الفنون: تمسح جميع صفحات 1 إلى 40 كتابًا في الشاملة بالتوازي بنمط لفظي أو تعبير نمطي عربي (بلا تشكيل)، وتستبعد أي نمط غير مرغوب (exclude_pattern)، وترجع مع كل نتيجة سلسلة العناوين الحاكمة من الفهرس والصفحات السابقة (heading_chain) — مثالية لجرد الحوادث في الحوليات أو المصطلحات أو الأعلام أو الشواهد أو المسائل عبر عشرات الكتب في ثوانٍ.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book_ids": {"type": "array", "items": {"type": "integer"}, "description": "أرقام الكتب في الشاملة المراد جردها (حتى 40 كتابًا؛ اكتشفها عبر list_books)"},
+                    "category": {"type": "string", "description": "أو اسم القسم (مثل 'التاريخ') لجرد أهم كتبه تلقائيًا إن لم تُمرّر book_ids"},
+                    "pattern": {"type": "string", "description": "عبارة أو تعبير نمطي عربي (بلا تشكيل)، مثال: '(?:كسف|انكسف|تكسف)\\w*\\s+(?:ال)?شمس' أو 'الاستحسان'"},
+                    "exclude_pattern": {"type": "string", "description": "نمط اختياري لاستبعاد النتائج التي يظهر فيها داخل نافذة السياق (±180 حرفًا)، مثال: 'القمر' أو 'باب الكسوف'"},
+                    "death_min": {"type": "integer", "description": "أدنى سنة وفاة هجرية للمؤلف (اختياري)"},
+                    "death_max": {"type": "integer", "description": "أقصى سنة وفاة هجرية للمؤلف (اختياري)"},
+                    "max_hits": {"type": "integer", "description": "الحد الأقصى لإجمالي النتائج المرجعة (الافتراضي 100، الأقصى 160)"},
+                    "per_book_limit": {"type": "integer", "description": "الحد الأقصى للنتائج من الكتاب الواحد (الافتراضي 20)"}
+                },
+                "required": ["pattern"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_book_toc",
+            "description": "استعراض شجرة الأبواب وفهرس المحتويات للكتاب لمعرفة مواضع الأبواب والفصول والسنين (يدعم التصفية بكلمة query).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "book": {"type": "string", "description": "اسم الكتاب أو رقمه المعياري في الشاملة"},
+                    "query": {"type": "string", "description": "كلمة اختيارية لتصفية العناوين (مثل 'سنة ثلاث ومائتين' أو 'باب الحيض')"},
+                    "limit": {"type": "integer", "description": "عدد العناوين المرجعة (الافتراضي 200)"}
                 },
                 "required": ["book"]
             }
@@ -3977,10 +4136,17 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
             return {"status": "error", "book": book, "error": "page_num غير صالح"}
         p_end_raw = it.get("end_page")
         ctx = 0
+        prev_p = 0
+        next_p = 0
         try:
             ctx = max(0, min(int(it.get("context") or 0), 2))
         except Exception:
             ctx = 0
+        try:
+            prev_p = max(0, min(int(it.get("prev_pages") or 0), 3))
+            next_p = max(0, min(int(it.get("next_pages") or 0), 3))
+        except Exception:
+            prev_p, next_p = 0, 0
         page_nums: List[int] = [p_start]
         if scope == "section":
             sec_pages = _section_pages_for_location(book, p_start, part=part, max_pages=6)
@@ -3992,6 +4158,8 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
                 page_nums = list(range(p_start, p_end + 1))
             except Exception:
                 page_nums = [p_start]
+        elif prev_p > 0 or next_p > 0:
+            page_nums = list(range(max(1, p_start - prev_p), p_start + next_p + 1))
         elif ctx > 0:
             page_nums = list(range(max(1, p_start - ctx), p_start + ctx + 1))
 
@@ -4032,13 +4200,17 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
             p_start_eff, p_end_eff = p_start, None
 
         heading_title = None
+        heading_chain: List[str] = []
         if include_heading:
             try:
                 hr = get_issue_heading(book, p_start, part=actual_part)
-                if hr.get("status") == "ok" and isinstance(hr.get("heading"), dict):
-                    heading_title = hr["heading"].get("title") or None
+                if hr.get("status") == "ok":
+                    if isinstance(hr.get("heading"), dict):
+                        heading_title = hr["heading"].get("title") or None
+                    heading_chain = list(hr.get("heading_chain") or [])
             except Exception:
                 heading_title = None
+                heading_chain = []
 
         bid_key = str((card or {}).get("book_id") or book)
         cov_warn = _cached_book_coverage_warning(bid_key)
@@ -4057,6 +4229,7 @@ def read_pages_batch(items: List[Dict[str, Any]], include_heading: bool = True,
             "end_page": p_end_eff,
             "scope": scope,
             "heading": heading_title,
+            "heading_chain": heading_chain,
             "body": body,
             "footnotes": footnotes,
             "citation": citation,
@@ -4099,20 +4272,19 @@ def get_issue_heading(book: Any, page_num: int, part: Optional[str] = None) -> D
     if not target:
         return _error("PAGE_NOT_FOUND", f"الصفحة {page_num} غير موجودة في هذا الكتاب/الجزء.")
     heading = None
+    heading_chain: List[str] = []
     if target.get("page_id") is not None:
-        for item in (rb["toc"]() or []):
-            pid = item.get("page_id")
-            if pid is not None and int(pid) <= int(target["page_id"]):
-                heading = {"title": item.get("title_text", ""), "page_id": pid}
-            elif pid is not None:
-                break
+        hc = _heading_chain_for_page_id(rb["toc"]() or [], target.get("page_id"))
+        heading = hc.get("heading")
+        heading_chain = hc.get("heading_chain") or []
     return {
         "status": "ok",
         "book": resolve_book(book),
         "part": target["part"],
         "page_num": target["page_num"],
         "heading": heading,
-        "note": "العنوان آخر باب مسجل قبل هذه الصفحة في فهرس الكتاب." if heading else "لا عنوان مسجل قبل هذه الصفحة.",
+        "heading_chain": heading_chain,
+        "note": "سلسلة العناوين الحاكمة من فهرس الكتاب لهذه الصفحة." if heading_chain else "لا عنوان مسجل قبل هذه الصفحة.",
     }
 
 
@@ -4366,6 +4538,324 @@ def trace_hadith(text: str, limit_books: int = 14) -> Dict[str, Any]:
     }
 
 
+def list_books(
+    query: str = "",
+    category: str = "",
+    author: str = "",
+    death_min: Optional[int] = None,
+    death_max: Optional[int] = None,
+    limit: int = 40,
+) -> Dict[str, Any]:
+    """استكشاف عام لكتب وأقسام المكتبة الشاملة الـ 40 بنطاق وفاة اختياري (من–إلى) في < 5ms (1.14.0)."""
+    conn = _books_conn()
+    if conn is None:
+        return _error("DB_UNAVAILABLE", "قاعدة فهرس كتب الشاملة غير متاحة.")
+    cur = conn.cursor()
+    cat_s = str(category or "").strip()
+    q_s = str(query or "").strip()
+    if cat_s.lower() in ("list", "all", "الأقسام", "الاقسام") or q_s in ("الأقسام", "الاقسام"):
+        rows = cur.execute(
+            "SELECT category_name_ar, COUNT(*) AS cnt FROM books "
+            "WHERE category_name_ar IS NOT NULL AND category_name_ar != '' "
+            "GROUP BY category_name_ar ORDER BY cnt DESC"
+        ).fetchall()
+        return {
+            "status": "ok",
+            "categories": [{"category": r[0], "books_count": int(r[1])} for r in rows],
+            "total_categories": len(rows),
+        }
+
+    where = ["1=1"]
+    params: List[Any] = []
+    if cat_s:
+        where.append("category_name_ar LIKE ?")
+        params.append(f"%{cat_s}%")
+    if author:
+        where.append("main_author_name_ar LIKE ?")
+        params.append(f"%{str(author).strip()}%")
+    if q_s:
+        toks = [t for t in re.split(r"\s+", q_s) if len(t) >= 2][:4]
+        for tk in toks:
+            where.append("(title_ar LIKE ? OR main_author_name_ar LIKE ?)")
+            params.extend([f"%{tk}%", f"%{tk}%"])
+    if death_min is not None:
+        try:
+            dmin = int(death_min)
+            if dmin > 0:
+                where.append("(main_author_death_hijri >= ? AND main_author_death_hijri < 90000)")
+                params.append(dmin)
+        except Exception:
+            pass
+    if death_max is not None:
+        try:
+            dmax = int(death_max)
+            if dmax > 0:
+                where.append("(main_author_death_hijri > 0 AND main_author_death_hijri <= ?)")
+                params.append(dmax)
+        except Exception:
+            pass
+
+    cap = max(1, min(int(limit or 40), 80))
+    sql = (
+        "SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, category_name_ar, volume_count_observed "
+        f"FROM books WHERE {' AND '.join(where)} "
+        "ORDER BY CASE WHEN main_author_death_hijri > 0 AND main_author_death_hijri < 90000 THEN 0 ELSE 1 END, "
+        "volume_count_observed DESC, main_author_death_hijri ASC LIMIT ?"
+    )
+    params.append(cap)
+    rows = cur.execute(sql, tuple(params)).fetchall()
+    items = []
+    for r in rows:
+        d_val = int(r[3] or 0)
+        items.append({
+            "book_id": int(r[0]),
+            "title": str(r[1] or "").strip(),
+            "author": str(r[2] or "").strip(),
+            "death_hijri": (d_val if 0 < d_val < 90000 else None),
+            "category": str(r[4] or "").strip(),
+            "volumes": int(r[5] or 0),
+        })
+    return {
+        "status": "ok",
+        "count": len(items),
+        "filters": {"query": q_s, "category": cat_s, "author": author, "death_min": death_min, "death_max": death_max},
+        "books": items,
+    }
+
+
+_SCAN_ANNAL_HDR_RE = re.compile(
+    r"(?:ثم\s+دخلت\s+سنة|دخلت\s+سنة|سنة\s+(?:إحدى|احدى|اثنتين|ثلاث|أربع|اربع|خمس|ست|سبع|ثمان|تسع|عشر|مائة|مئة|مائتين|مئتين|\d{1,4})|السنة\s+(?:الأولى|الثانية|الثالثة|الرابعة|الخامسة|السادسة|السابعة|الثامنة|التاسعة|العاشرة|الحادية|الثانية|العشرون|الثلاثون|الأربعون|الخمسون|الستون|السبعون|الثمانون|التسعون|المئة|الخمس))[^\n\r]{0,95}"
+)
+_SCAN_MONTH_HDR_RE = re.compile(
+    r"(?:شهر\s+|في\s+|من\s+|مستهل\s+|سلخ\s+|غرة\s+)(المحرم|محرم|صفر|ربيع\s+الأول|ربيع\s+الاول|ربيع\s+الآخر|ربيع\s+الاخر|ربيع\s+الثاني|جمادى\s+الأولى|جمادى\s+الاولى|جمادى\s+الآخرة|جمادى\s+الاخرة|جمادى\s+الثانية|رجب|شعبان|رمضان|شوال|ذو\s+القعدة|ذي\s+القعدة|ذو\s+الحجة|ذي\s+الحجة)"
+)
+
+
+def scan_books_exhaustive(
+    book_ids: Optional[List[Any]] = None,
+    pattern: str = "",
+    exclude_pattern: str = "",
+    category: str = "",
+    death_min: Optional[int] = None,
+    death_max: Optional[int] = None,
+    max_hits: int = 100,
+    per_book_limit: int = 20,
+) -> Dict[str, Any]:
+    """أداة الجرد الاستقصائي الشامل العامة لكل الفنون والأقسام (1.14.0):
+    تمسح ملفات pages.jsonl بالتوازي لـ 1–40 كتابًا، وتضبط لكل نتيجة سلسلة العناوين الحاكمة من الفهرس (heading_chain)
+    وتلتقط عنوان السنة/الشهر السابق تلقائيًا إن وُجد في صفحات الحوليات، دون أي ترميز خاص بموضوع واحد."""
+    import concurrent.futures as _cf
+    import time as _time
+
+    t0 = _time.monotonic()
+    pat_raw = str(pattern or "").strip()
+    if not pat_raw:
+        return _error("PATTERN_REQUIRED", "يلزم تمرير نمط البحث pattern.")
+    pat_clean = clean_arabic_text(pat_raw)
+    try:
+        prim_re = re.compile(pat_clean)
+    except re.error:
+        prim_re = re.compile(re.escape(pat_clean))
+
+    excl_re = None
+    if str(exclude_pattern or "").strip():
+        ec = clean_arabic_text(str(exclude_pattern).strip())
+        try:
+            excl_re = re.compile(ec)
+        except re.error:
+            excl_re = re.compile(re.escape(ec))
+
+    dmin_i = int(death_min) if death_min not in (None, "", 0, "0") else None
+    dmax_i = int(death_max) if death_max not in (None, "", 0, "0") else None
+    cap_total = max(10, min(int(max_hits or 100), 160))
+    cap_per_book = max(2, min(int(per_book_limit or 20), 40))
+
+    bids: List[int] = []
+    for raw_b in (book_ids or []):
+        m_id = re.search(r"\d{1,7}", str(raw_b or ""))
+        if m_id:
+            bi = int(m_id.group(0))
+            if bi not in bids:
+                bids.append(bi)
+    if not bids and category:
+        lb = list_books(category=category, death_min=dmin_i, death_max=dmax_i, limit=28)
+        bids = [int(b["book_id"]) for b in (lb.get("books") or []) if b.get("book_id")]
+    bids = bids[:40]
+    if not bids:
+        return _error("NO_BOOKS", "يلزم تمرير book_ids أو category صالحة للجرد.")
+
+    # فلترة الكتب حتميًا بنطاق سنة الوفاة (death_min..death_max) وجلب بياناتها الوصفية
+    conn = _books_conn()
+    meta_map: Dict[int, Dict[str, Any]] = {}
+    if conn is not None:
+        qm = ",".join("?" for _ in bids)
+        for r in conn.execute(
+            f"SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, category_name_ar "
+            f"FROM books WHERE book_id IN ({qm})",
+            tuple(bids),
+        ).fetchall():
+            meta_map[int(r[0])] = {
+                "title": str(r[1] or "").strip(),
+                "author": str(r[2] or "").strip(),
+                "death": int(r[3] or 0),
+                "category": str(r[4] or "").strip(),
+            }
+
+    allowed_bids: List[int] = []
+    blocked_by_time: List[int] = []
+    for bi in bids:
+        dm = int((meta_map.get(bi) or {}).get("death") or 0)
+        if dmin_i is not None and (dm <= 0 or dm >= 90000 or dm < dmin_i):
+            blocked_by_time.append(bi)
+            continue
+        if dmax_i is not None and (dm <= 0 or dm >= 90000 or dm > dmax_i):
+            blocked_by_time.append(bi)
+            continue
+        allowed_bids.append(bi)
+
+    if not allowed_bids:
+        return {
+            "status": "ok",
+            "books_scanned": 0,
+            "blocked_by_time": blocked_by_time,
+            "results_count": 0,
+            "results": [],
+            "note": "جميع الكتب المطلوبة خارج نطاق سنة الوفاة المحدد.",
+        }
+
+    def _scan_one(bi: int) -> List[Dict[str, Any]]:
+        b_dir = resolve_book_files(bi, allow_lazy=True)
+        if b_dir is None or not (b_dir / "pages.jsonl").is_file():
+            return []
+        bmeta = meta_map.get(bi) or {}
+        btitle = bmeta.get("title") or b_dir.name.split("__", 1)[-1].replace("-", " ")
+        bauthor = bmeta.get("author") or ""
+        bdeath = int(bmeta.get("death") or 0)
+
+        pages_list: List[Dict[str, Any]] = []
+        try:
+            with open(b_dir / "pages.jsonl", "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if line.strip():
+                        try:
+                            pages_list.append(json.loads(line))
+                        except Exception:
+                            pass
+        except Exception:
+            return []
+        if not pages_list:
+            return []
+
+        toc_rows: List[Dict[str, Any]] = []
+        toc_p = b_dir / "toc.jsonl"
+        if toc_p.is_file():
+            try:
+                with open(toc_p, "r", encoding="utf-8", errors="ignore") as tf:
+                    for line in tf:
+                        if line.strip():
+                            try:
+                                toc_rows.append(json.loads(line))
+                            except Exception:
+                                pass
+            except Exception:
+                toc_rows = []
+
+        book_hits: List[Dict[str, Any]] = []
+        for p_idx, pobj in enumerate(pages_list):
+            body_raw = str(pobj.get("body") or pobj.get("text") or "")
+            if not body_raw:
+                continue
+            body_no_html = re.sub(r"<[^>]+>", " ", body_raw)
+            body_clean = clean_arabic_text(body_no_html)
+            m = prim_re.search(body_clean)
+            if not m:
+                continue
+            pos = m.start()
+            win = body_clean[max(0, pos - 200):min(len(body_clean), pos + 260)]
+            if excl_re is not None and excl_re.search(win):
+                continue
+
+            hc = _heading_chain_for_page_id(toc_rows, pobj.get("page_id"))
+            chain = list(hc.get("heading_chain") or [])
+            # إن لم يظهر في الفهرس عنوان سنة أو باب واضح (خاصة في الحوليات)، نقلّب حتى 25 صفحة للخلف لإيجاد مطلع السنة/الشهر
+            has_year_in_chain = any(("سنة" in c or "السنة" in c) for c in chain)
+            if not has_year_in_chain and ("تاريخ" in (bmeta.get("category") or "") or "تاريخ" in btitle or "المنتظم" in btitle or "البداية" in btitle or "الكامل" in btitle or "السلوك" in btitle or "النجوم" in btitle or "بدائع" in btitle or "إنباء" in btitle or "نيل" in btitle or "بلوغ" in btitle):
+                found_yr = ""
+                found_mo = ""
+                for back_i in range(p_idx, max(-1, p_idx - 30), -1):
+                    bt = clean_arabic_text(re.sub(r"<[^>]+>", " ", str(pages_list[back_i].get("body") or "")))
+                    if back_i == p_idx:
+                        bt = bt[:pos + 40]
+                    if not found_mo and (p_idx - back_i) <= 8:
+                        ms_m = list(_SCAN_MONTH_HDR_RE.finditer(bt))
+                        if ms_m:
+                            found_mo = ms_m[-1].group(1).strip()
+                    ms_y = list(_SCAN_ANNAL_HDR_RE.finditer(bt))
+                    if ms_y:
+                        found_yr = re.sub(r"\s+", " ", ms_y[-1].group(0)).strip()[:85]
+                        break
+                if found_yr:
+                    chain.append(found_yr)
+                if found_mo:
+                    chain.append(f"شهر {found_mo}")
+
+            part_s = str(pobj.get("part") or "").strip()
+            pnum = pobj.get("page") if pobj.get("page") is not None else pobj.get("page_num")
+            if pnum is None:
+                pnum = p_idx + 1
+            excerpt = re.sub(r"\s+", " ", body_no_html[max(0, pos - 140):min(len(body_no_html), pos + 320)]).strip()
+            book_hits.append({
+                "book_id": bi,
+                "title": btitle,
+                "author": bauthor,
+                "author_death_hijri": (bdeath if 0 < bdeath < 90000 else None),
+                "part": part_s,
+                "page_num": pnum,
+                "heading_chain": chain,
+                "snippet": excerpt,
+                "citation_markdown": _format_markdown_citation(btitle, part_s, pnum, bi),
+            })
+            if len(book_hits) >= cap_per_book:
+                break
+        return book_hits
+
+    per_book_results: List[List[Dict[str, Any]]] = []
+    with _cf.ThreadPoolExecutor(max_workers=min(6, len(allowed_bids))) as ex:
+        for bres in ex.map(_scan_one, allowed_bids):
+            if bres:
+                per_book_results.append(bres)
+
+    # توزيع متوازن round-robin عبر الكتب كي لا يستحوذ كتاب واحد على كل سقف النتائج
+    merged: List[Dict[str, Any]] = []
+    max_b = max((len(x) for x in per_book_results), default=0)
+    for idx_pos in range(max_b):
+        for bres in per_book_results:
+            if idx_pos < len(bres):
+                merged.append(bres[idx_pos])
+                if len(merged) >= cap_total:
+                    break
+        if len(merged) >= cap_total:
+            break
+
+    dt = round(_time.monotonic() - t0, 2)
+    print(
+        f"🔎 [Universal Scan] pattern='{pat_raw[:45]}' | books={len(allowed_bids)} | matched_books={len(per_book_results)} | hits={len(merged)} in {dt}s",
+        flush=True,
+    )
+    return {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "pattern": pat_raw,
+        "exclude_pattern": exclude_pattern or "",
+        "books_scanned": len(allowed_bids),
+        "books_with_hits": len(per_book_results),
+        "blocked_by_time": blocked_by_time,
+        "elapsed_sec": dt,
+        "results_count": len(merged),
+        "results": merged,
+    }
+
+
 def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """الموجّه التنفيذي الموحد: نتائج الملفات تُحفَظ حزمًا عند الخادم (pack_id)
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
@@ -4395,8 +4885,32 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             before_pages=int(args.get("before_pages", 2)),
             after_pages=int(args.get("after_pages", 2))
         )
+    elif name == "list_books":
+        return list_books(
+            query=args.get("query", ""),
+            category=args.get("category", ""),
+            author=args.get("author", ""),
+            death_min=args.get("death_min"),
+            death_max=args.get("death_max"),
+            limit=int(args.get("limit") or 40),
+        )
+    elif name == "scan_books_exhaustive":
+        return scan_books_exhaustive(
+            book_ids=args.get("book_ids"),
+            pattern=args.get("pattern") or args.get("query") or "",
+            exclude_pattern=args.get("exclude_pattern") or "",
+            category=args.get("category") or "",
+            death_min=args.get("death_min"),
+            death_max=args.get("death_max"),
+            max_hits=int(args.get("max_hits") or 100),
+            per_book_limit=int(args.get("per_book_limit") or 20),
+        )
     elif name == "get_book_toc":
-        return get_book_toc(book=args.get("book"))
+        return get_book_toc(
+            book=args.get("book"),
+            query=args.get("query") or "",
+            limit=int(args.get("limit") or 200),
+        )
     elif name == "locate_in_book":
         return locate_in_book(
             book=args.get("book"),

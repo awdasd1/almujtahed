@@ -268,6 +268,7 @@
         event_year_max: null,
         depth: 'detailed',
         pace: 'balanced',
+        execution_mode: 'unified_mcp',
         domain_options: ['comparative'],
         domain_custom: '',
         aux_sciences: ['lugha', 'takhrij_grading'],
@@ -948,12 +949,27 @@
         { id: 'balanced', label: 'متوازن (3–5 دقائق) — موصى به', desc: 'توزيع ذكي بين Flash للمذاهب وClaude Sonnet للحديث والخلاف والمدير' },
         { id: 'deep', label: 'فائق العمق (5–7 دقائق)', desc: 'توسيع الجولات واستعمال Claude Sonnet للوكلاء المحوريين' },
       ];
+      const engines = [
+        { id: 'unified_mcp', icon: '⚡', label: 'محرك MCP الموحد الخفيف — موصى به (الافتراضي)', desc: 'نموذج قائد واحد يقود 6 أدوات شاملة عامة (اكتشاف كتب، بحث، فهرس، قراءة بسلسلة العناوين، وجرد استقصائي شامل) — أسرع (1–3 دقائق)، منضبط، وصالح لكل فن وموضوع.' },
+        { id: 'multi_agent', icon: '👥', label: 'فريق الوكلاء المتعددين (خيار متقدم)', desc: 'توزيع العمل على عدة وكلاء تخصصيين متوازين مع مدير مشروع (مناسب للمقارنات المذهبية الواسعة عند الحاجة).' },
+      ];
+      const curEng = sp.execution_mode || 'unified_mcp';
       return `
         <div class="mcpe-step-head">
-          <h4>3️⃣ سعة البحث ووتيرة التنفيذ</h4>
-          <p>اضبط حجم التحرير العلمي ووتيرة تشغيل فريق MCP.</p>
+          <h4>3️⃣ محرك التنفيذ وسعة البحث</h4>
+          <p>اختر محرك البحث الموحد الخفيف (الأسرع والأشمل لجميع الفنون) أو فريق الوكلاء المتعددين، ثم اضبط السعة.</p>
         </div>
-        <div class="mcpe-section-label">سعة البحث:</div>
+        <div class="mcpe-section-label">محرك التنفيذ:</div>
+        <div class="mcpe-cards-grid cols-2">
+          ${engines.map(e => `
+            <button type="button" class="mcpe-choice-card ${curEng === e.id ? 'is-selected' : ''}" onclick="mcpEngSetField('execution_mode', '${e.id}', true)">
+              <span class="mcpe-ci">${e.icon}</span>
+              <strong>${esc(e.label)}</strong>
+              <small>${esc(e.desc)}</small>
+            </button>
+          `).join('')}
+        </div>
+        <div class="mcpe-section-label" style="margin-top:16px;">سعة البحث:</div>
         <div class="mcpe-cards-grid cols-3">
           ${depths.map(d => `
             <button type="button" class="mcpe-choice-card ${sp.depth === d.id ? 'is-selected' : ''}" onclick="mcpEngSetField('depth', '${d.id}', true)">
@@ -963,7 +979,8 @@
             </button>
           `).join('')}
         </div>
-        <div class="mcpe-section-label" style="margin-top:16px;">وتيرة التشغيل وتوزيع النماذج:</div>
+        ${curEng === 'multi_agent' ? `
+        <div class="mcpe-section-label" style="margin-top:16px;">وتيرة التشغيل وتوزيع النماذج (لفريق الوكلاء):</div>
         <div class="mcpe-cards-grid cols-3">
           ${paces.map(p => `
             <button type="button" class="mcpe-choice-card ${sp.pace === p.id ? 'is-selected' : ''}" onclick="mcpEngSetField('pace', '${p.id}', true)">
@@ -971,7 +988,7 @@
               <small>${esc(p.desc)}</small>
             </button>
           `).join('')}
-        </div>`;
+        </div>` : ''}`;
     }
 
     if (step === 4) {
