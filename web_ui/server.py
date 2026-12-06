@@ -1800,9 +1800,9 @@ def resolve_model_max_output_tokens(model_id: str, min_floor: int = 4096) -> int
         if cand and cand in OPENROUTER_MAX_OUTPUT and OPENROUTER_MAX_OUTPUT[cand] > 0:
             return max(min_floor, int(OPENROUTER_MAX_OUTPUT[cand]))
     m = (norm or raw).lower()
-    if any(k in m for k in ("gpt-5", "openai/o3", "openai/o4", "/o3", "/o4", "openai/o1", "grok-4", "grok-3")):
+    if any(k in m for k in ("gpt-6", "gpt-5", "openai/o3", "openai/o4", "/o3", "/o4", "openai/o1", "grok-4", "grok-3")):
         return max(min_floor, 128000)
-    if any(k in m for k in ("claude-sonnet-5", "claude-opus-5", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-3.7", "claude-3-7", "claude-4", "claude-5")):
+    if any(k in m for k in ("claude-sonnet-latest", "claude-opus-latest", "claude-fable", "claude-sonnet-5", "claude-opus-5", "claude-sonnet-4", "claude-opus-4", "claude-haiku-4", "claude-3.7", "claude-3-7", "claude-4", "claude-5")):
         return max(min_floor, 64000)
     if any(k in m for k in ("gemini-4", "gemini-3", "gemini-2.5", "gemini-2.0", "gemini")):
         return max(min_floor, 65536)
@@ -17404,7 +17404,7 @@ def _build_pre_research_benchmark(
                         ],
                         api_key=api_key,
                         temperature=0.1,
-                        max_tokens=2048,
+                        max_tokens=resolve_model_max_output_tokens(_cand_bm),
                         timeout=35,
                         thinking_level="low",
                     ) or ""
@@ -17897,14 +17897,26 @@ def _mcp_deep_golden_drill(
                     if _hq not in _homonym_queries:
                         _homonym_queries.append(_hq)
 
+        # توليد استعلامات أزواج الرواة (المدار + الصحابي / راويان من طبقة المدار) لالتقاط كتب العلل والمسانيد ذات الألفاظ المختصرة (1.13.3)
+        _pair_qs: List[str] = []
+        if len(_narrators) >= 2:
+            _sahabi_cand = _narrators[0]
+            for _n2 in _narrators[1:5]:
+                _pq = f"{_n2} {_sahabi_cand}".strip()
+                if _pq and _pq not in _pair_qs:
+                    _pair_qs.append(_pq)
+            if len(_narrators) >= 3:
+                _pq2 = f"{_narrators[1]} {_narrators[2]}".strip()
+                if _pq2 and _pq2 not in _pair_qs:
+                    _pair_qs.append(_pq2)
+
         def _drill_dawawin() -> List[Dict[str, Any]]:
-            # بحث مستهدف سريع في الدواوين المسندة وكتب التخريج النقدية (max_next=1 + ذاكرة صفحات — 1.13.2)
-            # دمج العبارة الكاملة مع شذرات قصيرة مميِّزة (2-3 كلمات) + مدار+لفظة لضمان التقاط السنن والمسانيد مع اختلاف ألفاظ الروايات (فليتصدق/يتصدق، بنصف/نصف)
+            # بحث مستهدف سريع في الدواوين المسندة وكتب التخريج النقدية (max_next=1 + ذاكرة صفحات — 1.13.3)
+            # دمج العبارة الكاملة مع شذرات قصيرة مميِّزة (2-4 كلمات) + زوج المدار والصحابي لالتقاط ابن ماجه والطيالسي والطحاوي ونصب الراية مع اختلاف الألفاظ
             _dq: List[str] = []
             for _v in (_matn_vars[:2] or []):
                 if _v and _v not in _dq:
                     _dq.append(_v)
-            # شذرات مميزة من 2-3 كلمات (تتجنب حروف الجر والعطف الصرفة)
             _short_vars = [
                 v for v in (_matn_vars[2:] or [])
                 if 2 <= len(str(v).split()) <= 4
@@ -17913,22 +17925,49 @@ def _mcp_deep_golden_drill(
             for _sv in _short_vars[:3]:
                 if _sv not in _dq:
                     _dq.append(_sv)
+            for _pq in _pair_qs[:2]:
+                if _pq not in _dq:
+                    _dq.append(_pq)
             for _iq in (_ilal_qs[:2] or []):
                 if _iq and _iq not in _dq:
                     _dq.append(_iq)
             return _fts_fetch_passages_for_books(
-                _dq[:6], _dawawin_big, limit_per_book=2, max_total=32,
+                _dq[:7], _dawawin_big, limit_per_book=2, max_total=36,
                 layer_label="الدواوين الكبرى والمصنفات وكتب التخريج (الحفر المعمّق)", mode="words",
                 death_max=death_max, with_next=True, max_next=1, with_prev=True, snippet_cap=3000,
             )
 
         def _drill_ilal() -> List[Dict[str, Any]]:
-            qs_i = (_ilal_qs[:6] + _matn_vars[:3])[:8]
-            return _fts_fetch_passages_for_books(
-                qs_i, _ilal_big, limit_per_book=2, max_total=24,
-                layer_label="كتب العلل والنقد الحديثي والموازنة (الحفر المعمّق)", mode="words",
+            # فصل كتب العلل الخالصة أولًا (علل الدارقطني #3241، علل ابن أبي حاتم #1207، علل أحمد #1636، العلل الكبير #4873، شرح علل الترمذي #3420، علل الترمذي الصغير #1292، علل ابن المديني #2081)
+            # مع استعلامات زوج المدار+الصحابي لضمان تصدّرها وعدم طردها بكتب التخريج العامة (1.13.3)
+            _ilal_pure = [3241, 1207, 1636, 4873, 3420, 1292, 2081]
+            _ilal_crit = [b for b in _ilal_big if b not in _ilal_pure]
+            qs_pure: List[str] = []
+            for _q in (_pair_qs[:4] + _ilal_qs[:4] + _matn_vars[:2]):
+                if _q and _q not in qs_pure:
+                    qs_pure.append(_q)
+            _pure_hits = _fts_fetch_passages_for_books(
+                qs_pure[:8], _ilal_pure, limit_per_book=2, max_total=14,
+                layer_label="كتب العلل المسندة الخالصة (علل الدارقطني وابن أبي حاتم وأحمد والترمذي)", mode="words",
                 death_max=death_max, with_next=True, max_next=1, with_prev=True, snippet_cap=3000,
             )
+            qs_crit: List[str] = []
+            for _q in (_ilal_qs[:5] + _pair_qs[:2] + _matn_vars[:2]):
+                if _q and _q not in qs_crit:
+                    qs_crit.append(_q)
+            _crit_hits = _fts_fetch_passages_for_books(
+                qs_crit[:7], _ilal_crit, limit_per_book=2, max_total=16,
+                layer_label="كتب التخريج والنقد الحديثي والموازنة (الحفر المعمّق)", mode="words",
+                death_max=death_max, with_next=True, max_next=1, with_prev=True, snippet_cap=3000,
+            )
+            _seen_i: set = set()
+            _merged_i: List[Dict[str, Any]] = []
+            for _ic in (_pure_hits + _crit_hits):
+                _iid = _citation_identity(_ic)
+                if _iid not in _seen_i:
+                    _seen_i.add(_iid)
+                    _merged_i.append(_ic)
+            return _merged_i[:28]
 
         def _drill_rijal(narrs: List[str], extra_qs: Optional[List[str]] = None) -> List[Dict[str, Any]]:
             search_targets = list(extra_qs or []) + [n for n in (narrs or []) if n not in (extra_qs or [])]
@@ -26304,10 +26343,9 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     depth_norm = _normalize_research_depth(research_depth)
     eff_max_rounds = int(max_rounds)
     model_max_out = resolve_model_max_output_tokens(model)
-    if collect_citations:
-        # وكلاء الجمع والتحرير التخصصي: سعة واسعة في الوضع العميق (14K) لاستيعاب الطرق والتراجم والعلل بلا اختصار مخل
-        _worker_cap = 4096 if depth_norm == "brief" else (14000 if depth_norm == "detailed" else 7168)
-        model_max_out = min(model_max_out, _worker_cap)
+    if collect_citations and depth_norm == "brief":
+        # احترام سياسة الحد الأعلى لجميع النماذج في الوضع العميق والمتوسط لتفادي بتر التقارير والهوامش (1.13.3)
+        model_max_out = min(model_max_out, 4096)
     if depth_norm == "brief":
         eff_max_rounds = min(eff_max_rounds, 5)
         _has_think = str(thinking_level or "").strip().lower() not in ("", "none", "off", "0", "false")
@@ -32874,7 +32912,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             if _cid_i not in _seen:
                                 _seen.add(_cid_i)
                                 _interleaved.append(_item)
-                anchor_prefetch[_key] = _interleaved + _existing
+                anchor_prefetch[_key] = (_existing + _interleaved) if _run_golden_drill else (_interleaved + _existing)
 
     _mark("targeted")
     # استلام المجلس الموازي قبل الإرسال: بناء الذهبي/الفضي، تسخين كتبهما،
@@ -33184,7 +33222,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _div_second.append(_pc)
                     else:
                         _div_rest.append(_pc)
-                _prompt_lim = 24 if _deep_mode_ag else 16
+                _prompt_lim = 28 if _deep_mode_ag else 16
                 _prompt_cits = (_div_first + _div_second + _div_rest)[:_prompt_lim]
                 _pre_blocks: List[str] = []
                 for _pi, _pc in enumerate(_prompt_cits, 1):
@@ -34677,11 +34715,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 if mcp_tools:
                     payload["tools"] = mcp_tools
                     payload["tool_choice"] = "auto"
-                # منع إهدار 168ث على رد فارغ ثم إعادة كاملة مع google/gemini-4-argon عند التوليف الكبير للفريق (1.13.2)
+                # منع إهدار 168ث على رد فارغ ثم إعادة كاملة مع google/gemini-4-argon عند التوليف الكبير للفريق مع إبقاء max_tokens عند الحد الأعلى الكامل للنموذج منعًا لبتر الهوامش (1.13.3)
                 _eff_with_reasoning = with_reasoning
                 if "argon" in str(target_model or "").lower() and subagents_dossiers:
                     _eff_with_reasoning = False
-                    payload["max_tokens"] = min(int(payload.get("max_tokens") or 22000), 22000)
                 effort = attach_reasoning(payload, target_model, req.thinking_level) if _eff_with_reasoning else None
 
                 def _read(body_payload: dict) -> dict:
@@ -34941,7 +34978,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         with_reasoning=False, allow_tools=False)
                 elif _synthesis_mode:
                     print("📦 [Synthesis] بحث مغلق مكتمل: توليف بلا أدوات وبتفكير منخفض وسقف إخراج محمي", flush=True)
-                    live_reply = _query_openrouter(call_model, min(65536, max(safe_max_output_tokens, 24576)), with_reasoning=False, allow_tools=False)
+                    live_reply = _query_openrouter(call_model, max(safe_max_output_tokens, 24576), with_reasoning=False, allow_tools=False)
                 else:
                     live_reply = _query_openrouter(call_model, safe_max_output_tokens)
             except urllib.error.HTTPError as he:
@@ -45862,7 +45899,7 @@ async def mcp_engineer_auto_plan(request: Request, payload: dict = Body(...)):
                     messages=chat_msgs,
                     api_key=api_key,
                     temperature=0.25,
-                    max_tokens=16000,
+                    max_tokens=resolve_model_max_output_tokens(cn),
                     timeout=90,
                     thinking_level="medium",
                 ) or ""
@@ -46307,7 +46344,7 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
                         ],
                         api_key=api_key,
                         temperature=0.2,
-                        max_tokens=14000,
+                        max_tokens=resolve_model_max_output_tokens(cn),
                         timeout=75,
                         thinking_level="medium",
                     ) or ""
