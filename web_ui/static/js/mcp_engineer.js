@@ -213,6 +213,20 @@
     { id: 11, short: 'العقد البحثي' },
   ];
 
+  const ENGINEER_ARCHITECT_MODELS = [
+    { id: '~anthropic/claude-sonnet-latest', label: 'Claude Sonnet 5.5 — موصى به للتراث والإبداع البحثي' },
+    { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon — سياق 1M وتفكير عميق وسريع' },
+    { id: 'openai/gpt-5', label: 'GPT-5 — تحليل عميق وتخطيط موسّع' },
+    { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash — فائق السرعة' },
+  ];
+
+  const COMPARISON_AGENT_MODELS = [
+    { id: 'google/gemini-4-neon', label: 'Gemini 4 Neon — موصى به (سياق 1M · عربي تراثي · دقيق وسريع)', ctx: '1,048,576 توكن' },
+    { id: '~anthropic/claude-sonnet-latest', label: 'Claude Sonnet 5.5 (سياق 200K · عمق نقدي تراثي)', ctx: '200,000 توكن' },
+    { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash (سياق 1M · فائق السرعة)', ctx: '1,048,576 توكن' },
+    { id: 'openai/gpt-5', label: 'GPT-5 (سياق 1M · استدلال عميق)', ctx: '1,000,000 توكن' },
+  ];
+
   let _catalogCache = null;
   let _userDocsCache = [];
   let _uploadPollTimer = null;
@@ -223,6 +237,7 @@
       step: 1,
       autoMessages: [],
       autoBusy: false,
+      autoCreative: null,
       autoBenchOpen: true,
       autoBenchTarget: 'reference_benchmark', // 'reference_benchmark' | 'critical_comparison'
       compiled: null,
@@ -242,6 +257,7 @@
       uploadTarget: 'reference_benchmark',
       spec: {
         title: '',
+        engineer_model: '~anthropic/claude-sonnet-latest',
         research_type: 'fiqh',
         research_type_custom: '',
         time_scope: 'heritage_1000',
@@ -264,6 +280,18 @@
           internal_shamela: [],
           external_tavily: [],
           user_docs: [],
+        },
+        comparison_agents: {
+          reference_benchmark_agent: {
+            model: 'google/gemini-4-neon',
+            thinking: 'medium',
+            context_tokens: 1048576,
+          },
+          critical_comparison_agent: {
+            model: 'google/gemini-4-neon',
+            thinking: 'high',
+            context_tokens: 1048576,
+          },
         },
         issue_mode: 'general',
         issue_title: '',
@@ -357,6 +385,155 @@
       if (!Array.isArray(st.spec.reference_benchmark[k])) st.spec.reference_benchmark[k] = [];
       if (!Array.isArray(st.spec.critical_comparison[k])) st.spec.critical_comparison[k] = [];
     }
+    if (!st.spec.comparison_agents || typeof st.spec.comparison_agents !== 'object') {
+      st.spec.comparison_agents = {};
+    }
+    if (!st.spec.comparison_agents.reference_benchmark_agent) {
+      st.spec.comparison_agents.reference_benchmark_agent = { model: 'google/gemini-4-neon', thinking: 'medium', context_tokens: 1048576 };
+    }
+    if (!st.spec.comparison_agents.critical_comparison_agent) {
+      st.spec.comparison_agents.critical_comparison_agent = { model: 'google/gemini-4-neon', thinking: 'high', context_tokens: 1048576 };
+    }
+    if (!st.spec.engineer_model) {
+      st.spec.engineer_model = '~anthropic/claude-sonnet-latest';
+    }
+  }
+
+  function _renderEngineerModelBar() {
+    _ensureDualCompBuckets();
+    return `
+      <div class="mcpe-eng-model-bar">
+        <span>🧠 <strong>نموذج مهندس المشروع الإبداعي</strong> (ذاكرة تراثية وإبداعية لترشيح المؤلفات الخاصة والنصوص المتقاطعة):</span>
+        <select class="mcpe-mode-sel" style="min-width:260px;" onchange="mcpEngSetField('engineer_model', this.value, false)">
+          ${ENGINEER_ARCHITECT_MODELS.map(m => `<option value="${esc(m.id)}" ${st.spec.engineer_model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+        </select>
+      </div>`;
+  }
+
+  function _renderComparisonAgentStrip(agentKey) {
+    _ensureDualCompBuckets();
+    const isRef = agentKey === 'reference_benchmark_agent';
+    const ag = st.spec.comparison_agents[agentKey];
+    const mInfo = COMPARISON_AGENT_MODELS.find(x => x.id === ag.model) || COMPARISON_AGENT_MODELS[0];
+    return `
+      <div class="mcpe-comp-agent-strip ${isRef ? 'is-ref' : 'is-crit'}">
+        <div class="mcpe-comp-agent-head">
+          <strong>${isRef ? '📐 وكيل المقارنة المرجعية المختص (مهندس القدوة والبنش مارك)' : '⚖️ وكيل المقارنة النقدية المختص (المحكّم المقارِن بعد اكتمال البحث)'}</strong>
+          <span class="mcpe-count-badge">سياق: ${esc(mInfo.ctx)}</span>
+        </div>
+        <div class="mcpe-comp-agent-controls">
+          <label>
+            <span>النموذج المرشّح:</span>
+            <select class="mcpe-mode-sel" onchange="mcpEngSetCompAgent('${agentKey}', 'model', this.value)">
+              ${COMPARISON_AGENT_MODELS.map(m => `<option value="${esc(m.id)}" ${ag.model === m.id ? 'selected' : ''}>${esc(m.label)}</option>`).join('')}
+            </select>
+          </label>
+          <label>
+            <span>درجة التفكير:</span>
+            <select class="mcpe-mode-sel" onchange="mcpEngSetCompAgent('${agentKey}', 'thinking', this.value)">
+              <option value="high" ${ag.thinking === 'high' ? 'selected' : ''}>عالٍ (موصى به لدقة الملاحظة)</option>
+              <option value="medium" ${ag.thinking === 'medium' ? 'selected' : ''}>متوسط (توازن دقة وسرعة)</option>
+              <option value="low" ${ag.thinking === 'low' ? 'selected' : ''}>منخفض (سريع)</option>
+            </select>
+          </label>
+        </div>
+      </div>`;
+  }
+
+  function _renderCreativeSuggestionsCard(cr) {
+    if (!cr || typeof cr !== 'object') return '';
+    const monos = Array.isArray(cr.special_monographs) ? cr.special_monographs : [];
+    const exts = Array.isArray(cr.external_cross_texts) ? cr.external_cross_texts : [];
+    const benchs = Array.isArray(cr.recommended_benchmarks) ? cr.recommended_benchmarks : [];
+    const insights = Array.isArray(cr.creative_insights) ? cr.creative_insights : [];
+    if (!monos.length && !exts.length && !benchs.length && !insights.length) return '';
+
+    return `
+      <div class="mcpe-creative-card">
+        <div class="mcpe-creative-head">
+          <strong>💡 تفطّنات واقتراحات مهندس المشروع الإبداعية (بضغطة واحدة)</strong>
+          <small>رصدها المهندس التراثي من ذاكرته العلمية وفحصها حيًّا في فهرس الشاملة بلا قيد زمني</small>
+        </div>
+
+        ${monos.length ? `
+          <div class="mcpe-creative-sec">
+            <div class="mcpe-creative-sec-title">📚 مؤلفات ورسائل مفردة خاصة بالمسألة (ولو معاصرة خارج سقف الوفاة):</div>
+            <div class="mcpe-creative-list">
+              ${monos.map(b => `
+                <div class="mcpe-creative-item">
+                  <div class="mcpe-creative-info">
+                    <strong>${b.in_shamela ? `#${b.id} ` : ''}${esc(b.title || '')}</strong>
+                    ${b.author ? `<span class="mcpe-ib-meta">— ${esc(b.author)}${b.death ? ` (ت ${b.death}هـ)` : ''}</span>` : ''}
+                    ${b.why ? `<div class="mcpe-ib-reason">${esc(b.why)}</div>` : ''}
+                  </div>
+                  <div class="mcpe-creative-btns">
+                    ${b.in_shamela ? `
+                      <button type="button" class="mcpe-chip-btn" onclick="mcpEngAddDualShamelaBook('critical_comparison', ${b.id}, '${esc(b.title || '').replace(/'/g, "\\'")}')">+ للمقارنة النقدية ⚖️</button>
+                      <button type="button" class="mcpe-chip-btn" onclick="mcpEngAddDualShamelaBook('reference_benchmark', ${b.id}, '${esc(b.title || '').replace(/'/g, "\\'")}')">+ كبنش مارك 📐</button>
+                    ` : `
+                      <button type="button" class="mcpe-chip-btn" onclick="mcpEngQuickAddTavily('critical_comparison', '${esc((b.title || '') + (b.author ? ' ' + b.author : '')).replace(/'/g, "\\'")}')">+ مقارنة خارجية تافيلي 🌐</button>
+                    `}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>` : ''}
+
+        ${exts.length ? `
+          <div class="mcpe-creative-sec">
+            <div class="mcpe-creative-sec-title">🌐 نصوص ومصادر خارجية متقاطعة يستدعيها التراث (عبر تافيلي):</div>
+            <div class="mcpe-creative-list">
+              ${exts.map(e => {
+                const q = String(e.query || e.title || '').trim();
+                return `
+                  <div class="mcpe-creative-item">
+                    <div class="mcpe-creative-info">
+                      <strong>${esc(e.title || q)}</strong>
+                      ${e.why ? `<div class="mcpe-ib-reason">${esc(e.why)}</div>` : ''}
+                    </div>
+                    <div class="mcpe-creative-btns">
+                      <button type="button" class="mcpe-chip-btn" onclick="mcpEngQuickAddTavily('critical_comparison', '${esc(q).replace(/'/g, "\\'")}')">+ للمقارنة النقدية 🌐</button>
+                      <button type="button" class="mcpe-chip-btn" onclick="mcpEngQuickAddTavily('reference_benchmark', '${esc(q).replace(/'/g, "\\'")}')">+ كبنش مارك 📐</button>
+                    </div>
+                  </div>`;
+              }).join('')}
+            </div>
+          </div>` : ''}
+
+        ${benchs.length ? `
+          <div class="mcpe-creative-sec">
+            <div class="mcpe-creative-sec-title">📐 مرشّحات القدوة (Benchmark) الأجود لضبط خطة هذا البحث واستيعابه:</div>
+            <div class="mcpe-creative-list">
+              ${benchs.map(b => `
+                <div class="mcpe-creative-item">
+                  <div class="mcpe-creative-info">
+                    <strong>${b.in_shamela ? `#${b.id} ` : ''}${esc(b.title || '')}</strong>
+                    ${b.author ? `<span class="mcpe-ib-meta">— ${esc(b.author)}</span>` : ''}
+                    ${b.why ? `<div class="mcpe-ib-reason">${esc(b.why)}</div>` : ''}
+                  </div>
+                  <div class="mcpe-creative-btns">
+                    ${b.in_shamela ? `<button type="button" class="mcpe-chip-btn" onclick="mcpEngAddDualShamelaBook('reference_benchmark', ${b.id}, '${esc(b.title || '').replace(/'/g, "\\'")}')">+ اعتماد كبنش مارك 📐</button>` : ''}
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>` : ''}
+
+        ${insights.length ? `
+          <div class="mcpe-creative-sec">
+            <div class="mcpe-creative-sec-title">⚡ زوايا بحثية إبداعية ومآزق منهجية دقيقة:</div>
+            <div class="mcpe-creative-list">
+              ${insights.map(ins => `
+                <div class="mcpe-creative-item">
+                  <div class="mcpe-creative-info"><span>${esc(ins)}</span></div>
+                  <div class="mcpe-creative-btns">
+                    <button type="button" class="mcpe-chip-btn" onclick="mcpEngQuickAddSubIssue('${esc(ins).replace(/'/g, "\\'")}')">+ إضافة فرع واجب الاستيفاء 🌿</button>
+                  </div>
+                </div>
+              `).join('')}
+            </div>
+          </div>` : ''}
+      </div>`;
   }
 
   function _renderCompSourceCards(targetKey) {
@@ -646,6 +823,7 @@
             <button type="button" class="mcpe-pill ${activeTab === 'critical_comparison' ? 'is-active' : ''}" onclick="mcpEngSetAutoBenchTab('critical_comparison')">⚖️ المقارنة النقدية (بعد اكتمال البحث)</button>
           </div>
           ${activeTab === 'reference_benchmark' ? `
+            ${_renderComparisonAgentStrip('reference_benchmark_agent')}
             <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">القدوة التي يُقاس عليها ضبط البحث وإتقانه وخطته وفروعه (مثل الموسوعة الفقهية الكويتية للفقه، أو كتاب من الشاملة، أو من الإنترنت، أو من رفعك):</div>
             <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
               <button type="button" class="mcpe-pill ${rb.mode === 'auto' && !refCount ? 'is-active' : ''}" onclick="mcpEngSetRefBenchMode('auto')">🎯 تلقائي حسب الفن (الموسوعة الكويتية للفقه…)</button>
@@ -653,6 +831,7 @@
             </div>
             ${rb.mode !== 'none' ? _renderCompSourceCards('reference_benchmark') : ''}
           ` : `
+            ${_renderComparisonAgentStrip('critical_comparison_agent')}
             <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">تُعقد تلقائيًا <strong>بعد اكتمال البحث</strong> للمقارنة والنقد في الدقة والاستيعاب والنقول بالواسطة والإطالة وتخريج الأحاديث ودرجتها والقصور والتكرار ومواضع الاستكمال:</div>
             <div style="margin-bottom:8px;">
               <button type="button" class="mcpe-pill ${!critCount ? 'is-active' : ''}" onclick="mcpEngClearCriticalComp()">🚫 بدون مقارنة نقدية</button>
@@ -664,11 +843,13 @@
 
     return `
       <div class="mcpe-auto-wrap">
+        ${_renderEngineerModelBar()}
         <div class="mcpe-chat-box" id="mcpeAutoChatBox">
           ${msgsHtml}
-          ${st.autoBusy ? '<div class="mcpe-loading-line">⏳ المهندس يدرس طلبك ويعدّ الخطة ومواصفات فريق MCP…</div>' : ''}
+          ${st.autoBusy ? '<div class="mcpe-loading-line">⏳ مهندس المشروع الإبداعي يدرس مسألتك ويستنبط المؤلفات الخاصة والنصوص المتقاطعة ويبني خطة MCP…</div>' : ''}
         </div>
         ${specPreview}
+        ${_renderCreativeSuggestionsCard(st.autoCreative)}
         <div class="mcpe-auto-input-row">
           <textarea id="mcpeAutoInput" rows="3" placeholder="اكتب كل ما تريده عن بحثك أو أجب على سؤال المهندس…" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); mcpEngSendAuto();}"></textarea>
           <button type="button" class="btn-primary-gradient" ${st.autoBusy ? 'disabled' : ''} onclick="mcpEngSendAuto()">إرسال للمهندس ✈️</button>
@@ -857,7 +1038,7 @@
 
         ${rb.mode === 'none'
           ? `<div class="mcpe-field-box"><small style="color:var(--text-muted);">لن يُستخدم بنش مارك مرجعي مسبق؛ سيُبنى البحث مباشرة من نطاق الفريق والموضوع.</small></div>`
-          : _renderCompSourceCards('reference_benchmark')}`;
+          : `${_renderComparisonAgentStrip('reference_benchmark_agent')}${_renderCompSourceCards('reference_benchmark')}`}`;
     }
 
     if (step === 8) {
@@ -874,6 +1055,7 @@
           <button type="button" class="mcpe-pill ${!hasAny ? 'is-active' : ''}" onclick="mcpEngClearCriticalComp()">🚫 بدون مقارنة نقدية</button>
         </div>
 
+        ${_renderComparisonAgentStrip('critical_comparison_agent')}
         ${_renderCompSourceCards('critical_comparison')}`;
     }
 
@@ -894,10 +1076,11 @@
       const athars = Array.isArray(br.required_athars) ? br.required_athars : [];
       const sbooks = Array.isArray(br.suggested_books) ? br.suggested_books : [];
       return `
-        <div class="mcpe-step-head">
-          <h4>9️⃣ تحديد مسائل البحث</h4>
-          <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع عميق لمظانّها وفهارس الشاملة وإمكانية إضافة ألفاظ تراثية وفروع وكتب خاصة.</p>
-        </div>
+            <div class="mcpe-step-head">
+              <h4>9️⃣ تحديد مسائل البحث</h4>
+              <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع إبداعي عميق لمظانّها وفهارس الشاملة والمؤلفات المفردة والنصوص المتقاطعة.</p>
+            </div>
+            ${_renderEngineerModelBar()}
         <div class="mcpe-cards-grid cols-2">
           <button type="button" class="mcpe-choice-card ${sp.issue_mode === 'general' ? 'is-selected' : ''}" onclick="mcpEngSetField('issue_mode', 'general', true)">
             <span class="mcpe-ci">🗂️</span>
@@ -978,6 +1161,7 @@
                 `).join('') : `<small style="color:var(--text-muted);">اضغط «استطلاع عميق وفحص فهارس الشاملة» لترشيح الكتب المتخصصة وذات الفصول المخصّصة، أو ابحث وأضف كتبًا بنفسك.</small>`}
               </div>
             </div>
+            ${_renderCreativeSuggestionsCard(br.creative_suggestions)}
           </div>
         ` : ''}`;
     }
@@ -1016,8 +1200,11 @@
     const cs = st.compiled.contract_summary;
     const dir = cs.director_preview || null;
     const tm = cs.tools_manager_preview || null;
+    const refAg = cs.ref_benchmark_agent_preview || null;
+    const critAg = cs.crit_compare_agent_preview || null;
     const thinkAr = (t) => t === 'high' ? 'عالي' : (t === 'low' ? 'منخفض' : (t === 'max' ? 'أقصى' : 'متوسط'));
     const modeAr = (m) => m === 'semantic' ? 'دلالي' : 'هجين';
+    const ctxAr = (n) => Number(n) >= 1000000 ? '1M توكن' : (Number(n) >= 200000 ? '200K توكن' : `${n || 'واسع'}`);
     return `
       <div class="mcpe-contract-card">
         <div class="mcpe-contract-banner">
@@ -1069,6 +1256,34 @@
               <span>🧠 التفكير: <strong>${thinkAr(tm.thinking)}</strong></span>
               <span>📄 الشواهد: <strong>${tm.extract_count}</strong> نصًا</span>
               <span>📚 ${tm.books_count} كتابًا مركزيًا</span>
+            </div>
+          </div>` : ''}
+
+        ${refAg ? `
+          <div class="mcpe-comp-preview-box is-ref">
+            <div class="mcpe-dir-head">
+              <span class="mcpe-role-pill is-ref">📐 وكيل المقارنة المرجعية</span>
+              <strong>${esc(refAg.name)}</strong>
+            </div>
+            <div class="mcpe-dir-meta">
+              <span>🤖 <code>${esc(refAg.model)}</code></span>
+              <span>🧠 التفكير: <strong>${thinkAr(refAg.thinking)}</strong></span>
+              <span>📏 السياق: <strong>${ctxAr(refAg.context_tokens)}</strong></span>
+              <span>⚙️ الحالة: <strong>${(refAg.enabled ?? refAg.active) ? 'مُفعّل قبل البحث' : 'معطّل'}</strong></span>
+            </div>
+          </div>` : ''}
+
+        ${critAg ? `
+          <div class="mcpe-comp-preview-box is-crit">
+            <div class="mcpe-dir-head">
+              <span class="mcpe-role-pill is-crit">⚖️ وكيل المقارنة النقدية</span>
+              <strong>${esc(critAg.name)}</strong>
+            </div>
+            <div class="mcpe-dir-meta">
+              <span>🤖 <code>${esc(critAg.model)}</code></span>
+              <span>🧠 التفكير: <strong>${thinkAr(critAg.thinking)}</strong></span>
+              <span>📏 السياق: <strong>${ctxAr(critAg.context_tokens)}</strong></span>
+              <span>⚙️ الحالة: <strong>${(critAg.enabled ?? critAg.active) ? 'مُفعّل تلقائيًا بعد البحث' : 'جاهز عند الإضافة'}</strong></span>
             </div>
           </div>` : ''}
 
@@ -1198,6 +1413,7 @@
           death_max: st.spec.death_max,
           domain_options: st.spec.domain_options,
           reference_benchmark: st.spec.reference_benchmark,
+          engineer_model: st.spec.engineer_model,
         }),
       });
       if (!r.ok) throw new Error('تعذر استطلاع المسألة');
@@ -1234,16 +1450,27 @@
       const r = await fetch('/api/projects/mcp-engineer/auto-plan', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ messages: st.autoMessages, query: txt }),
+        body: JSON.stringify({
+          messages: st.autoMessages,
+          query: txt,
+          engineer_model: st.spec.engineer_model,
+        }),
       });
       if (!r.ok) throw new Error('تعذر التواصل مع المهندس');
       const d = await r.json();
       st.autoMessages.push({ role: 'assistant', content: d.reply || '' });
+      if (d.creative_suggestions && typeof d.creative_suggestions === 'object') {
+        st.autoCreative = d.creative_suggestions;
+      }
       if (d.mcp_spec && typeof d.mcp_spec === 'object') {
-        // الحفاظ على ما اختاره المستخدم يدويًا في خطوة البنش مارك والمقارنة النقدية داخل الوضع الآلي
+        // الحفاظ على ما اختاره المستخدم يدويًا في خطوة البنش مارك والمقارنة النقدية ونموذج المهندس ووكلاء المقارنة
         const prevRef = st.spec.reference_benchmark;
         const prevCrit = st.spec.critical_comparison;
+        const prevEngModel = st.spec.engineer_model;
+        const prevCompAgents = st.spec.comparison_agents;
         st.spec = Object.assign(freshState().spec, st.spec, d.mcp_spec);
+        if (prevEngModel) st.spec.engineer_model = prevEngModel;
+        if (prevCompAgents) st.spec.comparison_agents = prevCompAgents;
         const prevRefCustom = prevRef && ((prevRef.internal_shamela || []).length || (prevRef.external_tavily || []).length || (prevRef.user_docs || []).length || prevRef.mode === 'none');
         if (prevRefCustom) st.spec.reference_benchmark = prevRef;
         const prevCritCustom = prevCrit && ((prevCrit.internal_shamela || []).length || (prevCrit.external_tavily || []).length || (prevCrit.user_docs || []).length);
@@ -1537,10 +1764,16 @@
       if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب من الشاملة', 2800);
       return;
     }
-    if (bucket.internal_shamela.some(x => x.id === id)) return;
+    if (bucket.internal_shamela.some(x => x.id === id)) {
+      if (typeof showToast === 'function') showToast('هذا الكتاب مضاف مسبقًا', 2200);
+      return;
+    }
     if (targetKey === 'reference_benchmark') bucket.mode = 'custom';
     else bucket.none = false;
     bucket.internal_shamela.push({ id, title, mode: targetKey === 'reference_benchmark' ? 'silent' : 'explicit' });
+    if (typeof showToast === 'function') {
+      showToast(targetKey === 'critical_comparison' ? `⚖️ أُضيف «${title}» إلى المقارنة النقدية` : `📐 أُضيف «${title}» إلى المقارنة المرجعية (القدوة)`, 2800);
+    }
     renderMcpEngineer();
   };
   window.mcpEngSyncTavily = function (targetKey, v) {
@@ -1622,5 +1855,45 @@
       st.spec.issue_briefing[field].splice(idx, 1);
       renderMcpEngineer();
     }
+  };
+  window.mcpEngSetCompAgent = function (agentKey, field, val) {
+    _ensureDualCompBuckets();
+    if (!st.spec.comparison_agents[agentKey]) return;
+    st.spec.comparison_agents[agentKey][field] = val;
+    if (field === 'model') {
+      const mInfo = COMPARISON_AGENT_MODELS.find(x => x.id === val);
+      st.spec.comparison_agents[agentKey].context_tokens = (mInfo && mInfo.ctx.includes('200')) ? 200000 : 1048576;
+    }
+    renderMcpEngineer();
+  };
+  window.mcpEngQuickAddTavily = function (targetKey, query) {
+    _ensureDualCompBuckets();
+    const q = String(query || '').trim();
+    const bucket = st.spec[targetKey];
+    if (!q || !bucket) return;
+    if (bucket.external_tavily.includes(q)) {
+      if (typeof showToast === 'function') showToast('هذا المصدر مضاف مسبقًا', 2200);
+      return;
+    }
+    if (bucket.external_tavily.length >= 3) {
+      if (typeof showToast === 'function') showToast('الحد الأقصى 3 مصادر عبر تافيلي', 2800);
+      return;
+    }
+    if (targetKey === 'reference_benchmark') bucket.mode = 'custom';
+    else bucket.none = false;
+    bucket.external_tavily.push(q);
+    if (typeof showToast === 'function') {
+      showToast(targetKey === 'critical_comparison' ? '⚖️ أُضيف المصدر إلى المقارنة النقدية عبر تافيلي' : '📐 أُضيف المصدر إلى المقارنة المرجعية عبر تافيلي', 2800);
+    }
+    renderMcpEngineer();
+  };
+  window.mcpEngQuickAddSubIssue = function (text) {
+    const val = String(text || '').trim();
+    if (!val) return;
+    const br = ensureBriefingObj();
+    if (!Array.isArray(br.sub_issues)) br.sub_issues = [];
+    if (!br.sub_issues.includes(val)) br.sub_issues.push(val);
+    if (typeof showToast === 'function') showToast('🌿 أُضيفت الزاوية البحثية كفرع واجب الاستيفاء', 2600);
+    renderMcpEngineer();
   };
 })();
