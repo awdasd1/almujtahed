@@ -16283,6 +16283,10 @@ def _finish_targeted(ranked, meta, madhhab: str, limit: int) -> List[Dict[str, A
     return out
 
 
+_FULL_PAGE_CACHE: Dict[Tuple[str, int, str], str] = {}
+_FULL_PAGE_CACHE_LOCK = threading.Lock()
+
+
 def _full_page_snippet(
     c: Dict[str, Any],
     cap: int = 3800,
@@ -16290,13 +16294,13 @@ def _full_page_snippet(
     with_prev: bool = False,
     max_next: int = 1,
 ) -> str:
-    """نص صفحة الشاهد كاملًا مع تقليب الصفحات الآلي وامتداد السياق الأعلى (1.12.8):
-    - يجلب متن الصفحة الأصلية كاملًا من ملف الكتاب في الشاملة.
+    """نص صفحة الشاهد كاملًا مع تقليب الصفحات الآلي وامتداد السياق الأعلى وذاكرة تخزين مؤقت (1.13.2):
+    - يجلب متن الصفحة الأصلية كاملًا من ملف الكتاب في الشاملة ويخزّنه مؤقتًا في الذاكرة لتفادي تكرار
+      القراءة عبر جسر الشاملة (يسرّع الاسترجاع المسبق على ويندوز 5–10 أضعاف).
     - إذا فُعّل `with_prev` وكانت الصفحة تبدأ في منتصف كلام أو جواب أو إسناد، يُمدّ السياق الأعلى
       بذيل الصفحة السابقة (`page - 1`) فلا يضيع رأس المسألة أو السؤال.
-    - إذا فُعّل `with_next` يُقلّب تلقائيًا إلى `page + 1`، ويواصل التقليب حتى `max_next` (2–3 صفحات)
-      إذا كانت الصفحة قصيرة أو انتهت قبل تمام الكلام (كما في علل ابن أبي حاتم والدارقطني والترمذي
-      والتلخيص الحبير ونصب الراية)، فيختفي عيب «انقطاع النص» من جذوره."""
+    - إذا فُعّل `with_next` يُقلّب تلقائيًا إلى `page + 1`، ويواصل التقليب حتى `max_next` (1–3 صفحات)
+      إذا كانت الصفحة قصيرة أو انتهت قبل تمام الكلام."""
     snip = (c.get("snippet") or "").strip()
     bid = c.get("book_id")
     page_raw = c.get("page_num_raw") or c.get("page")
@@ -16308,23 +16312,37 @@ def _full_page_snippet(
         return snip
     part = c.get("part_raw") or c.get("part")
     part_s = str(part).strip() if part not in (None, "", "None") else None
+    bid_s = str(bid)
 
     def _body(pnum: int) -> str:
         if pnum <= 0:
             return ""
+        ck = (bid_s, pnum, part_s or "")
+        with _FULL_PAGE_CACHE_LOCK:
+            cached = _FULL_PAGE_CACHE.get(ck)
+        if cached is not None:
+            return cached
         # جرّب الجزء كما ورد ثم بلا جزء: اختلاف صيغة الجزء كان يردّ البطاقة
         # إلى مقتطف رأس الصفحة المبتور فتتولد عبارات «انقطع النص».
+        found_txt = ""
         for _part_try in (part_s, None):
             try:
-                pg = shamela_local_mcp.get_page(str(bid), pnum, _part_try)
+                pg = shamela_local_mcp.get_page(bid_s, pnum, _part_try)
                 if pg and not pg.get("error"):
                     _p = pg.get("page") if isinstance(pg.get("page"), dict) else pg
                     _txt = re.sub(r"\s+", " ", (_p.get("body") or _p.get("text") or "")).strip()
                     if _txt:
-                        return _txt
+                        found_txt = _txt
+                        break
             except Exception:
                 continue
-        return ""
+        with _FULL_PAGE_CACHE_LOCK:
+            if len(_FULL_PAGE_CACHE) >= 4000:
+                # إزالة أقدم ربع عند الامتلاء للحفاظ على الذاكرة
+                for _old_k in list(_FULL_PAGE_CACHE.keys())[:1000]:
+                    _FULL_PAGE_CACHE.pop(_old_k, None)
+            _FULL_PAGE_CACHE[ck] = found_txt
+        return found_txt
 
     body = _body(page_num)
     if not body:
@@ -17377,6 +17395,7 @@ def _build_pre_research_benchmark(
             _joined_cb = ("\n".join(_custom_ctx))[:65000]
             for _cand_bm in [_ba_model, "google/gemini-3.8-flash"]:
                 try:
+                    # استخراج JSON مختصر للمقايسة المسبقة: تفكير منخفض حتمي يمنع إهدار 55ث في التفكير الفارغ (1.13.2)
                     _raw = call_openrouter_raw(
                         model_id=_cand_bm,
                         messages=[
@@ -17385,9 +17404,9 @@ def _build_pre_research_benchmark(
                         ],
                         api_key=api_key,
                         temperature=0.1,
-                        max_tokens=4096,
-                        timeout=60,
-                        thinking_level=_ba_think,
+                        max_tokens=2048,
+                        timeout=35,
+                        thinking_level="low",
                     ) or ""
                     _jm = re.search(r"\{[\s\S]*\}", _raw)
                     if _jm:
@@ -17820,19 +17839,16 @@ def _mcp_deep_golden_drill(
         if not _matn_vars:
             return result
 
-        # الدواوين الأصول المسندة أولًا (مع ابن ماجه والطيالسي والطحاوي وابن الجارود والبيهقي والطبراني والبزار والمستدرك)
-        # وتُؤخَّر كتب الأطراف (#4255) لتكون مفتاح كشف لا بديلًا عن الأصل المسند (1.13.1)
+        # الدواوين الأصول المسندة (طبعة محققة واحدة لكل كتاب بلا تكرار طبعات — يسرّع الحفر 3 أضعاف على ويندوز 1.13.2)
         _dawawin_big = [
-            8151, 1220, 2975, 8128, 1092, 6193, 1298, 1368, 602, 4822,
-            8445, 1484, 1268, 4743, 4912, 79, 3510, 4250, 1225, 1364,
-            4276, 5765, 8201, 1389, 1086, 8252,
+            8151, 1220, 2975, 8128, 6193, 1298, 1368, 602,
+            8445, 1484, 1268, 4743, 4912, 3510, 4276, 8201, 1086,
         ]
         _ilal_big = [
-            3420, 1207, 3241, 4873, 1636, 1220, 3510, 4276, 5765, 8201, 1389,
-            1086, 8445, 1268, 8252,
+            3420, 1207, 3241, 4873, 1636, 1220, 3510, 4276, 8201, 1086, 8445, 1268,
         ]
         _rijal_big = [
-            3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131,
+            3076, 1716, 1163, 1465, 4609, 7289, 1986,
         ]
         # خريطة الأسماء المشتركة/المهملة الشهيرة في الأسانيد لفكّ الاشتراك آليًا (1.13.1)
         _KNOWN_HOMONYMS: Dict[str, Tuple[str, List[str]]] = {
@@ -17882,19 +17898,36 @@ def _mcp_deep_golden_drill(
                         _homonym_queries.append(_hq)
 
         def _drill_dawawin() -> List[Dict[str, Any]]:
-            # بحث مستهدف سريع في الدواوين والمصنفات المسندة الكبرى + كتب التخريج النقدية (نصب الراية، التلخيص الحبير، الجوهر النقي)
+            # بحث مستهدف سريع في الدواوين المسندة وكتب التخريج النقدية (max_next=1 + ذاكرة صفحات — 1.13.2)
+            # دمج العبارة الكاملة مع شذرات قصيرة مميِّزة (2-3 كلمات) + مدار+لفظة لضمان التقاط السنن والمسانيد مع اختلاف ألفاظ الروايات (فليتصدق/يتصدق، بنصف/نصف)
+            _dq: List[str] = []
+            for _v in (_matn_vars[:2] or []):
+                if _v and _v not in _dq:
+                    _dq.append(_v)
+            # شذرات مميزة من 2-3 كلمات (تتجنب حروف الجر والعطف الصرفة)
+            _short_vars = [
+                v for v in (_matn_vars[2:] or [])
+                if 2 <= len(str(v).split()) <= 4
+                and not any(w in ("او", "أو", "من", "في", "على", "عن", "إلى", "الى") for w in str(v).split())
+            ]
+            for _sv in _short_vars[:3]:
+                if _sv not in _dq:
+                    _dq.append(_sv)
+            for _iq in (_ilal_qs[:2] or []):
+                if _iq and _iq not in _dq:
+                    _dq.append(_iq)
             return _fts_fetch_passages_for_books(
-                _matn_vars[:5], _dawawin_big, limit_per_book=3, max_total=48,
+                _dq[:6], _dawawin_big, limit_per_book=2, max_total=32,
                 layer_label="الدواوين الكبرى والمصنفات وكتب التخريج (الحفر المعمّق)", mode="words",
-                death_max=death_max,
+                death_max=death_max, with_next=True, max_next=1, with_prev=True, snippet_cap=3000,
             )
 
         def _drill_ilal() -> List[Dict[str, Any]]:
-            qs_i = (_ilal_qs[:8] + _matn_vars[:4])[:10]
+            qs_i = (_ilal_qs[:6] + _matn_vars[:3])[:8]
             return _fts_fetch_passages_for_books(
-                qs_i, _ilal_big, limit_per_book=3, max_total=36,
+                qs_i, _ilal_big, limit_per_book=2, max_total=24,
                 layer_label="كتب العلل والنقد الحديثي والموازنة (الحفر المعمّق)", mode="words",
-                death_max=death_max,
+                death_max=death_max, with_next=True, max_next=1, with_prev=True, snippet_cap=3000,
             )
 
         def _drill_rijal(narrs: List[str], extra_qs: Optional[List[str]] = None) -> List[Dict[str, Any]]:
@@ -17904,21 +17937,21 @@ def _mcp_deep_golden_drill(
             out_r: List[Dict[str, Any]] = []
             seen_r: set = set()
             # البحث عن كل راوٍ باسمه الصافي في كتب التقريب والتهذيبين والميزان والكامل (بما في ذلك طرفا كل اسم مشترك/مهمل)
-            for _nm in search_targets[:12]:
+            for _nm in search_targets[:10]:
                 _nm_c = re.sub(r"\s+", " ", str(_nm or "").strip())
                 if len(_nm_c) < 3:
                     continue
                 _sub = _fts_fetch_passages_for_books(
-                    [_nm_c], _rijal_big, limit_per_book=1, max_total=4,
+                    [_nm_c], _rijal_big, limit_per_book=1, max_total=3,
                     layer_label=f"ترجمة الراوي ({_nm_c})", mode="words",
-                    death_max=death_max,
+                    death_max=death_max, with_next=False, with_prev=False, snippet_cap=2400,
                 )
                 for _sc in _sub:
                     _id = _citation_identity(_sc)
                     if _id not in seen_r:
                         seen_r.add(_id)
                         out_r.append(_sc)
-                if len(out_r) >= 34:
+                if len(out_r) >= 28:
                     break
             return out_r
 
@@ -32409,6 +32442,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     _sem_label = "بحث لفظي فقط — لا قناة دلالية في التطبيق"
     _sem_pass = False  # لا قناة دلالية في التطبيق (أُزيل Qdrant والتضمين في 1.10.565)
     print(f"🧠 [Semantic Channel] {_sem_state} ({_sem_label})", flush=True)
+    _is_deep_mcp = False
     if (
         search_query
         and not is_greeting
@@ -32717,29 +32751,35 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     )
                 return ("madhhab", _md, _ps)
 
+            _gd_disc_outer = _resolve_discipline_key(
+                str(_active_mcp_contract.get("research_type") or "")
+                or str(_benchmark_plan.get("_mode") or "")
+                or str((locals().get("_research_lens") or {}).get("discipline") or ""),
+                search_query,
+            )
+            _run_golden_drill = bool(locals().get("_is_deep_mcp") and _non_md_idxs)
+
             def _fetch_spec(_idx_s: int):
                 _ag_s = active_agents[_idx_s]
                 _t_dm_s = _parse_death_year(req.death_max)
+                # منع ازدواجية البحث الثقيل على جسر الشاملة: متى كان الحفر الذهبي يعمل للحديث فلا نكرر نفس FTS لوكلاء الطرق والعلل والرجال (1.13.2)
+                if _run_golden_drill and _gd_disc_outer == "hadith":
+                    _snm = str(_ag_s.get("name") or "")
+                    if any(k in _snm for k in ("طرق", "أطراف", "علل", "تدليس", "رجال", "الجرح", "التعديل")):
+                        return ("spec", _idx_s, [])
                 return ("spec", _idx_s, _targeted_specialist_passages(
                     _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
                 ))
 
             def _fetch_golden():
-                _gd_disc = _resolve_discipline_key(
-                    str(_active_mcp_contract.get("research_type") or "")
-                    or str(_benchmark_plan.get("_mode") or "")
-                    or str((locals().get("_research_lens") or {}).get("discipline") or ""),
+                return ("golden", _gd_disc_outer, _mcp_deep_golden_drill(
                     search_query,
-                )
-                return ("golden", _gd_disc, _mcp_deep_golden_drill(
-                    search_query,
-                    discipline_key=_gd_disc,
+                    discipline_key=_gd_disc_outer,
                     req_hadiths=list(_benchmark_plan.get("required_hadiths") or []),
                     death_max=_parse_death_year(req.death_max),
                 ))
 
             _per_idx_buckets: Dict[int, List[List[Dict[str, Any]]]] = {}
-            _run_golden_drill = bool(locals().get("_is_deep_mcp") and _non_md_idxs)
             _pool_n = max(1, min(len(_madhhab_agents) + len(_non_md_idxs) + (1 if _run_golden_drill else 0), 10))
             _golden_pack: Dict[str, Any] = {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=_pool_n) as _tex:
@@ -32967,7 +33007,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 except Exception:
                     _tav_key_l = ""
             _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
-            _deep_mode_ag = bool(locals().get("_is_deep_mcp"))
+            # إصلاح قراءة متغير الإغلاق _is_deep_mcp مباشرةً بدل locals().get() داخل الدالة المتداخلة (1.13.2)
+            _deep_mode_ag = bool(_is_deep_mcp)
             _pre_cits = [c for c in (prefetched_cits or []) if isinstance(c, dict) and c.get("book_id")]
             # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (5 مقاطع في الوضع العميق، وسقف 2 لكتب الأطراف/الوسائط مثل تحفة الأشراف #4255 والبدر المنير #2025 لمنع العزو بالواسطة — 1.13.1)
             _bk_cap_pre = 5 if _deep_mode_ag else 4
@@ -33027,8 +33068,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
                 _def_h_rnds = 3 if (_deep_mode_ag or _is_hadith_ag) else 2
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 4))
-                # في الوضع العادي يكفي جولتان عند وفرة الشواهد؛ أما الوضع العميق فيُبقي 3 جولات للاستقصاء وتقليب الصفحات
-                if len(_pre_cits) >= 10 and not _deep_mode_ag:
+                # في الوضع العادي يكفي جولتان عند وفرة الشواهد؛ وفي الوضع العميق متى توفرت ≥ 16 صفحة مقلَّبة تكفي جولتان جراحيتان سريعتان بدل 3 (1.13.2)
+                if len(_pre_cits) >= 16:
                     max_rnds = min(max_rnds, 2)
                 elif _deep_mode_ag:
                     max_rnds = max(max_rnds, 3)
@@ -33143,7 +33184,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _div_second.append(_pc)
                     else:
                         _div_rest.append(_pc)
-                _prompt_lim = 28 if _deep_mode_ag else 16
+                _prompt_lim = 24 if _deep_mode_ag else 16
                 _prompt_cits = (_div_first + _div_second + _div_rest)[:_prompt_lim]
                 _pre_blocks: List[str] = []
                 for _pi, _pc in enumerate(_prompt_cits, 1):
@@ -33156,9 +33197,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _ptags.append(f"[رأس المسألة: {_pc['fiqh_header']}]")
                     _ptag_s = (" " + " ".join(_ptags)) if _ptags else ""
                     _psnip = (
-                        _full_page_snippet(_pc, cap=4800, with_next=True, with_prev=True, max_next=2)
+                        _full_page_snippet(_pc, cap=3600, with_next=True, with_prev=True, max_next=1)
                         if callable(globals().get("_full_page_snippet"))
-                        else str(_pc.get("snippet") or "")[:4800]
+                        else str(_pc.get("snippet") or "")[:3600]
                     )
                     _pre_blocks.append(f"{_pi}. الإحالة المعتمدة: {_plbl} | المصنف: {_pauth}{_ptag_s}\n   النص: {_psnip}")
                 _user_content = (
@@ -34636,7 +34677,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 if mcp_tools:
                     payload["tools"] = mcp_tools
                     payload["tool_choice"] = "auto"
-                effort = attach_reasoning(payload, target_model, req.thinking_level) if with_reasoning else None
+                # منع إهدار 168ث على رد فارغ ثم إعادة كاملة مع google/gemini-4-argon عند التوليف الكبير للفريق (1.13.2)
+                _eff_with_reasoning = with_reasoning
+                if "argon" in str(target_model or "").lower() and subagents_dossiers:
+                    _eff_with_reasoning = False
+                    payload["max_tokens"] = min(int(payload.get("max_tokens") or 22000), 22000)
+                effort = attach_reasoning(payload, target_model, req.thinking_level) if _eff_with_reasoning else None
 
                 def _read(body_payload: dict) -> dict:
                     _tr = _current_trace_id()
@@ -46849,7 +46895,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     )
     dir_prof = _mcp_engineer_role_profile("director", pace, depth)
     if rtype == "hadith" and (pace == "deep" or depth == "detailed"):
-        dir_prof = dict(dir_prof, model="google/gemini-4-argon", thinking="high")
+        dir_prof = dict(dir_prof, model="google/gemini-4-argon", thinking="")
     director_prompt = (
         f"أنت «مدير المشروع البحثي — قائد فريق التحرير» لمشروع «{proj_title}» عبر منظومة المغني (MCP).\n"
         f"• نوع البحث: {rtype_ar} | السعة: {depth} | وتيرة التفكير: {pace}\n"
