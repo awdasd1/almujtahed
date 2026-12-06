@@ -8952,7 +8952,7 @@ async function requestChatGraph(type, smart) {
   }
 
   const instruction = smart ? smartTreeInstruction(smart) : graphKindInstruction(type);
-  const material = stripGraphFences(source.content).slice(0, 24000);
+  const material = stripGraphFences(source.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160000);
   const selectedModel = document.getElementById('chatModelSelect')?.value
     || localStorage.getItem('almojtahed_active_chat_model')
     || 'anthropic/claude-3.7-sonnet';
@@ -9048,7 +9048,7 @@ function startSmartTree() {
     if (typeof showToast === 'function') showToast('لا توجد نتيجة سابقة لتشجيرها');
     return;
   }
-  _smartTreeMaterial = stripGraphFences(source.content).slice(0, 24000);
+  _smartTreeMaterial = stripGraphFences(source.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160000);
   _smartTreeDeep = false;
   openSmartTreeModal();
   analyzeSmartTreeContent(false);
@@ -9893,7 +9893,7 @@ async function requestChatTable() {
     if (typeof scrollToBottom === 'function') scrollToBottom();
   }
 
-  const material = stripGraphFences(source.content).slice(0, 24000);
+  const material = stripGraphFences(source.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160000);
   const selectedModel = document.getElementById('chatModelSelect')?.value
     || localStorage.getItem('almojtahed_active_chat_model')
     || 'anthropic/claude-3.7-sonnet';
@@ -9986,7 +9986,7 @@ async function requestChatEcharts(type) {
     container.appendChild(typingBubble);
     if (typeof scrollToBottom === 'function') scrollToBottom();
   }
-  const material = stripChartFences(source.content).slice(0, 24000);
+  const material = stripChartFences(source.content).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160000);
   const selectedModel = document.getElementById('chatModelSelect')?.value
     || localStorage.getItem('almojtahed_active_chat_model')
     || 'anthropic/claude-3.7-sonnet';
@@ -10059,7 +10059,7 @@ function startDataScan(mode) {
     if (typeof showToast === 'function') showToast('لا توجد نتيجة سابقة لمسح بياناتها');
     return;
   }
-  _dataScanMaterial = stripChartFences(stripGraphFences(source.content)).slice(0, 24000);
+  _dataScanMaterial = stripChartFences(stripGraphFences(source.content)).replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 160000);
   _dataScanMode = mode === 'tables' ? 'tables' : (mode === 'charts3d' ? 'charts3d' : 'charts');
   openDataScanModal();
   analyzeDataContent();
