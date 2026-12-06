@@ -7068,7 +7068,26 @@ function renderScholarlyAnswer(text, scope) {
   });
   next = next.replace(/(?:<br\s*\/?>\s*)*<hr\b[^>]*>(?:\s*<br\s*\/?>)*(?=\s*<ol class="chat-fn-list">)/gi, '');
   next = stripVisibleShamelaIds(next);
+  next = tagPrintTypographySpans(next);
   return `<div class="chat-academic">${next}</div>`;
+}
+
+/* يسم الآيات والأحاديث والأقوال المنقولة بالأصناف التي تقرأها إعدادات الطباعة */
+function tagPrintTypographySpans(html) {
+  let s = String(html || '');
+  s = s.replace(/﴿([^﴾]{1,800})﴾/g, (full, inner, offset, whole) => {
+    const before = whole.slice(Math.max(0, offset - 48), offset);
+    if (/quran-verse"/.test(before)) return full;
+    return `<span class="quran-verse">﴿${inner}﴾</span>`;
+  });
+  s = s.replace(/«([^»﴿]{6,1200})»/g, (full, inner, offset, whole) => {
+    const around = whole.slice(Math.max(0, offset - 80), offset + 8);
+    if (/class="(?:hadith-text|quoted-text)"/.test(around)) return full;
+    const before = whole.slice(Math.max(0, offset - 180), offset);
+    const cls = /(رسول الله|النبي|ﷺ|حديث)/.test(before) ? 'hadith-text' : 'quoted-text';
+    return `<span class="${cls}">«${inner}»</span>`;
+  });
+  return s;
 }
 
 // =============================================================================
@@ -7284,6 +7303,7 @@ function formatMarkdown(text, scope, opts) {
 
   html = restoreProtectedCitSpans(html, protectedCit.store);
   if (_beautify) html = _classScholarQuotes(_restoreMath(html, _mathStore));
+  html = tagPrintTypographySpans(html);
   html = _localBookRefLinks(html);
   if (_webRefs) html = _webRefArrows(html);
   return attachTableToolbar(html);

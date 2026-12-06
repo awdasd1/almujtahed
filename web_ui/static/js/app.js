@@ -1111,6 +1111,7 @@ function applyFontRoles() {
   root.style.setProperty('--font-app', stackForFontChoice(currentSettings.fontApp));
   root.style.setProperty('--font-reading', stackForFontChoice(currentSettings.fontReading));
   updateFontPreviews();
+  applyChatPrintTypography();
 }
 
 function updateFontPreviews() {
@@ -1874,6 +1875,141 @@ function updatePrintPreviews() {
     if (/^#[0-9a-f]{6}$/i.test(color || '')) preview.style.setProperty('color', color, 'important');
     else preview.style.removeProperty('color');
   });
+  applyChatPrintTypography();
+}
+
+/* جواب النموذج في المحادثة يأخذ خطوط ألوان تبويب «الطباعة» وأحجامها وأوزانها:
+   عنوان رئيس، عنوان فرعي، متن، حاشية، آية، حديث، وقول منقول. */
+function applyChatPrintTypography() {
+  const s = currentSettings || {};
+  const num = (v, d, min, max) => {
+    const n = parseFloat(v);
+    return Number.isFinite(n) ? Math.min(max, Math.max(min, n)) : d;
+  };
+  const hex = (v) => (/^#[0-9a-f]{6}$/i.test(v || '') ? String(v) : '');
+  const paint = (v) => (hex(v) ? `color:${hex(v)} !important;` : '');
+  const h1Size = num(s.printH1Size, 25, 10, 44);
+  const h1W = Math.round(num(s.printH1Weight, 700, 100, 900));
+  const h2Size = num(s.printH2Size, 19, 9, 36);
+  const h2W = Math.round(num(s.printH2Weight, 700, 100, 900));
+  const bodySize = num(s.printBodySize, 18, 10, 30);
+  const bodyW = Math.round(num(s.printBodyWeight, 400, 100, 900));
+  const fnSize = num(s.printFnSize, 11.5, 7, 20);
+  const fnW = Math.round(num(s.printFnWeight, 400, 100, 900));
+  const quranSize = num(s.printQuranSize, 19, 10, 30);
+  const quranW = Math.round(num(s.printQuranWeight, 700, 100, 900));
+  const hadithSize = num(s.printHadithSize, 18, 10, 30);
+  const hadithW = Math.round(num(s.printHadithWeight, 600, 100, 900));
+  const quoteSize = num(s.printQuoteSize, 18, 10, 30);
+  const quoteW = Math.round(num(s.printQuoteWeight, 400, 100, 900));
+  const h1 = stackForFontChoice(s.printH1Font || 'google:Amiri');
+  const h2 = stackForFontChoice(s.printH2Font || 'google:Amiri');
+  const body = stackForFontChoice(s.printBodyFont || 'google:Amiri');
+  const fn = stackForFontChoice(s.printFnFont || 'google:Amiri');
+  const quran = stackForFontChoice(s.printQuranFont || 'google:Amiri');
+  const hadith = stackForFontChoice(s.printHadithFont || 'google:Amiri');
+  const quote = stackForFontChoice(s.printQuoteFont || 'google:Amiri');
+  const scope = '.message-bubble.assistant .message-content';
+  const css = `
+    ${scope} .chat-academic,
+    ${scope} > p,
+    ${scope} > ul,
+    ${scope} > ol:not(.chat-fn-list),
+    ${scope} > blockquote {
+      font-family: ${body} !important;
+      font-size: ${bodySize}pt !important;
+      font-weight: ${bodyW} !important;
+      ${paint(s.printBodyColor)}
+    }
+    ${scope} .chat-academic p {
+      font-family: inherit;
+      font-size: inherit;
+      font-weight: inherit;
+      color: inherit;
+    }
+    ${scope} > h1,
+    ${scope} .chat-academic > h1,
+    ${scope} .chat-academic > p:has(> b:only-child):first-of-type {
+      font-family: ${h1} !important;
+      font-size: ${h1Size}pt !important;
+      font-weight: ${h1W} !important;
+      text-indent: 0 !important;
+      ${paint(s.printH1Color)}
+    }
+    ${scope} > h2,
+    ${scope} > h3,
+    ${scope} > h4,
+    ${scope} .chat-academic > h2,
+    ${scope} .chat-academic > h3,
+    ${scope} .chat-academic > h4,
+    ${scope} .chat-academic > p:has(> b:only-child) {
+      font-family: ${h2} !important;
+      font-size: ${h2Size}pt !important;
+      font-weight: ${h2W} !important;
+      text-indent: 0 !important;
+      ${paint(s.printH2Color)}
+    }
+    ${scope} .chat-academic > p:has(> b:only-child):first-of-type {
+      font-family: ${h1} !important;
+      font-size: ${h1Size}pt !important;
+      font-weight: ${h1W} !important;
+      ${paint(s.printH1Color)}
+    }
+    ${scope} .chat-academic > p:has(> b:only-child) > b {
+      font-family: inherit !important;
+      font-size: inherit !important;
+      font-weight: inherit !important;
+      color: inherit !important;
+    }
+    ${scope} ol.chat-fn-list,
+    ${scope} ol.chat-fn-list li,
+    ${scope} .footnote-list,
+    ${scope} .footnote-item,
+    ${scope} p.footnote-line {
+      font-family: ${fn} !important;
+      font-size: ${fnSize}pt !important;
+      font-weight: ${fnW} !important;
+      ${paint(s.printFnColor)}
+    }
+    ${scope} .quran-verse,
+    ${scope} .scholar-quote-quran {
+      font-family: ${quran} !important;
+      font-size: ${quranSize}pt !important;
+      font-weight: ${quranW} !important;
+      ${paint(s.printQuranColor)}
+    }
+    ${scope} .hadith-text,
+    ${scope} .scholar-quote-hadith {
+      font-family: ${hadith} !important;
+      font-size: ${hadithSize}pt !important;
+      font-weight: ${hadithW} !important;
+      ${paint(s.printHadithColor)}
+    }
+    ${scope} .quoted-text,
+    ${scope} .scholar-quote-saying {
+      font-family: ${quote} !important;
+      font-size: ${quoteSize}pt !important;
+      font-weight: ${quoteW} !important;
+      ${paint(s.printQuoteColor)}
+    }
+    ${scope} .scholar-quote-label {
+      font-family: var(--font-app) !important;
+      font-size: 11px !important;
+      font-weight: 800 !important;
+      color: #fff !important;
+    }
+    ${scope} a.chat-fn-ref,
+    ${scope} a.chat-fn-back {
+      font-size: 0.72em !important;
+    }
+  `;
+  let node = document.getElementById('chat-print-typography');
+  if (!node) {
+    node = document.createElement('style');
+    node.id = 'chat-print-typography';
+    document.head.appendChild(node);
+  }
+  node.textContent = css;
 }
 
 function handlePrintColorReset(colorKey, inputId) {
