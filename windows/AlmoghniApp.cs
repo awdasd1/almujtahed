@@ -1374,27 +1374,31 @@ sealed class AppForm : Form
                 web.CoreWebView2.NewWindowRequested += (_, args) => OpenRequestedWindow(environment, args);
                 web.CoreWebView2.NavigationCompleted += (_, args) =>
                 {
+                    var src = web.CoreWebView2.Source ?? "";
+                    var onApp = src.StartsWith("http://127.0.0.1:8085", StringComparison.OrdinalIgnoreCase)
+                        || src.StartsWith("http://localhost:8085", StringComparison.OrdinalIgnoreCase);
+                    if (args.IsSuccess && onApp)
+                    {
+                        PageReady = true;
+                        return;
+                    }
+                    // صفحة ظاهرة أصلًا، أو إلغاء ناتج عن إبحار أحدث فوق إبحار سابق:
+                    // لا نُسقط الجاهزية ولا نعيد التحميل، وإلا دارت النافذة بلا توقف.
+                    if (PageReady || args.WebErrorStatus is
+                        Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.ConnectionAborted
+                        or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.OperationCanceled)
+                        return;
                     var failed = !args.IsSuccess && args.WebErrorStatus is
                         Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.CannotConnect
-                        or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.ConnectionAborted
                         or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.ConnectionReset
                         or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.Disconnected
                         or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.HostNameNotResolved
                         or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.ServerUnreachable
                         or Microsoft.Web.WebView2.Core.CoreWebView2WebErrorStatus.Timeout;
                     if (!failed)
-                    {
-                        var scheme = web.Source?.Scheme;
-                        if (args.IsSuccess && (scheme == "http" || scheme == "https"))
-                            PageReady = true;
                         return;
-                    }
-                    PageReady = false;
                     web.CoreWebView2.NavigateToString(
                         "<html dir='rtl'><body style='margin:0;background:#f1e9dc;color:#2a221a;font-family:Segoe UI,Tahoma,sans-serif;display:flex;height:100vh;align-items:center;justify-content:center;font-size:22px'>جاري فتح التطبيق</body></html>");
-                    // إعادة محاولة دورية: صفحة الانتظار الجامدة كانت قبرًا
-                    // عند أي إعادة تشغيل للخادم (كمجلد الحفظ) — تُبحر من
-                    // جديد كل ثوانٍ حتى يقوم الخادم فتعود الواجهة وحدها.
                     _ = RetryNavigateLater(web.CoreWebView2);
                 };
             }
@@ -1404,7 +1408,11 @@ sealed class AppForm : Form
                 Show();
             }
             Activate();
-            if (!string.IsNullOrEmpty(pendingUrl))
+            var current = web.CoreWebView2?.Source ?? "";
+            var alreadyOpen = PageReady && (
+                current.StartsWith("http://127.0.0.1:8085", StringComparison.OrdinalIgnoreCase)
+                || current.StartsWith("http://localhost:8085", StringComparison.OrdinalIgnoreCase));
+            if (!alreadyOpen && !string.IsNullOrEmpty(pendingUrl))
                 web.CoreWebView2?.Navigate(pendingUrl);
         }
         catch
