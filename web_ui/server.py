@@ -17810,6 +17810,7 @@ def _mcp_deep_golden_drill(
         "ilal_cits": [],
         "rijal_cits": [],
         "narrators": [],
+        "ambiguous_narrators": [],
         "dossier_cits": [],
     }
     if discipline_key != "hadith":
@@ -17819,16 +17820,47 @@ def _mcp_deep_golden_drill(
         if not _matn_vars:
             return result
 
+        # الدواوين الأصول المسندة أولًا (مع ابن ماجه والطيالسي والطحاوي وابن الجارود والبيهقي والطبراني والبزار والمستدرك)
+        # وتُؤخَّر كتب الأطراف (#4255) لتكون مفتاح كشف لا بديلًا عن الأصل المسند (1.13.1)
         _dawawin_big = [
-            8445, 1484, 1268, 4743, 4912, 79, 4255, 3510,
-            8151, 1220, 2975, 4250, 1225, 1200, 1389, 1364,
+            8151, 1220, 2975, 8128, 1092, 6193, 1298, 1368, 602, 4822,
+            8445, 1484, 1268, 4743, 4912, 79, 3510, 4250, 1225, 1364,
+            4276, 5765, 8201, 1389, 1086, 8252,
         ]
         _ilal_big = [
-            3420, 1207, 3241, 4873, 1636, 1220, 3510, 1389, 1200, 8445, 1268,
+            3420, 1207, 3241, 4873, 1636, 1220, 3510, 4276, 5765, 8201, 1389,
+            1086, 8445, 1268, 8252,
         ]
         _rijal_big = [
             3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131,
         ]
+        # خريطة الأسماء المشتركة/المهملة الشهيرة في الأسانيد لفكّ الاشتراك آليًا (1.13.1)
+        _KNOWN_HOMONYMS: Dict[str, Tuple[str, List[str]]] = {
+            "عبد الكريم": (
+                "فكّ المهمل في «عبد الكريم»: التمييز الدقيق بين «عبد الكريم بن مالك الجزري» (ثقة من رجال الصحيحين) و«عبد الكريم بن أبي المخارق أبو أمية» (ضعيف/متروك) بقرينة الراوي عنه كسفيان الثوري وعبد الرزاق",
+                ["عبد الكريم بن مالك الجزري", "عبد الكريم بن أبي المخارق"],
+            ),
+            "حماد": (
+                "فكّ المهمل في «حماد»: التمييز بين «حماد بن سلمة» و«حماد بن زيد»",
+                ["حماد بن سلمة", "حماد بن زيد"],
+            ),
+            "سفيان": (
+                "فكّ المهمل في «سفيان»: التمييز بين «سفيان الثوري» و«سفيان بن عيينة»",
+                ["سفيان الثوري", "سفيان بن عيينة"],
+            ),
+            "عطاء": (
+                "فكّ المهمل في «عطاء»: التمييز بين «عطاء بن أبي رباح» و«عطاء الخراساني» و«عطاء بن السائب»",
+                ["عطاء بن أبي رباح", "عطاء الخراساني"],
+            ),
+            "مقسم": (
+                "تحرير حال المدار «مقسم بن بجرة مولى ابن عباس»: بيان توثيقه وخلاف الأئمة في سماعه من ابن عباس وقول شعبة فيه",
+                ["مقسم بن بجرة", "مقسم مولى ابن عباس"],
+            ),
+            "خصيف": (
+                "تحرير حال «خصيف بن عبد الرحمن الجزري»: توثيقه وبيان من لينه أو ضعفه من الأئمة",
+                ["خصيف بن عبد الرحمن الجزري"],
+            ),
+        }
 
         # 1) استخلاص أسماء رواة الأسانيد + عبارات العلل المرتبطة بالمدار (مرحلة سريعة ~1 ثانية)
         _matn_vars2, _narrators, _ilal_qs = _extract_hadith_isnad_and_variants(
@@ -17839,29 +17871,40 @@ def _mcp_deep_golden_drill(
         _narrators = list(_narrators or [])
         _ilal_qs = list(_ilal_qs or [])
 
+        # كشف الأسماء المهملة/المشتركة وإضافة صيغها الكاملة لبحث التراجم
+        _ambig_notes: List[str] = []
+        _homonym_queries: List[str] = []
+        for _hk, (_hnote, _hqs) in _KNOWN_HOMONYMS.items():
+            if any(_hk in str(n) for n in _narrators):
+                _ambig_notes.append(_hnote)
+                for _hq in _hqs:
+                    if _hq not in _homonym_queries:
+                        _homonym_queries.append(_hq)
+
         def _drill_dawawin() -> List[Dict[str, Any]]:
-            # بحث مستهدف سريع في الدواوين والمصنفات الكبرى الستة عشر بلا مسح مكتبة كاملة (2–4 ثوانٍ بدل 40ث!)
+            # بحث مستهدف سريع في الدواوين والمصنفات المسندة الكبرى + كتب التخريج النقدية (نصب الراية، التلخيص الحبير، الجوهر النقي)
             return _fts_fetch_passages_for_books(
-                _matn_vars[:5], _dawawin_big, limit_per_book=3, max_total=40,
-                layer_label="الدواوين الكبرى والمصنفات والأطراف (الحفر المعمّق)", mode="words",
+                _matn_vars[:5], _dawawin_big, limit_per_book=3, max_total=48,
+                layer_label="الدواوين الكبرى والمصنفات وكتب التخريج (الحفر المعمّق)", mode="words",
                 death_max=death_max,
             )
 
         def _drill_ilal() -> List[Dict[str, Any]]:
             qs_i = (_ilal_qs[:8] + _matn_vars[:4])[:10]
             return _fts_fetch_passages_for_books(
-                qs_i, _ilal_big, limit_per_book=3, max_total=30,
-                layer_label="كتب العلل والنقد الحديثي المعمّق", mode="words",
+                qs_i, _ilal_big, limit_per_book=3, max_total=36,
+                layer_label="كتب العلل والنقد الحديثي والموازنة (الحفر المعمّق)", mode="words",
                 death_max=death_max,
             )
 
-        def _drill_rijal(narrs: List[str]) -> List[Dict[str, Any]]:
-            if not narrs:
+        def _drill_rijal(narrs: List[str], extra_qs: Optional[List[str]] = None) -> List[Dict[str, Any]]:
+            search_targets = list(extra_qs or []) + [n for n in (narrs or []) if n not in (extra_qs or [])]
+            if not search_targets:
                 return []
             out_r: List[Dict[str, Any]] = []
             seen_r: set = set()
-            # البحث عن كل راوٍ باسمه الصافي (كلمتان لا جملة طويلة) في كتب التقريب والتهذيبين والميزان والكامل
-            for _nm in narrs[:9]:
+            # البحث عن كل راوٍ باسمه الصافي في كتب التقريب والتهذيبين والميزان والكامل (بما في ذلك طرفا كل اسم مشترك/مهمل)
+            for _nm in search_targets[:12]:
                 _nm_c = re.sub(r"\s+", " ", str(_nm or "").strip())
                 if len(_nm_c) < 3:
                     continue
@@ -17875,27 +17918,32 @@ def _mcp_deep_golden_drill(
                     if _id not in seen_r:
                         seen_r.add(_id)
                         out_r.append(_sc)
-                if len(out_r) >= 28:
+                if len(out_r) >= 34:
                     break
             return out_r
 
         with concurrent.futures.ThreadPoolExecutor(max_workers=3) as _gd_ex:
             _f_daw = _gd_ex.submit(_drill_dawawin)
             _f_ilal = _gd_ex.submit(_drill_ilal)
-            _f_rij = _gd_ex.submit(_drill_rijal, _narrators)
+            _f_rij = _gd_ex.submit(_drill_rijal, _narrators, _homonym_queries)
             _turuq_cits = _f_daw.result()
             _ilal_cits = _f_ilal.result()
             _rijal_cits = _f_rij.result()
 
-        # استخلاص ثانٍ للرواة من نصوص الدواوين الكبرى إذا ظهرت أسانيد أوفى في البيهقي/الطبراني/المستدرك
-        if len(_narrators) < 6 and _turuq_cits:
+        # استخلاص ثانٍ للرواة من نصوص الدواوين الكبرى إذا ظهرت أسانيد أوفى في البيهقي/الطبراني/المستدرك/الدارقطني
+        if len(_narrators) < 8 and _turuq_cits:
             _extra_narrs, _ = _extract_isnad_narrators_from_texts(
-                [str(x.get("snippet") or "") for x in _turuq_cits[:16]]
+                [str(x.get("snippet") or "") for x in _turuq_cits[:18]]
             )
             _new_narrs = [n for n in _extra_narrs if n not in _narrators]
             if _new_narrs:
-                _narrators.extend(_new_narrs[:5])
-                _extra_rij = _drill_rijal(_new_narrs[:5])
+                _narrators.extend(_new_narrs[:6])
+                _new_hq = []
+                for _hk, (_hnote, _hqs) in _KNOWN_HOMONYMS.items():
+                    if any(_hk in str(n) for n in _new_narrs) and _hnote not in _ambig_notes:
+                        _ambig_notes.append(_hnote)
+                        _new_hq.extend(_hqs)
+                _extra_rij = _drill_rijal(_new_narrs[:6], _new_hq)
                 _seen_rr = {_citation_identity(x) for x in _rijal_cits}
                 for _er in _extra_rij:
                     if _citation_identity(_er) not in _seen_rr:
@@ -17905,10 +17953,11 @@ def _mcp_deep_golden_drill(
         result["turuq_cits"] = _turuq_cits
         result["ilal_cits"] = _ilal_cits
         result["rijal_cits"] = _rijal_cits
-        result["narrators"] = _narrators[:12]
+        result["narrators"] = _narrators[:14]
+        result["ambiguous_narrators"] = _ambig_notes
         print(
             f"🥇 [MCP Deep Golden Drill] دواوين وطرق={len(_turuq_cits)}، علل={len(_ilal_cits)}، "
-            f"تراجم رجال={len(_rijal_cits)}، رواة مستخلصون={len(result['narrators'])} "
+            f"تراجم رجال={len(_rijal_cits)}، رواة مستخلصون={len(result['narrators'])}، تنبيهات مهمل/مشترك={len(_ambig_notes)} "
             f"({', '.join(result['narrators'][:8])})",
             flush=True,
         )
@@ -26512,11 +26561,12 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                     if not _fb_bids and _scoped_ids:
                                         _fb_bids = list(_scoped_ids)
                                     _rag_hits = run_rag_search(
-                                        _clean_q,
-                                        book_ids=_fb_bids if _fb_bids else None,
+                                        query=_clean_q,
+                                        selected_books=[f"#{_b}" for _b in _fb_bids] if _fb_bids else None,
                                         top_k=min(8, max(4, int(args.get("limit") or 6))),
+                                        use_reranker=False,
+                                        use_hybrid=True,
                                         death_max=int(enforced_death_max) if enforced_death_max else None,
-                                        search_mode="hybrid",
                                     ) or []
                                     if _rag_hits:
                                         _fb_rows = []
@@ -29600,8 +29650,43 @@ def _fetch_critical_comparison_materials(
     cs = critical_spec if isinstance(critical_spec, dict) else {}
     q_clean = str(question or "").strip()
     extra_anchors = [str(a).strip() for a in (anchors or []) if str(a).strip()]
-    q_list = [q_clean] + [a for a in extra_anchors[:5] if a != q_clean]
-    q_list = [x for x in q_list if x] or ["المسألة"]
+    # بناء استعلامات مرنة مطبّعة لكتب التخريج والفقه (تقديم أندر ثنائية دلالية ثم صيغ المتن المطبّعة — 1.13.1)
+    q_list: List[str] = []
+    _q_stripped = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", q_clean)
+    _q_toks = [
+        w for w in re.findall(r"[\u0621-\u064A]{3,}", _q_stripped)
+        if w not in _SEARCH_RELAX_STOP and w not in {"درجة", "حديث", "كفارة", "حكم", "مسألة", "بحث", "صحة", "تخريج", "أثر", "بيان", "فليتصدق"}
+    ]
+    # تقديم الثنائية الأكثر تمييزًا (مثل «حائضا دينار» أو «دينار حائض» ونصف دينار) لتصيب موضع الحديث بدقة في إرواء الغليل ونصب الراية والتلخيص
+    if len(_q_toks) >= 2:
+        # تجريد ألف التنوين (حائضا -> حائض، دينارا -> دينار) وتقديم الثنائية الصافية أولًا لإصابة نص نصب الراية وإرواء الغليل والتلخيص بدقة
+        _norm_toks = [re.sub(r"ا$", "", w) if (len(w) >= 4 and w.endswith("ا") and not w.endswith(("ها", "نا", "ما", "وا"))) else w for w in _q_toks]
+        _top2_norm = " ".join(sorted(list(dict.fromkeys(_norm_toks)), key=len, reverse=True)[:2])
+        if _top2_norm and _top2_norm not in q_list:
+            q_list.append(_top2_norm)
+        if len(_norm_toks) >= 2:
+            _edge_pair = f"{_norm_toks[0]} {_norm_toks[-1]}"
+            if _edge_pair not in q_list:
+                q_list.append(_edge_pair)
+        _top2 = " ".join(sorted(_q_toks, key=len, reverse=True)[:2])
+        if _top2 not in q_list:
+            q_list.append(_top2)
+    try:
+        for _mv in (_hadith_matn_variants(q_clean) or []):
+            if _mv and _mv not in q_list:
+                q_list.append(_mv)
+    except Exception:
+        pass
+    for _ti in range(max(0, len(_q_toks) - 1)):
+        _bg = f"{_q_toks[_ti]} {_q_toks[_ti + 1]}"
+        if _bg not in q_list:
+            q_list.append(_bg)
+    for _ea in extra_anchors[:5]:
+        if _ea and _ea not in q_list:
+            q_list.append(_ea)
+    if q_clean and q_clean not in q_list:
+        q_list.append(q_clean)
+    q_list = [x for x in q_list if x][:10] or ["المسألة"]
 
     materials: List[Dict[str, Any]] = []
 
@@ -29614,6 +29699,7 @@ def _fetch_critical_comparison_materials(
         if not bid:
             continue
         snippets: List[str] = []
+        seen_snip_keys: set = set()
         toc_lines: List[str] = []
         # أ) فهرس الكتاب أو عناوينه لإدراك بنية الكتاب المقارَن ومسائله كاملة
         try:
@@ -29629,35 +29715,73 @@ def _fetch_critical_comparison_materials(
             pass
         if not toc_lines:
             try:
-                h_res = shamela_local_mcp.execute_mcp_tool("search_headings", {"query": q_clean[:120], "book_ids": [bid], "limit": 15})
+                h_res = shamela_local_mcp.execute_mcp_tool("search_headings", {"query": (q_list[0] if q_list else q_clean)[:120], "book_ids": [bid], "limit": 15})
                 for item in ((h_res or {}).get("results") or [])[:15]:
                     ht = str(item.get("snippet") or item.get("heading") or "").strip()
                     if ht:
                         toc_lines.append(f"- {ht[:180]}")
             except Exception:
                 pass
-        # ب) استخراج مواضع مفصّلة واسعة الاستيعاب (حتى 24 موضعًا، كل موضع حتى 2400 حرف للاستفادة من سياق المليون توكن)
+        # ب) استخراج مواضع مفصّلة مقلَّبة الصفحات (حتى 20 موضعًا × 3200 حرف للاستفادة من سياق المليون توكن)
         try:
             hits = _fts_fetch_passages_for_books(
-                q_list, [bid], limit_per_book=24, max_total=24,
+                q_list[:8], [bid], limit_per_book=20, max_total=20,
                 layer_label="مقارنة نقدية داخلية", mode="words", death_max=None,
+                with_next=True, max_next=2, with_prev=True, snippet_cap=3400,
             )
-            for h in (hits or [])[:24]:
+            for h in (hits or [])[:20]:
                 if not btitle and h.get("title"):
                     btitle = str(h.get("title")).strip()
                 loc = f"({h.get('part')}-{h.get('page')})" if h.get("part") else f"ص ({h.get('page')})"
-                snippets.append(f"[{loc}]: {str(h.get('snippet') or '')[:2400]}")
+                skey = (str(h.get("part") or ""), str(h.get("page") or ""))
+                if skey in seen_snip_keys:
+                    continue
+                seen_snip_keys.add(skey)
+                snippets.append(f"[{loc}]: {str(h.get('snippet') or '')[:3400]}")
         except Exception as _sh_err:
             print(f"⚖️ [CriticalCompare Shamela #{bid}] {_sh_err}", flush=True)
-        # ج) إذا كان الكتاب رسالة مفردة في المسألة ولم يرجع FTS مواضع كافية، نقرأ صفحات أوائله ووسطه مباشرة
-        if len(snippets) < 6:
+        # ج) إن لم يكفِ FTS (< 3 مواضع)، فعّل الاسترجاع الدلالي/الهجين (Qdrant+BM25) داخل الكتاب نفسه
+        if len(snippets) < 3:
             try:
-                pgs = shamela_local_mcp.execute_mcp_tool("read_book_pages", {"book_id": bid, "page_from": 1, "page_to": 14})
-                for p in ((pgs or {}).get("pages") or [])[:12]:
+                rag_hits = run_rag_search(
+                    query=(q_list[0] if q_list else q_clean),
+                    selected_books=[f"#{bid}"],
+                    top_k=10,
+                    use_reranker=False,
+                    use_hybrid=True,
+                    death_max=None,
+                ) or []
+                for rh in rag_hits[:10]:
+                    rpid = int(rh.get("page_id") or rh.get("page") or 0)
+                    if rpid <= 0:
+                        continue
+                    skey = (str(rh.get("part") or ""), str(rpid))
+                    if skey in seen_snip_keys:
+                        continue
+                    seen_snip_keys.add(skey)
+                    if not btitle and rh.get("book_title"):
+                        btitle = str(rh.get("book_title")).strip()
+                    rtxt = _full_page_snippet(
+                        bid, rpid, str(rh.get("snippet") or rh.get("text") or ""),
+                        cap=3400, with_next=True, max_next=2, with_prev=True,
+                    )
+                    loc = f"({rh.get('part')}-{rpid})" if rh.get("part") else f"ص ({rpid})"
+                    if rtxt:
+                        snippets.append(f"[{loc}]: {rtxt[:3400]}")
+            except Exception as _rag_err:
+                print(f"⚖️ [CriticalCompare RAG #{bid}] {_rag_err}", flush=True)
+        # د) إذا كان الكتاب رسالة مفردة قصيرة وبقي < 2 موضع، نقرأ صفحاته الأولى عبر read_pages_batch بمخططها الصحيح
+        if len(snippets) < 2:
+            try:
+                pgs = shamela_local_mcp.execute_mcp_tool(
+                    "read_pages_batch",
+                    {"items": [{"book": str(bid), "page": p} for p in range(1, 9)]},
+                )
+                for p in ((pgs or {}).get("pages") or (pgs or {}).get("results") or [])[:8]:
                     txt = str(p.get("text") or p.get("content") or "").strip()
                     if txt:
                         loc = f"({p.get('part')}-{p.get('page')})" if p.get("part") else f"ص ({p.get('page')})"
-                        snippets.append(f"[{loc}]: {txt[:2200]}")
+                        snippets.append(f"[{loc}]: {txt[:2400]}")
             except Exception:
                 pass
 
@@ -29665,7 +29789,7 @@ def _fetch_critical_comparison_materials(
         if toc_lines:
             body_parts.append("فهرس وعناوين أبواب الكتاب المقارَن:\n" + "\n".join(toc_lines[:60]))
         if snippets:
-            body_parts.append("مقاطع موسّعة من نص الكتاب المقارَن:\n" + "\n\n".join(snippets[:24]))
+            body_parts.append("مقاطع موسّعة من نص الكتاب المقارَن:\n" + "\n\n".join(snippets[:20]))
         materials.append({
             "kind": "shamela",
             "id": bid,
@@ -32666,6 +32790,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if not isinstance(_benchmark_plan, dict):
                         _benchmark_plan = {}
                     _benchmark_plan["_discovered_narrators"] = list(_golden_pack["narrators"])
+                if _golden_pack.get("ambiguous_narrators"):
+                    if not isinstance(_benchmark_plan, dict):
+                        _benchmark_plan = {}
+                    _benchmark_plan["_ambiguous_narrators"] = list(_golden_pack["ambiguous_narrators"])
                 _gd_turuq = list(_golden_pack.get("turuq_cits") or [])
                 _gd_ilal = list(_golden_pack.get("ilal_cits") or [])
                 _gd_rijal = list(_golden_pack.get("rijal_cits") or [])
@@ -32841,9 +32969,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
             _deep_mode_ag = bool(locals().get("_is_deep_mcp"))
             _pre_cits = [c for c in (prefetched_cits or []) if isinstance(c, dict) and c.get("book_id")]
-            # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (5 مقاطع في الوضع العميق و4 في العادي) على الشواهد المسبقة
+            # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (5 مقاطع في الوضع العميق، وسقف 2 لكتب الأطراف/الوسائط مثل تحفة الأشراف #4255 والبدر المنير #2025 لمنع العزو بالواسطة — 1.13.1)
             _bk_cap_pre = 5 if _deep_mode_ag else 4
             _tot_cap_pre = 68 if _deep_mode_ag else 48
+            _INDEX_MEDIATOR_BIDS = {4255, 2025}
             if _pre_cits:
                 _pre_kept: List[Dict[str, Any]] = []
                 _pre_bk_cnt: Dict[int, int] = {}
@@ -32853,7 +32982,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _ok_p, _ = _mcp_book_passes_death_max(_pbid, _eff_dm)
                         if not _ok_p:
                             continue
-                    if _pbid and _pre_bk_cnt.get(_pbid, 0) >= _bk_cap_pre:
+                    _this_cap = 2 if (_pbid in _INDEX_MEDIATOR_BIDS) else _bk_cap_pre
+                    if _pbid and _pre_bk_cnt.get(_pbid, 0) >= _this_cap:
                         continue
                     if _pbid:
                         _pre_bk_cnt[_pbid] = _pre_bk_cnt.get(_pbid, 0) + 1
@@ -32939,8 +33069,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _bp_bits.append("أحاديث محورية يُلزم تخريجها أولًا من الصحيحين (#1228 البخاري، #1481 مسلم) إن ثبتت فيهما ثم جمع كل طرقها ومسالكها من الدواوين الكبرى (البيهقي، الطبراني، المستدرك، البزار، عبد الرزاق، الدارقطني، السنن، المسانيد): " + "؛ ".join(_benchmark_plan["required_hadiths"][:6]))
                 if _is_ilal_rijal_ag and _benchmark_plan.get("_discovered_narrators"):
                     _bp_bits.append(
-                        "أسماء الرواة والمدار المستخلصة من أسانيد الحديث (ابحث عن كل راوٍ باسمه الصافي كلمتين لا جملة طويلة، وترجم لكل واحد منهم طبقةً طبقة أو افحص علل مداره بلا إسقاط): "
-                        + "، ".join(_benchmark_plan["_discovered_narrators"][:10])
+                        "أسماء الرواة والمدار المستخلصة من أسانيد حديث الباب (التزم برواة حديث الباب حصرًا ولا تستطرد في رواة أحاديث أخرى؛ ابحث عن كل راوٍ باسمه الصافي كلمتين لا جملة طويلة، وترجم لكل واحد منهم طبقةً طبقة أو افحص علل مداره بلا إسقاط): "
+                        + "، ".join(_benchmark_plan["_discovered_narrators"][:12])
+                    )
+                if _is_ilal_rijal_ag and _benchmark_plan.get("_ambiguous_narrators"):
+                    _bp_bits.append(
+                        "تنبيهات فكّ المهمل والمشترك الإلزامية في أسانيد هذا الحديث (يُحظر الجزم بأحد المشتركين قبل التحرير بقرينة التلميذ والشيخ): "
+                        + "؛ ".join(_benchmark_plan["_ambiguous_narrators"][:5])
+                    )
+                if _is_turuq_ag:
+                    _bp_bits.append(
+                        "حارس التخريج المباشر: كتب الأطراف (تحفة الأشراف) والوسائط (البدر المنير) مفاتيح كشف لا بدائل عن الدواوين المسندة؛ خرّج روايات أبي داود والترمذي وابن ماجه والنسائي وأحمد والدارقطني والبيهقي والطبراني والطيالسي والطحاوي وابن الجارود والمستدرك من أصولها المسندة مباشرة."
                     )
                 if ("سلف" in ag_name_l or "صحابة" in ag_name_l or "آثار" in ag_name_l or _is_turuq_ag) and _benchmark_plan.get("required_athars_salaf"):
                     _bp_bits.append("آثار الصحابة ومذاهب السلف المطلوب تخريجها من المصنفات والموطأ: " + "؛ ".join(_benchmark_plan["required_athars_salaf"][:6]))
@@ -33061,7 +33200,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if _pbi and _pbi not in _seen_pr:
                         _seen_pr.add(_pbi)
                         _project_read_ids.append(_pbi)
-            for _gd_b in (8445, 1484, 1268, 4743, 4912, 79, 4255, 3510, 8151, 1220, 2975, 4250, 1225, 1200, 1389, 1364, 3420, 1207, 3241, 4873, 1636, 3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131, 1228, 1481):
+            for _gd_b in (8445, 1484, 1268, 4743, 4912, 79, 4255, 3510, 8151, 1220, 2975, 8128, 1092, 6193, 1298, 1368, 602, 4822, 4250, 1225, 1200, 1389, 5765, 8201, 4276, 1086, 8252, 1364, 3420, 1207, 3241, 4873, 1636, 3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131, 1228, 1481):
                 if _gd_b not in _seen_pr:
                     _seen_pr.add(_gd_b)
                     _project_read_ids.append(_gd_b)
@@ -33924,16 +34063,26 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 search_query,
             )
             if _deep_disc_key == "hadith":
+                _ambig_dir_note = ""
+                if isinstance(_benchmark_plan, dict) and _benchmark_plan.get("_ambiguous_narrators"):
+                    _ambig_dir_note = (
+                        "\n- **تنبيه فكّ المهمل والمشترك في هذا الحديث تحديدًا:** "
+                        + "؛ ".join(_benchmark_plan["_ambiguous_narrators"][:5])
+                        + " — أفرد له تحريرًا حاسمًا بقرينة الراوي والشيخ، ولا تجزم بأحد الاسمين على حساب الآخر بلا برهان!"
+                    )
                 agent_routing_instruction += (
-                    "\n💎 [ميثاق التوليف الحديثي الموسّع العميق — بمستوى المحدّث المحقّق (1.13.0)]:\n"
-                    "- أنت تكتب بحثًا حديثيًا استقصائيًا مُحكَّمًا للنشر (هدفك 4000–6000 كلمة و45–65 حاشية موثقة) لا ملخصًا مقتضبًا! استوعب كامل ثراء بطاقات الفريق والدواوين الكبرى دون اختصار مُخلّ.\n"
-                    "- استوفِ الأقسام الستة كاملةً بلا إسقاط:\n"
-                    "  ١- **تحرير المتن وأنماطه اللفظية المرقمة** (كل لفظٍ متميز بصيغته الدقيقة ومخرجه الأصلي من الدواوين).\n"
-                    "  ٢- **سبر الطرق والأسانيد ومسالكها مرقّمةً مسلكًا مسلكًا** (بدءًا بحسم وجوده في الصحيحين بنعم/لا الموثّقة، ثم كل طريق في السنن والمسانيد والمصنفات والمعاجم: أبي داود، الترمذي، النسائي، ابن ماجه، أحمد، الدارقطني، البيهقي، الطبراني، الحاكم، البزار، عبد الرزاق، تحفة الأشراف — بذكر الإسناد ولفظه وموضعه وحاله).\n"
-                    "  ٣- **دراسة رجال الأسانيد طبقةً طبقة** (الصحابي ← المدار العام ← المدارات الفرعية وتلاميذهم: ترجمة موثقة لكل راوٍ في كل مسلك من التقريب وتهذيب الكمال وتهذيب التهذيب وميزان الاعتدال والكامل لابن عدي، ولا تترك راويًا واحدًا في المدار بلا تحرير حاله!).\n"
-                    "  ٤- **العلل القادحة والاضطراب والوقف والرفع** (بسرد نصوص أئمة العلل المتقدمين حرفيًا: علل ابن أبي حاتم، علل الدارقطني وسننه، العلل الكبير للترمذي وجامعه، العلل لأحمد، شرح علل الترمذي لابن رجب، السنن الكبرى للبيهقي، وبيان من أعلّه بالاضطراب ومن رجّح الوقف ومن صحّح ووجه كلٍّ).\n"
-                    "  ٥- **الاعتبار والمتابعات والشواهد** (التفريق الدقيق بين المتابعة التامة والقاصرة والشاهد والموقوف ومواضع العجز عن الانجبار).\n"
-                    "  ٦- **خلاصة الحكم الحديثي بالشروط الخمسة** (الاتصال، العدالة، الضبط، انتفاء الشذوذ، انتفاء العلة القادحة — مع بيان الدرجة الدقيقة للحديث إسنادًا ومتنًا وموقوفًا، وأثر الخلاف في الاحتجاج به).\n"
+                    "\n💎 [ميثاق التوليف الحديثي الموسّع العميق — بوابات التصحيح والتضعيف التطبيقية (بمستوى نصب الراية والتلخيص الحبير وإرواء الغليل — 1.13.1)]:\n"
+                    "- أنت تكتب بحثًا حديثيًا استقصائيًا مُحكَّمًا للنشر (هدفك 4000–6000 كلمة و45–70 حاشية موزّعة بعدل على الأصول) لا ملخصًا مقتضبًا ولا مسارًا أحاديًا.\n"
+                    "- **البوابة ١ (التخريج المباشر من الأصول وسقف التركز 15%):** كتب الأطراف (*تحفة الأشراف*) والوسائط (*البدر المنير*) مفاتيح كشف لا بدائل عن الدواوين المسندة! يُمنع عزو روايات أبي داود أو الترمذي أو ابن ماجه أو النسائي أو الدارقطني أو أحمد بالواسطة إليها ما دامت أصولها المسندة بين يديك؛ ولا يجوز أن يستحوذ كتاب واحد على أكثر من 15% من حواشي البحث.\n"
+                    "- **البوابة ٢ (شجرة الرواة الطبقية + فكّ المهمل والمشترك + منع الاستطراد والتناقض):** حرّر تراجم جميع رواة حديث الباب طبقةً طبقة (الصحابي ← المدار العام ← المدارات الفرعية وتلاميذهم) من *التقريب وتهذيب الكمال وتهذيب التهذيب وميزان الاعتدال والكامل*؛ يُحظر الاستطراد الطويل في راوٍ من حديث آخر (كحديث ترك الجمعة) على حساب رجال حديث الباب؛ ويُحظر الجزم بتحقق شرط «العدالة» أو «الضبط» في البطاقة النهائية لأي راوٍ لم تُحرّر ترجمته الموثقة فعلًا في قسم الرجال!"
+                    + _ambig_dir_note + "\n"
+                    "- **البوابة ٣ (الموازنة الإلزامية بين مدرستَي التصحيح والإعلال + قاعدة الموقوف الذي له حكم الرفع):** يُمنع السير في مسار نقدي أحادي! في كل حديث مختلف فيه بين الحفاظ، اعرض كفتَي الميزان كاملتين بإنصاف:\n"
+                    "  • **كفة المصحّحين والمحتجّين بالحديث مرفوعًا** (كأحمد، والحاكم بنص حكمه الكامل لا عبارة مجتزأة وتعقب الذهبي، وابن القطان، وابن دقيق العيد، وابن التركماني في *الجوهر النقي*، ومن تبعهم) مع مناقشة متابعاتهم للمدار.\n"
+                    "  • **كفة المعلّين بالوقف أو الإرسال أو الاضطراب** (كالشافعي، وأبي حاتم في *العلل*، والدارقطني، والبيهقي، وابن عبد البر، وابن الجوزي، والنووي، وابن رجب في *شرح علل الترمذي*).\n"
+                    "  • **فحص قاعدة «الموقوف الذي له حكم الرفع»:** متى تضمن الموقوف على الصحابي تقديرًا توقيفيًا مما لا يُقال بالرأي (كالكفارة المقدّرة)، ناقش صراحةً أثر هذه القاعدة في الحكم والاحتجاج قبل إصدار الترجيح النهائي.\n"
+                    "- **البوابة ٤ (المسطرة الموحّدة لأسانيد الموقوفات والأحاديث الاستطرادية):** لا تجزم بثبوت أثر موقوف (كأثر الحاكم أو عبد الرزاق) قبل دراسة رجال إسناده واتصاله كالمرفوع تمامًا؛ وكل حديث يَرِد عرضًا في المتن (مثل «من قال تعال أقامرك فليتصدق») يُخرّج من أصله المسند (كالصحيحين/السنن) وتُبيَّن درجته بإيجاز أو يُحذف إن لم تدعُ إليه حاجة.\n"
+                    "- **البوابة ٥ (موضعية الدليل ومنع التكرار الهيكلي وضبط اللغة):** يُحرَّر كل دليل في موضعه الطبيعي مرةً واحدةً فقط (الأنساق اللفظية في التخريج، تراجم الرواة في قسم الرجال، قصة شعبة ومذاهب العلل في قسم العلل، ثم الإحالة الموجزة في بطاقة الشروط الخمسة بلا إعادة سرد النصوص والقصص نفسها 3–4 مرات!)؛ ويُوثَّق غريب الألفاظ (*كالعِراك والعبيط*) من كتب الغريب والمعاجم حصرًا لا من *سنن الدارقطني* أو كتب الفقه.\n"
+                    "- **استيفاء الأقسام السبعة كاملة:** (١) تحرير المتن والأنماط اللفظية وغريب الحديث، (٢) التخريج المباشر من الدواوين المسندة وحسم الصحيحين، (٣) شجرة رجال الأسانيد طبقةً طبقة وفكّ المهملين، (٤) العلل والاضطراب والوقف والرفع، (٥) الاعتبار والمتابعات والشواهد وفحص أسانيد الموقوفات، (٦) الموازنة الكاملة بين المصحّحين والمعلّين وقاعدة الموقوف بحكم الرفع، (٧) بطاقة الحكم النهائي المعلّل شرطًا شرطًا وفق شروط الصحيح الخمسة.\n"
                 )
             else:
                 agent_routing_instruction += (
