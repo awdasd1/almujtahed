@@ -25,7 +25,7 @@
     { id: 'heritage_1300', label: 'تراثي شامل (قبل 1300هـ)', death_max: 1300, desc: 'جميع كتب التراث وحواشيه قبل عام 1300هـ' },
     { id: 'contemporary', label: 'معاصر (بعد 1300هـ)', death_max: null, desc: 'الكتب والدراسات والقرارات المعاصرة بعد 1300هـ' },
     { id: 'all', label: 'عام (جميع الأزمنة)', death_max: null, desc: 'مفتوح على جميع العصور دون قيد زمني' },
-    { id: 'custom', label: 'مخصّص (تحديد سنة وفاة)', death_max: null, desc: 'لا يتجاوز البحث أي كتاب توفي مؤلفه بعد السنة المحددة' },
+    { id: 'custom', label: 'مخصّص (نطاق سنة وفاة: من — إلى)', death_max: null, desc: 'حصر الكتب في مؤلفين توفوا ضمن النطاق المحدد (مثل 500 إلى 600هـ، أو حتى سنة معينة)' },
   ];
 
   const DOMAIN_OPTIONS_MAP = {
@@ -262,7 +262,10 @@
         research_type: 'fiqh',
         research_type_custom: '',
         time_scope: 'heritage_1000',
+        death_min: null,
         death_max: 1000,
+        event_year_min: null,
+        event_year_max: null,
         depth: 'detailed',
         pace: 'balanced',
         domain_options: ['comparative'],
@@ -801,7 +804,7 @@
     const specPreview = st.autoHasSpec ? `
       <div class="mcpe-auto-spec-banner">
         <span>✅ مواصفات العقد المستخلصة: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحث MCP')}</strong>
-        (الفن: ${esc(typeLabel(st.spec.research_type))} · السقف: ${st.spec.death_max ? st.spec.death_max + 'هـ' : 'مفتوح'} · ${st.spec.allow_tarjih ? 'بترجيح' : 'بلا ترجيح'})</span>
+        (الفن: ${esc(typeLabel(st.spec.research_type))} · الوفاة: ${(st.spec.death_min || st.spec.death_max) ? `${st.spec.death_min ? 'من ' + st.spec.death_min + 'هـ ' : ''}${st.spec.death_max ? 'إلى ' + st.spec.death_max + 'هـ' : ''}` : 'مفتوح'}${(st.spec.event_year_min || st.spec.event_year_max) ? ` · الحوادث: ${st.spec.event_year_min || ''}–${st.spec.event_year_max || ''}هـ` : ''} · ${st.spec.allow_tarjih ? 'بترجيح' : 'بلا ترجيح'})</span>
       </div>` : '';
 
     const activeTab = st.autoBenchTarget || 'reference_benchmark';
@@ -905,8 +908,32 @@
         </div>
         ${sp.time_scope === 'custom' ? `
           <div class="mcpe-field-box">
-            <label>حدّد سنة الوفاة الهجرية القصوى (لا يتجاوز البحث كتب من توفي بعد هذا التاريخ):</label>
-            <input type="number" min="100" max="1500" value="${esc(sp.death_max || '')}" oninput="mcpEngSetField('death_max', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 750 أو 852 أو 1000">
+            <label>نطاق سنة الوفاة الهجرية للمؤلفين (بداية ونهاية — يمكن ترك أحدهما مفتوحًا، مثال: من 500 إلى 600هـ):</label>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-top:6px;">
+              <div>
+                <small style="display:block;color:var(--text-muted,#64748b);margin-bottom:4px;">من سنة الوفاة (بداية — اختياري):</small>
+                <input type="number" min="1" max="1500" value="${esc(sp.death_min || '')}" oninput="mcpEngSetField('death_min', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 500 (أو اتركه فارغًا)">
+              </div>
+              <div>
+                <small style="display:block;color:var(--text-muted,#64748b);margin-bottom:4px;">إلى سنة الوفاة (نهاية — اختياري):</small>
+                <input type="number" min="1" max="1500" value="${esc(sp.death_max || '')}" oninput="mcpEngSetField('death_max', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 600 أو 1000">
+              </div>
+            </div>
+          </div>` : ''}
+        ${sp.research_type === 'tarikh' ? `
+          <div class="mcpe-field-box" style="margin-top:12px;border-color:rgba(14,165,233,0.35);">
+            <label>📅 نطاق سنوات الحوادث التاريخية في الحوليات (اختياري — منفصل عن وفاة المؤلفين):</label>
+            <small style="display:block;color:var(--text-muted,#64748b);margin-bottom:8px;">يُضبط به رصد الحوادث وترتيبها الكرونولوجي مع الرجوع العكسي لمطلع الحولية والشهر (مثل 100 إلى 1000هـ أو 500 إلى 600هـ)، مع بقاء مؤرخي القرون اللاحقة كابن كثير والذهبي والمقريزي وابن إياس متاحين ما لم تُقيَّد وفياتهم أعلاه.</small>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <small style="display:block;color:var(--text-muted,#64748b);margin-bottom:4px;">من سنة الحادثة (هـ):</small>
+                <input type="number" min="1" max="1500" value="${esc(sp.event_year_min || '')}" oninput="mcpEngSetField('event_year_min', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 100 أو 500">
+              </div>
+              <div>
+                <small style="display:block;color:var(--text-muted,#64748b);margin-bottom:4px;">إلى سنة الحادثة (هـ):</small>
+                <input type="number" min="1" max="1500" value="${esc(sp.event_year_max || '')}" oninput="mcpEngSetField('event_year_max', this.value ? parseInt(this.value,10) : null)" placeholder="مثال: 1000 أو 600">
+              </div>
+            </div>
           </div>` : ''}`;
     }
 
@@ -1223,7 +1250,8 @@
 
         <div class="mcpe-contract-grid">
           <div><strong>الفن:</strong> ${esc(cs.research_type_ar)}</div>
-          <div><strong>الحد الزمني:</strong> ${cs.death_max ? `حتى عام ${cs.death_max}هـ (مفروض حتميًا)` : (cs.time_scope === 'contemporary' ? 'معاصر (بعد 1300هـ)' : 'عام (جميع الأزمنة)')}</div>
+          <div><strong>الحد الزمني (وفاة المؤلفين):</strong> ${(cs.death_min || cs.death_max) ? `${cs.death_min ? `من ${cs.death_min}هـ ` : ''}${cs.death_max ? `إلى ${cs.death_max}هـ` : 'فصاعدًا'} (مفروض حتميًا)` : (cs.time_scope === 'contemporary' ? 'معاصر (بعد 1300هـ)' : 'عام (جميع الأزمنة)')}</div>
+          ${(cs.event_year_min || cs.event_year_max) ? `<div><strong>📅 نطاق الحوادث في الحوليات:</strong> ${cs.event_year_min ? `من سنة ${cs.event_year_min}هـ ` : ''}${cs.event_year_max ? `إلى سنة ${cs.event_year_max}هـ` : ''}</div>` : ''}
           <div><strong>السعة:</strong> ${cs.depth === 'detailed' ? 'مطوّل' : (cs.depth === 'brief' ? 'مختصر' : 'متوسط')}</div>
           <div><strong>الترجيح:</strong> ${cs.allow_tarjih ? 'مأذون بالترجيح العلمي' : 'عرض محايد بلا ترجيح'}</div>
           <div><strong>الإخراج:</strong> ${cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)'}</div>
@@ -1411,7 +1439,10 @@
           issue_title: title,
           research_type: st.spec.research_type,
           time_scope: st.spec.time_scope,
+          death_min: st.spec.death_min,
           death_max: st.spec.death_max,
+          event_year_min: st.spec.event_year_min,
+          event_year_max: st.spec.event_year_max,
           domain_options: st.spec.domain_options,
           reference_benchmark: st.spec.reference_benchmark,
           engineer_model: st.spec.engineer_model,
@@ -1707,7 +1738,10 @@
   };
   window.mcpEngSetTime = function (id, dm) {
     st.spec.time_scope = id;
-    if (id !== 'custom') st.spec.death_max = dm;
+    if (id !== 'custom') {
+      st.spec.death_min = null;
+      st.spec.death_max = dm;
+    }
     renderMcpEngineer();
   };
   window.mcpEngSetField = function (k, v, rerender) {

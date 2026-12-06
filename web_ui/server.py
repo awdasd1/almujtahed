@@ -2312,6 +2312,8 @@ class ChatRequest(BaseModel):
     witness_limit: Optional[int] = None
     death_max: Optional[int] = None  # سقف وفاة المؤلف (هـ) يحدده الباحث؛ بلا تحديد = بحث مفتوح بلا سقف زمني
     death_min: Optional[int] = None  # حد وفاة أدنى (هـ) من تخصيص البحث المخصص: لا شواهد لمؤلفين توفوا قبله
+    event_year_min: Optional[int] = None  # بداية نطاق سنوات الحوادث التاريخية المستهدفة في الحوليات (هـ)
+    event_year_max: Optional[int] = None  # نهاية نطاق سنوات الحوادث التاريخية المستهدفة في الحوليات (هـ)
     intent_genres: Optional[List[str]] = None  # فنون البحث المستهدفة التي يعلنها الباحث (فقه/حديث/تفسير...)؛ بلا إعلان = توزيع عام متوازن
     research_command: Optional[str] = None  # أمر بحثي من قائمة السلاش (بحث فقهي مطول...) يضبط القصد والهيكل والعمق دفعة واحدة
     repetition_penalty: Optional[float] = None
@@ -7797,6 +7799,862 @@ def find_annalistic_year_backtrack(rel_path: str, book_title: str, part: str, pa
     except Exception as e:
         print(f"Error in find_annalistic_year_backtrack: {e}")
     return None
+
+
+# ==============================================================================
+# محرك الرصد الحولي الاستقصائي والتقليب العكسي لرأس الحولية والشهر (1.13.5)
+# ==============================================================================
+
+_ARABIC_DIAC_RE = re.compile(r"[\u064B-\u065F\u0670\u0640]")
+_ARABIC_NUM_TRANS = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+
+_HIJRI_MONTH_MAP: List[Tuple[int, str, str]] = [
+    (1, "المحرم", r"(?:ال)?محرم"),
+    (2, "صفر", r"صفر"),
+    (3, "ربيع الأول", r"ربيع\s+(?:ال)?[اأإ]ول"),
+    (4, "ربيع الآخر", r"ربيع\s+(?:ال)?[اآأ]خر|ربيع\s+الثاني"),
+    (5, "جمادى الأولى", r"جماد[ىي]\s+(?:ال)?[اأإ]ول[ىي]"),
+    (6, "جمادى الآخرة", r"جماد[ىي]\s+(?:ال)?[اآأ]خر[ةه]|جماد[ىي]\s+الثاني[ةه]"),
+    (7, "رجب", r"رجب"),
+    (8, "شعبان", r"شعبان"),
+    (9, "رمضان", r"رمضان"),
+    (10, "شوال", r"شوال"),
+    (11, "ذو القعدة", r"ذ[وىي]\s+القعد[ةه]"),
+    (12, "ذو الحجة", r"ذ[وىي]\s+الحج[ةه]"),
+]
+
+_HIJRI_MONTH_COMPILED = [(num, name, re.compile(pat)) for num, name, pat in _HIJRI_MONTH_MAP]
+
+_WEEKDAY_RE = re.compile(r"(?:يوم|ليلة)\s+(?:ال)?(أحد|احد|اثنين|إثنين|ثلاثاء|أربعاء|اربعاء|خميس|جمعة|سبت)")
+_CITY_HINTS_RE = re.compile(
+    r"\b(بغداد|دمشق|القاهرة|مصر|الكوفة|البصرة|مكة|المدينة|قرطبة|حلب|الموصل|بيت المقدس|القدس|الفسطاط|واسط|نيسابور|الري|الأندلس|الشام|العراق|اليمن|خراسان|إفريقية|القيروان|فاس|مراكش|حمص|حماة|طرابلس|الإسكندرية)\b"
+)
+_TIME_OF_DAY_RE = re.compile(
+    r"(الضحى|الظهر|الزوال|العصر|قبيل الغروب|عند الغروب|المغرب|أول النهار|صدر النهار|نصف النهار|آخر النهار|ارتفاع النهار|بكرة|غدوة|ثلاث ساعات|ساعتين|ساعة|أربعين درجة|بالليل|أول الليل|نصف الليل|آخر الليل|الفجر|الصبح)"
+)
+_INTENSITY_RE = re.compile(
+    r"(أظلمت|اظلمت|ظلمة شديدة|بدت النجوم|ظهرت النجوم|رئيت النجوم|أوقدت السرج|أشعلت السرج|غاب جميعها|غابت كلها|انكسفت كلها|كسوفا كليا|كسوفا تاما|ذهب أكثرها|ذهب ثلثاها|ذهب نصفها|ذهب بعضها|بقي منها|اسودت|احمرت|تغير لونها)"
+)
+
+_CANONICAL_ANNAL_BOOK_IDS: List[int] = [
+    3519,  # تاريخ الطبري وصلته
+    4584,  # المنتظم لابن الجوزي
+    5827,  # الكامل في التاريخ لابن الأثير
+    1785,  # البداية والنهاية لابن كثير (ت التركي)
+    7174,  # تاريخ الإسلام للذهبي (ت بشار)
+    6199,  # العبر وذيوله للذهبي
+    6121,  # مرآة الزمان لسبط ابن الجوزي
+    4623,  # ذيل مرآة الزمان لليونيني
+    2340,  # السلوك لمعرفة دول الملوك للمقريزي
+    6237,  # إنباء الغمر لابن حجر
+    4411,  # النجوم الزاهرة لابن تغري بردي
+    6745,  # بدائع الزهور لابن إياس
+    4578,  # شذرات الذهب لابن العماد
+    3536,  # حوادث الدهور لابن تغري بردي
+    4415,  # تاريخ الخلفاء للسيوطي
+    2313,  # تاريخ ابن الوردي
+    4617,  # المختصر في أخبار البشر لأبي الفداء
+    360,   # عقد الجمان للعيني (565-628)
+    983,   # عقد الجمان للعيني (648-712)
+    5968,  # تاريخ دمشق لابن القلانسي
+    5192,  # مفرج الكروب لابن واصل
+    167,   # اتعاظ الحنفا للمقريزي
+]
+
+_ANNAL_TOC_CACHE: Dict[str, List[Tuple[int, str, Optional[int]]]] = {}
+_ANNAL_TOC_LOCK = threading.Lock()
+
+
+def _parse_arabic_hijri_year(text: str) -> Optional[int]:
+    """تحويل السنة الهجرية (المكتوبة بالحروف العربية أو بالأرقام) إلى عدد صحيح مثل:
+    «ثم دخلت سنة ثلاث وستين ومائتين» -> 263، «سنة ثمان وسبعين وسبعمائة» -> 778، «سنة 654» -> 654."""
+    if not text:
+        return None
+    s = _ARABIC_DIAC_RE.sub("", str(text)).translate(_ARABIC_NUM_TRANS)
+    s = s.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+    # 1) رقم صريح مسبوق بسنة/عام أو داخل قوسين
+    m_dig = re.search(r"(?:سنه|عام|حوادث|في)\s*[\(\[]?\s*(\d{1,4})\s*[\)\]]?", s)
+    if m_dig:
+        y = int(m_dig.group(1))
+        if 1 <= y <= 1500:
+            return y
+    m_dig2 = re.search(r"\b(\d{2,4})\s*(?:هـ|ه\b)", s)
+    if m_dig2:
+        y = int(m_dig2.group(1))
+        if 1 <= y <= 1500:
+            return y
+    # 2) تحليل الألفاظ العددية العربية
+    # قصّ ما بعد «سنه» أو «عام» إن وُجد لتجنب أعداد أخرى في السطر
+    m_after = re.search(r"(?:سنه|السنه|عام)\s+([^\n\.\،\:\;\(\)\]]{2,75})", s)
+    chunk = m_after.group(1) if m_after else s
+    # توحيد المئات المفصولة بمسافة حتى مع «و» أو «ال»: «وثماني مائه» / «وست مئه» / «الخمس مئه» -> «ثمانمائه» / «ستمائه» / «خمسمائه»
+    chunk = re.sub(
+        r"(?:^|\s)(?:و)?(?:ال)?(ثلاث|اربع|خمس|ست|سبع|ثماني|ثمان|تسع)\s+(مائه|مئه)\b",
+        lambda mm: " " + (mm.group(1).rstrip("ي") if mm.group(1) == "ثماني" else mm.group(1)) + "مائه",
+        chunk,
+    )
+    chunk = re.sub(
+        r"(?:^|\s)(?:و)?(?:ال)?(احدي|احد|حادي|حاديه|اثنتين|اثنين|ثنتين|ثاني|ثانيه|ثلاث|ثالث|ثالثه|اربع|رابع|رابعه|خمس|خامس|خامسه|ست|سادس|سادسه|سبع|سابع|سابعه|ثماني|ثمان|ثامن|ثامنه|تسع|تاسع|تاسعه)\s+(?:عشره|عشر)\b",
+        lambda mm: " " + mm.group(1) + "_عشر",
+        chunk,
+    )
+    tokens = re.findall(r"[\u0600-\u06FF_]+", chunk)
+
+    UNITS = {
+        "احدي": 1, "احد": 1, "واحده": 1, "اولي": 1, "حادي": 1, "حاديه": 1,
+        "اثنتين": 2, "اثنين": 2, "ثنتين": 2, "اثنتان": 2, "اثنان": 2, "ثانيه": 2, "ثاني": 2,
+        "ثلاث": 3, "ثلاثه": 3, "ثالثه": 3, "ثالث": 3,
+        "اربع": 4, "اربعه": 4, "رابعه": 4, "رابع": 4,
+        "خمس": 5, "خمسه": 5, "خامسه": 5, "خامس": 5,
+        "ست": 6, "سته": 6, "سادسه": 6, "سادس": 6,
+        "سبع": 7, "سبعه": 7, "سابعه": 7, "سابع": 7,
+        "ثمان": 8, "ثماني": 8, "ثمانيه": 8, "ثامنه": 8, "ثامن": 8,
+        "تسع": 9, "تسعه": 9, "تاسعه": 9, "تاسع": 9,
+        "عشر": 10, "عشره": 10, "عاشره": 10, "عاشر": 10,
+    }
+    TEENS = {
+        "احدي_عشر": 11, "احد_عشر": 11, "حادي_عشر": 11, "حاديه_عشر": 11,
+        "اثنتين_عشر": 12, "اثنين_عشر": 12, "ثنتين_عشر": 12, "ثاني_عشر": 12, "ثانيه_عشر": 12,
+        "ثلاث_عشر": 13, "ثالث_عشر": 13, "ثالثه_عشر": 13,
+        "اربع_عشر": 14, "رابع_عشر": 14, "رابعه_عشر": 14,
+        "خمس_عشر": 15, "خامس_عشر": 15, "خامسه_عشر": 15,
+        "ست_عشر": 16, "سادس_عشر": 16, "سادسه_عشر": 16,
+        "سبع_عشر": 17, "سابع_عشر": 17, "سابعه_عشر": 17,
+        "ثمان_عشر": 18, "ثماني_عشر": 18, "ثامن_عشر": 18, "ثامنه_عشر": 18,
+        "تسع_عشر": 19, "تاسع_عشر": 19, "تاسعه_عشر": 19,
+    }
+    TENS = {
+        "عشرين": 20, "عشرون": 20,
+        "ثلاثين": 30, "ثلاثون": 30,
+        "اربعين": 40, "اربعون": 40,
+        "خمسين": 50, "خمسون": 50,
+        "ستين": 60, "ستون": 60,
+        "سبعين": 70, "سبعون": 70,
+        "ثمانين": 80, "ثمانون": 80,
+        "تسعين": 90, "تسعون": 90,
+    }
+    HUNDREDS = {
+        "مائه": 100, "مئه": 100,
+        "مائتين": 200, "مئتين": 200, "مائتان": 200, "مئتان": 200,
+        "ثلاثمائه": 300, "ثلثمائه": 300, "ثلاثمئه": 300,
+        "اربعمائه": 400, "اربعمئه": 400,
+        "خمسمائه": 500, "خمسمئه": 500,
+        "ستمائه": 600, "ستمئه": 600,
+        "سبعمائه": 700, "سبعمئه": 700,
+        "ثمانمائه": 800, "ثمانيمائه": 800, "ثمانمئه": 800,
+        "تسعمائه": 900, "تسعمئه": 900,
+    }
+    THOUSANDS = {"الف": 1000}
+    ALL_NUM_KEYS = set(UNITS) | set(TEENS) | set(TENS) | set(HUNDREDS) | set(THOUSANDS)
+
+    total = 0
+    matched_any = False
+    started = False
+    for raw_t in tokens[:10]:
+        t = raw_t
+        if t.startswith("و") and len(t) > 2:
+            t_no_w = t[1:]
+            if t_no_w in ALL_NUM_KEYS:
+                t = t_no_w
+            elif t_no_w.startswith("ال") and t_no_w[2:] in ALL_NUM_KEYS:
+                t = t_no_w[2:]
+        elif t.startswith("ال") and len(t) > 3 and t[2:] in ALL_NUM_KEYS:
+            t = t[2:]
+        if t in ("بضع", "نيف"):
+            return None
+        val = None
+        if t in THOUSANDS:
+            val = THOUSANDS[t]
+        elif t in HUNDREDS:
+            val = HUNDREDS[t]
+        elif t in TEENS:
+            val = TEENS[t]
+        elif t in TENS:
+            val = TENS[t]
+        elif t in UNITS:
+            val = UNITS[t]
+        if val is not None:
+            total += val
+            matched_any = True
+            started = True
+        elif started and t not in ("من", "الهجره", "الهجريه", "في", "و"):
+            break
+    if matched_any and 1 <= total <= 1500:
+        return total
+    return None
+
+
+def _hijri_to_ce_approx(h_year: int, h_month: int = 1, h_day: int = 15) -> str:
+    """تحويل فلكي/جدولي تقريبي من التاريخ الهجري إلى التاريخ الميلادي (يولياني قبل 1582م / غريغوري بعدها)
+    لتمكين المطابقة المباشرة مع كتالوج NASA Five Millennium Canon of Eclipses."""
+    try:
+        H = int(h_year)
+        M = max(1, min(12, int(h_month or 1)))
+        D = max(1, min(30, int(h_day or 15)))
+        jd = int((11 * H + 3) // 30) + 354 * H + 30 * M - int((M - 1) // 2) + D + 1948440 - 385
+        # تحويل رقم اليوم اليولياني (JD) إلى تاريخ يولياني (قبل 1582-10-15) أو غريغوري
+        if jd < 2299161:
+            cal_lbl = "يولياني"
+            c = jd + 1524
+        else:
+            cal_lbl = "غريغوري"
+            alpha = int((jd - 1867216.25) / 36524.25)
+            c = jd + 1 + alpha - int(alpha // 4) + 1524
+        d = int((c - 122.1) / 365.25)
+        e = int(365.25 * d)
+        f = int((c - e) / 30.6001)
+        day = c - e - int(30.6001 * f)
+        month = f - 1 if f < 14 else f - 13
+        year = d - 4716 if month > 2 else d - 4715
+        if h_month:
+            return f"{year:04d}-{month:02d}-{day:02d} ({cal_lbl})"
+        return f"~{year:04d}م"
+    except Exception:
+        return ""
+
+
+def _load_annal_toc_years(book_dir: Path) -> List[Tuple[int, str, Optional[int]]]:
+    """تحميل وتخزين فهرس الحوليات (page_id, title_text, parsed_year) من toc.jsonl لسرعة البحث الثنائي (<0.05ms)."""
+    key = str(book_dir)
+    with _ANNAL_TOC_LOCK:
+        cached = _ANNAL_TOC_CACHE.get(key)
+    if cached is not None:
+        return cached
+    toc_file = book_dir / "toc.jsonl"
+    out: List[Tuple[int, str, Optional[int]]] = []
+    if toc_file.exists():
+        year_hdr_re = re.compile(
+            r"^(?:ثم\s+دخلت\s+سنة|ودخلت\s+سنة|حوادث\s+سنة|ذكر\s+حوادث\s+سنة|أحداث\s+سنة|ذكر\s+سنة|سنة|السنة)\s+"
+        )
+        try:
+            with open(toc_file, "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        obj = json.loads(line)
+                    except Exception:
+                        continue
+                    t = _ARABIC_DIAC_RE.sub("", str(obj.get("title_text") or "")).strip()
+                    pid = obj.get("page_id")
+                    if not t or pid is None:
+                        continue
+                    if year_hdr_re.search(t) or re.search(r"سنة\s+.*(?:مائة|مائتين|مئة|مئتين|ألف|\d{2,4}|[٠-٩]{2,4})", t):
+                        y = _parse_arabic_hijri_year(t)
+                        if y is not None:
+                            out.append((int(pid), t, y))
+        except Exception:
+            pass
+    out.sort(key=lambda x: x[0])
+    with _ANNAL_TOC_LOCK:
+        _ANNAL_TOC_CACHE[key] = out
+    return out
+
+
+def _extract_month_from_text(clean_txt: str, prefer_last: bool = False) -> Tuple[Optional[int], Optional[str]]:
+    """استخلاص الشهر الهجري من نص مجرد من التشكيل (الأقرب قبل الحادثة عند prefer_last=True)."""
+    best_pos = -1 if prefer_last else 10**9
+    best: Tuple[Optional[int], Optional[str]] = (None, None)
+    for m_num, m_name, m_re in _HIJRI_MONTH_COMPILED:
+        for mm in m_re.finditer(clean_txt):
+            pos = mm.start()
+            # تجنب السياقات غير التاريخية مثل «شهر رمضان الذي أنزل فيه القرآن»
+            ctx = clean_txt[max(0, pos - 20):min(len(clean_txt), pos + 35)]
+            if "انزل فيه القران" in ctx or "أنزل فيه القرآن" in ctx:
+                continue
+            if prefer_last:
+                if pos > best_pos:
+                    best_pos = pos
+                    best = (m_num, m_name)
+            else:
+                if pos < best_pos:
+                    best_pos = pos
+                    best = (m_num, m_name)
+    return best
+
+
+def _extract_day_number_hint(clean_txt: str) -> int:
+    """استخلاص تقدير رقم اليوم في الشهر الهجري (لتحويل أدق للميلادي)."""
+    s = clean_txt.translate(_ARABIC_NUM_TRANS)
+    if any(w in s for w in ("سلخ", "آخر يوم", "اخر يوم", "لليلة بقيت", "لليله بقيت", "ليلة بقيت", "تاسع وعشرين", "التاسع والعشرين", "تسع وعشرين", "لتسع وعشرين", "29")):
+        return 29
+    if any(w in s for w in ("لليلتين بقيتا", "ليلتين بقيتا", "ثامن وعشرين", "الثامن والعشرين", "ثمان وعشرين", "لثمان وعشرين", "28")):
+        return 28
+    if any(w in s for w in ("لثلاث بقين", "ثلاث بقين", "سابع وعشرين", "سبع وعشرين", "27")):
+        return 27
+    if any(w in s for w in ("لاربع بقين", "لأربع بقين", "سادس وعشرين", "ست وعشرين", "26")):
+        return 26
+    if any(w in s for w in ("النصف", "رابع عشر", "الرابع عشر", "أربع عشرة", "اربع عشره", "خامس عشر", "خمس عشرة", "14", "15")):
+        return 14
+    if any(w in s for w in ("ثالث عشر", "ثلاث عشرة", "13")):
+        return 13
+    if any(w in s for w in ("مستهل", "أول يوم", "اول يوم", "غرة")):
+        return 1
+    m_d = re.search(r"(?:ليلة|يوم|في)\s+(\d{1,2})\s+", s)
+    if m_d:
+        v = int(m_d.group(1))
+        if 1 <= v <= 30:
+            return v
+    return 15
+
+
+_ANNAL_YEAR_PATTERNS_COMPILED = [
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(ثم\s+دخلت\s+سنة\s+[^\n\.\،\:\;\(\)\]]{2,50})"),
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(ودخلت\s+سنة\s+[^\n\.\،\:\;\(\)\]]{2,50})"),
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(حوادث\s+سنة\s+[^\n\.\،\:\;\(\)\]]{2,50})"),
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(ذكر\s+(?:الخبر\s+عما\s+كان\s+فيها\s+من\s+)?(?:حوادث|الأحداث|احداث)\s+سنة\s+[^\n\.\،\:\;\(\)\]]{2,50})"),
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(أحداث\s+سنة\s+[^\n\.\،\:\;\(\)\]]{2,50})"),
+    re.compile(r"(?:^|\n|\.|\؛)\s*(?:\[)?(سنة\s+(?:\d{1,4}|[٠-٩]{1,4})\s*(?:هـ|هجرية)?)"),
+]
+
+
+def _scan_page_for_year_header(body_raw: str, cutoff_pos: Optional[int] = None) -> Tuple[Optional[str], Optional[int]]:
+    """استخلاص آخر رأس حولية في صفحة (قبل cutoff_pos إن حُدّد لتجنب التقاط السنة التالية في نفس الصفحة!)."""
+    raw_slice = body_raw[:cutoff_pos] if (cutoff_pos is not None and cutoff_pos > 0) else body_raw
+    # 1) وسوم العناوين الرسمية في الشاملة
+    title_spans = re.findall(r"<span[^>]*data-type=[\'\"]title[\'\"][^>]*>([^<]+)</span>", raw_slice)
+    for t in reversed(title_spans):
+        t_clean = _ARABIC_DIAC_RE.sub("", t).strip()
+        if re.search(r"^(?:ثم\s+دخلت\s+سنة|ودخلت\s+سنة|حوادث\s+سنة|ذكر\s+حوادث\s+سنة|أحداث\s+سنة|ذكر\s+سنة|سنة|السنة)\s+", t_clean):
+            y = _parse_arabic_hijri_year(t_clean)
+            if y is not None:
+                return t_clean, y
+    # 2) أنماط نصية صريحة في مطلع الفقرات
+    body_clean = _ARABIC_DIAC_RE.sub("", re.sub(r"<[^>]+>", " ", raw_slice)).strip()
+    best_m_pos = -1
+    best_res: Tuple[Optional[str], Optional[int]] = (None, None)
+    for pat in _ANNAL_YEAR_PATTERNS_COMPILED:
+        for m in pat.finditer(body_clean):
+            val = re.sub(r"[\[\]]", "", m.group(1)).strip()
+            if any(w in val for w in ("شهرا", "يوما", "ساعة", "فلبث", "عاش", "عمره")):
+                continue
+            y = _parse_arabic_hijri_year(val)
+            if y is not None and m.start() > best_m_pos:
+                best_m_pos = m.start()
+                best_res = (val, y)
+    return best_res
+
+
+def _resolve_annal_year_and_month_hybrid(
+    book_dir: Path,
+    pages_list: List[Dict[str, Any]],
+    hit_idx: int,
+    hit_raw_pos: Optional[int] = None,
+    max_back_year: int = 80,
+    max_back_month: int = 12,
+) -> Dict[str, Any]:
+    """التقليب العكسي الهجين لضبط الحولية التاريخية ومطلع الشهر (1.13.5):
+    ١- يفحص فهرس toc.jsonl بالبحث الثنائي لإيجاد مطلع الحولية مهما طالت صفحات السنة (ولو 250 صفحة).
+    ٢- يقلّب الصفحات السابقة في pages.jsonl صفحةً صفحةً لإيجاد أي مطلع حولية أقرب (مثل «ثم دخلت سنة...»)
+       وإيجاد مطلع الشهر الهجري الأقرب قبل الحادثة داخل نفس الحولية."""
+    hit_obj = pages_list[hit_idx]
+    hit_pid = hit_obj.get("id") or hit_obj.get("page_id")
+    hit_body_raw = str(hit_obj.get("body") or hit_obj.get("text") or "")
+
+    # أ) فحص فهرس toc.jsonl
+    toc_year: Optional[int] = None
+    toc_title: str = ""
+    toc_pid: int = -1
+    if hit_pid is not None:
+        toc_years = _load_annal_toc_years(book_dir)
+        if toc_years:
+            import bisect
+            pids = [x[0] for x in toc_years]
+            pos = bisect.bisect_right(pids, int(hit_pid)) - 1
+            if pos >= 0:
+                toc_pid, toc_title, toc_year = toc_years[pos]
+
+    # ب) تقليب عكسي في الصفحات السابقة حتى مطلع الحولية + مطلع الشهر
+    walk_year: Optional[int] = None
+    walk_title: str = ""
+    walk_year_page: Optional[Any] = None
+    walk_year_part: str = ""
+    walk_year_pid: int = -1
+
+    month_num: Optional[int] = None
+    month_name: Optional[str] = None
+    month_page: Optional[Any] = None
+
+    # أولًا: فحص نفس الصفحة قبل/حول موضع الحادثة
+    hit_clean = _ARABIC_DIAC_RE.sub("", re.sub(r"<[^>]+>", " ", hit_body_raw))
+    # نافذة محلية حول الحادثة لاستخلاص الشهر إن ذُكر في نفس الفقرة
+    if hit_raw_pos is not None and hit_raw_pos >= 0:
+        # تحويل تقريبي للموضع بعد إزالة الوسوم
+        pre_clean = _ARABIC_DIAC_RE.sub("", re.sub(r"<[^>]+>", " ", hit_body_raw[:min(len(hit_body_raw), hit_raw_pos + 220)]))
+        local_win = pre_clean[max(0, len(pre_clean) - 520):]
+        month_num, month_name = _extract_month_from_text(local_win, prefer_last=True)
+        if month_num:
+            month_page = hit_obj.get("page") or hit_obj.get("page_num")
+        else:
+            month_num, month_name = _extract_month_from_text(pre_clean, prefer_last=True)
+            if month_num:
+                month_page = hit_obj.get("page") or hit_obj.get("page_num")
+        # فحص مطلع حولية في نفس الصفحة قبل الحادثة
+        yt, yv = _scan_page_for_year_header(hit_body_raw, cutoff_pos=hit_raw_pos + 20)
+        if yv is not None:
+            walk_year, walk_title = yv, yt or ""
+            walk_year_page = hit_obj.get("page") or hit_obj.get("page_num")
+            walk_year_part = str(hit_obj.get("part") or "")
+            walk_year_pid = int(hit_pid) if hit_pid is not None else -1
+    else:
+        month_num, month_name = _extract_month_from_text(hit_clean, prefer_last=False)
+        if month_num:
+            month_page = hit_obj.get("page") or hit_obj.get("page_num")
+
+    # ثانيًا: الرجوع في الصفحات السابقة حتى نصل لمطلع الحولية (ومطلع الشهر داخل نفس الحولية)
+    if walk_year is None or month_num is None:
+        low_idx = max(0, hit_idx - max_back_year)
+        for cur_i in range(hit_idx - 1, low_idx - 1, -1):
+            pobj = pages_list[cur_i]
+            praw = str(pobj.get("body") or pobj.get("text") or "")
+            ppid = pobj.get("id") or pobj.get("page_id")
+            if month_num is None and walk_year is None and (hit_idx - cur_i) <= max_back_month:
+                pclean = _ARABIC_DIAC_RE.sub("", re.sub(r"<[^>]+>", " ", praw))
+                # نبحث عن آخر شهر ذُكر في الصفحة السابقة (ما لم يكن قبل مطلع حولية أقدم في نفس الصفحة)
+                yt_tmp, yv_tmp = _scan_page_for_year_header(praw)
+                if yv_tmp is not None:
+                    # الشهر المطلوب هو ما بعد مطلع الحولية في تلك الصفحة فقط
+                    walk_year, walk_title = yv_tmp, yt_tmp or ""
+                    walk_year_page = pobj.get("page") or pobj.get("page_num")
+                    walk_year_part = str(pobj.get("part") or "")
+                    walk_year_pid = int(ppid) if ppid is not None else -1
+                    idx_hdr = pclean.rfind(yt_tmp[:18]) if yt_tmp else -1
+                    sub_after = pclean[idx_hdr:] if idx_hdr >= 0 else pclean
+                    mn, mnm = _extract_month_from_text(sub_after, prefer_last=True)
+                    if mn:
+                        month_num, month_name = mn, mnm
+                        month_page = pobj.get("page") or pobj.get("page_num")
+                    break
+                else:
+                    mn, mnm = _extract_month_from_text(pclean, prefer_last=True)
+                    if mn:
+                        month_num, month_name = mn, mnm
+                        month_page = pobj.get("page") or pobj.get("page_num")
+            if walk_year is None:
+                yt, yv = _scan_page_for_year_header(praw)
+                if yv is not None:
+                    walk_year, walk_title = yv, yt or ""
+                    walk_year_page = pobj.get("page") or pobj.get("page_num")
+                    walk_year_part = str(pobj.get("part") or "")
+                    walk_year_pid = int(ppid) if ppid is not None else -1
+                    break
+            else:
+                break
+
+    # المفاضلة بين نتيجة TOC ونتيجة التقليب العكسي: نختار الأقرب لصفحة الحادثة
+    final_year = walk_year
+    final_title = walk_title
+    final_year_page = walk_year_page
+    if toc_year is not None:
+        if final_year is None or (toc_pid >= 0 and walk_year_pid >= 0 and toc_pid > walk_year_pid):
+            final_year = toc_year
+            final_title = toc_title
+            final_year_page = f"فهرس الحولية (page_id={toc_pid})"
+
+    return {
+        "hijri_year": final_year,
+        "year_heading": final_title,
+        "year_page": final_year_page,
+        "year_part": walk_year_part,
+        "month_num": month_num,
+        "month_name": month_name or "",
+        "month_page": month_page,
+    }
+
+
+def _detect_annalistic_harvest_spec(
+    query: str,
+    *,
+    event_year_min: Optional[int] = None,
+    event_year_max: Optional[int] = None,
+) -> Dict[str, Any]:
+    """كشف هل البحث التاريخي هو «رصد حوادث في الحوليات» (كسوف/خسوف/زلازل/أوبئة/مذنبات/غلاء/حرائق...)
+    واستخلاص نطاق السنوات الهجرية والصيغ الصرفية تلقائيًا (1.13.5)."""
+    q_clean = _ARABIC_DIAC_RE.sub("", str(query or "")).translate(_ARABIC_NUM_TRANS)
+    y_min, y_max = event_year_min, event_year_max
+    if y_min is None or y_max is None:
+        m_rng = re.search(
+            r"(?:من\s+(?:سنة|عام)?\s*|بين\s+(?:سنتي|عامي)?\s*)(\d{1,4})\s*(?:هـ|هجرية)?\s*(?:إلى|الى|و|حتى|-|–|—)\s*(?:سنة|عام)?\s*(\d{1,4})",
+            q_clean,
+        )
+        if m_rng:
+            a, b = int(m_rng.group(1)), int(m_rng.group(2))
+            if 1 <= a <= 1500 and 1 <= b <= 1500:
+                if y_min is None:
+                    y_min = min(a, b)
+                if y_max is None:
+                    y_max = max(a, b)
+
+    phenomenon = "general"
+    primary_re = None
+    co_re = None
+    if any(k in q_clean for k in ("كسوف", "خسوف", "كسفت", "انكسف", "خسفت")):
+        phenomenon = "eclipse"
+        primary_re = re.compile(r"(?:كسف|انكسف|تكسف|كسوف|خسف|انخسف|خسوف)")
+        co_re = re.compile(r"(?:الشمس|شمس|القمر|قمر)")
+    elif any(k in q_clean for k in ("زلزال", "زلازل", "زلزلة", "رجفة")):
+        phenomenon = "earthquake"
+        primary_re = re.compile(r"(?:زلزل|زلزال|زلازل|رجفت\s+الارض|رجفت\s+الأرض)")
+    elif any(k in q_clean for k in ("طاعون", "طواعين", "وباء", "أوبئة", "اوبئه", "فناء")):
+        phenomenon = "plague"
+        primary_re = re.compile(r"(?:طاعون|طواعين|وباء|فناء\s+عظيم|موتان)")
+    elif any(k in q_clean for k in ("مذنب", "ذو ذنب", "كوكب", "شهب", "نيزك")):
+        phenomenon = "comet"
+        primary_re = re.compile(r"(?:ذو\s+ذنب|ذؤابة|انقضت\s+النجوم|تناثرت\s+الكواكب|شهاب\s+عظيم)")
+    elif any(k in q_clean for k in ("غلاء", "قحط", "مجاعة", "سيول", "فيضان", "حريق")):
+        phenomenon = "disaster"
+        primary_re = re.compile(r"(?:غلاء\s+عظيم|قحط|مجاعة|سيل\s+عظيم|حريق\s+عظيم)")
+    else:
+        # كلمات دلالية عامة لبقية الأبحاث التاريخية الحولية
+        stop = {"بحث", "تاريخي", "رصد", "حوادث", "في", "من", "الى", "إلى", "عن", "على", "سنة", "عام", "بين", "المصادر", "الحوليات", "التاريخ", "الإسلامية", "الاسلامية", "ابحث"}
+        toks = [w for w in re.findall(r"[\u0600-\u06FF]{3,}", q_clean) if w not in stop]
+        if toks:
+            primary_re = re.compile("|".join(re.escape(t) for t in toks[:4]))
+
+    return {
+        "phenomenon": phenomenon,
+        "primary_re": primary_re,
+        "co_re": co_re,
+        "event_year_min": y_min,
+        "event_year_max": y_max,
+    }
+
+
+def _annals_exhaustive_harvest(
+    query: str,
+    *,
+    death_min: Optional[int] = None,
+    death_max: Optional[int] = None,
+    event_year_min: Optional[int] = None,
+    event_year_max: Optional[int] = None,
+    extra_book_ids: Optional[List[int]] = None,
+) -> Dict[str, Any]:
+    """محرك المسح الحولي الاستقصائي الشامل (1.13.5):
+    يمسح ملفات pages.jsonl مباشرةً لـ ~22 حولية كبرى في الشاملة خلال ~2.5 ثانية،
+    ويضبط لكل حادثة السنة الهجرية ومطلع الحولية ومطلع الشهر واليوم ويوم الأسبوع والتاريخ الميلادي التقريبي
+    ومدينة الرصد وقرائن الشدة، ثم يدمجها كرونولوجيًا لتسليمها للوكلاء والمدير جاهزةً للحسابات الحديثة."""
+    t0 = time.monotonic()
+    spec = _detect_annalistic_harvest_spec(
+        query, event_year_min=event_year_min, event_year_max=event_year_max
+    )
+    primary_re = spec["primary_re"]
+    co_re = spec["co_re"]
+    phen = spec["phenomenon"]
+    y_min = spec["event_year_min"]
+    y_max = spec["event_year_max"]
+
+    out: Dict[str, Any] = {
+        "phenomenon": phen,
+        "event_year_min": y_min,
+        "event_year_max": y_max,
+        "events": [],
+        "citations": [],
+        "chronological_digest_md": "",
+        "books_scanned": 0,
+        "raw_hits": 0,
+    }
+    if primary_re is None:
+        return out
+
+    # تحديد الحوليات المستهدفة ضمن نطاق الوفاة (death_min..death_max)
+    cand_bids: List[int] = []
+    for _b in list(extra_book_ids or []) + _CANONICAL_ANNAL_BOOK_IDS:
+        try:
+            bi = int(_b)
+        except Exception:
+            continue
+        if bi in cand_bids:
+            continue
+        ok_r, _ = _mcp_book_passes_death_range(bi, death_min=death_min, death_max=death_max)
+        if not ok_r:
+            continue
+        cand_bids.append(bi)
+
+    # خريطة المسارات والبيانات الوصفية من قاعدة كتب الشاملة
+    db = get_db()
+    meta_map: Dict[int, Dict[str, Any]] = {}
+    if db is not None and cand_bids:
+        try:
+            qm = ",".join("?" for _ in cand_bids)
+            for r in db.execute(
+                f"SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, rel_path "
+                f"FROM books WHERE book_id IN ({qm})",
+                tuple(cand_bids),
+            ).fetchall():
+                meta_map[int(r["book_id"])] = {
+                    "title": str(r["title_ar"] or "").strip(),
+                    "author": str(r["main_author_name_ar"] or "").strip(),
+                    "death": int(r["main_author_death_hijri"] or 0),
+                    "rel_path": str(r["rel_path"] or "").strip(),
+                }
+        except Exception:
+            pass
+
+    # خريطة بديلة عبر مجلدات shamela4_data إذا لم تكن rel_path في DB
+    base_dir = Path(SHAMELA_DATA_DIR) if "SHAMELA_DATA_DIR" in globals() else Path("/Users/maa/almujtahed-v2/shamela4_data")
+    dir_lookup: Dict[int, Path] = {}
+    for sub in ("25__التاريخ", "26__التراجم-والطبقات", "24__السيرة-النبوية", "28__البلدان-والرحلات"):
+        sd = base_dir / sub
+        if not sd.exists():
+            continue
+        try:
+            for item in sd.iterdir():
+                if item.is_dir() and "__" in item.name:
+                    p_id = item.name.split("__", 1)[0]
+                    if p_id.isdigit():
+                        dir_lookup[int(p_id)] = item
+        except Exception:
+            pass
+
+    all_records: List[Dict[str, Any]] = []
+    books_scanned = 0
+
+    for bid in cand_bids:
+        bmeta = meta_map.get(bid) or {}
+        bdir = dir_lookup.get(bid)
+        if bdir is None and bmeta.get("rel_path"):
+            cand_p = base_dir / bmeta["rel_path"]
+            if cand_p.is_dir():
+                bdir = cand_p
+        if bdir is None or not (bdir / "pages.jsonl").exists():
+            continue
+
+        books_scanned += 1
+        btitle = bmeta.get("title") or bdir.name.split("__", 1)[-1].replace("-", " ")
+        bauthor = bmeta.get("author") or ""
+        bdeath = int(bmeta.get("death") or 0)
+        rel_path_str = bmeta.get("rel_path") or f"{bdir.parent.name}/{bdir.name}"
+
+        try:
+            pages_list: List[Dict[str, Any]] = []
+            with open(bdir / "pages.jsonl", "r", encoding="utf-8", errors="ignore") as f:
+                for line in f:
+                    if not line.strip():
+                        continue
+                    try:
+                        pages_list.append(json.loads(line))
+                    except Exception:
+                        continue
+        except Exception:
+            continue
+
+        for p_idx, pobj in enumerate(pages_list):
+            body_raw = str(pobj.get("body") or pobj.get("text") or "")
+            if not body_raw:
+                continue
+            body_no_html = re.sub(r"<[^>]+>", " ", body_raw)
+            body_clean = _ARABIC_DIAC_RE.sub("", body_no_html)
+            m_prim = primary_re.search(body_clean)
+            if not m_prim:
+                continue
+
+            # جمع جميع المواضع المستقلة داخل الصفحة (بحد أقصى 3 حوادث في صفحة واحدة)
+            matches_in_page = list(primary_re.finditer(body_clean))
+            used_spans: List[int] = []
+            for mm in matches_in_page:
+                pos_c = mm.start()
+                if any(abs(pos_c - prev_p) < 160 for prev_p in used_spans):
+                    continue
+                win = body_clean[max(0, pos_c - 180):min(len(body_clean), pos_c + 260)]
+                if co_re is not None and not co_re.search(win):
+                    continue
+
+                # تصفية الاستطرادات الفقهية والنبوية عند البحث عن حوادث ما بعد العهد النبوي
+                if phen == "eclipse":
+                    if any(w in win for w in ("صلاه الكسوف", "صلاة الكسوف", "باب الكسوف", "في الكسوف ركعتين", "خطب الناس", "ركوعين")):
+                        if not any(w in win for w in ("سنة", "شهر", "فيها", "وفيها", "أظلمت", "بدت النجوم", "ظهرت النجوم")):
+                            continue
+                    if y_min and y_min >= 20 and any(w in win for w in ("موت إبراهيم", "موت ابراهيم", "مات إبراهيم", "مات ابراهيم", "عهد رسول الله")):
+                        continue
+
+                used_spans.append(pos_c)
+                if len(used_spans) > 3:
+                    break
+
+                # موضع تقريبي في body_raw لتفادي التقاط عنوان سنة تالية في أسفل الصفحة
+                raw_pos_approx = int((pos_c / max(1, len(body_clean))) * len(body_raw))
+                ym = _resolve_annal_year_and_month_hybrid(
+                    bdir, pages_list, p_idx, hit_raw_pos=raw_pos_approx,
+                )
+                hy = ym["hijri_year"]
+                if y_min is not None and (hy is None or hy < y_min):
+                    continue
+                if y_max is not None and (hy is None or hy > y_max):
+                    continue
+
+                # تصنيف نوع الكسوف (شمسي/قمري) واستبعاد المجازات الأدبية والشعرية غير الفلكية
+                sub_type = phen
+                if phen == "eclipse":
+                    is_sol = bool(re.search(r"(?:كسف|انكسف|تكسف|كسوف|خسف|انخسف)\w*\s+(?:ال)?شمس|(?:ال)?شمس\s+(?:\S+\s+){0,2}(?:كسف|انكسف|كسوف|خسف|انخسف)", win))
+                    is_lun = bool(re.search(r"(?:كسف|انكسف|كسوف|خسف|انخسف|خسوف)\w*\s+(?:ال)?قمر|(?:ال)?قمر\s+(?:\S+\s+){0,2}(?:كسف|انكسف|كسوف|خسف|انخسف)", win))
+                    if not (is_sol or is_lun):
+                        continue
+                    if is_sol and is_lun:
+                        sub_type = "كسوف شمس + خسوف قمر"
+                    elif is_sol:
+                        sub_type = "كسوف شمس"
+                    else:
+                        sub_type = "خسوف قمر"
+
+                m_wd = _WEEKDAY_RE.search(win)
+                weekday = m_wd.group(0).strip() if m_wd else ""
+                m_city = _CITY_HINTS_RE.search(win)
+                city = m_city.group(1) if m_city else ""
+                tod_list = list(dict.fromkeys(_TIME_OF_DAY_RE.findall(win)))
+                int_list = list(dict.fromkeys(_INTENSITY_RE.findall(win)))
+                day_hint = _extract_day_number_hint(win)
+                ce_approx = _hijri_to_ce_approx(hy, ym["month_num"] or 1, day_hint) if hy else ""
+
+                part_s = str(pobj.get("part") or "").strip()
+                page_s = str(pobj.get("page") or pobj.get("page_num") or (p_idx + 1)).strip()
+                loc_str = f"({part_s}-{page_s})" if part_s else f"ص ({page_s})"
+                # مقتطف حرفي نظيف من النص الأصلي حول الحادثة
+                raw_excerpt = re.sub(r"\s+", " ", body_no_html[max(0, pos_c - 140):min(len(body_no_html), pos_c + 340)]).strip()
+                # تمييز الشاهد المعاصر عن المتأخر
+                is_contemp = bool(hy and bdeath and (hy <= bdeath <= hy + 80))
+
+                all_records.append({
+                    "book_id": bid,
+                    "title": btitle,
+                    "author": bauthor,
+                    "author_death": bdeath,
+                    "rel_path": rel_path_str,
+                    "part": part_s,
+                    "page": page_s,
+                    "loc_str": loc_str,
+                    "hijri_year": hy or 0,
+                    "year_heading": ym["year_heading"],
+                    "year_page": ym["year_page"],
+                    "month_num": ym["month_num"] or 0,
+                    "month_name": ym["month_name"] or "غير مصرح به",
+                    "month_page": ym["month_page"],
+                    "day_hint": day_hint,
+                    "weekday": weekday,
+                    "ce_approx": ce_approx,
+                    "sub_type": sub_type,
+                    "city": city,
+                    "time_of_day": "، ".join(tod_list[:2]),
+                    "intensity": "، ".join(int_list[:3]),
+                    "contemporary": is_contemp,
+                    "excerpt": raw_excerpt,
+                })
+
+    # فرز تصاعدي كرونولوجي (السنة، الشهر، معاصرة المؤلف)
+    all_records.sort(key=lambda r: (r["hijri_year"], r["month_num"], 0 if r["contemporary"] else 1, r["author_death"] or 9999))
+
+    # تجميع الروايات المتعددة لنفس الحدث (السنة + الشهر + النوع الفرعي)
+    clusters: Dict[Tuple[int, int, str], List[Dict[str, Any]]] = {}
+    for rec in all_records:
+        # إذا اختلف الشهر (0 مقابل شهر معلوم في نفس السنة والنوع) نضمهما أو نفصلهما بدقة
+        ck = (rec["hijri_year"], rec["month_num"], rec["sub_type"])
+        clusters.setdefault(ck, []).append(rec)
+
+    sorted_keys = sorted(clusters.keys())
+    # بناء ملخص السجل الحولي الكرونولوجي الكامل للوكلاء والمدير
+    digest_lines: List[str] = [
+        f"📅 [السجل الحولي الكرونولوجي المستقصى آليًا من {books_scanned} حولية كبرى — {len(sorted_keys)} حادثة مؤرخة / {len(all_records)} شاهدًا موثقًا"
+        + (f" في النطاق {y_min or ''}–{y_max or ''}هـ" if (y_min or y_max) else "")
+        + "]:"
+    ]
+    digest_lines.append("*(كل حادثة مضبوطة بالتقليب العكسي لرأس الحولية «ثم دخلت سنة...» ومطلع الشهر الهجري، مع التحويل الميلادي التقريبي للمطابقة مع كتالوج NASA وحسابات Meeus):*")
+
+    for idx_e, ck in enumerate(sorted_keys[:140], 1):
+        grp = clusters[ck]
+        hy, mnum, stype = ck
+        first = grp[0]
+        mname = first["month_name"]
+        ce_s = first["ce_approx"]
+        wds = list(dict.fromkeys(r["weekday"] for r in grp if r["weekday"]))
+        cities = list(dict.fromkeys(r["city"] for r in grp if r["city"]))
+        tods = list(dict.fromkeys(r["time_of_day"] for r in grp if r["time_of_day"]))
+        ints = list(dict.fromkeys(r["intensity"] for r in grp if r["intensity"]))
+        srcs = []
+        seen_s = set()
+        for r in grp[:5]:
+            sl = f"#{r['book_id']} {r['title']} {r['loc_str']}" + (" [معاصر]" if r["contemporary"] else "")
+            if sl not in seen_s:
+                seen_s.add(sl)
+                srcs.append(sl)
+        hdr_note = f" (مطلع الحولية: {first['year_heading']} ص {first['year_page']})" if first["year_heading"] else ""
+        meta_bits = []
+        if wds:
+            meta_bits.append(f"اليوم: {wds[0]}")
+        if ce_s:
+            meta_bits.append(f"الميلادي≈{ce_s}")
+        if cities:
+            meta_bits.append(f"المكان: {'/'.join(cities[:2])}")
+        if tods:
+            meta_bits.append(f"الوقت: {tods[0]}")
+        if ints:
+            meta_bits.append(f"الشدة: {ints[0]}")
+        meta_str = " | ".join(meta_bits)
+        quote_best = max(grp, key=lambda x: (1 if x["contemporary"] else 0, len(x["intensity"]), len(x["weekday"])))["excerpt"][:240]
+        digest_lines.append(
+            f"{idx_e}. **سنة {hy}هـ — {mname} [{stype}]**{hdr_note} | {meta_str}\n"
+            f"   المصادر: {' ؛ '.join(srcs)}\n"
+            f"   النص: «{quote_best}»"
+        )
+
+    # بناء شواهد قياسية (citations) موزّعة بتمثيل متوازن على كل القرون (حتى 70 شاهدًا قابلة للنقر في الهوامش)
+    cits_out: List[Dict[str, Any]] = []
+    seen_c: set = set()
+    # اختيار ممثلين من كل قرن بالتساوي (الشمس أولًا ثم القمر، والمعاصر أولًا)
+    by_century: Dict[int, List[Dict[str, Any]]] = {}
+    for ck in sorted_keys:
+        hy = ck[0]
+        cent = (hy // 100) * 100
+        # أفضل شاهد في هذه الحادثة
+        best_r = sorted(clusters[ck], key=lambda r: (0 if "شمس" in r["sub_type"] else 1, 0 if r["contemporary"] else 1))[0]
+        by_century.setdefault(cent, []).append(best_r)
+        if len(clusters[ck]) > 1:
+            # شاهد ثانٍ للمقارنة بين الحوليات
+            second_r = clusters[ck][1]
+            by_century.setdefault(cent, []).append(second_r)
+
+    max_len_c = max((len(v) for v in by_century.values()), default=0)
+    for pos_c in range(max_len_c):
+        for cent in sorted(by_century.keys()):
+            if pos_c < len(by_century[cent]):
+                r = by_century[cent][pos_c]
+                cid_k = (r["book_id"], r["part"], r["page"])
+                if cid_k in seen_c:
+                    continue
+                seen_c.add(cid_k)
+                ann_lbl = f"سنة {r['hijri_year']}هـ [{r['month_name']}]" + (f" ({r['year_heading']} ص {r['year_page']})" if r["year_heading"] else "") + (f" · ≈{r['ce_approx']}" if r["ce_approx"] else "")
+                cits_out.append({
+                    "book_id": r["book_id"],
+                    "title": r["title"],
+                    "book_title": r["title"],
+                    "author": r["author"],
+                    "author_death_hijri": r["author_death"],
+                    "rel_path": r["rel_path"],
+                    "part": r["part"],
+                    "page": r["page"],
+                    "page_num": r["page"],
+                    "snippet": f"[مطلع الحولية: {ann_lbl} | {r['sub_type']}" + (f" | {r['weekday']}" if r["weekday"] else "") + (f" | {r['city']}" if r["city"] else "") + f"]\n{r['excerpt']}",
+                    "annal_header": ann_lbl,
+                    "authority_layer": "الحوليات التاريخية الكبرى (الرصد الاستقصائي)",
+                })
+                if len(cits_out) >= 72:
+                    break
+        if len(cits_out) >= 72:
+            break
+
+    dt = time.monotonic() - t0
+    print(
+        f"📅 [Annals Exhaustive Harvest] {phen} ({y_min or '∞'}–{y_max or '∞'}هـ): "
+        f"مسح {books_scanned} حولية في {dt:.2f}ث -> {len(all_records)} شاهدًا / {len(sorted_keys)} حادثة مؤرخة فريدة",
+        flush=True,
+    )
+    out["events"] = [
+        {"year": ck[0], "month_num": ck[1], "sub_type": ck[2], "count": len(clusters[ck])}
+        for ck in sorted_keys
+    ]
+    out["citations"] = cits_out
+    out["chronological_digest_md"] = "\n".join(digest_lines)
+    out["books_scanned"] = books_scanned
+    out["raw_hits"] = len(all_records)
+    return out
 
 
 def find_fiqh_issue_backtrack(rel_path: str, book_title: str, part: str, page_num: int, max_back: int = 15) -> Optional[Dict[str, Any]]:
@@ -17817,21 +18675,45 @@ def _mcp_deep_golden_drill(
     *,
     discipline_key: str,
     req_hadiths: Optional[List[str]] = None,
+    death_min: Optional[int] = None,
     death_max: Optional[int] = None,
+    event_year_min: Optional[int] = None,
+    event_year_max: Optional[int] = None,
+    extra_book_ids: Optional[List[int]] = None,
 ) -> Dict[str, Any]:
-    """حفر مسبق معمّق وموازٍ لوضع MCP العميق (1.13.0 — يوازي council_core في المحدث الكلاسيكي خلال ~4–6 ثوانٍ):
-    يجمع الدواوين الكبرى (البيهقي #8445، الطبراني #1484، المستدرك #1268، البزار #4743، عبد الرزاق #4912/#79،
-    تحفة الأشراف #4255، سنن الدارقطني #3510، أبو داود #8151، الترمذي #1220، النسائي #2975) وكتب العلل الكبرى
-    (علل ابن أبي حاتم #1207، علل الدارقطني #3241، العلل الكبير #4873، العلل لأحمد #1636، شرح علل الترمذي #3420)
-    ويستخلص أسماء رواة الأسانيد تلقائيًا ثم يجلب تراجمهم فردًا فردًا من كتب الرجال والجرح والتعديل."""
+    """حفر مسبق معمّق وموازٍ لوضع MCP العميق (1.13.5):
+    - للحديث: يجمع الدواوين الأصول وكتب العلل الخالصة وتراجم الرواة فردًا فردًا.
+    - للتاريخ والحوليات: يشغّل محرك المسح الحولي الاستقصائي الشامل (_annals_exhaustive_harvest)
+      عبر ~22 حولية كبرى بالتقليب العكسي لرأس الحولية والشهر والتحويل الميلادي التقريبي."""
     result: Dict[str, Any] = {
         "turuq_cits": [],
         "ilal_cits": [],
         "rijal_cits": [],
+        "annals_cits": [],
+        "annals_chronological_digest": "",
+        "annals_events_count": 0,
         "narrators": [],
         "ambiguous_narrators": [],
         "dossier_cits": [],
     }
+    if discipline_key == "tarikh":
+        try:
+            _ah = _annals_exhaustive_harvest(
+                query,
+                death_min=death_min,
+                death_max=death_max,
+                event_year_min=event_year_min,
+                event_year_max=event_year_max,
+                extra_book_ids=extra_book_ids,
+            )
+            result["annals_cits"] = list(_ah.get("citations") or [])
+            result["annals_chronological_digest"] = str(_ah.get("chronological_digest_md") or "")
+            result["annals_events_count"] = len(_ah.get("events") or [])
+            result["annals_books_scanned"] = int(_ah.get("books_scanned") or 0)
+            result["annals_raw_hits"] = int(_ah.get("raw_hits") or 0)
+        except Exception as _ahe:
+            print(f"📅 [Annals Harvest Error] {_ahe}", flush=True)
+        return result
     if discipline_key != "hadith":
         return result
     try:
@@ -25733,6 +26615,26 @@ def _mcp_book_passes_death_max(book_ref: Any, death_max: int) -> Tuple[bool, Opt
     return (d <= int(death_max)), d
 
 
+def _mcp_book_passes_death_range(
+    book_ref: Any,
+    death_min: Optional[int] = None,
+    death_max: Optional[int] = None,
+) -> Tuple[bool, Optional[int]]:
+    """يتحقق هل مؤلف الكتاب متوفى ضمن النطاق [death_min, death_max] (1.13.5)."""
+    dmin = _parse_death_year(death_min) if death_min else None
+    dmax = _parse_death_year(death_max) if death_max else None
+    if not dmin and not dmax:
+        return True, _mcp_book_death_hijri(book_ref)
+    d = _mcp_book_death_hijri(book_ref)
+    if d is None or d <= 0 or d >= 9999:
+        return False, d
+    if dmin and d < dmin:
+        return False, d
+    if dmax and d > dmax:
+        return False, d
+    return True, d
+
+
 def _enforce_mcp_call_death_max(
     mname: str, args: Dict[str, Any], enforced_death_max: Optional[int]
 ) -> Tuple[Dict[str, Any], Optional[Dict[str, Any]], List[Dict[str, Any]]]:
@@ -32245,6 +33147,21 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     req.death_max = int(_mcp_contract["death_max"])
                 except Exception:
                     pass
+            if not req.death_min and _mcp_contract.get("death_min"):
+                try:
+                    req.death_min = int(_mcp_contract["death_min"])
+                except Exception:
+                    pass
+            if not req.event_year_min and _mcp_contract.get("event_year_min"):
+                try:
+                    req.event_year_min = int(_mcp_contract["event_year_min"])
+                except Exception:
+                    pass
+            if not req.event_year_max and _mcp_contract.get("event_year_max"):
+                try:
+                    req.event_year_max = int(_mcp_contract["event_year_max"])
+                except Exception:
+                    pass
             if _mcp_contract.get("depth") and not req.research_depth:
                 req.research_depth = str(_mcp_contract["depth"])
             _mc_out = str(_mcp_contract.get("output_format") or "").strip().lower()
@@ -32802,7 +33719,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 or str((locals().get("_research_lens") or {}).get("discipline") or ""),
                 search_query,
             )
-            _run_golden_drill = bool(locals().get("_is_deep_mcp") and _non_md_idxs)
+            _run_golden_drill = bool((locals().get("_is_deep_mcp") or _gd_disc_outer == "tarikh") and _non_md_idxs)
 
             def _fetch_spec(_idx_s: int):
                 _ag_s = active_agents[_idx_s]
@@ -32812,16 +33729,31 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _snm = str(_ag_s.get("name") or "")
                     if any(k in _snm for k in ("طرق", "أطراف", "علل", "تدليس", "رجال", "الجرح", "التعديل")):
                         return ("spec", _idx_s, [])
+                if _run_golden_drill and _gd_disc_outer == "tarikh":
+                    _snm = str(_ag_s.get("name") or "")
+                    if any(k in _snm for k in ("حوليات", "الحوليات", "الوقائع")):
+                        return ("spec", _idx_s, [])
                 return ("spec", _idx_s, _targeted_specialist_passages(
                     _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
                 ))
 
             def _fetch_golden():
+                _extra_ann_ids: List[int] = []
+                if _gd_disc_outer == "tarikh":
+                    for _ag_t in active_agents:
+                        for _b_t in (_ag_t.get("booksScope") or _ag_t.get("books") or []):
+                            _bid_t = _book_id_value(_b_t)
+                            if _bid_t and _bid_t not in _extra_ann_ids:
+                                _extra_ann_ids.append(_bid_t)
                 return ("golden", _gd_disc_outer, _mcp_deep_golden_drill(
                     search_query,
                     discipline_key=_gd_disc_outer,
                     req_hadiths=list(_benchmark_plan.get("required_hadiths") or []),
+                    death_min=_parse_death_year(getattr(req, "death_min", None)),
                     death_max=_parse_death_year(req.death_max),
+                    event_year_min=getattr(req, "event_year_min", None),
+                    event_year_max=getattr(req, "event_year_max", None),
+                    extra_book_ids=_extra_ann_ids or None,
                 ))
 
             _per_idx_buckets: Dict[int, List[List[Dict[str, Any]]]] = {}
@@ -32879,15 +33811,23 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if not isinstance(_benchmark_plan, dict):
                         _benchmark_plan = {}
                     _benchmark_plan["_ambiguous_narrators"] = list(_golden_pack["ambiguous_narrators"])
+                if _golden_pack.get("annals_chronological_digest"):
+                    if not isinstance(_benchmark_plan, dict):
+                        _benchmark_plan = {}
+                    _benchmark_plan["_annals_chronological_digest"] = str(_golden_pack["annals_chronological_digest"])
+                    _benchmark_plan["_annals_events_count"] = int(_golden_pack.get("annals_events_count") or 0)
                 _gd_turuq = list(_golden_pack.get("turuq_cits") or [])
                 _gd_ilal = list(_golden_pack.get("ilal_cits") or [])
                 _gd_rijal = list(_golden_pack.get("rijal_cits") or [])
+                _gd_annals = list(_golden_pack.get("annals_cits") or [])
                 for _g_i in _non_md_idxs:
                     _g_ag = active_agents[_g_i]
                     _g_nm = str(_g_ag.get("name") or "")
                     _g_id = str(_g_ag.get("id") or "").lower()
                     _g_inject: List[Dict[str, Any]] = []
-                    if any(k in _g_nm for k in ("رجال", "الجرح", "التعديل")) or "rijal" in _g_id:
+                    if _gd_annals and (any(k in _g_nm for k in ("حوليات", "الحوليات", "الوقائع", "التاريخ")) or "tarikh_annals" in _g_id):
+                        _g_inject = _gd_annals
+                    elif any(k in _g_nm for k in ("رجال", "الجرح", "التعديل")) or "rijal" in _g_id:
                         _g_inject = _gd_rijal
                     elif any(k in _g_nm for k in ("علل", "العلل", "تدليس")) or "ilal" in _g_id:
                         _g_inject = _gd_ilal
@@ -33052,20 +33992,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 except Exception:
                     _tav_key_l = ""
             _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
+            _eff_dmin = _parse_death_year(ag.get("death_min") or getattr(req, "death_min", None))
             # إصلاح قراءة متغير الإغلاق _is_deep_mcp مباشرةً بدل locals().get() داخل الدالة المتداخلة (1.13.2)
             _deep_mode_ag = bool(_is_deep_mcp)
             _pre_cits = [c for c in (prefetched_cits or []) if isinstance(c, dict) and c.get("book_id")]
-            # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (5 مقاطع للأصول، وسقف 2 فقط لكتب الأطراف والتخريج الوسيطة مثل التلخيص الحبير والبدر المنير ونصب الراية وتحفة الأشراف وإرواء الغليل لمنع العزو بالواسطة — 1.13.4)
-            _bk_cap_pre = 5 if _deep_mode_ag else 4
-            _tot_cap_pre = 68 if _deep_mode_ag else 48
+            # تطبيق حارس السقف الزمني (من–إلى) وحدّ التوازن للكتاب (5 مقاطع للأصول، وسقف 2 فقط لكتب الأطراف والتخريج الوسيطة — 1.13.5)
+            _is_annals_ag = any(k in ag_name_l for k in ("حوليات", "الحوليات", "الوقائع")) or "tarikh_annals" in str(ag.get("id") or "").lower()
+            _bk_cap_pre = 10 if _is_annals_ag else (5 if _deep_mode_ag else 4)
+            _tot_cap_pre = 72 if _is_annals_ag else (68 if _deep_mode_ag else 48)
             _INDEX_MEDIATOR_BIDS = {4255, 2025, 5649, 8201, 1389, 5765, 4276, 5927, 2017, 8040}
             if _pre_cits:
                 _pre_kept: List[Dict[str, Any]] = []
                 _pre_bk_cnt: Dict[int, int] = {}
                 for _pc in _pre_cits:
                     _pbid = _book_id_value(_pc.get("book_id"))
-                    if _pbid and _eff_dm:
-                        _ok_p, _ = _mcp_book_passes_death_max(_pbid, _eff_dm)
+                    if _pbid and (_eff_dm or _eff_dmin):
+                        _ok_p, _ = _mcp_book_passes_death_range(_pbid, death_min=_eff_dmin, death_max=_eff_dm)
                         if not _ok_p:
                             continue
                     _this_cap = 2 if (_pbid in _INDEX_MEDIATOR_BIDS) else _bk_cap_pre
@@ -33177,9 +34119,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _bp_note = "\n📐 [مؤشرات المقايسة المسبقة لتخصصك — بلا ذكر لأي موسوعة معاصرة]:\n- " + "\n- ".join(_bp_bits)
             _scope_note = _scope_note + _bp_note
             _dm_note = (
-                f"\nسقف الوفاة الزمني الإلزامي: لا يُعتدّ بأي كتاب توفي مؤلفه بعد عام {_eff_dm}هـ "
-                f"(مفروض حتميًا على الأدوات؛ ويُحظر ذكر أو نسبة أي نقل لكتاب متأخر عن هذا العام)."
-                if _eff_dm else ""
+                f"\nنطاق وفاة المؤلفين الإلزامي: "
+                + (f"لا يُعتدّ بمؤلف توفي قبل عام {_eff_dmin}هـ" if _eff_dmin else "")
+                + (" ولا " if (_eff_dmin and _eff_dm) else "")
+                + (f"بمؤلف توفي بعد عام {_eff_dm}هـ" if _eff_dm else "")
+                + " (مفروض حتميًا على الأدوات؛ ويُحظر نسبة أي نقل لكتاب خارج هذا النطاق الزمني)."
+                if (_eff_dm or _eff_dmin) else ""
             )
             _depth_note = _research_depth_guidance("detailed" if _deep_mode_ag else req.research_depth)
             _length_target_rule = (
@@ -33250,10 +34195,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         else str(_pc.get("snippet") or "")[:3600]
                     )
                     _pre_blocks.append(f"{_pi}. الإحالة المعتمدة: {_plbl} | المصنف: {_pauth}{_ptag_s}\n   النص: {_psnip}")
+                _annals_digest_worker = ""
+                if _is_annals_ag and isinstance(_benchmark_plan, dict) and _benchmark_plan.get("_annals_chronological_digest"):
+                    _annals_digest_worker = (
+                        "\n\n" + str(_benchmark_plan["_annals_chronological_digest"])[:48000]
+                        + "\n\n[تعليمات إلزامية لوكيل الحوليات]: السجل الحولي الكرونولوجي أعلاه مستخرج آليًا بالتقليب العكسي لرأس الحولية «ثم دخلت سنة...» ومطلع الشهر من أمهات الحوليات في الشاملة. استوعب **أكبر قدر ممكن من هذه الحوادث المؤرخة** مرتبةً تصاعديًا حسب السنين والشهور مع ذكر: (السنة ومطلع الحولية، الشهر واليوم ويوم الأسبوع، التاريخ الميلادي التقريبي، نوع الظاهرة، الوقت والمدة، قرائن الكلية والشدة، مدينة الرصد، المصادر بالجزء والصفحة مع تمييز المعاصر عن المتأخر)، واستدعِ `read_pages_batch` عند الحاجة لتتمة أي خبر مبتور أو التحقق من تفاصيل إضافية."
+                    )
                 _user_content = (
                     f"موضوع المسألة البحثية:\n{topic}\n\n"
                     f"الشواهد التراثية المسترجعة والمضبوطة من نطاق كتبك ({len(_prompt_cits)} شاهدًا موثقًا من الشاملة):\n\n"
                     + "\n\n".join(_pre_blocks)
+                    + _annals_digest_worker
                     + (
                         "\n\nحرّر الآن تقريرك التخصصي المعمّق والمستوعِب (قسم «بطاقات الأدلة» ثم «التحرير التخصصي المستوعِب») معتمدًا على هذه الشواهد المرفقة، ولا تتردد في استخدام أدواتك التخصصية (`read_pages_batch`, `search_library`, `trace_hadith`, `hadith_dossier`, `hadith_sciences_dossier`) لإتمام أي صفحة مبتورة أو استدراك أي طريق أو راوٍ أو علة غير مستوفاة."
                         if _deep_mode_ag else
@@ -34178,6 +35130,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "\n💎 [ميثاق التوليف الموسّع العميق (1.13.0)]:\n"
                     "- هذا مشروع بحث عميق استقصائي (هدفك 3500–5500 كلمة و40+ حاشية موثقة): استوعب كامل بطاقات الفريق ونصوص الأمهات بلا اختصار مُخلّ، واجمع بين التحرير الدقيق والاستيعاب الكامل للفروع والأدلة والمناقشات والمصادر الأصلية.\n"
                 )
+        if isinstance(_benchmark_plan, dict) and _benchmark_plan.get("_annals_chronological_digest"):
+            _ann_dig = str(_benchmark_plan["_annals_chronological_digest"])[:55000]
+            _ann_cnt = int(_benchmark_plan.get("_annals_events_count") or 0)
+            agent_routing_instruction += (
+                f"\n📅 [ميثاق الرصد الحولي الكرونولوجي الاستقصائي المجهَّز للحسابات الفلكية الحديثة (1.13.5 — {_ann_cnt} حادثة مؤرخة مستخرجة آليًا)]:\n"
+                "- **إلزام الاستيعاب الكرونولوجي الكامل:** أُرفق لك أدناه «السجل الحولي الكرونولوجي المستقصى» من أمهات الحوليات في الشاملة بعد التقليب العكسي لرأس الحولية «ثم دخلت سنة...» ومطلع الشهر الهجري والتحويل الميلادي التقريبي. يُمنع الاقتصار على 5 أو 10 أمثلة! استوعب **أوسع سجل كرونولوجي منظم** يشمل الحوادث المرصودة مرتبةً تصاعديًا حسب القرون والسنين والشهور.\n"
+                "- **الحقول الثمانية الإلزامية لجدول الرصد الصالح للحسابات الفلكية الحديثة (NASA Canon / Meeus):** اعرض في صلب البحث **جدولًا/سجلًا زمنيًا رئيسيًا شاملًا** يتضمن لكل حادثة: (١) السنة الهجرية ومطلع حوليتها، (٢) الشهر واليوم **ويوم الأسبوع** (مفتاح التحقق الفلكي)، (٣) التاريخ الميلادي التقريبي (يولياني/غريغوري)، (٤) نوع الظاهرة (كسوف شمس / خسوف قمر)، (٥) وقت اليوم ومدته، (٦) قرائن الكلية والشدة (إظلام، بدو النجوم، إيقاد السرج، مقدار المنكسف)، (٧) **مدينة/إقليم الرصد** (بغداد، دمشق، القاهرة، مكة، الأندلس...)، (٨) المصادر الموثقة بالجزء والصفحة مع التمييز الصريح بين **الشاهد المعاصر للحدث** و**الناقل المتأخر**.\n"
+                "- **التحليل النقدي المقارن بين الحوليات:** خصّص مبحثًا للمقارنة بين الحوليات في الحوادث المتكررة أو المتعارضة في السنة/الشهر/اليوم (مثل مقارنة الطبري والمنتظم والكامل والبداية والنهاية وتاريخ الإسلام والسلوك وإنباء الغمر وبدائع الزهور)، مع بيان القواعد المنهجية لمطابقة هذا الرصد التراثي بالحسابات الفلكية الحديثة (فرق الرؤية الشرعية، التقويم الهجري الاصطلاحي مقابل الرؤية، أثر خط العرض والطول على مسار الكسوف الكلي/الجزئي).\n"
+                "- **ضابط الصدق الحرفي:** لا تختلق تاريخًا ولا رقم صفحة ولا حسابًا فلكيًا غير موجود في السجل المرفق أدناه أو تقارير الوكلاء؛ وكل مصدر تُحيل إليه يكون بإحالته القياسية الحرفية (`#book_id العنوان (الجزء-الصفحة)`).\n\n"
+                + _ann_dig + "\n"
+            )
         agent_routing_instruction += (
             "\n🚫 [قاعدة المكتبة الحاكمة]: النقل والاستشهاد من كتب مكتبة الشاملة وحدها؛ ما كان خارجها يُستبعد فورًا ولا يُنقل منه ولا يُحال إليه ولو صحّ في نفسه. "
             "إن لم تجد نقلًا إلا خارج الشواهد فاحذفه من بحثك ولا تسدّه من ذاكرتك، ويكفيك ما ثبت في كتب المكتبة.\n"
@@ -45404,8 +46367,8 @@ _MCP_ENG_CURATED_IDS: Dict[str, List[int]] = {
     "usul_hanafiyya": [652, 2179, 5014, 3229, 5769, 2189, 2180],
     "aqidah_salaf": [3276, 305, 4791, 2892, 4769, 2561, 1661, 5684],
     "aqidah_sects": [1755, 4398, 2273, 863, 2970, 2246, 5560, 5684],
-    "tarikh_annals": [3519, 1785, 5827, 4577, 66, 927],
-    "tarikh_tabaqat": [3974, 137, 3506, 1341, 1021, 707],
+    "tarikh_annals": [3519, 4584, 5827, 1785, 7174, 4577, 6199, 6121, 4623, 2340, 6237, 4411, 6745, 4578, 3536, 4415, 2313, 4617, 360, 983, 5968, 5192, 167, 66],
+    "tarikh_tabaqat": [3974, 137, 3506, 1341, 1021, 707, 2348],
     "tafsir_mathur": [2839, 2994, 36, 4724, 3111, 5866, 5564, 2960, 2967, 6104, 4195, 1629],
     "tafsir_analytical": [6116, 5614, 6083, 6118, 6111, 6080, 1306, 6074, 6107, 5977, 3514, 5606, 37],
     "tafsir_qiraat_waqf": [5077, 6285, 5637, 2263, 6079, 3225, 6013, 5932, 6227, 6117, 858, 4282, 4352],
@@ -45439,12 +46402,13 @@ _MCP_ENG_CATEGORY_PATTERNS: Dict[str, List[str]] = {
 def _mcp_engineer_pick_books(
     key: str,
     *,
+    death_min: Optional[int] = None,
     death_max: Optional[int] = None,
     time_scope: str = "heritage_1000",
     limit: int = 12,
     extra_keywords: Optional[List[str]] = None,
 ) -> List[str]:
-    """انتقاء كتب شاملة موثّقة بالمعرّف (#book_id العنوان للمؤلف) وفق الفن والحد الزمني حتميًا."""
+    """انتقاء كتب شاملة موثّقة بالمعرّف (#book_id العنوان للمؤلف) وفق الفن والحد الزمني (بداية ونهاية) حتميًا."""
     db = get_db()
     picked: List[str] = []
     seen_ids: set = set()
@@ -45456,8 +46420,14 @@ def _mcp_engineer_pick_books(
             d = 0
         if time_scope == "contemporary":
             return d == 0 or d > 1300
-        if death_max and death_max > 0:
-            return d > 0 and d <= death_max
+        if (death_min and death_min > 0) or (death_max and death_max > 0):
+            if d <= 0:
+                return False
+            if death_min and death_min > 0 and d < death_min:
+                return False
+            if death_max and death_max > 0 and d > death_max:
+                return False
+            return True
         return True
 
     def _fmt_row(bid: int, title: str, author: str) -> str:
@@ -46556,17 +47526,36 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     rtype = str(spec.get("research_type") or "fiqh").strip().lower()
     rtype_custom = str(spec.get("research_type_custom") or "").strip()
     time_scope = str(spec.get("time_scope") or "heritage_1000").strip().lower()
+    death_min = spec.get("death_min")
     death_max = spec.get("death_max")
+    event_year_min = spec.get("event_year_min")
+    event_year_max = spec.get("event_year_max")
+    try:
+        death_min = int(death_min) if death_min not in (None, "", 0, "0") else None
+    except Exception:
+        death_min = None
     try:
         death_max = int(death_max) if death_max not in (None, "", 0, "0") else None
     except Exception:
         death_max = None
+    try:
+        event_year_min = int(event_year_min) if event_year_min not in (None, "", 0, "0") else None
+    except Exception:
+        event_year_min = None
+    try:
+        event_year_max = int(event_year_max) if event_year_max not in (None, "", 0, "0") else None
+    except Exception:
+        event_year_max = None
     if time_scope == "heritage_1000":
-        death_max = 1000
+        death_min, death_max = None, 1000
     elif time_scope == "heritage_1300":
-        death_max = 1300
+        death_min, death_max = None, 1300
     elif time_scope in ("contemporary", "all"):
-        death_max = None
+        death_min, death_max = None, None
+    if death_min and death_max and death_min > death_max:
+        death_min, death_max = death_max, death_min
+    if event_year_min and event_year_max and event_year_min > event_year_max:
+        event_year_min, event_year_max = event_year_max, event_year_min
 
     depth = str(spec.get("depth") or "detailed").strip().lower()
     if depth not in ("brief", "medium", "detailed"):
@@ -46620,7 +47609,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     ts_id = int(time.time() * 1000)
     workers: List[Dict[str, Any]] = []
     citation_rule = "الإحالة القياسية الحرفية وحدها: اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية، مثل مجموع الفتاوى (2-368)، أو ص(50) للجزء الواحد. يُمنع الاختلاق أو الإكمال من الذاكرة."
-    death_rule = f" سقف الوفاة الحتمي: {death_max}هـ (لا نقل عن مؤلف توفي بعده)." if death_max else ""
+    death_rule = (
+        f" نطاق الوفاة الحتمي: {f'من {death_min}هـ ' if death_min else ''}{f'إلى {death_max}هـ' if death_max else ''} (لا نقل عن مؤلف خارج هذا النطاق)."
+        if (death_min or death_max) else ""
+    )
 
     def _add_worker(
         aid: str, name: str, desc: str, role_tier: str, books: List[str], prompt: str,
@@ -46823,10 +47815,14 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         _add_worker("ag_lugha_main", "وكيل المعاجم وغريب اللغة والشواهد", "تحقيق الجذور اللغوية والمعاني المعجمية والشواهد والنحو والبلاغة", "language_lexicon", lg_bks, f"حقّق الجذر اللغوي والأصل الدلالي والمعاني الحقيقية والمجازية والشواهد من أمهات المعاجم وكتب الغريب دون الخروج إلى خلاف فقهي.{issue_ctx_line}")
 
     elif rtype == "tarikh":
-        tr_ann = _mcp_engineer_pick_books("tarikh_annals", death_max=death_max, time_scope=time_scope, limit=8)
-        tr_tab = _mcp_engineer_pick_books("tarikh_tabaqat", death_max=death_max, time_scope=time_scope, limit=8)
-        _add_worker("ag_tarikh_annals", "وكيل الحوليات والوقائع التاريخية", "تتبع الروايات التاريخية والأسانيد وتدقيق التواريخ من أقدم الحوليات (الطبري، ابن الأثير، ابن كثير)", "madhhab_collector", tr_ann, f"حقّق الوقائع التاريخية بتسلسل زمني من أقدم الحوليات وميّز الروايات الصحيحة من الواهية والمنقطعة دون تحويل البحث إلى مسألة فقهية.{issue_ctx_line}")
-        _add_worker("ag_tarikh_tabaqat", "وكيل الطبقات والتراجم والسير ونقد الرواة الإخباريين", "توثيق التراجم والأعلام والسير ونقد الإخباريين من السير والطبقات وتاريخ بغداد ودمشق", "analytical", tr_tab, f"حرّر تراجم الأعلام والسير وقارن الروايات المتعارضة في التواريخ والأسماء من أمهات الطبقات والتراجم.{issue_ctx_line}")
+        tr_ann = _mcp_engineer_pick_books("tarikh_annals", death_min=death_min, death_max=death_max, time_scope=time_scope, limit=18)
+        tr_tab = _mcp_engineer_pick_books("tarikh_tabaqat", death_min=death_min, death_max=death_max, time_scope=time_scope, limit=8)
+        ev_rng_note = (
+            f" التزم بنطاق سنوات الحوادث ({event_year_min or ''}–{event_year_max or ''}هـ) مع ضبط مطلع الحولية والشهر بالتقليب العكسي لكل واقعة."
+            if (event_year_min or event_year_max) else ""
+        )
+        _add_worker("ag_tarikh_annals", "وكيل الحوليات والوقائع التاريخية", "رصد واستقصاء الوقائع التاريخية وضبط مطلع الحولية والشهر واليوم ومكان الرصد من أمهات الحوليات (الطبري، المنتظم، الكامل، البداية والنهاية، تاريخ الإسلام، السلوك، إنباء الغمر، بدائع الزهور)", "analytical", tr_ann, f"حقّق وارصد الوقائع التاريخية بتسلسل زمني استقصائي من أمهات الحوليات، واضبط لكل حادثة: السنة ومطلع الحولية (ثم دخلت سنة...) والشهر واليوم ويوم الأسبوع والتاريخ الميلادي التقريبي ومكان الرصد وقرائن الشدة والتمييز بين المعاصر والمتأخر.{ev_rng_note}{issue_ctx_line}")
+        _add_worker("ag_tarikh_tabaqat", "وكيل الطبقات والتراجم والسير ونقد الرواة الإخباريين", "توثيق التراجم والأعلام والسير ونقد الإخباريين من السير والطبقات وتاريخ بغداد ودمشق", "analytical", tr_tab, f"حرّر تراجم الأعلام والسير وقارن الروايات المتعارضة في التواريخ والأسماء ونقد الإخباريين من أمهات الطبقات والتراجم.{issue_ctx_line}")
 
     elif rtype == "fatawa":
         ft_bks = _mcp_engineer_pick_books("fatawa", death_max=death_max, time_scope=time_scope, limit=12) + _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=6)
@@ -47115,7 +48111,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "research_type_ar": rtype_ar,
         "research_type_custom": rtype_custom,
         "time_scope": time_scope,
+        "death_min": death_min,
         "death_max": death_max,
+        "event_year_min": event_year_min,
+        "event_year_max": event_year_max,
         "depth": depth,
         "pace": pace,
         "domain_options": domain_opts,
@@ -47145,7 +48144,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "desc": group_desc,
         "description": group_desc,
         "dispatch_engine": "mcp",
+        "death_min": death_min,
         "death_max": death_max,
+        "event_year_min": event_year_min,
+        "event_year_max": event_year_max,
         "mcp_contract": full_contract,
         "agents": full_agents_list,
     }
@@ -47177,7 +48179,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "name": agent_group["name"],
             "desc": group_desc,
             "dispatch_engine": "mcp",
+            "death_min": death_min,
             "death_max": death_max,
+            "event_year_min": event_year_min,
+            "event_year_max": event_year_max,
             "mcp_contract": full_contract,
             "agents": full_agents_list,
         },
@@ -47217,8 +48222,11 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "contract_summary": {
             "title": proj_title,
             "research_type_ar": rtype_ar,
-            "death_max": death_max,
-            "time_scope": time_scope,
+        "death_min": death_min,
+        "death_max": death_max,
+        "event_year_min": event_year_min,
+        "event_year_max": event_year_max,
+        "time_scope": time_scope,
             "depth": depth,
             "pace": pace,
             "allow_tarjih": allow_tarjih,
