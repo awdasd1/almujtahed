@@ -17793,6 +17793,130 @@ def _targeted_specialist_passages(
     return []
 
 
+def _mcp_deep_golden_drill(
+    query: str,
+    *,
+    discipline_key: str,
+    req_hadiths: Optional[List[str]] = None,
+    death_max: Optional[int] = None,
+) -> Dict[str, Any]:
+    """حفر مسبق معمّق وموازٍ لوضع MCP العميق (1.13.0 — يوازي council_core في المحدث الكلاسيكي خلال ~4–6 ثوانٍ):
+    يجمع الدواوين الكبرى (البيهقي #8445، الطبراني #1484، المستدرك #1268، البزار #4743، عبد الرزاق #4912/#79،
+    تحفة الأشراف #4255، سنن الدارقطني #3510، أبو داود #8151، الترمذي #1220، النسائي #2975) وكتب العلل الكبرى
+    (علل ابن أبي حاتم #1207، علل الدارقطني #3241، العلل الكبير #4873، العلل لأحمد #1636، شرح علل الترمذي #3420)
+    ويستخلص أسماء رواة الأسانيد تلقائيًا ثم يجلب تراجمهم فردًا فردًا من كتب الرجال والجرح والتعديل."""
+    result: Dict[str, Any] = {
+        "turuq_cits": [],
+        "ilal_cits": [],
+        "rijal_cits": [],
+        "narrators": [],
+        "dossier_cits": [],
+    }
+    if discipline_key != "hadith":
+        return result
+    try:
+        _matn_vars = _hadith_matn_variants(query, req_hadiths=req_hadiths)
+        if not _matn_vars:
+            return result
+
+        _dawawin_big = [
+            8445, 1484, 1268, 4743, 4912, 79, 4255, 3510,
+            8151, 1220, 2975, 4250, 1225, 1200, 1389, 1364,
+        ]
+        _ilal_big = [
+            3420, 1207, 3241, 4873, 1636, 1220, 3510, 1389, 1200, 8445, 1268,
+        ]
+        _rijal_big = [
+            3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131,
+        ]
+
+        # 1) استخلاص أسماء رواة الأسانيد + عبارات العلل المرتبطة بالمدار (مرحلة سريعة ~1 ثانية)
+        _matn_vars2, _narrators, _ilal_qs = _extract_hadith_isnad_and_variants(
+            query, req_hadiths=req_hadiths, death_max=death_max
+        )
+        if _matn_vars2:
+            _matn_vars = _matn_vars2
+        _narrators = list(_narrators or [])
+        _ilal_qs = list(_ilal_qs or [])
+
+        def _drill_dawawin() -> List[Dict[str, Any]]:
+            # بحث مستهدف سريع في الدواوين والمصنفات الكبرى الستة عشر بلا مسح مكتبة كاملة (2–4 ثوانٍ بدل 40ث!)
+            return _fts_fetch_passages_for_books(
+                _matn_vars[:5], _dawawin_big, limit_per_book=3, max_total=40,
+                layer_label="الدواوين الكبرى والمصنفات والأطراف (الحفر المعمّق)", mode="words",
+                death_max=death_max,
+            )
+
+        def _drill_ilal() -> List[Dict[str, Any]]:
+            qs_i = (_ilal_qs[:8] + _matn_vars[:4])[:10]
+            return _fts_fetch_passages_for_books(
+                qs_i, _ilal_big, limit_per_book=3, max_total=30,
+                layer_label="كتب العلل والنقد الحديثي المعمّق", mode="words",
+                death_max=death_max,
+            )
+
+        def _drill_rijal(narrs: List[str]) -> List[Dict[str, Any]]:
+            if not narrs:
+                return []
+            out_r: List[Dict[str, Any]] = []
+            seen_r: set = set()
+            # البحث عن كل راوٍ باسمه الصافي (كلمتان لا جملة طويلة) في كتب التقريب والتهذيبين والميزان والكامل
+            for _nm in narrs[:9]:
+                _nm_c = re.sub(r"\s+", " ", str(_nm or "").strip())
+                if len(_nm_c) < 3:
+                    continue
+                _sub = _fts_fetch_passages_for_books(
+                    [_nm_c], _rijal_big, limit_per_book=1, max_total=4,
+                    layer_label=f"ترجمة الراوي ({_nm_c})", mode="words",
+                    death_max=death_max,
+                )
+                for _sc in _sub:
+                    _id = _citation_identity(_sc)
+                    if _id not in seen_r:
+                        seen_r.add(_id)
+                        out_r.append(_sc)
+                if len(out_r) >= 28:
+                    break
+            return out_r
+
+        with concurrent.futures.ThreadPoolExecutor(max_workers=3) as _gd_ex:
+            _f_daw = _gd_ex.submit(_drill_dawawin)
+            _f_ilal = _gd_ex.submit(_drill_ilal)
+            _f_rij = _gd_ex.submit(_drill_rijal, _narrators)
+            _turuq_cits = _f_daw.result()
+            _ilal_cits = _f_ilal.result()
+            _rijal_cits = _f_rij.result()
+
+        # استخلاص ثانٍ للرواة من نصوص الدواوين الكبرى إذا ظهرت أسانيد أوفى في البيهقي/الطبراني/المستدرك
+        if len(_narrators) < 6 and _turuq_cits:
+            _extra_narrs, _ = _extract_isnad_narrators_from_texts(
+                [str(x.get("snippet") or "") for x in _turuq_cits[:16]]
+            )
+            _new_narrs = [n for n in _extra_narrs if n not in _narrators]
+            if _new_narrs:
+                _narrators.extend(_new_narrs[:5])
+                _extra_rij = _drill_rijal(_new_narrs[:5])
+                _seen_rr = {_citation_identity(x) for x in _rijal_cits}
+                for _er in _extra_rij:
+                    if _citation_identity(_er) not in _seen_rr:
+                        _seen_rr.add(_citation_identity(_er))
+                        _rijal_cits.append(_er)
+
+        result["turuq_cits"] = _turuq_cits
+        result["ilal_cits"] = _ilal_cits
+        result["rijal_cits"] = _rijal_cits
+        result["narrators"] = _narrators[:12]
+        print(
+            f"🥇 [MCP Deep Golden Drill] دواوين وطرق={len(_turuq_cits)}، علل={len(_ilal_cits)}، "
+            f"تراجم رجال={len(_rijal_cits)}، رواة مستخلصون={len(result['narrators'])} "
+            f"({', '.join(result['narrators'][:8])})",
+            flush=True,
+        )
+    except Exception as _gd_err:
+        print(f"🥇 [MCP Deep Golden Drill] تعذّر الحفر المعمّق: {_gd_err}", flush=True)
+    return result
+
+
 def _post_collection_benchmark_audit(
     benchmark_plan: Dict[str, Any],
     dossiers: List[Dict[str, Any]],
@@ -26078,6 +26202,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                     read_fn: Any = None,
                     enforced_death_max: Optional[int] = None,
                     enforced_book_ids: Optional[List[int]] = None,
+                    allowed_read_book_ids: Optional[List[int]] = None,
                     research_depth: Optional[str] = None,
                     tavily_key: Optional[str] = None,
                     collect_citations: bool = False,
@@ -26088,7 +26213,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     عند guidance=None (النمط المجرد).
     يفرض سقف الوفاة enforced_death_max ونطاق الكتب enforced_book_ids حتميًا
     على أدوات الشاملة، ويضبط مستوى البحث research_depth (brief/medium/detailed)،
-    وينفّذ أداة search_web (Tavily) متى فُعّلت، ويلتقط الشواهد عند collect_citations=True (1.10.980)."""
+    وينفّذ أداة search_web (Tavily) متى فُعّلت، ويلتقط الشواهد عند collect_citations=True (1.13.0)."""
 
     def _read(payload: dict) -> dict:
         return _openrouter_chat_read(key, payload)
@@ -26098,8 +26223,8 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     eff_max_rounds = int(max_rounds)
     model_max_out = resolve_model_max_output_tokens(model)
     if collect_citations:
-        # وكلاء الجمع والتحرير التخصصي: إخراج كثيف منضبط بلا إطناب مكرر يحفظ كل الشواهد ويمنع تضخم سياق المدير
-        _worker_cap = 4096 if depth_norm == "brief" else (8192 if depth_norm == "detailed" else 6144)
+        # وكلاء الجمع والتحرير التخصصي: سعة واسعة في الوضع العميق (14K) لاستيعاب الطرق والتراجم والعلل بلا اختصار مخل
+        _worker_cap = 4096 if depth_norm == "brief" else (14000 if depth_norm == "detailed" else 7168)
         model_max_out = min(model_max_out, _worker_cap)
     if depth_norm == "brief":
         eff_max_rounds = min(eff_max_rounds, 5)
@@ -26208,6 +26333,23 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             pass
                         return None
 
+                    _read_allowed_set = set(_scoped_set)
+                    for _ab in (allowed_read_book_ids or []):
+                        try:
+                            _abi = int(_ab)
+                            if _abi > 0:
+                                _read_allowed_set.add(_abi)
+                        except Exception:
+                            pass
+                    for _sc in (seed_citations or []):
+                        if isinstance(_sc, dict):
+                            try:
+                                _sbi = int(_sc.get("book_id") or 0)
+                                if _sbi > 0:
+                                    _read_allowed_set.add(_sbi)
+                            except Exception:
+                                pass
+
                     if mname in _MCP_SCOPED_SEARCH_TOOLS:
                         if mname == "search_batch" and isinstance(args.get("queries"), list):
                             for _qi in args["queries"]:
@@ -26221,11 +26363,11 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             args["book_ids"] = _kept_b if _kept_b else list(_scoped_ids)
                     elif mname == "locate_in_book":
                         _lb = _resolve_scope_bid(args.get("book") if args.get("book") is not None else args.get("book_id"))
-                        if _lb and _lb not in _scoped_set:
+                        if _lb and _lb not in _read_allowed_set:
                             _blocked_scope_resp = {
                                 "status": "blocked_by_scope",
-                                "message": f"الكتاب #{_lb} خارج نطاق الكتب المحدد لهذا الوكيل.",
-                                "allowed_book_ids": list(_scoped_ids)[:50],
+                                "message": f"الكتاب #{_lb} خارج نطاق الكتب المحدد لهذا المشروع.",
+                                "allowed_book_ids": list(_read_allowed_set)[:60],
                             }
                     elif mname == "read_pages_batch" and isinstance(args.get("items"), list):
                         _orig_items = args.get("items") or []
@@ -26235,7 +26377,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                 continue
                             _raw_b = it.get("book") if it.get("book") is not None else it.get("book_id")
                             _ib = _resolve_scope_bid(_raw_b)
-                            if _ib and _ib in _scoped_set:
+                            if _ib and _ib in _read_allowed_set:
                                 # توحيد مفتاح `book` ليتطابق مع مخطط shamela_local_mcp.read_pages_batch
                                 if it.get("book") is None:
                                     it = dict(it, book=str(_ib))
@@ -26243,17 +26385,13 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                         if _orig_items and not _kept_items:
                             _blocked_scope_resp = {
                                 "status": "blocked_by_scope",
-                                "message": "جميع الكتب المطلوبة في read_pages_batch خارج نطاق الوكيل المحدد.",
-                                "allowed_book_ids": list(_scoped_ids)[:50],
+                                "message": "جميع الكتب المطلوبة في read_pages_batch خارج نطاق كتب المشروع.",
+                                "allowed_book_ids": list(_read_allowed_set)[:60],
                             }
                         else:
                             args["items"] = _kept_items
-                    elif mname in (
-                        "fiqh_dossier", "hadith_dossier", "hadith_sciences_dossier",
-                        "word_dossier", "lugha_dossier", "usul_dossier", "qawaid_dossier",
-                        "ayah_dossier", "tafsir_dossier", "aqeedah_dossier",
-                        "creed_issue", "nawazil_dossier", "tarikh_dossier",
-                    ):
+                    elif mname == "fiqh_dossier":
+                        # الدوسيه الفقهي العام يُحجب على وكيل المذهب المفرد لمنع تسرّب المذاهب الأخرى داخل وكيل مذهب معين
                         _blocked_scope_resp = {
                             "status": "blocked_by_scope",
                             "message": f"عُطّلت أداة الدوسيه العام ({mname}) لوجود نطاق كتب محدد لهذا الوكيل؛ التزم بالبحث في كتب النطاق فقط.",
@@ -26319,21 +26457,100 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                                                 mname, args)
                     else:
                         _res_obj = _mcp_dispatch(mname, args, request)
-                        # تخفيف تلقائي للاستعلام الطويل في search_library إذا أعاد 0 نتيجة (يمنع هدر الجولات)
+                        # إنقاذ ذكي ثلاثي المراحل عند 0 نتيجة في search_library (تخفيف كلمات + جذران نادران + استرجاع دلالي/هجين Qdrant)
                         if (
                             mname == "search_library"
                             and isinstance(_res_obj, dict)
                             and not (_res_obj.get("results") or _res_obj.get("hits"))
                             and isinstance(args.get("query"), str)
+                            and args["query"].strip()
                         ):
-                            _relaxed_q = _relax_long_search_query(args["query"])
-                            if _relaxed_q:
+                            _orig_q = args["query"].strip()
+                            _rescued = False
+                            # المرحلة 1: التبديل إلى mode="words" على نفس الاستعلام أو النسخة المخففة
+                            _cand_qs: List[str] = []
+                            _clean_q = re.sub(r"[\u064B-\u065F\u0670\u0640]", "", _orig_q)
+                            if str(args.get("mode") or "").lower() == "phrase":
+                                _cand_qs.append(_clean_q)
+                            _rel1 = _relax_long_search_query(_clean_q)
+                            if _rel1 and _rel1 not in _cand_qs:
+                                _cand_qs.append(_rel1)
+                            # المرحلة 2: أول كلمتين دلاليتين (مثلاً اسم الراوي + لفظ المتن: «مقسم حائض» أو «مقسم بجرة»)
+                            _toks_q = [
+                                w for w in re.findall(r"[\u0621-\u064A]{3,}", _clean_q)
+                                if w not in _SEARCH_RELAX_STOP and w not in {"حديث", "رواية", "طريق", "إسناد", "سند", "أثر", "مولى", "رضي", "الله", "عنه", "صلى", "وسلم", "عليه"}
+                            ]
+                            if len(_toks_q) >= 2:
+                                _pair_first = f"{_toks_q[0]} {_toks_q[1]}"
+                                if _pair_first not in _cand_qs:
+                                    _cand_qs.append(_pair_first)
+                                _pair_edge = f"{_toks_q[0]} {_toks_q[-1]}"
+                                if _pair_edge not in _cand_qs:
+                                    _cand_qs.append(_pair_edge)
+                            if len(_toks_q) >= 1 and len(_toks_q[0]) >= 4:
+                                # كلمة مميزة واحدة إذا فشلت الثنائيات (خاصة في كتب الرجال مثل «مقسم» أو «خصيف» أو «بذيمة»)
+                                _longest_tok = max(_toks_q, key=len)
+                                if _longest_tok not in _cand_qs:
+                                    _cand_qs.append(_longest_tok)
+                            for _cq in _cand_qs[:4]:
                                 _r_args = dict(args)
-                                _r_args["query"] = _relaxed_q
-                                _res_rel = _mcp_dispatch(mname, _r_args, request)
+                                _r_args["query"] = _cq
+                                _r_args["mode"] = "words"
+                                try:
+                                    _res_rel = _mcp_dispatch(mname, _r_args, request)
+                                except Exception:
+                                    _res_rel = None
                                 if isinstance(_res_rel, dict) and (_res_rel.get("results") or _res_rel.get("hits")):
                                     _res_obj = _res_rel
-                                    _res_obj["relaxed_query_used"] = _relaxed_q
+                                    _res_obj["relaxed_query_used"] = _cq
+                                    _rescued = True
+                                    break
+                            # المرحلة 3: إن بقيت 0 نتيجة، استرجاع دلالي+BM25 هجين عبر محرك RAG داخل نفس الكتب المقيدة
+                            if not _rescued:
+                                try:
+                                    _fb_bids = [int(x) for x in (args.get("book_ids") or []) if str(x).isdigit()]
+                                    if not _fb_bids and _scoped_ids:
+                                        _fb_bids = list(_scoped_ids)
+                                    _rag_hits = run_rag_search(
+                                        _clean_q,
+                                        book_ids=_fb_bids if _fb_bids else None,
+                                        top_k=min(8, max(4, int(args.get("limit") or 6))),
+                                        death_max=int(enforced_death_max) if enforced_death_max else None,
+                                        search_mode="hybrid",
+                                    ) or []
+                                    if _rag_hits:
+                                        _fb_rows = []
+                                        for _rh in _rag_hits[:6]:
+                                            _rbid = int(_rh.get("book_id") or 0)
+                                            _rpid = int(_rh.get("page_id") or _rh.get("page") or 0)
+                                            if _rbid <= 0 or _rpid <= 0:
+                                                continue
+                                            _rtxt = _full_page_snippet(
+                                                _rbid, _rpid,
+                                                str(_rh.get("snippet") or _rh.get("text") or ""),
+                                                cap=3600, with_next=True, max_next=1, with_prev=True,
+                                            )
+                                            _fb_rows.append({
+                                                "book_id": _rbid,
+                                                "book": str(_rh.get("book_title") or _rh.get("book") or f"كتاب #{_rbid}"),
+                                                "book_title": str(_rh.get("book_title") or _rh.get("book") or f"كتاب #{_rbid}"),
+                                                "author": str(_rh.get("author") or ""),
+                                                "page_id": _rpid,
+                                                "page": _rpid,
+                                                "part": str(_rh.get("part") or ""),
+                                                "snippet": _rtxt,
+                                                "text": _rtxt,
+                                            })
+                                        if _fb_rows:
+                                            _res_obj = {
+                                                "status": "ok",
+                                                "query": _orig_q,
+                                                "semantic_hybrid_fallback": True,
+                                                "count": len(_fb_rows),
+                                                "results": _fb_rows,
+                                            }
+                                except Exception:
+                                    pass
                         if enforced_death_max and isinstance(_res_obj, dict):
                             _res_obj, _pruned_n = _prune_mcp_result_by_death_max(_res_obj, int(enforced_death_max))
                             if _blocked_dm_items:
@@ -26345,7 +26562,10 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                         if isinstance(_res_obj, dict):
                             if collect_citations:
                                 with _collect_lock:
-                                    _harvest_mcp_result_citations(_res_obj, collected_cites, collected_seen, limit=80)
+                                    _harvest_mcp_result_citations(
+                                        _res_obj, collected_cites, collected_seen,
+                                        limit=(120 if depth_norm == "detailed" else 80),
+                                    )
                             _cached_hit = bool(_res_obj.get("_cached") or _res_obj.get("cached"))
                             if _res_obj.get("texts_attached") is not None:
                                 _res_hint = f"{_res_obj.get('texts_attached')} نصًا مرفقًا"
@@ -32097,16 +32317,26 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             # الاسترجاع ينطلق بهم فورًا، والتطعيم يُستدرك لاحقًا.
             # عدد الشواهد الذي اختاره المستخدم ميزانية موزعة على الوكلاء: لا تقل حصة
             # الوكيل عما في بطاقته، وترتفع بتوزيع اختيار المستخدم عليهم. نطاق الكتب لا يتغير.
+            _early_mcp_contract = (req.agent_group or {}).get("mcp_contract") if isinstance((req.agent_group or {}).get("mcp_contract"), dict) else {}
+            _is_deep_mcp = bool(
+                _is_scoped_mcp_team
+                and (
+                    str(_early_mcp_contract.get("pace") or "").strip().lower() == "deep"
+                    or _normalize_research_depth(req.research_depth) == "detailed"
+                    or str(_early_mcp_contract.get("depth") or "").strip().lower() == "detailed"
+                    or str(_early_mcp_contract.get("research_type") or "").strip().lower() == "hadith"
+                )
+            )
             per_agent_share = 0
             if req.witness_limit and active_agents:
                 per_agent_share = max(10, witness_limit // max(len(active_agents), 1))
             for idx, ag in enumerate(active_agents):
                 ag_books = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
-                ag_top_k = int(ag.get("top_k") or ag.get("topK") or ag.get("scanned_texts") or ag.get("extract_count") or ag.get("extractCount") or (55 if _is_scoped_mcp_team else 150))
+                ag_top_k = int(ag.get("top_k") or ag.get("topK") or ag.get("scanned_texts") or ag.get("extract_count") or ag.get("extractCount") or (95 if _is_deep_mcp else (55 if _is_scoped_mcp_team else 150)))
                 if per_agent_share:
                     ag_top_k = max(ag_top_k, per_agent_share)
                 if _is_scoped_mcp_team:
-                    ag_top_k = min(ag_top_k, 60)
+                    ag_top_k = min(ag_top_k, 110 if _is_deep_mcp else 60)
                 if req.context_only:
                     # تجهيز سياق المقارنة: مادته سياق نظام يقرؤه نموذجا
                     # المقارنة لا بحث منشور؛ سقف رشيق يختصر الاسترجاع
@@ -32370,10 +32600,28 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _ag_s, search_query, _anchors_for_target, _benchmark_plan, death_max=_t_dm_s
                 ))
 
+            def _fetch_golden():
+                _gd_disc = _resolve_discipline_key(
+                    str(_active_mcp_contract.get("research_type") or "")
+                    or str(_benchmark_plan.get("_mode") or "")
+                    or str((locals().get("_research_lens") or {}).get("discipline") or ""),
+                    search_query,
+                )
+                return ("golden", _gd_disc, _mcp_deep_golden_drill(
+                    search_query,
+                    discipline_key=_gd_disc,
+                    req_hadiths=list(_benchmark_plan.get("required_hadiths") or []),
+                    death_max=_parse_death_year(req.death_max),
+                ))
+
             _per_idx_buckets: Dict[int, List[List[Dict[str, Any]]]] = {}
-            _pool_n = max(1, min(len(_madhhab_agents) + len(_non_md_idxs), 9))
+            _run_golden_drill = bool(locals().get("_is_deep_mcp") and _non_md_idxs)
+            _pool_n = max(1, min(len(_madhhab_agents) + len(_non_md_idxs) + (1 if _run_golden_drill else 0), 10))
+            _golden_pack: Dict[str, Any] = {}
             with concurrent.futures.ThreadPoolExecutor(max_workers=_pool_n) as _tex:
                 _all_futs = []
+                if _run_golden_drill:
+                    _all_futs.append(_tex.submit(_fetch_golden))
                 if _madhhab_agents and _anchors_for_target:
                     for _md_k in list(_madhhab_agents):
                         _all_futs.append(_tex.submit(_fetch_target, _md_k))
@@ -32384,7 +32632,10 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _kind, _key_item, _passages = _fut.result()
                     except Exception:
                         continue
-                    if _kind == "madhhab":
+                    if _kind == "golden":
+                        if isinstance(_passages, dict):
+                            _golden_pack = _passages
+                    elif _kind == "madhhab":
                         _md = _key_item
                         _idx = _madhhab_agents[_md]
                         _per_idx_buckets.setdefault(_idx, []).append(_passages)
@@ -32409,6 +32660,38 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                             f"{len(_snew)} صفحة كاملة من الأمهات ({len({x.get('book_id') for x in _snew})} كتابًا)",
                             flush=True,
                         )
+            # توزيع حصيلة الحفر المعمّق (الدواوين الكبرى، العلل، وتراجم الرواة فردًا فردًا) على الوكلاء التخصصيين
+            if _golden_pack:
+                if _golden_pack.get("narrators"):
+                    if not isinstance(_benchmark_plan, dict):
+                        _benchmark_plan = {}
+                    _benchmark_plan["_discovered_narrators"] = list(_golden_pack["narrators"])
+                _gd_turuq = list(_golden_pack.get("turuq_cits") or [])
+                _gd_ilal = list(_golden_pack.get("ilal_cits") or [])
+                _gd_rijal = list(_golden_pack.get("rijal_cits") or [])
+                for _g_i in _non_md_idxs:
+                    _g_ag = active_agents[_g_i]
+                    _g_nm = str(_g_ag.get("name") or "")
+                    _g_id = str(_g_ag.get("id") or "").lower()
+                    _g_inject: List[Dict[str, Any]] = []
+                    if any(k in _g_nm for k in ("رجال", "الجرح", "التعديل")) or "rijal" in _g_id:
+                        _g_inject = _gd_rijal
+                    elif any(k in _g_nm for k in ("علل", "العلل", "تدليس")) or "ilal" in _g_id:
+                        _g_inject = _gd_ilal
+                    elif any(k in _g_nm for k in ("طرق", "أطراف", "تخريج", "اعتبار", "متابعات", "شواهد", "الحديث")):
+                        _g_inject = _gd_turuq + _gd_ilal[:6]
+                    if _g_inject:
+                        _gk = str(_g_i)
+                        _gex = anchor_prefetch.get(_gk) or []
+                        _gseen = {_citation_identity(x) for x in _gex}
+                        _gadd = [x for x in _g_inject if _citation_identity(x) not in _gseen]
+                        if _gadd:
+                            anchor_prefetch[_gk] = _gadd + _gex
+                            print(
+                                f"🥇 [Golden Drill -> {_g_nm}] حقن {len(_gadd)} شاهدًا إضافيًا من الأمهات الكبرى "
+                                f"({len({x.get('book_id') for x in _gadd})} كتابًا)",
+                                flush=True,
+                            )
             for _idx, _buckets in _per_idx_buckets.items():
                 _key = str(_idx)
                 _existing = anchor_prefetch.get(_key) or []
@@ -32556,8 +32839,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 except Exception:
                     _tav_key_l = ""
             _eff_dm = _scope_death_max({"death_max": ag.get("death_max")}, req.death_max)
+            _deep_mode_ag = bool(locals().get("_is_deep_mcp"))
             _pre_cits = [c for c in (prefetched_cits or []) if isinstance(c, dict) and c.get("book_id")]
-            # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (4 مقاطع كحد أقصى للكتاب) على الشواهد المسبقة
+            # تطبيق حارس السقف الزمني وحدّ التوازن للكتاب (5 مقاطع في الوضع العميق و4 في العادي) على الشواهد المسبقة
+            _bk_cap_pre = 5 if _deep_mode_ag else 4
+            _tot_cap_pre = 68 if _deep_mode_ag else 48
             if _pre_cits:
                 _pre_kept: List[Dict[str, Any]] = []
                 _pre_bk_cnt: Dict[int, int] = {}
@@ -32567,15 +32853,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         _ok_p, _ = _mcp_book_passes_death_max(_pbid, _eff_dm)
                         if not _ok_p:
                             continue
-                    if _pbid and _pre_bk_cnt.get(_pbid, 0) >= 4:
+                    if _pbid and _pre_bk_cnt.get(_pbid, 0) >= _bk_cap_pre:
                         continue
                     if _pbid:
                         _pre_bk_cnt[_pbid] = _pre_bk_cnt.get(_pbid, 0) + 1
                     _pre_kept.append(_pc)
-                    if len(_pre_kept) >= 48:
+                    if len(_pre_kept) >= _tot_cap_pre:
                         break
                 _pre_cits = _pre_kept
             _hybrid_prefed = bool((not is_external_mcp) and _pre_cits)
+
+            # تمييز أدوار وكلاء الحديث والعلل والرجال واللغة بدقة لمنح كل وكيل أدوات MCP التخصصية الحقيقية (1.13.0)
+            _ag_id_low = str(ag.get("id") or "").lower()
+            _is_turuq_ag = any(k in ag_name_l for k in ("طرق", "أطراف", "تخريج", "اعتبار", "متابعات", "شواهد", "حديث")) or any(k in _ag_id_low for k in ("hadith", "turuq", "itibar", "takhrij"))
+            _is_ilal_rijal_ag = any(k in ag_name_l for k in ("علل", "تدليس", "رجال", "الجرح", "التعديل", "مصطلح", "قواعد الحديث")) or any(k in _ag_id_low for k in ("ilal", "rijal", "mustalah"))
+            _is_hadith_ag = _is_turuq_ag or _is_ilal_rijal_ag
+            _is_lang_ag = any(k in ag_name_l for k in ("لغة", "اللغة", "غريب", "معاجم")) or "lang" in _ag_id_low
 
             if is_external_mcp:
                 chosen = [str(t.get("name") if isinstance(t, dict) else t)
@@ -32586,32 +32879,42 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 scoped_book_ids: List[int] = []
                 max_rnds = int(ag.get("max_rounds") or 6)
             elif _hybrid_prefed:
-                # 1.10.992: تزويد وكيل الحديث بأدوات السُلّم الحديثي (hadith_loci, trace_hadith)
-                # ووكيل اللغة بأداة المعاجم (lugha_search) مع جولات كافية للاستكمال الجراحي الدقيق
-                _is_hadith_ag = ("حديث" in ag_name_l or "تخريج" in ag_name_l or "hadith" in str(ag.get("id") or "").lower())
-                _is_lang_ag = ("لغة" in ag_name_l or "اللغة" in ag_name_l or "lang" in str(ag.get("id") or "").lower())
                 want_tools = ["read_pages_batch", "locate_in_book", "search_library", "search_headings"]
-                if _is_hadith_ag:
+                if _is_turuq_ag:
                     want_tools.extend(["hadith_loci", "trace_hadith"])
+                    if _deep_mode_ag:
+                        want_tools.append("hadith_dossier")
+                if _is_ilal_rijal_ag:
+                    if "trace_hadith" not in want_tools:
+                        want_tools.append("trace_hadith")
+                    if _deep_mode_ag:
+                        want_tools.append("hadith_sciences_dossier")
                 elif _is_lang_ag:
                     want_tools.append("lugha_search")
+                    if _deep_mode_ag:
+                        want_tools.append("word_dossier")
                 tools, mapping = _inmemory_almoghni_mcp_tools(want_tools, include_web=bool(_tav_key_l))
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
-                _def_h_rnds = 3 if _is_hadith_ag else 2
+                _def_h_rnds = 3 if (_deep_mode_ag or _is_hadith_ag) else 2
                 max_rnds = max(2, min(int(ag.get("max_rounds") or _def_h_rnds), 4))
-                # إذا غُذّي الوكيل الهجين مسبقًا بـ ≥ 10 صفحات كاملة محققة يكفيه جولتان جراحيتان (1.10.994)
-                if len(_pre_cits) >= 10:
+                # في الوضع العادي يكفي جولتان عند وفرة الشواهد؛ أما الوضع العميق فيُبقي 3 جولات للاستقصاء وتقليب الصفحات
+                if len(_pre_cits) >= 10 and not _deep_mode_ag:
                     max_rnds = min(max_rnds, 2)
+                elif _deep_mode_ag:
+                    max_rnds = max(max_rnds, 3)
             else:
                 scoped_book_ids = _extract_agent_book_ids(ag_books_l, death_max=_eff_dm)
                 if scoped_book_ids:
-                    # 1.10.989+992: إبقاء الأدوات التخصصية الدقيقة (hadith_loci/trace_hadith للحديث، lugha_search للغة)
-                    # وتعطيل الدوسيهات العامة العابرة للمكتبة.
-                    _is_hadith_ag = ("حديث" in ag_name_l or "تخريج" in ag_name_l or "hadith" in str(ag.get("id") or "").lower())
-                    _is_lang_ag = ("لغة" in ag_name_l or "اللغة" in ag_name_l or "lang" in str(ag.get("id") or "").lower())
                     want_tools = ["search_library", "search_headings", "locate_in_book", "read_pages_batch"]
-                    if _is_hadith_ag:
+                    if _is_turuq_ag:
                         want_tools.extend(["hadith_loci", "trace_hadith"])
+                        if _deep_mode_ag:
+                            want_tools.append("hadith_dossier")
+                    if _is_ilal_rijal_ag:
+                        if "trace_hadith" not in want_tools:
+                            want_tools.append("trace_hadith")
+                        if _deep_mode_ag:
+                            want_tools.append("hadith_sciences_dossier")
                     elif _is_lang_ag:
                         want_tools.append("lugha_search")
                 else:
@@ -32632,11 +32935,16 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _bp_note = ""
             if _benchmark_plan:
                 _bp_bits = []
-                if ("حديث" in ag_name_l or "تخريج" in ag_name_l) and _benchmark_plan.get("required_hadiths"):
-                    _bp_bits.append("أحاديث محورية يُلزم تخريجها أولًا من الصحيحين (#1228 البخاري، #1481 مسلم) إن ثبتت فيهما ثم بيان درجة غيرهما من فتح الباري وطرح التثريب والتخريج والعلل: " + "؛ ".join(_benchmark_plan["required_hadiths"][:6]))
-                if ("سلف" in ag_name_l or "صحابة" in ag_name_l or "آثار" in ag_name_l or "حديث" in ag_name_l) and _benchmark_plan.get("required_athars_salaf"):
+                if _is_turuq_ag and _benchmark_plan.get("required_hadiths"):
+                    _bp_bits.append("أحاديث محورية يُلزم تخريجها أولًا من الصحيحين (#1228 البخاري، #1481 مسلم) إن ثبتت فيهما ثم جمع كل طرقها ومسالكها من الدواوين الكبرى (البيهقي، الطبراني، المستدرك، البزار، عبد الرزاق، الدارقطني، السنن، المسانيد): " + "؛ ".join(_benchmark_plan["required_hadiths"][:6]))
+                if _is_ilal_rijal_ag and _benchmark_plan.get("_discovered_narrators"):
+                    _bp_bits.append(
+                        "أسماء الرواة والمدار المستخلصة من أسانيد الحديث (ابحث عن كل راوٍ باسمه الصافي كلمتين لا جملة طويلة، وترجم لكل واحد منهم طبقةً طبقة أو افحص علل مداره بلا إسقاط): "
+                        + "، ".join(_benchmark_plan["_discovered_narrators"][:10])
+                    )
+                if ("سلف" in ag_name_l or "صحابة" in ag_name_l or "آثار" in ag_name_l or _is_turuq_ag) and _benchmark_plan.get("required_athars_salaf"):
                     _bp_bits.append("آثار الصحابة ومذاهب السلف المطلوب تخريجها من المصنفات والموطأ: " + "؛ ".join(_benchmark_plan["required_athars_salaf"][:6]))
-                if ("لغة" in ag_name_l or "اللغة" in ag_name_l) and _benchmark_plan.get("required_roots"):
+                if _is_lang_ag and _benchmark_plan.get("required_roots"):
                     _bp_bits.append("الجذور اللغوية المطلوب ضبطها من المعاجم بتقطيع الجذر (`ع ه ر` مثلًا) وأداة `lugha_search`: " + "، ".join(_benchmark_plan["required_roots"][:6]))
                 if _benchmark_plan.get("sub_issues"):
                     _bp_bits.append("فروع المسألة الواجب التحقق من نصوصها في نطاقك: " + "؛ ".join(_benchmark_plan["sub_issues"][:8]))
@@ -32648,17 +32956,22 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 f"(مفروض حتميًا على الأدوات؛ ويُحظر ذكر أو نسبة أي نقل لكتاب متأخر عن هذا العام)."
                 if _eff_dm else ""
             )
-            _depth_note = _research_depth_guidance(req.research_depth)
+            _depth_note = _research_depth_guidance("detailed" if _deep_mode_ag else req.research_depth)
+            _length_target_rule = (
+                "٥- **الاستقصاء العلمي المعمّق (الوضع العميق بمستوى المحققين)**: يُمنع افتتاح التقرير بـ«ملاحظة منهجية» أو ذكر أسماء أدوات برمجية؛ ادخل مباشرةً في «بطاقات الأدلة» (بإحالتها ونصها الحرفي الكامل غير المبتور) ثم «التحرير التخصصي المستوعِب» (2500–4500 كلمة): استوفِ كل مسلك وطريق بسنده ومتنه وموضعه، وكل راوٍ طبقةً طبقة بمرتبته وأقوال الأئمة فيه، وكل علةٍ وأقوال أئمة النقد المتقدمين نصًا بلا اختصار مخل!"
+                if _deep_mode_ag else
+                "٥- **انضباط الأسلوب الأكاديمي والإيجاز الكثيف**: يُمنع افتتاح التقرير بـ«ملاحظة منهجية» أو ذكر أسماء أدوات برمجية؛ ادخل مباشرةً في بطاقات الأدلة (بإحالتها ونصها الحرفي الكامل غير المبتور) ثم خلاصة تحليلية مركزة بلا إعادة سرد النصوص نفسها مرتين (هدفك تقرير محكم كثيف في حدود 1400–2600 كلمة ليتمكن المدير من استيعاب كل الفريق بسرعة ودقة)."
+            )
             if _hybrid_prefed:
                 _method_rules = (
                     "منهج العمل الهجين المحكّم (الزم هذه القواعد بدقة):\n"
                     "١- أُرفق لك أدناه حزمة شواهد كاملة ومقلَّبة الصفحات (مع امتداد السياق الأعلى وتتمة الصفحات التالية) من نطاقك التخصصي بإحالاتها المعيارية المعتمدة (`#book_id العنوان (الجزء-الصفحة)`). اعتمدها مادةً أساسية فورية ولا تُعد البحث فيما هو بين يديك.\n"
-                    "٢- **تقليب الصفحات وامتداد السياق الأعلى إلزامي عند استمرار المبحث (حد أقصى جولتان)**:\n"
+                    f"٢- **تقليب الصفحات واستكمال المفقودات التخصصية (حتى {max_rnds} جولات)**:\n"
                     "   - إذا رأيت نصًا حديثيًا أو تعليلًا مهمًا يبدأ في منتصف كلام أو يستمر بعد نهاية المقتطف، فاستدعِ فورًا `read_pages_batch` لفتح `page - 1` (امتداد السياق الأعلى) أو `page + 1..page + 2` (أو `scope='section'`) ولا تكتب أبدًا «انقطع النص» قبل تقليب الصفحات!\n"
-                    "   - استدعِ `locate_in_book` أو `search_library` بعبارة قصيرة (كلمتين فقط لا جملة طويلة! وفي كتب العلل ابحث بمدار الإسناد مثل «مقسم حائض» لا بالمتن وحده) فقط إذا احتجت التحقق من أصل مهم مفقود في نطاقك.\n"
+                    "   - استدعِ `locate_in_book` أو `search_library` بعبارة قصيرة (كلمتين فقط لا جملة طويلة! وفي كتب العلل ابحث بمدار الإسناد مثل «مقسم حائض»، وفي كتب الرجال ابحث باسم الراوي الصافي كلمتين مثل «مقسم بجرة» أو «عبد الحميد بهرام» أو «خصيف الجزري») أو أدواتك التخصصية (`trace_hadith`, `hadith_dossier`, `hadith_sciences_dossier`) لاستكمال أي طريق أو راوٍ أو علة لم ترد في الشواهد المرفقة.\n"
                     "٣- **انضباط بطاقات الأدلة والإحالات**: ابدأ تقريرك إلزامًا بقسم «بطاقات الأدلة» (بطاقة مرقمة لكل شاهد مؤثر تشمل: الدعوى + الإحالة المعتمدة منسوخة حرفيًا `#book_id العنوان (ج-ص)` + النص الحرفي كاملًا + نوع البطاقة والمذهب/الطبقة)، ثم «التحرير التخصصي المبني على البطاقات».\n"
                     "٤- **ضبط اللغة والمصادر**: استبعد أي شاهد لغوي في معنى لا يمتّ لمصطلح المسألة، ولا توثّق اللغة من شروح الحديث والفقه، ولا تُقحم تنبيهات سلبية عن ألفاظ فرعية هامشية لم يسأل عنها الباحث، ووازِن بين كتب التخصص، ولا تُخمّن أبدًا رقم جزء أو صفحة من الذاكرة.\n"
-                    "٥- **انضباط الأسلوب الأكاديمي والإيجاز الكثيف**: يُمنع افتتاح التقرير بـ«ملاحظة منهجية» أو ذكر أسماء أدوات برمجية؛ ادخل مباشرةً في بطاقات الأدلة (بإحالتها ونصها الحرفي الكامل غير المبتور) ثم خلاصة تحليلية مركزة بلا إعادة سرد النصوص نفسها مرتين (هدفك تقرير محكم كثيف في حدود 1400–2600 كلمة ليتمكن المدير من استيعاب كل الفريق بسرعة ودقة)."
+                    + _length_target_rule
                 )
             else:
                 _method_rules = (
@@ -32666,8 +32979,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "١- في الجولة الأولى استدعِ أداة الدوسيه الأنسب لتخصصك؛ ولا تُرسل استعلامات طويلة في `search_library` بل كلمتين أو ثلاث كلمات دلالية فقط (وفي كتب العلل ابحث بمدار الإسناد والراوي مع كلمة من المتن).\n"
                     "٢- **تقليب الصفحات وامتداد السياق الأعلى إلزامي**: إذا بدأ النص في منتصف كلام أو انتهت الصفحة قبل تمام حديث أو تعليل أو قول مهم فاستدعِ فورًا `read_pages_batch` لفتح `page - 1` و`page + 1..page + 2` (أو `scope='section'`) ولا تكتب أبدًا «انقطع النص».\n"
                     "٣- **ضبط اللغة وتوازن المصادر**: استبعد أي شاهد لغوي خارج مصطلح المسألة، ولا تُقحم تنبيهات سلبية على ألفاظ ثانوية غير مسؤولة، ووازِن بين المصادر.\n"
-                    "٤- **انضباط الإحالة والجزء والصفحة**: انسخ رقم الكتاب (#) والجزء والصفحة حرفيًا كما أرجعتها الأداة ولا تُخمّن من الذاكرة؛ ابدأ التقرير ببطاقات أدلة مرقمة (`#book_id الكتاب (ج-ص)`) ثم التحرير التخصصي المركز.\n"
-                    "٥- **الإيجاز الكثيف بلا تكرار**: يُمنع افتتاح التقرير بملاحظات إجرائية أو ذكر أسماء الأدوات؛ ادخل مباشرةً في بطاقات الأدلة ثم خلاصة تحليلية مركزة في حدود 1400–2600 كلمة بلا إعادة سرد النصوص نفسها مرتين."
+                    "٤- **انضباط الإحالة والجزء والصفحة**: انسخ رقم الكتاب (#) والجزء والصفحة حرفيًا كما أرجعتها الأداة ولا تُخمّن من الذاكرة؛ ابدأ التقرير ببطاقات أدلة مرقمة (`#book_id الكتاب (ج-ص)`) ثم التحرير التخصصي.\n"
+                    + _length_target_rule
                 )
             _sys_parts = [
                 f"أنت الوكيل التخصصي: «{ag_name_l}»." + (f" تخصصك: {ag_desc_l}." if ag_desc_l else ""),
@@ -32679,16 +32992,20 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             ]
             sys_p = "\n\n".join(p for p in _sys_parts if p and p.strip())
             if _hybrid_prefed:
-                # انتقاء متوازن التنوع (صفحة من كل كتاب أولًا ثم الثانية) بحد 16 شاهدًا × 3200 حرف مع تقليب الصفحات وامتداد السياق الأعلى
-                _div_first, _div_rest, _seen_bk = [], [], set()
+                # انتقاء متوازن التنوع: 28 شاهدًا كاملًا في الوضع العميق (و16 في العادي) مع تقليب الصفحات وامتداد السياق الأعلى
+                _div_first, _div_second, _div_rest, _seen_bk_c = [], [], [], {}
                 for _pc in _pre_cits:
                     _bk = _book_id_value(_pc.get("book_id")) or str(_pc.get("title") or "")
-                    if _bk not in _seen_bk:
-                        _seen_bk.add(_bk)
+                    _bc = _seen_bk_c.get(_bk, 0)
+                    _seen_bk_c[_bk] = _bc + 1
+                    if _bc == 0:
                         _div_first.append(_pc)
+                    elif _bc == 1:
+                        _div_second.append(_pc)
                     else:
                         _div_rest.append(_pc)
-                _prompt_cits = (_div_first + _div_rest)[:16]
+                _prompt_lim = 28 if _deep_mode_ag else 16
+                _prompt_cits = (_div_first + _div_second + _div_rest)[:_prompt_lim]
                 _pre_blocks: List[str] = []
                 for _pi, _pc in enumerate(_prompt_cits, 1):
                     _plbl = _approved_citation_label(_pc)
@@ -32709,7 +33026,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     f"موضوع المسألة البحثية:\n{topic}\n\n"
                     f"الشواهد التراثية المسترجعة والمضبوطة من نطاق كتبك ({len(_prompt_cits)} شاهدًا موثقًا من الشاملة):\n\n"
                     + "\n\n".join(_pre_blocks)
-                    + "\n\nحرّر الآن تقريرك التخصصي الكثيف والمركّز (قسم «بطاقات الأدلة» ثم «الخلاصة التحليلية») معتمدًا على هذه الشواهد المرفقة بلا تكرار، ولا تستدعِ أداةً إلا لإتمام صفحة مبتورة أو استدراك أصل محوري مفقود."
+                    + (
+                        "\n\nحرّر الآن تقريرك التخصصي المعمّق والمستوعِب (قسم «بطاقات الأدلة» ثم «التحرير التخصصي المستوعِب») معتمدًا على هذه الشواهد المرفقة، ولا تتردد في استخدام أدواتك التخصصية (`read_pages_batch`, `search_library`, `trace_hadith`, `hadith_dossier`, `hadith_sciences_dossier`) لإتمام أي صفحة مبتورة أو استدراك أي طريق أو راوٍ أو علة غير مستوفاة."
+                        if _deep_mode_ag else
+                        "\n\nحرّر الآن تقريرك التخصصي الكثيف والمركّز (قسم «بطاقات الأدلة» ثم «الخلاصة التحليلية») معتمدًا على هذه الشواهد المرفقة بلا تكرار، ولا تستدعِ أداةً إلا لإتمام صفحة مبتورة أو استدراك أصل محوري مفقود."
+                    )
                 )
             else:
                 _user_content = f"موضوع المسألة البحثية:\n{topic}"
@@ -32719,7 +33040,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             if _tr_l:
                 _trace_event(
                     _tr_l, stage="agent", action="scoped_mcp_start",
-                    label=f"انطلاق وكيل {'هجين' if _hybrid_prefed else 'MCP'}: {ag_name_l}",
+                    label=f"انطلاق وكيل {'عميق هجين' if (_hybrid_prefed and _deep_mode_ag) else ('هجين' if _hybrid_prefed else 'MCP')}: {ag_name_l}",
                     model=ag_m,
                     detail=f"{len(_pre_cits)} شاهدًا مسبقًا | {len(tools)} أداة | سقف {max_rnds} جولات",
                 )
@@ -32731,6 +33052,19 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     if _pbid and _pbid not in _seen_es:
                         _seen_es.add(_pbid)
                         _eff_scoped_ids.append(_pbid)
+            # قائمة كتب المشروع الكاملة المسموح تقليب صفحاتها في read_pages_batch وlocate_in_book بلا حجب كاذب (1.13.0)
+            _project_read_ids: List[int] = list(_eff_scoped_ids)
+            _seen_pr = set(_project_read_ids)
+            for _pag in (active_agents or []):
+                for _pb_raw in (_pag.get("booksScope") or _pag.get("books") or []):
+                    _pbi = _book_id_value(_pb_raw)
+                    if _pbi and _pbi not in _seen_pr:
+                        _seen_pr.add(_pbi)
+                        _project_read_ids.append(_pbi)
+            for _gd_b in (8445, 1484, 1268, 4743, 4912, 79, 4255, 3510, 8151, 1220, 2975, 4250, 1225, 1200, 1389, 1364, 3420, 1207, 3241, 4873, 1636, 3076, 1716, 1163, 1465, 4609, 7289, 1986, 5131, 1228, 1481):
+                if _gd_b not in _seen_pr:
+                    _seen_pr.add(_gd_b)
+                    _project_read_ids.append(_gd_b)
             out = _mcp_model_loop(
                 key=api_key_to_use,
                 model=ag_m,
@@ -32746,7 +33080,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 temperature=float(ag.get("temperature") if ag.get("temperature") is not None else 0.2),
                 enforced_death_max=_eff_dm,
                 enforced_book_ids=_eff_scoped_ids or None,
-                research_depth=req.research_depth,
+                allowed_read_book_ids=_project_read_ids or None,
+                research_depth=("detailed" if _deep_mode_ag else req.research_depth),
                 tavily_key=_tav_key_l or None,
                 collect_citations=True,
                 seed_citations=_pre_cits,
@@ -33581,6 +33916,30 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             agent_routing_instruction += "\n" + _quality_gate_memo + "\n"
         if _mcp_contract_directive:
             agent_routing_instruction += "\n" + _mcp_contract_directive + "\n"
+        if locals().get("_is_deep_mcp"):
+            _deep_disc_key = _resolve_discipline_key(
+                str(_active_mcp_contract.get("research_type") or "")
+                or str(_benchmark_plan.get("_mode") or "")
+                or str((locals().get("_research_lens") or {}).get("discipline") or ""),
+                search_query,
+            )
+            if _deep_disc_key == "hadith":
+                agent_routing_instruction += (
+                    "\n💎 [ميثاق التوليف الحديثي الموسّع العميق — بمستوى المحدّث المحقّق (1.13.0)]:\n"
+                    "- أنت تكتب بحثًا حديثيًا استقصائيًا مُحكَّمًا للنشر (هدفك 4000–6000 كلمة و45–65 حاشية موثقة) لا ملخصًا مقتضبًا! استوعب كامل ثراء بطاقات الفريق والدواوين الكبرى دون اختصار مُخلّ.\n"
+                    "- استوفِ الأقسام الستة كاملةً بلا إسقاط:\n"
+                    "  ١- **تحرير المتن وأنماطه اللفظية المرقمة** (كل لفظٍ متميز بصيغته الدقيقة ومخرجه الأصلي من الدواوين).\n"
+                    "  ٢- **سبر الطرق والأسانيد ومسالكها مرقّمةً مسلكًا مسلكًا** (بدءًا بحسم وجوده في الصحيحين بنعم/لا الموثّقة، ثم كل طريق في السنن والمسانيد والمصنفات والمعاجم: أبي داود، الترمذي، النسائي، ابن ماجه، أحمد، الدارقطني، البيهقي، الطبراني، الحاكم، البزار، عبد الرزاق، تحفة الأشراف — بذكر الإسناد ولفظه وموضعه وحاله).\n"
+                    "  ٣- **دراسة رجال الأسانيد طبقةً طبقة** (الصحابي ← المدار العام ← المدارات الفرعية وتلاميذهم: ترجمة موثقة لكل راوٍ في كل مسلك من التقريب وتهذيب الكمال وتهذيب التهذيب وميزان الاعتدال والكامل لابن عدي، ولا تترك راويًا واحدًا في المدار بلا تحرير حاله!).\n"
+                    "  ٤- **العلل القادحة والاضطراب والوقف والرفع** (بسرد نصوص أئمة العلل المتقدمين حرفيًا: علل ابن أبي حاتم، علل الدارقطني وسننه، العلل الكبير للترمذي وجامعه، العلل لأحمد، شرح علل الترمذي لابن رجب، السنن الكبرى للبيهقي، وبيان من أعلّه بالاضطراب ومن رجّح الوقف ومن صحّح ووجه كلٍّ).\n"
+                    "  ٥- **الاعتبار والمتابعات والشواهد** (التفريق الدقيق بين المتابعة التامة والقاصرة والشاهد والموقوف ومواضع العجز عن الانجبار).\n"
+                    "  ٦- **خلاصة الحكم الحديثي بالشروط الخمسة** (الاتصال، العدالة، الضبط، انتفاء الشذوذ، انتفاء العلة القادحة — مع بيان الدرجة الدقيقة للحديث إسنادًا ومتنًا وموقوفًا، وأثر الخلاف في الاحتجاج به).\n"
+                )
+            else:
+                agent_routing_instruction += (
+                    "\n💎 [ميثاق التوليف الموسّع العميق (1.13.0)]:\n"
+                    "- هذا مشروع بحث عميق استقصائي (هدفك 3500–5500 كلمة و40+ حاشية موثقة): استوعب كامل بطاقات الفريق ونصوص الأمهات بلا اختصار مُخلّ، واجمع بين التحرير الدقيق والاستيعاب الكامل للفروع والأدلة والمناقشات والمصادر الأصلية.\n"
+                )
         agent_routing_instruction += (
             "\n🚫 [قاعدة المكتبة الحاكمة]: النقل والاستشهاد من كتب مكتبة الشاملة وحدها؛ ما كان خارجها يُستبعد فورًا ولا يُنقل منه ولا يُحال إليه ولو صحّ في نفسه. "
             "إن لم تجد نقلًا إلا خارج الشواهد فاحذفه من بحثك ولا تسدّه من ذاكرتك، ويكفيك ما ثبت في كتب المكتبة.\n"
@@ -46340,6 +46699,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         else f"مشروع بحث {rtype_ar} موحّد (MCP)"
     )
     dir_prof = _mcp_engineer_role_profile("director", pace, depth)
+    if rtype == "hadith" and (pace == "deep" or depth == "detailed"):
+        dir_prof = dict(dir_prof, model="google/gemini-4-argon", thinking="high")
     director_prompt = (
         f"أنت «مدير المشروع البحثي — قائد فريق التحرير» لمشروع «{proj_title}» عبر منظومة المغني (MCP).\n"
         f"• نوع البحث: {rtype_ar} | السعة: {depth} | وتيرة التفكير: {pace}\n"
