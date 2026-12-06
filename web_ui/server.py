@@ -26829,7 +26829,12 @@ def _build_research_audit(
     pdf_score = pdf_pct if total_stamps else 0
 
     eff_score = 92
-    if rounds_count > 0:
+    _is_consolidate_round = any("إغلاق البحث" in str(t) for t in first_round_tools)
+    if _is_consolidate_round:
+        eff_score = 96 if (not duration_sec or duration_sec <= 150) else 90
+        eff_score -= min(25, tool_errors * 12)
+        eff_score = max(10, min(100, round(eff_score)))
+    elif rounds_count > 0:
         if started_with_dossier:
             eff_score = 98
         else:
@@ -28614,13 +28619,12 @@ def _restore_source_cit_stamps(
                         best_score = sc
                         best_entry = ent
                 if best_entry is not None and best_score >= 0.55:
-                    # الحفاظ على النص الظاهر للكتاب والموضع وتغليفه بالختم الأصلي الموثّق
+                    # الحفاظ على النص الظاهر الصحيح للختم الأصلي (لمنع خلط اسم الطبعة كاستبدال «ط إيلاف» بـ«ط غراس» على رقم صفحة «ط إيلاف»)
                     cite_start = cursor + cut_pos
                     lead_keep = seg[cursor:cite_start]
-                    # فصل المسافات البادئة قبل اسم الكتاب
                     sp_m = re.match(r"^(\s*)", seg[cite_start:lm.end()])
                     lead_sp = sp_m.group(1) if sp_m else ""
-                    cite_visible = seg[cite_start + len(lead_sp):lm.end()]
+                    cite_visible = best_entry["inner"] or seg[cite_start + len(lead_sp):lm.end()]
                     rebuilt.append(lead_keep + lead_sp + f'<span class="cit-src"{best_entry["attrs"]}>{cite_visible}</span>')
                     cursor = lm.end()
                     restored_count[0] += 1
@@ -28684,9 +28688,13 @@ def _build_consolidate_messages(
         "أو «وهذا ما نُقل مسندًا إليه») في نثر علمي مطبوع رصين.\n"
         "   - استخدم عناوين رئيسية مستقلة في سطرها `<p><b>أولًا: ...</b></p>` وفقرات متن بإزاحة بادئة "
         "`<p style=\"text-indent:30px\">...</p>` دون ماركداون ولا جداول.\n"
-        "٤- **ضبط الحواشي ومنع التفتيت والانقطاع (شرط جوهري):**\n"
-        "   - حافظ على جميع حواشي البحث الأصلي مضافًا إليها المراجع الجديدة من الاستدراكات دون إسقاط أي حاشية، "
+        "٤- **ضبط الحواشي ومنع التفتيت والدمج الخاطئ والانقطاع (شرط جوهري):**\n"
+        "   - حافظ على **جميع حواشي البحث الأصلي وجميع حواشي الاستدراكات** دون إسقاط أي مرجع أو صفحة؛ "
+        "ولا تدمج موضعين مختلفين أو صفحتين مختلفتين أو اقتباسين مختلفين تحت رقم حاشية واحد "
+        "(يُمنع إعادة استخدام رقم حاشية صفحة معيّنة لفقرةٍ شاهدُها في صفحةٍ أخرى من الكتاب نفسه)، "
         "ولا تُكثر من تفتيت الحواشي بوضع رقم مستقل لكل جملة قصيرة ترجع إلى المصدر والصفحة نفسهما.\n"
+        "   - **ثبات الطبعات والصفحات:** يُمنع منعًا باتًا تبديل اسم طبعة كتاب عن طبعته الواردة في الأصل أو الاستدراك "
+        "(فلا تُنسب أرقام صفحات «ط إيلاف» إلى «ط غراس» ولا العكس)؛ انقل اسم الكتاب وطبعته وجزءه وصفحته كما وردت بالضبط.\n"
         "   - أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع **التطابق التام ١٠٠٪** "
         "بين كل إشارة `<sup><small>(ن)</small></sup>` في المتن وذيل الحواشي "
         "`<hr><ol><li id=\"fn1\">...</li>...</ol>`، وتأكّد من إتمام كل الحواشي وإغلاق `</ol>` بالكامل.\n"
@@ -29104,8 +29112,25 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
         messages: List[Dict[str, str]] = []
         raw_msgs = [m for m in (req.messages or []) if m.role in ("user", "assistant") and (m.content or "").strip()]
         _prev_asst = next((m for m in reversed(raw_msgs[:-1]) if m.role == "assistant"), None)
+        _locked_editions_line = ""
         if _prev_asst is not None:
-            _pc = re.sub(r"<[^>]+>", " ", str(_prev_asst.content or ""))
+            _raw_prev = str(_prev_asst.content or "")
+            # استخراج طبعات الكتب المعتمدة في البحث الأصلي لتوحيد الطبعات في الاستدراك (1.12.3)
+            _ed_seen: Dict[str, str] = {}
+            for _em in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>', _raw_prev, flags=re.I):
+                _ea = _em.group(1) or ""
+                _ebid = re.search(r'data-book-id="(\d+)"', _ea)
+                _ebk = re.search(r'data-book="([^"]+)"', _ea)
+                if _ebid and _ebk and _ebid.group(1) not in _ed_seen:
+                    _ed_seen[_ebid.group(1)] = _ebk.group(1).strip()
+            if _ed_seen:
+                _ed_pairs = [f"«{bk}» (#{bid})" for bid, bk in list(_ed_seen.items())[:25]]
+                _locked_editions_line = (
+                    "\n   - **توحيد الطبعات مع البحث الأصلي (إلزامي):** إذا رجعتَ إلى كتاب ورد في البحث الأصلي "
+                    "فالتزم برقم طبعته المعتمدة فيه بعينها ولا تفتح طبعة ثانية له؛ الطبعات المعتمدة في الأصل: "
+                    + "، ".join(_ed_pairs) + "."
+                )
+            _pc = re.sub(r"<[^>]+>", " ", _raw_prev)
             _pc = re.sub(r"\s+", " ", _pc).strip()
             if len(_pc) > 8000:
                 _pc = _pc[:6000] + "\n\n[… اختُصر باقي البحث السابق …]\n\n" + _pc[-1800:]
@@ -29121,7 +29146,8 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
             "══ القواعد الملزمة للاستدراك العلمي المباشر والسريع ══\n"
             "١- **التحقق المباشر السريع وفتح الصفحات الحقيقية (مهم جدًا):**\n"
             "   - لا تُعِد البحث الأصلي ولا تسترسل خارج الملاحظات المطلوبة؛ توجّه فورًا إلى الكتاب أو المسألة المقصودة بأدوات الشاملة MCP (`search_books_catalog` / `locate_in_book` / `get_page_range` / `get_page` / `read_pages_batch`) في جولتين أو ثلاث كحد أقصى.\n"
-            "   - **تحذير صارم ضد الوقوف عند الفهارس:** إذا صادفتَ في نتائج البحث فهرسًا أو موضعًا يشير إلى مجلد وصفحات (مثل: «الإكليل في المتشابه والتأويل ١٣/ ٢٧٠–٣١٣» في مجموع الفتاوى)، **فإياك أن تكتفي بالفهرس!** بل استدعِ فورًا `get_page_range` أو `locate_in_book` لفتح الصفحات الفعلية من الرسالة نفسها وقراءة كلام المصنّف حرفيًا والاقتباس منه مباشرةً.\n"
+            "   - **تحذير صارم ضد الوقوف عند الفهارس:** إذا صادفتَ في نتائج البحث فهرسًا أو موضعًا يشير إلى مجلد وصفحات (مثل: «الإكليل في المتشابه والتأويل ١٣/ ٢٧٠–٣١٣» في مجموع الفتاوى)، **فإياك أن تكتفي بالفهرس!** بل استدعِ فورًا `get_page_range` أو `locate_in_book` لفتح الصفحات الفعلية من الرسالة نفسها وقراءة كلام المصنّف حرفيًا والاقتباس منه مباشرةً."
+            + _locked_editions_line + "\n"
             "٢- **لغة علمية محرَّرة صافية وجاهزة للدمج:**\n"
             "   - اكتب الاستدراك بوصفه مادةً علميةً محكمةً مركّزة جاهزةً للدمج في البحث مباشرة، منظّمةً بعناوين علمية واضحة وفق الملاحظات المختارة، وموثَّقةً بنقول حرفية من الأصول وحواشٍ مرقمة.\n"
             "   - يُمنع منعًا باتًا ذكر أي لغة إجرائية أو إدارية أو داخلية من قبيل: «ما أضافه كل طلب»، «وكيل»، «حزمة»، «التقرير»، «اتفقنا على»، «بقي مفتوحًا»، «سيتغير في الصياغة النهائية»، «أُضيف الكتاب حفظًا دائمًا»، أو أي شرح لكيفية البحث التقني.\n\n"
