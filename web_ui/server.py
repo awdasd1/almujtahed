@@ -28556,12 +28556,40 @@ def _restore_source_cit_stamps(
 
     restored_count = [0]
     _loc_re = re.compile(
-        r"(?:ص\s*\(\s*([0-9٠-٩۰-۹]{1,5})\s*\)|\(\s*([0-9٠-٩۰-۹]{1,4})\s*[-–—/]\s*([0-9٠-٩۰-۹]{1,5})\s*\))"
+        r"(?:"
+        r"ص\s*\(\s*([0-9٠-٩۰-۹]{1,5})(?:\s*[-–—]\s*([0-9٠-٩۰-۹]{1,5}))?\s*\)"
+        r"|\(\s*([0-9٠-٩۰-۹]{1,4})\s*[-–—/]\s*([0-9٠-٩۰-۹]{1,5})\s*[-–—]\s*([0-9٠-٩۰-۹]{1,5})\s*\)"
+        r"|\(\s*([0-9٠-٩۰-۹]{1,4})\s*[-–—/]\s*([0-9٠-٩۰-۹]{1,5})\s*\)"
+        r")"
     )
     _lead_cut_re = re.compile(
         r"(?:^|[؛;]|<sup>\s*<small>[^<]*</small>\s*</sup>)\s*(?:و\s*)?(?:انظر|ينظر|راجع|أخرجه|رواه|ينظر\s+أيضًا|انظر\s+أيضًا)?\s*[:：]?\s*",
         flags=re.I,
     )
+
+    def _pick_best(cands: List[Dict[str, Any]], cand_title: str, pref_part: str) -> Optional[Dict[str, Any]]:
+        if not cands or not cand_title or "<" in cand_title:
+            return None
+        cand_toks = _title_tokens(cand_title)
+        cand_fold = _fold_book_text(re.sub(r"\s*[-–—]\s*(?:ط|ت|ن)\s+.*$", "", cand_title))
+        best_entry = None
+        best_score = 0.0
+        for ent in cands:
+            sc = 0.0
+            bf = ent["book_fold"]
+            if bf and cand_fold and (bf in cand_fold or cand_fold in bf):
+                sc = 1.0
+            elif cand_toks and ent["tokens"]:
+                inter = len(cand_toks & ent["tokens"])
+                denom = min(len(cand_toks), len(ent["tokens"]))
+                if denom > 0:
+                    sc = inter / float(denom)
+            if ent["part"] == pref_part:
+                sc += 0.05
+            if sc > best_score:
+                best_score = sc
+                best_entry = ent
+        return best_entry if (best_entry is not None and best_score >= 0.55) else None
 
     def _stamp_li(li_match: "re.Match") -> str:
         li_open, li_body, li_close = li_match.group(1), li_match.group(2), li_match.group(3)
@@ -28572,16 +28600,36 @@ def _restore_source_cit_stamps(
             if idx_p % 2 == 1:
                 out_parts.append(seg)
                 continue
-            # معالجة المقاطع غير المختومة داخل الحاشية
+            # معالجة المقاطع غير المختومة داخل الحاشية (بما في ذلك نطاقات الصفحات مثل (16-403-405) و(181-182) — 1.12.4)
             rebuilt = []
             cursor = 0
             for lm in _loc_re.finditer(seg):
+                loc_pairs: List[Tuple[str, str]] = []
                 if lm.group(1):
-                    loc_part, loc_page = "", _norm_num(lm.group(1))
+                    # ص(p1) أو ص(p1-p2)
+                    p1 = _norm_num(lm.group(1))
+                    loc_pairs.append(("", p1))
+                    if lm.group(2):
+                        p2 = _norm_num(lm.group(2))
+                        if p2 and p2 != p1:
+                            loc_pairs.append(("", p2))
+                elif lm.group(3):
+                    # نطاق ثلاثي: (part-p1-p2) مثل (16-403-405)
+                    pt, p1, p2 = _norm_num(lm.group(3)), _norm_num(lm.group(4)), _norm_num(lm.group(5))
+                    loc_pairs.append((pt, p1))
+                    if p2 and p2 != p1:
+                        loc_pairs.append((pt, p2))
                 else:
-                    loc_part, loc_page = _norm_num(lm.group(2)), _norm_num(lm.group(3))
-                cands = vault_by_loc.get((loc_part, loc_page)) or []
-                if not cands:
+                    # (part-page) القياسي — مع احتياطي نطاق صفحتين لكتاب ذي جزء واحد مثل (181-182)
+                    a_num, b_num = _norm_num(lm.group(6)), _norm_num(lm.group(7))
+                    if vault_by_loc.get((a_num, b_num)):
+                        loc_pairs.append((a_num, b_num))
+                    elif vault_by_loc.get(("", a_num)) or vault_by_loc.get(("", b_num)):
+                        if vault_by_loc.get(("", a_num)):
+                            loc_pairs.append(("", a_num))
+                        if b_num != a_num and vault_by_loc.get(("", b_num)):
+                            loc_pairs.append(("", b_num))
+                if not loc_pairs:
                     continue
                 prefix = seg[cursor:lm.start()]
                 # تحديد بداية اسم الكتاب في المقطع الذي يسبق الموضع مباشرة
@@ -28589,45 +28637,29 @@ def _restore_source_cit_stamps(
                 for cm in _lead_cut_re.finditer(prefix):
                     if cm.end() < len(prefix):
                         cut_pos = cm.end()
-                # إذا وجدت فاصلة منقوطة أو «؛ و» أو «، و» قبل اسم الكتاب
                 alt_cut = max(prefix.rfind("؛"), prefix.rfind(";"))
                 if alt_cut >= 0 and alt_cut + 1 > cut_pos:
-                    # تجاوز المسافات وحرف العطف «و»
                     rest_after = prefix[alt_cut + 1:]
                     wm = re.match(r"\s*(?:و(?=\S)|(?:و\s+)?(?:انظر|ينظر|راجع)\s*[:：]?\s*)", rest_after)
                     cut_pos = alt_cut + 1 + (wm.end() if wm else 0)
                 cand_title = prefix[cut_pos:].strip()
-                if not cand_title or "<" in cand_title:
-                    continue
-                cand_toks = _title_tokens(cand_title)
-                cand_fold = _fold_book_text(re.sub(r"\s*[-–—]\s*(?:ط|ت|ن)\s+.*$", "", cand_title))
-                best_entry = None
-                best_score = 0.0
-                for ent in cands:
-                    sc = 0.0
-                    bf = ent["book_fold"]
-                    if bf and cand_fold and (bf in cand_fold or cand_fold in bf):
-                        sc = 1.0
-                    elif cand_toks and ent["tokens"]:
-                        inter = len(cand_toks & ent["tokens"])
-                        denom = min(len(cand_toks), len(ent["tokens"]))
-                        if denom > 0:
-                            sc = inter / float(denom)
-                    if ent["part"] == loc_part:
-                        sc += 0.05
-                    if sc > best_score:
-                        best_score = sc
-                        best_entry = ent
-                if best_entry is not None and best_score >= 0.55:
-                    # الحفاظ على النص الظاهر الصحيح للختم الأصلي (لمنع خلط اسم الطبعة كاستبدال «ط إيلاف» بـ«ط غراس» على رقم صفحة «ط إيلاف»)
+                matched_entries: List[Dict[str, Any]] = []
+                for lp, lpg in loc_pairs:
+                    ent = _pick_best(vault_by_loc.get((lp, lpg)) or [], cand_title, lp)
+                    if ent is not None and ent not in matched_entries:
+                        matched_entries.append(ent)
+                if matched_entries:
                     cite_start = cursor + cut_pos
                     lead_keep = seg[cursor:cite_start]
                     sp_m = re.match(r"^(\s*)", seg[cite_start:lm.end()])
                     lead_sp = sp_m.group(1) if sp_m else ""
-                    cite_visible = best_entry["inner"] or seg[cite_start + len(lead_sp):lm.end()]
-                    rebuilt.append(lead_keep + lead_sp + f'<span class="cit-src"{best_entry["attrs"]}>{cite_visible}</span>')
+                    spans_html = "؛ ".join(
+                        f'<span class="cit-src"{ent["attrs"]}>{ent["inner"] or seg[cite_start + len(lead_sp):lm.end()]}</span>'
+                        for ent in matched_entries
+                    )
+                    rebuilt.append(lead_keep + lead_sp + spans_html)
                     cursor = lm.end()
-                    restored_count[0] += 1
+                    restored_count[0] += len(matched_entries)
             rebuilt.append(seg[cursor:])
             out_parts.append("".join(rebuilt))
         return li_open + "".join(out_parts) + li_close
@@ -28693,8 +28725,9 @@ def _build_consolidate_messages(
         "ولا تدمج موضعين مختلفين أو صفحتين مختلفتين أو اقتباسين مختلفين تحت رقم حاشية واحد "
         "(يُمنع إعادة استخدام رقم حاشية صفحة معيّنة لفقرةٍ شاهدُها في صفحةٍ أخرى من الكتاب نفسه)، "
         "ولا تُكثر من تفتيت الحواشي بوضع رقم مستقل لكل جملة قصيرة ترجع إلى المصدر والصفحة نفسهما.\n"
-        "   - **ثبات الطبعات والصفحات:** يُمنع منعًا باتًا تبديل اسم طبعة كتاب عن طبعته الواردة في الأصل أو الاستدراك "
-        "(فلا تُنسب أرقام صفحات «ط إيلاف» إلى «ط غراس» ولا العكس)؛ انقل اسم الكتاب وطبعته وجزءه وصفحته كما وردت بالضبط.\n"
+        "   - **ثبات الطبعات والصفحات وصيغة الموضع القياسية:** يُمنع منعًا باتًا تبديل اسم طبعة كتاب عن طبعته الواردة في الأصل أو الاستدراك "
+        "(فلا تُنسب أرقام صفحات «ط إيلاف» إلى «ط غراس» ولا العكس)، ويُمنع دمج صفحتين في قوس واحد مثل `(16-403-405)` أو `(181-182)` للكتاب ذي الجزء الواحد؛ "
+        "بل اكتب كل موضع مستقلًا بصيغته القياسية `(16-403)` و`(16-405)`، ولذات الجزء الواحد `ص (181)` و`ص (182)`.\n"
         "   - أعد ترقيم جميع الحواشي بالتسلسل الموحد النظيف (١)، (٢)، (٣)... مع **التطابق التام ١٠٠٪** "
         "بين كل إشارة `<sup><small>(ن)</small></sup>` في المتن وذيل الحواشي "
         "`<hr><ol><li id=\"fn1\">...</li>...</ol>`، وتأكّد من إتمام كل الحواشي وإغلاق `</ol>` بالكامل.\n"
