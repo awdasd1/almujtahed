@@ -207,9 +207,10 @@
     { id: 5, short: 'العلوم المساعدة' },
     { id: 6, short: 'الترجيح' },
     { id: 7, short: 'المقارنة المرجعية' },
-    { id: 8, short: 'مسائل البحث' },
-    { id: 9, short: 'الإخراج' },
-    { id: 10, short: 'العقد البحثي' },
+    { id: 8, short: 'المقارنة النقدية' },
+    { id: 9, short: 'مسائل البحث' },
+    { id: 10, short: 'الإخراج' },
+    { id: 11, short: 'العقد البحثي' },
   ];
 
   let _catalogCache = null;
@@ -222,17 +223,23 @@
       step: 1,
       autoMessages: [],
       autoBusy: false,
+      autoBenchOpen: true,
+      autoBenchTarget: 'reference_benchmark', // 'reference_benchmark' | 'critical_comparison'
       compiled: null,
       compileBusy: false,
       briefBusy: false,
       shamelaSearchQ: '',
+      critShamelaSearchQ: '',
       issueBookSearchQ: '',
       issueAnchorInput: '',
       issueSubInput: '',
       tavilyInput: '',
+      critTavilyInput: '',
       userDocTitleInput: '',
+      critUserDocTitleInput: '',
       uploadingDocId: null,
       uploadProgressText: '',
+      uploadTarget: 'reference_benchmark',
       spec: {
         title: '',
         research_type: 'fiqh',
@@ -246,7 +253,13 @@
         aux_sciences: ['lugha', 'takhrij_grading'],
         aux_custom: '',
         allow_tarjih: true,
-        comparisons: {
+        reference_benchmark: {
+          mode: 'auto', // 'auto' | 'custom' | 'none'
+          internal_shamela: [],
+          external_tavily: [],
+          user_docs: [],
+        },
+        critical_comparison: {
           none: true,
           internal_shamela: [],
           external_tavily: [],
@@ -328,9 +341,133 @@
     if (!p) return;
     st.spec = Object.assign(freshState().spec, JSON.parse(JSON.stringify(p.spec)));
     st.mode = 'custom';
-    st.step = 8; // يقفز مباشرة لتحديد المسألة أو المراجعة مع إمكانية العودة لأي لوحة
+    st.step = 9; // يقفز مباشرة لتحديد المسألة أو المراجعة مع إمكانية العودة لأي لوحة
     renderMcpEngineer();
     if (typeof showToast === 'function') showToast(`تم تطبيق قالب «${p.label}» — يمكنك تعديل أي لوحة أو كتابة المسألة مباشرة`, 3500);
+  }
+
+  function _ensureDualCompBuckets() {
+    if (!st.spec.reference_benchmark || typeof st.spec.reference_benchmark !== 'object') {
+      st.spec.reference_benchmark = { mode: 'auto', internal_shamela: [], external_tavily: [], user_docs: [] };
+    }
+    if (!st.spec.critical_comparison || typeof st.spec.critical_comparison !== 'object') {
+      st.spec.critical_comparison = { none: true, internal_shamela: [], external_tavily: [], user_docs: [] };
+    }
+    for (const k of ['internal_shamela', 'external_tavily', 'user_docs']) {
+      if (!Array.isArray(st.spec.reference_benchmark[k])) st.spec.reference_benchmark[k] = [];
+      if (!Array.isArray(st.spec.critical_comparison[k])) st.spec.critical_comparison[k] = [];
+    }
+  }
+
+  function _renderCompSourceCards(targetKey) {
+    _ensureDualCompBuckets();
+    const isRef = targetKey === 'reference_benchmark';
+    const c = st.spec[targetKey];
+    const searchVal = isRef ? st.shamelaSearchQ : st.critShamelaSearchQ;
+    const resultsId = isRef ? 'mcpeShamelaResults' : 'mcpeCritShamelaResults';
+    const tavVal = isRef ? st.tavilyInput : st.critTavilyInput;
+    const tavInpId = isRef ? 'mcpeTavilyInput' : 'mcpeCritTavilyInput';
+    const docInpId = isRef ? 'mcpeUserDocTitle' : 'mcpeCritUserDocTitle';
+    const docVal = isRef ? st.userDocTitleInput : st.critUserDocTitleInput;
+
+    return `
+      <div class="mcpe-comp-grid">
+        <!-- 1. من الشاملة -->
+        <div class="mcpe-comp-card">
+          <div class="mcpe-comp-head">
+            <strong>📚 ${isRef ? 'قدوة مرجعية من الشاملة (Benchmark)' : 'كتاب من الشاملة للمقارنة النقدية (بلا قيد زمني)'}</strong>
+            <span class="mcpe-count-badge">${c.internal_shamela.length} / 3</span>
+          </div>
+          <input type="text" class="mcpe-input-sm" value="${esc(searchVal)}" oninput="mcpEngFilterShamelaFor('${targetKey}', this.value)" placeholder="${isRef ? 'ابحث عن كتاب قدوة (مثل: الموسوعة الفقهية الكويتية، بداية المجتهد)…' : 'ابحث عن كتاب للمقارنة النقدية (مثل: عقيدة أهل الإيمان للتويجري)…'}">
+          <div class="mcpe-search-results" id="${resultsId}"></div>
+          <div class="mcpe-selected-list">
+            ${c.internal_shamela.map((b, idx) => `
+              <div class="mcpe-sel-item">
+                <span>#${b.id} ${esc(b.title)}</span>
+                <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveDualComp('${targetKey}', 'internal_shamela', ${idx})">×</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- 2. من الإنترنت عبر تافيلي -->
+        <div class="mcpe-comp-card">
+          <div class="mcpe-comp-head">
+            <strong>🌐 ${isRef ? 'قدوة مرجعية من الإنترنت عبر تافيلي' : 'مقارنة نقدية خارجية عبر تافيلي (مثل نصوص التوراة أو أبحاث معاصرة)'}</strong>
+            <span class="mcpe-count-badge">${c.external_tavily.length} / 3</span>
+          </div>
+          <div style="display:flex; gap:6px;">
+            <input type="text" class="mcpe-input-sm" id="${tavInpId}" value="${esc(tavVal)}" oninput="mcpEngSyncTavily('${targetKey}', this.value)" placeholder="${isRef ? 'اكتب اسم المرجع أو البحث الخارجي القدوة…' : 'مثال: خلق آدم على صورة الرحمن في التوراة…'}" onkeydown="if(event.key==='Enter'){event.preventDefault(); mcpEngAddDualTavily('${targetKey}');}">
+            <button type="button" class="btn-secondary-action" onclick="mcpEngAddDualTavily('${targetKey}')" ${c.external_tavily.length >= 3 ? 'disabled' : ''}>إضافة</button>
+          </div>
+          <div class="mcpe-selected-list">
+            ${c.external_tavily.map((t, idx) => `
+              <div class="mcpe-sel-item">
+                <span>🌐 ${esc(t)}</span>
+                <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveDualComp('${targetKey}', 'external_tavily', ${idx})">×</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+
+        <!-- 3. مرفوعة من المستخدم PDF / نص -->
+        <div class="mcpe-comp-card">
+          <div class="mcpe-comp-head">
+            <strong>📄 ${isRef ? 'قدوة مرجعية من رفع المستخدم (PDF عبر OCR + متجهات / نص)' : 'بحث/كتاب مرفوع من المستخدم للمقارنة النقدية (PDF / نص)'}</strong>
+            <span class="mcpe-count-badge">${c.user_docs.length} / 3</span>
+          </div>
+          <div class="mcpe-upload-row">
+            <input type="text" class="mcpe-input-sm" id="${docInpId}" value="${esc(docVal)}" placeholder="1. اسم الكتاب أو البحث المرفوع…">
+            <label class="btn-secondary-action mcpe-file-label">
+              <span>2. رفع ملف (PDF / TXT)</span>
+              <input type="file" accept=".pdf,.txt,.md" style="display:none;" onchange="mcpEngUploadUserDocFor('${targetKey}', this)">
+            </label>
+          </div>
+          ${st.uploadProgressText && st.uploadTarget === targetKey ? `<div class="mcpe-upload-status">${esc(st.uploadProgressText)}</div>` : ''}
+          ${_userDocsCache.length ? `
+            <div class="mcpe-reuse-box">
+              <small style="color:var(--text-muted);">أو اختر من كتبك المحوّلة والمفهرسة سابقًا:</small>
+              <div class="mcpe-reuse-chips">
+                ${_userDocsCache.slice(0, 8).map(d => {
+                  const picked = c.user_docs.some(x => x.id === d.id);
+                  const ready = d.status === 'done';
+                  return `<button type="button" class="mcpe-chip-btn ${picked ? 'is-on' : ''}" ${ready ? '' : 'disabled'} onclick="mcpEngToggleDualUserDoc('${targetKey}','${esc(d.id)}','${esc(d.name)}')">
+                    ${picked ? '✓ ' : '+ '}${esc(d.name)} ${d.rag_status === 'done' ? '🧠' : ''}
+                  </button>`;
+                }).join('')}
+              </div>
+            </div>` : ''}
+          <div class="mcpe-selected-list">
+            ${c.user_docs.map((u, idx) => `
+              <div class="mcpe-sel-item">
+                <span>📄 ${esc(u.name)}</span>
+                <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveDualComp('${targetKey}', 'user_docs', ${idx})">×</button>
+              </div>
+            `).join('')}
+          </div>
+        </div>
+      </div>`;
+  }
+
+  function _summarizeRefBench(rb) {
+    if (!rb || rb.mode === 'none') return 'بدون مقارنة مرجعية';
+    const items = [
+      ...(rb.internal_shamela || []).map(b => `الشاملة: ${b.title || ('#' + b.id)}`),
+      ...(rb.external_tavily || []).map(t => `النت: ${t}`),
+      ...(rb.user_docs || []).map(u => `مرفوع: ${u.name || u.id}`),
+    ];
+    if (items.length) return items.join(' · ');
+    return 'تلقائي حسب الفن (مثل الموسوعة الفقهية الكويتية للفقه)';
+  }
+
+  function _summarizeCritComp(cc) {
+    if (!cc) return 'بدون مقارنة نقدية';
+    const items = [
+      ...(cc.internal_shamela || []).map(b => `الشاملة: ${b.title || ('#' + b.id)}`),
+      ...(cc.external_tavily || []).map(t => `خارجي: ${t}`),
+      ...(cc.user_docs || []).map(u => `مرفوع: ${u.name || u.id}`),
+    ];
+    return items.length ? items.join(' · ') : 'بدون مقارنة نقدية';
   }
 
   function renderMcpEngineer() {
@@ -338,6 +475,7 @@
     const footer = document.getElementById('mcpEngineerFooter');
     const stepper = document.getElementById('mcpEngineerStepper');
     if (!body) return;
+    _ensureDualCompBuckets();
 
     if (st.mode === 'select') {
       if (stepper) stepper.innerHTML = '';
@@ -350,7 +488,7 @@
       if (stepper) {
         stepper.innerHTML = `
           <div class="mcpe-mode-bar">
-            <span class="mcpe-pill is-active">🤖 الوضع الآلي — حوار ذكي مع المهندس عبر MCP</span>
+            <span class="mcpe-pill is-active">🤖 مهندس مشروع الأبحاث العلمية الآلي — حوار ذكي + خطوة البنش مارك والمقارنة النقدية</span>
             <button type="button" class="mcpe-link-btn" onclick="mcpEngSwitchMode('custom')">التحول إلى اللوحات المخصّصة 🎛️</button>
             <button type="button" class="mcpe-link-btn" onclick="mcpEngSwitchMode('select')">تغيير النمط ↩</button>
           </div>`;
@@ -364,6 +502,11 @@
             ${st.autoHasSpec ? `<button type="button" class="btn-secondary-action" onclick="mcpEngOpenSpecInWizard()">تعديل الاختيارات في اللوحات 🎛️</button>` : ''}
             <button type="button" class="btn-primary-gradient" ${hasSpec ? '' : 'disabled'} onclick="mcpEngGoToContract()">عرض بطاقة العقد البحثي والانطلاق 🚀</button>
           </div>`;
+      }
+      if (st.autoBenchOpen) {
+        ensureBooksCatalog().then(() => {
+          renderShamelaSearchResultsFor(st.autoBenchTarget || 'reference_benchmark');
+        });
       }
       return;
     }
@@ -385,15 +528,15 @@
     body.innerHTML = renderWizardStep(st.step);
 
     if (footer) {
-      if (st.step < 10) {
+      if (st.step < 11) {
         footer.innerHTML = `
           <button type="button" class="btn-secondary-action" onclick="${st.step === 1 ? "mcpEngSwitchMode('select')" : 'mcpEngPrevStep()'}">
             ${st.step === 1 ? 'تغيير النمط ↩' : 'السابق →'}
           </button>
           <div style="display:flex; gap:10px; align-items:center;">
-            <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 9</span>
+            <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 10</span>
             <button type="button" class="btn-primary-gradient" onclick="mcpEngNextStep()">
-              ${st.step === 9 ? 'بناء بطاقة العقد البحثي وفريق MCP ⚡' : '← التالي'}
+              ${st.step === 10 ? 'بناء بطاقة العقد البحثي وفريق MCP ⚡' : '← التالي'}
             </button>
           </div>`;
       } else {
@@ -408,10 +551,13 @@
 
     if (st.step === 7) {
       ensureBooksCatalog().then(() => {
-        const box = document.getElementById('mcpeShamelaResults');
-        if (box) renderShamelaSearchResults();
+        renderShamelaSearchResultsFor('reference_benchmark');
       });
     } else if (st.step === 8) {
+      ensureBooksCatalog().then(() => {
+        renderShamelaSearchResultsFor('critical_comparison');
+      });
+    } else if (st.step === 9) {
       ensureBooksCatalog().then(() => {
         const ibox = document.getElementById('mcpeIssueBooksResults');
         if (ibox) renderIssueBookSearchResults();
@@ -424,14 +570,14 @@
       <div class="mcpe-select-wrap">
         <div class="mcpe-hero-note">
           <h3>كيف تريد هندسة بحثك الجديد عبر MCP؟</h3>
-          <p>سيبني المهندس فريقًا مخصصًا من وكلاء الشاملة (MCP) مضبوطًا بالسقف الزمني والمقارنات المرجعية وأسلوب الإخراج دون أي تشتت.</p>
+          <p>سيبني المهندس فريقًا مخصصًا من وكلاء الشاملة (MCP) مضبوطًا بالسقف الزمني والمقارنة المرجعية (القدوة/Benchmark) والمقارنة النقدية بعد اكتمال البحث وأسلوب الإخراج.</p>
         </div>
 
         <div class="mcpe-mode-grid">
           <div class="mcpe-mode-card" onclick="mcpEngSwitchMode('auto')">
             <div class="mcpe-mode-icon">🤖</div>
-            <h4>مسار آلي (حوار مباشر مع المهندس)</h4>
-            <p>اكتب كل ما تريده بحرية في حقل واحد؛ فيدرسه المهندس ويرتب لك الخطة ويناقشك فيها ويجهّز فريق MCP تلقائيًا.</p>
+            <h4>مهندس مشروع الأبحاث العلمية الآلي</h4>
+            <p>حاور المهندس بحرية مع خطوة مدمجة لضبط البنش مارك المرجعي (القدوة من الشاملة/النت/ملف مرفوع) والمقارنة النقدية بعد اكتمال البحث.</p>
             <span class="mcpe-mode-cta">ابدأ بالوضع الآلي ←</span>
           </div>
 
@@ -439,7 +585,7 @@
             <div class="mcpe-mode-badge">الأدق للباحثين</div>
             <div class="mcpe-mode-icon">🎛️</div>
             <h4>مسار مخصّص (لوحات تتابعية ذكية)</h4>
-            <p>اختر عبر 9 لوحات منظمة: الفن، الزمن، السعة، التصنيف الذكي، العلوم المساعدة، الترجيح، المقارنات (الشاملة/تافيلي/PDF)، المسألة، والإخراج.</p>
+            <p>اختر عبر 10 لوحات منظمة: الفن، الزمن، السعة، التصنيف الذكي، العلوم المساعدة، الترجيح، المقارنة المرجعية (القدوة)، المقارنة النقدية (بعد البحث)، المسألة، والإخراج.</p>
             <span class="mcpe-mode-cta">ابدأ باللوحات المخصّصة ←</span>
           </div>
         </div>
@@ -459,6 +605,9 @@
   }
 
   function renderAutoMode() {
+    _ensureDualCompBuckets();
+    const rb = st.spec.reference_benchmark;
+    const cc = st.spec.critical_comparison;
     const msgsHtml = st.autoMessages.length
       ? st.autoMessages.map(m => `
           <div class="mcpe-chat-msg ${m.role === 'user' ? 'is-user' : 'is-assistant'}">
@@ -467,15 +616,51 @@
           </div>
         `).join('')
       : `<div class="mcpe-chat-empty">
-          <strong>أهلًا بك في الوضع الآلي لمهندس الأبحاث (MCP)</strong>
-          <p>اكتب كل ما تريده في بحثك (مثلاً: «أريد بحثًا فقهيًا مقارنًا مطوّلًا عن حكم التورق، تراثيًا قبل 1000هـ، يشمل آثار الصحابة والمذاهب الأربعة والظاهرية مع تخريج الأحاديث ودرجتها والترجيح وإخراج متن وحواشٍ»).</p>
+          <strong>أهلًا بك في مهندس مشروع الأبحاث العلمية الآلي (MCP)</strong>
+          <p>اكتب موضوع بحثك ومطالبه بحرية، واضبط في الخطوة أسفله <strong>المقارنة المرجعية (القدوة / Benchmark)</strong> و<strong>المقارنة النقدية (بعد اكتمال البحث)</strong> سواء من الشاملة أو الإنترنت أو برفع ملفك.</p>
         </div>`;
 
     const specPreview = st.autoHasSpec ? `
       <div class="mcpe-auto-spec-banner">
-        <span>✅ استخلص المهندس مواصفات العقد البحثي: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحث MCP')}</strong>
-        (الفن: ${esc(typeLabel(st.spec.research_type))} · السقف الزمني: ${st.spec.death_max ? st.spec.death_max + 'هـ' : 'مفتوح'} · ${st.spec.allow_tarjih ? 'مع الترجيح' : 'بلا ترجيح'})</span>
+        <span>✅ مواصفات العقد المستخلصة: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحث MCP')}</strong>
+        (الفن: ${esc(typeLabel(st.spec.research_type))} · السقف: ${st.spec.death_max ? st.spec.death_max + 'هـ' : 'مفتوح'} · ${st.spec.allow_tarjih ? 'بترجيح' : 'بلا ترجيح'})</span>
       </div>` : '';
+
+    const activeTab = st.autoBenchTarget || 'reference_benchmark';
+    const refCount = rb.internal_shamela.length + rb.external_tavily.length + rb.user_docs.length;
+    const critCount = cc.internal_shamela.length + cc.external_tavily.length + cc.user_docs.length;
+
+    const autoBenchStepHtml = `
+      <div class="mcpe-comp-card" style="border-color: rgba(184,107,58,0.35);">
+        <div class="mcpe-comp-head" style="cursor:pointer;" onclick="mcpEngToggleAutoBench()">
+          <strong>📐 خطوة المقارنة المرجعية (البنش مارك القدوة) والمقارنة النقدية</strong>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <span class="mcpe-count-badge">القدوة: ${rb.mode === 'none' ? 'بدون' : (refCount ? `${refCount} مخصص` : 'تلقائي')}</span>
+            <span class="mcpe-count-badge">النقدية: ${critCount ? `${critCount} مصدر` : 'بدون'}</span>
+            <span style="font-size:12px;">${st.autoBenchOpen ? '▲' : '▼'}</span>
+          </div>
+        </div>
+        ${st.autoBenchOpen ? `
+          <div style="display:flex; gap:8px; flex-wrap:wrap; margin:4px 0 8px;">
+            <button type="button" class="mcpe-pill ${activeTab === 'reference_benchmark' ? 'is-active' : ''}" onclick="mcpEngSetAutoBenchTab('reference_benchmark')">📐 المقارنة المرجعية (القدوة / Benchmark)</button>
+            <button type="button" class="mcpe-pill ${activeTab === 'critical_comparison' ? 'is-active' : ''}" onclick="mcpEngSetAutoBenchTab('critical_comparison')">⚖️ المقارنة النقدية (بعد اكتمال البحث)</button>
+          </div>
+          ${activeTab === 'reference_benchmark' ? `
+            <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">القدوة التي يُقاس عليها ضبط البحث وإتقانه وخطته وفروعه (مثل الموسوعة الفقهية الكويتية للفقه، أو كتاب من الشاملة، أو من الإنترنت، أو من رفعك):</div>
+            <div style="display:flex; gap:6px; flex-wrap:wrap; margin-bottom:8px;">
+              <button type="button" class="mcpe-pill ${rb.mode === 'auto' && !refCount ? 'is-active' : ''}" onclick="mcpEngSetRefBenchMode('auto')">🎯 تلقائي حسب الفن (الموسوعة الكويتية للفقه…)</button>
+              <button type="button" class="mcpe-pill ${rb.mode === 'none' ? 'is-active' : ''}" onclick="mcpEngSetRefBenchMode('none')">🚫 بدون بنش مارك</button>
+            </div>
+            ${rb.mode !== 'none' ? _renderCompSourceCards('reference_benchmark') : ''}
+          ` : `
+            <div style="font-size:12px; color:var(--text-muted); margin-bottom:6px;">تُعقد تلقائيًا <strong>بعد اكتمال البحث</strong> للمقارنة والنقد في الدقة والاستيعاب والنقول بالواسطة والإطالة وتخريج الأحاديث ودرجتها والقصور والتكرار ومواضع الاستكمال:</div>
+            <div style="margin-bottom:8px;">
+              <button type="button" class="mcpe-pill ${!critCount ? 'is-active' : ''}" onclick="mcpEngClearCriticalComp()">🚫 بدون مقارنة نقدية</button>
+            </div>
+            ${_renderCompSourceCards('critical_comparison')}
+          `}
+        ` : ''}
+      </div>`;
 
     return `
       <div class="mcpe-auto-wrap">
@@ -488,6 +673,7 @@
           <textarea id="mcpeAutoInput" rows="3" placeholder="اكتب كل ما تريده عن بحثك أو أجب على سؤال المهندس…" onkeydown="if(event.key==='Enter' && !event.shiftKey){event.preventDefault(); mcpEngSendAuto();}"></textarea>
           <button type="button" class="btn-primary-gradient" ${st.autoBusy ? 'disabled' : ''} onclick="mcpEngSendAuto()">إرسال للمهندس ✈️</button>
         </div>
+        ${autoBenchStepHtml}
       </div>`;
   }
 
@@ -655,109 +841,43 @@
     }
 
     if (step === 7) {
-      const c = sp.comparisons;
-      const hasAny = (c.internal_shamela.length + c.external_tavily.length + c.user_docs.length) > 0;
+      _ensureDualCompBuckets();
+      const rb = sp.reference_benchmark;
+      const customCnt = rb.internal_shamela.length + rb.external_tavily.length + rb.user_docs.length;
       return `
         <div class="mcpe-step-head">
-          <h4>7️⃣ المقارنة المرجعية (اختيار متعدد)</h4>
-          <p>اختر حتى <strong>3 كتب داخلية من الشاملة</strong>، أو <strong>3 أبحاث خارجية عبر تافيلي</strong>، أو <strong>ارفع كتابك/بحثك (PDF/نص)</strong> ليُقرأ بالقارئ الضوئي ويُفهرس بالمتجهات — أو اتركه بدون.</p>
+          <h4>7️⃣ المقارنة المرجعية — القدوة والـ Benchmark (قبل انطلاق البحث)</h4>
+          <p>هي <strong>القدوة العلمية</strong> التي يُضبط بها تخطيط البحث وإتقانه واستيعاب فروعه ومظانّه (مثل <strong>الموسوعة الفقهية الكويتية</strong> للأبحاث الفقهية)؛ ويمكنك تغيير البنش مارك ليكون من <strong>الشاملة</strong> أو من <strong>الإنترنت</strong> أو من <strong>ملف ترفعه</strong>.</p>
         </div>
 
-        <div style="margin-bottom:12px;">
-          <button type="button" class="mcpe-pill ${c.none && !hasAny ? 'is-active' : ''}" onclick="mcpEngClearComparisons()">🚫 بدون مقارنة مرجعية</button>
+        <div style="display:flex; gap:8px; flex-wrap:wrap; margin-bottom:12px;">
+          <button type="button" class="mcpe-pill ${rb.mode === 'auto' && !customCnt ? 'is-active' : ''}" onclick="mcpEngSetRefBenchMode('auto')">🎯 تلقائي ذكي حسب الفن (الموسوعة الكويتية للفقه / أمهات التفسير…)</button>
+          <button type="button" class="mcpe-pill ${rb.mode === 'none' ? 'is-active' : ''}" onclick="mcpEngSetRefBenchMode('none')">🚫 بدون مقارنة مرجعية</button>
         </div>
 
-        <div class="mcpe-comp-grid">
-          <!-- 1. داخلية من الشاملة -->
-          <div class="mcpe-comp-card">
-            <div class="mcpe-comp-head">
-              <strong>📚 مقارنة مرجعية داخلية (الشاملة)</strong>
-              <span class="mcpe-count-badge">${c.internal_shamela.length} / 3</span>
-            </div>
-            <input type="text" class="mcpe-input-sm" value="${esc(st.shamelaSearchQ)}" oninput="mcpEngFilterShamela(this.value)" placeholder="ابحث باسم الكتاب في الشاملة (مثل: الموسوعة الفقهية، بداية المجتهد)…">
-            <div class="mcpe-search-results" id="mcpeShamelaResults"></div>
-            <div class="mcpe-selected-list">
-              ${c.internal_shamela.map((b, idx) => `
-                <div class="mcpe-sel-item">
-                  <span>#${b.id} ${esc(b.title)}</span>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <select class="mcpe-mode-sel" onchange="mcpEngSetCompMode('internal_shamela', ${idx}, this.value)">
-                      <option value="explicit" ${b.mode !== 'silent' ? 'selected' : ''}>مقارنة صريحة</option>
-                      <option value="silent" ${b.mode === 'silent' ? 'selected' : ''}>مقايسة صامتة (بلا ذكر)</option>
-                    </select>
-                    <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('internal_shamela', ${idx})">×</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-
-          <!-- 2. خارجية عبر تافيلي -->
-          <div class="mcpe-comp-card">
-            <div class="mcpe-comp-head">
-              <strong>🌐 مقارنة مرجعية خارجية (عبر تافيلي)</strong>
-              <span class="mcpe-count-badge">${c.external_tavily.length} / 3</span>
-            </div>
-            <div style="display:flex; gap:6px;">
-              <input type="text" class="mcpe-input-sm" id="mcpeTavilyInput" value="${esc(st.tavilyInput)}" oninput="st_tavily_sync(this.value)" placeholder="اكتب اسم الكتاب أو البحث الخارجي…" onkeydown="if(event.key==='Enter'){event.preventDefault(); mcpEngAddTavily();}">
-              <button type="button" class="btn-secondary-action" onclick="mcpEngAddTavily()" ${c.external_tavily.length >= 3 ? 'disabled' : ''}>إضافة</button>
-            </div>
-            <div class="mcpe-selected-list">
-              ${c.external_tavily.map((t, idx) => `
-                <div class="mcpe-sel-item">
-                  <span>🌐 ${esc(t)}</span>
-                  <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('external_tavily', ${idx})">×</button>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-
-          <!-- 3. مرفوعة من المستخدم PDF / نص -->
-          <div class="mcpe-comp-card">
-            <div class="mcpe-comp-head">
-              <strong>📄 مقارنة مرجعية من المستخدم (PDF عبر OCR + متجهات / نص)</strong>
-              <span class="mcpe-count-badge">${c.user_docs.length} / 3</span>
-            </div>
-            <div class="mcpe-upload-row">
-              <input type="text" class="mcpe-input-sm" id="mcpeUserDocTitle" value="${esc(st.userDocTitleInput)}" placeholder="1. اسم الكتاب أو البحث المرفوع…">
-              <label class="btn-secondary-action mcpe-file-label">
-                <span>2. رفع ملف (PDF / TXT)</span>
-                <input type="file" accept=".pdf,.txt,.md" style="display:none;" onchange="mcpEngUploadUserDoc(this)">
-              </label>
-            </div>
-            ${st.uploadProgressText ? `<div class="mcpe-upload-status">${esc(st.uploadProgressText)}</div>` : ''}
-            ${_userDocsCache.length ? `
-              <div class="mcpe-reuse-box">
-                <small style="color:var(--text-muted);">أو اختر من كتبك المحوّلة والمفهرسة سابقًا:</small>
-                <div class="mcpe-reuse-chips">
-                  ${_userDocsCache.slice(0, 8).map(d => {
-                    const picked = c.user_docs.some(x => x.id === d.id);
-                    const ready = d.status === 'done';
-                    return `<button type="button" class="mcpe-chip-btn ${picked ? 'is-on' : ''}" ${ready ? '' : 'disabled'} onclick="mcpEngToggleUserDoc('${esc(d.id)}','${esc(d.name)}')">
-                      ${picked ? '✓ ' : '+ '}${esc(d.name)} ${d.rag_status === 'done' ? '🧠' : ''}
-                    </button>`;
-                  }).join('')}
-                </div>
-              </div>` : ''}
-            <div class="mcpe-selected-list">
-              ${c.user_docs.map((u, idx) => `
-                <div class="mcpe-sel-item">
-                  <span>📄 ${esc(u.name)}</span>
-                  <div style="display:flex; gap:6px; align-items:center;">
-                    <select class="mcpe-mode-sel" onchange="mcpEngSetCompMode('user_docs', ${idx}, this.value)">
-                      <option value="explicit" ${u.mode !== 'silent' ? 'selected' : ''}>مقارنة صريحة</option>
-                      <option value="silent" ${u.mode === 'silent' ? 'selected' : ''}>مقايسة صامتة</option>
-                    </select>
-                    <button type="button" class="mcpe-del-x" onclick="mcpEngRemoveComp('user_docs', ${idx})">×</button>
-                  </div>
-                </div>
-              `).join('')}
-            </div>
-          </div>
-        </div>`;
+        ${rb.mode === 'none'
+          ? `<div class="mcpe-field-box"><small style="color:var(--text-muted);">لن يُستخدم بنش مارك مرجعي مسبق؛ سيُبنى البحث مباشرة من نطاق الفريق والموضوع.</small></div>`
+          : _renderCompSourceCards('reference_benchmark')}`;
     }
 
     if (step === 8) {
+      _ensureDualCompBuckets();
+      const cc = sp.critical_comparison;
+      const hasAny = (cc.internal_shamela.length + cc.external_tavily.length + cc.user_docs.length) > 0;
+      return `
+        <div class="mcpe-step-head">
+          <h4>8️⃣ المقارنة النقدية (تُعقد تلقائيًا بعد اكتمال البحث)</h4>
+          <p>تعقد مقارنة ونقدًا علميًا محكّمًا <strong>بعد اكتمال البحث</strong> بين بحثنا والمصادر المختارة من حيث: <strong>الدقة · الاستيعاب · النقول بالواسطة · النقول الطويلة من كتاب محدد · عدم تخريج الأحاديث ودرجتها · القصور في المسائل وعدم الشمول · المواضع المكررة · ومواضع يجب استكمالها</strong> (بلا تقييد بسقف الوفاة ولا قاعدة الشاملة وحدها).</p>
+        </div>
+
+        <div style="margin-bottom:12px;">
+          <button type="button" class="mcpe-pill ${!hasAny ? 'is-active' : ''}" onclick="mcpEngClearCriticalComp()">🚫 بدون مقارنة نقدية</button>
+        </div>
+
+        ${_renderCompSourceCards('critical_comparison')}`;
+    }
+
+    if (step === 9) {
       const br = sp.issue_briefing || {
         issue_title: sp.issue_title || '',
         classification: '',
@@ -775,7 +895,7 @@
       const sbooks = Array.isArray(br.suggested_books) ? br.suggested_books : [];
       return `
         <div class="mcpe-step-head">
-          <h4>8️⃣ تحديد مسائل البحث</h4>
+          <h4>9️⃣ تحديد مسائل البحث</h4>
           <p>اختر هل تريد مشروعًا عامًا يصلح لأي مسألة مستقبلية، أم مشروعًا مخصّصًا لمسألة بعينها مع استطلاع عميق لمظانّها وفهارس الشاملة وإمكانية إضافة ألفاظ تراثية وفروع وكتب خاصة.</p>
         </div>
         <div class="mcpe-cards-grid cols-2">
@@ -862,10 +982,10 @@
         ` : ''}`;
     }
 
-    if (step === 9) {
+    if (step === 10) {
       return `
         <div class="mcpe-step-head">
-          <h4>9️⃣ أسلوب الإخراج النهائي</h4>
+          <h4>🔟 أسلوب الإخراج النهائي</h4>
           <p>اختر طريقة عرض البحث وضبط الإحالات والاقتباسات.</p>
         </div>
         <div class="mcpe-cards-grid cols-2">
@@ -886,7 +1006,7 @@
         </div>`;
     }
 
-    // Step 10 — بطاقة العقد البحثي
+    // Step 11 — بطاقة العقد البحثي
     if (st.compileBusy) {
       return `<div class="mcpe-loading-center">⚙️ جارٍ تجميع فريق MCP المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…</div>`;
     }
@@ -920,6 +1040,8 @@
           <div><strong>الترجيح:</strong> ${cs.allow_tarjih ? 'مأذون بالترجيح العلمي' : 'عرض محايد بلا ترجيح'}</div>
           <div><strong>الإخراج:</strong> ${cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)'}</div>
           <div><strong>نطاق المسائل:</strong> ${cs.issue_mode === 'specific' && cs.issue_title ? `مسألة معيّنة: «${esc(cs.issue_title)}»` : 'مشروع عام (لأي مسألة)'}</div>
+          <div><strong>📐 المقارنة المرجعية (القدوة):</strong> ${esc(_summarizeRefBench(cs.reference_benchmark || st.spec.reference_benchmark))}</div>
+          <div><strong>⚖️ المقارنة النقدية (بعد البحث):</strong> ${esc(_summarizeCritComp(cs.critical_comparison || st.spec.critical_comparison))}</div>
         </div>
 
         ${dir ? `
@@ -1013,10 +1135,11 @@
     return st.spec.issue_briefing;
   }
 
-  function renderShamelaSearchResults() {
-    const box = document.getElementById('mcpeShamelaResults');
+  function renderShamelaSearchResultsFor(targetKey) {
+    const isRef = targetKey === 'reference_benchmark';
+    const box = document.getElementById(isRef ? 'mcpeShamelaResults' : 'mcpeCritShamelaResults');
     if (!box) return;
-    const q = (st.shamelaSearchQ || '').trim();
+    const q = (isRef ? st.shamelaSearchQ : st.critShamelaSearchQ || '').trim();
     if (q.length < 2) {
       box.innerHTML = `<small style="color:var(--text-muted);">اكتب حرفين على الأقل لتصفية كتب الشاملة…</small>`;
       return;
@@ -1029,7 +1152,7 @@
       return;
     }
     box.innerHTML = list.map(b => `
-      <button type="button" class="mcpe-book-hit" onclick="mcpEngAddShamelaBook(${b.id}, '${esc(b.title).replace(/'/g, "\\'")}')">
+      <button type="button" class="mcpe-book-hit" onclick="mcpEngAddDualShamelaBook('${targetKey}', ${b.id}, '${esc(b.title).replace(/'/g, "\\'")}')">
         <span>#${b.id} ${esc(b.title)}</span>
         <small>${esc(b.author || '')}${b.death ? ` (ت ${b.death}هـ)` : ''}</small>
       </button>
@@ -1074,7 +1197,7 @@
           time_scope: st.spec.time_scope,
           death_max: st.spec.death_max,
           domain_options: st.spec.domain_options,
-          comparisons: st.spec.comparisons,
+          reference_benchmark: st.spec.reference_benchmark,
         }),
       });
       if (!r.ok) throw new Error('تعذر استطلاع المسألة');
@@ -1117,7 +1240,15 @@
       const d = await r.json();
       st.autoMessages.push({ role: 'assistant', content: d.reply || '' });
       if (d.mcp_spec && typeof d.mcp_spec === 'object') {
+        // الحفاظ على ما اختاره المستخدم يدويًا في خطوة البنش مارك والمقارنة النقدية داخل الوضع الآلي
+        const prevRef = st.spec.reference_benchmark;
+        const prevCrit = st.spec.critical_comparison;
         st.spec = Object.assign(freshState().spec, st.spec, d.mcp_spec);
+        const prevRefCustom = prevRef && ((prevRef.internal_shamela || []).length || (prevRef.external_tavily || []).length || (prevRef.user_docs || []).length || prevRef.mode === 'none');
+        if (prevRefCustom) st.spec.reference_benchmark = prevRef;
+        const prevCritCustom = prevCrit && ((prevCrit.internal_shamela || []).length || (prevCrit.external_tavily || []).length || (prevCrit.user_docs || []).length);
+        if (prevCritCustom) st.spec.critical_comparison = prevCrit;
+        _ensureDualCompBuckets();
         st.autoHasSpec = true;
       }
     } catch (e) {
@@ -1130,16 +1261,20 @@
     }
   }
 
-  async function uploadUserDoc(inputEl) {
+  async function uploadUserDocFor(targetKey, inputEl) {
+    _ensureDualCompBuckets();
+    const isRef = targetKey === 'reference_benchmark';
     const file = inputEl && inputEl.files && inputEl.files[0];
     if (!file) return;
-    const titleInp = document.getElementById('mcpeUserDocTitle');
-    const docName = ((titleInp ? titleInp.value : '') || st.userDocTitleInput || file.name.replace(/\.[^.]+$/, '')).trim();
+    const titleInp = document.getElementById(isRef ? 'mcpeUserDocTitle' : 'mcpeCritUserDocTitle');
+    const draftTitle = isRef ? st.userDocTitleInput : st.critUserDocTitleInput;
+    const docName = ((titleInp ? titleInp.value : '') || draftTitle || file.name.replace(/\.[^.]+$/, '')).trim();
     if (!docName) {
       if (typeof showToast === 'function') showToast('اكتب اسم الكتاب أو البحث أولًا', 3000);
       return;
     }
-    st.userDocTitleInput = docName;
+    if (isRef) st.userDocTitleInput = docName; else st.critUserDocTitleInput = docName;
+    st.uploadTarget = targetKey;
     st.uploadProgressText = `⏳ جارٍ رفع «${docName}» وتحويله عبر القارئ الضوئي المحدد في الإعدادات…`;
     renderMcpEngineer();
     try {
@@ -1181,12 +1316,13 @@
               renderMcpEngineer();
             } else {
               clearInterval(_uploadPollTimer); _uploadPollTimer = null;
-              st.uploadProgressText = `✅ «${docName}» جاهز ومفهرس بالمتجهات للمقارنة المرجعية!`;
-              st.spec.comparisons.none = false;
-              if (!st.spec.comparisons.user_docs.some(x => x.id === docId) && st.spec.comparisons.user_docs.length < 3) {
-                st.spec.comparisons.user_docs.push({ id: docId, name: docName, mode: 'explicit' });
+              st.uploadProgressText = `✅ «${docName}» جاهز ومفهرس بالمتجهات!`;
+              const bucket = st.spec[targetKey];
+              if (isRef) bucket.mode = 'custom'; else bucket.none = false;
+              if (!bucket.user_docs.some(x => x.id === docId) && bucket.user_docs.length < 3) {
+                bucket.user_docs.push({ id: docId, name: docName, mode: isRef ? 'silent' : 'explicit' });
               }
-              st.userDocTitleInput = '';
+              if (isRef) st.userDocTitleInput = ''; else st.critUserDocTitleInput = '';
               await refreshUserDocs();
               renderMcpEngineer();
             }
@@ -1322,14 +1458,16 @@
   window.openManuscriptsArchitect = openManuscriptsArchitect;
   window.mcpEngApplyPreset = applyPreset;
   window.mcpEngSwitchMode = function (m) { st.mode = m; if (m === 'custom' && st.step < 1) st.step = 1; renderMcpEngineer(); };
-  window.mcpEngJumpStep = function (n) { st.step = n; if (n === 10) compileContractNow(); else renderMcpEngineer(); };
+  window.mcpEngJumpStep = function (n) { st.step = n; if (n === 11) compileContractNow(); else renderMcpEngineer(); };
   window.mcpEngPrevStep = function () { if (st.step > 1) { st.step--; renderMcpEngineer(); } };
   window.mcpEngNextStep = function () {
-    if (st.step < 9) { st.step++; renderMcpEngineer(); }
-    else { st.step = 10; compileContractNow(); }
+    if (st.step < 10) { st.step++; renderMcpEngineer(); }
+    else { st.step = 11; compileContractNow(); }
   };
-  window.mcpEngGoToContract = function () { st.mode = 'custom'; st.step = 10; compileContractNow(); };
+  window.mcpEngGoToContract = function () { st.mode = 'custom'; st.step = 11; compileContractNow(); };
   window.mcpEngOpenSpecInWizard = function () { st.mode = 'custom'; st.step = 1; renderMcpEngineer(); };
+  window.mcpEngToggleAutoBench = function () { st.autoBenchOpen = !st.autoBenchOpen; renderMcpEngineer(); };
+  window.mcpEngSetAutoBenchTab = function (t) { st.autoBenchTarget = t; renderMcpEngineer(); };
   window.mcpEngSendAuto = sendAutoMessage;
   window.mcpEngRunIssueBrief = runIssueBrief;
   window.mcpEngSaveAndLaunch = saveAndLaunch;
@@ -1373,52 +1511,82 @@
     st.spec.aux_sciences = arr;
     renderMcpEngineer();
   };
-  window.mcpEngClearComparisons = function () {
-    st.spec.comparisons = { none: true, internal_shamela: [], external_tavily: [], user_docs: [] };
-    renderMcpEngineer();
-  };
-  window.mcpEngFilterShamela = function (q) { st.shamelaSearchQ = q; renderShamelaSearchResults(); };
-  window.mcpEngAddShamelaBook = function (id, title) {
-    const arr = st.spec.comparisons.internal_shamela;
-    if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب للمقارنة الداخلية', 2800); return; }
-    if (arr.some(x => x.id === id)) return;
-    st.spec.comparisons.none = false;
-    arr.push({ id, title, mode: 'explicit' });
-    renderMcpEngineer();
-  };
-  window.st_tavily_sync = function (v) { st.tavilyInput = v; };
-  window.mcpEngAddTavily = function () {
-    const arr = st.spec.comparisons.external_tavily;
-    const v = (st.tavilyInput || '').trim();
-    if (!v || arr.length >= 3) return;
-    st.spec.comparisons.none = false;
-    arr.push(v);
-    st.tavilyInput = '';
-    renderMcpEngineer();
-  };
-  window.mcpEngToggleUserDoc = function (id, name) {
-    const arr = st.spec.comparisons.user_docs;
-    const idx = arr.findIndex(x => x.id === id);
-    if (idx >= 0) arr.splice(idx, 1);
-    else {
-      if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب مرفوعة للمقارنة', 2800); return; }
-      st.spec.comparisons.none = false;
-      arr.push({ id, name, mode: 'explicit' });
+  window.mcpEngSetRefBenchMode = function (mode) {
+    _ensureDualCompBuckets();
+    st.spec.reference_benchmark.mode = mode;
+    if (mode === 'auto' || mode === 'none') {
+      st.spec.reference_benchmark.internal_shamela = [];
+      st.spec.reference_benchmark.external_tavily = [];
+      st.spec.reference_benchmark.user_docs = [];
     }
     renderMcpEngineer();
   };
-  window.mcpEngSetCompMode = function (bucket, idx, mode) {
-    if (st.spec.comparisons[bucket] && st.spec.comparisons[bucket][idx]) {
-      st.spec.comparisons[bucket][idx].mode = mode;
-    }
-  };
-  window.mcpEngRemoveComp = function (bucket, idx) {
-    if (st.spec.comparisons[bucket]) st.spec.comparisons[bucket].splice(idx, 1);
-    const c = st.spec.comparisons;
-    if (!c.internal_shamela.length && !c.external_tavily.length && !c.user_docs.length) c.none = true;
+  window.mcpEngClearCriticalComp = function () {
+    st.spec.critical_comparison = { none: true, internal_shamela: [], external_tavily: [], user_docs: [] };
     renderMcpEngineer();
   };
-  window.mcpEngUploadUserDoc = uploadUserDoc;
+  window.mcpEngFilterShamelaFor = function (targetKey, q) {
+    if (targetKey === 'reference_benchmark') st.shamelaSearchQ = q;
+    else st.critShamelaSearchQ = q;
+    ensureBooksCatalog().then(() => renderShamelaSearchResultsFor(targetKey));
+  };
+  window.mcpEngAddDualShamelaBook = function (targetKey, id, title) {
+    _ensureDualCompBuckets();
+    const bucket = st.spec[targetKey];
+    if (bucket.internal_shamela.length >= 3) {
+      if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب من الشاملة', 2800);
+      return;
+    }
+    if (bucket.internal_shamela.some(x => x.id === id)) return;
+    if (targetKey === 'reference_benchmark') bucket.mode = 'custom';
+    else bucket.none = false;
+    bucket.internal_shamela.push({ id, title, mode: targetKey === 'reference_benchmark' ? 'silent' : 'explicit' });
+    renderMcpEngineer();
+  };
+  window.mcpEngSyncTavily = function (targetKey, v) {
+    if (targetKey === 'reference_benchmark') st.tavilyInput = v;
+    else st.critTavilyInput = v;
+  };
+  window.mcpEngAddDualTavily = function (targetKey) {
+    _ensureDualCompBuckets();
+    const isRef = targetKey === 'reference_benchmark';
+    const bucket = st.spec[targetKey];
+    const v = String(isRef ? st.tavilyInput : st.critTavilyInput || '').trim();
+    if (!v || bucket.external_tavily.length >= 3) return;
+    if (isRef) { bucket.mode = 'custom'; st.tavilyInput = ''; }
+    else { bucket.none = false; st.critTavilyInput = ''; }
+    bucket.external_tavily.push(v);
+    renderMcpEngineer();
+  };
+  window.mcpEngToggleDualUserDoc = function (targetKey, id, name) {
+    _ensureDualCompBuckets();
+    const isRef = targetKey === 'reference_benchmark';
+    const bucket = st.spec[targetKey];
+    const idx = bucket.user_docs.findIndex(x => x.id === id);
+    if (idx >= 0) {
+      bucket.user_docs.splice(idx, 1);
+    } else {
+      if (bucket.user_docs.length >= 3) {
+        if (typeof showToast === 'function') showToast('الحد الأقصى 3 ملفات مرفوعة', 2800);
+        return;
+      }
+      if (isRef) bucket.mode = 'custom'; else bucket.none = false;
+      bucket.user_docs.push({ id, name, mode: isRef ? 'silent' : 'explicit' });
+    }
+    renderMcpEngineer();
+  };
+  window.mcpEngRemoveDualComp = function (targetKey, listKey, idx) {
+    _ensureDualCompBuckets();
+    const bucket = st.spec[targetKey];
+    if (bucket && Array.isArray(bucket[listKey])) bucket[listKey].splice(idx, 1);
+    const total = bucket.internal_shamela.length + bucket.external_tavily.length + bucket.user_docs.length;
+    if (!total) {
+      if (targetKey === 'reference_benchmark') bucket.mode = 'auto';
+      else bucket.none = true;
+    }
+    renderMcpEngineer();
+  };
+  window.mcpEngUploadUserDocFor = uploadUserDocFor;
   window.mcpEngSyncDraft = function (k, v) { st[k] = v; };
   window.mcpEngAddBriefItem = function (field) {
     const key = field === 'classical_anchors' ? 'issueAnchorInput' : 'issueSubInput';

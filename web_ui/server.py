@@ -16519,20 +16519,230 @@ def _fts_fetch_passages_for_books(
     return out
 
 
+def _split_mcp_contract_comparisons(contract: Optional[Dict[str, Any]]) -> Tuple[Dict[str, Any], Dict[str, Any]]:
+    """فصل المقارنتين في العقد البحثي (1.12.5):
+    1) المقارنة المرجعية (reference_benchmark): القدوة والـ Benchmark في ضبط خطة البحث وفروعه واستيعابه
+       (تلقائي حسب الفن مثل الموسوعة الفقهية الكويتية للفقه، أو مخصص من الشاملة / الإنترنت / رفع المستخدم، أو بدون).
+    2) المقارنة النقدية (critical_comparison): تُعقد بعد اكتمال البحث للمقارنة والنقد بين البحثين في الدقة
+       والاستيعاب والنقول بالواسطة والإطالة من كتاب محدد وتخريج الأحاديث ودرجتها والقصور والتكرار ومواضع الاستكمال.
+    يحافظ على التوافق التلقائي مع العقود السابقة التي خزّنت الحقل القديم `comparisons` فقط."""
+    c = contract if isinstance(contract, dict) else {}
+    raw_ref = c.get("reference_benchmark") if isinstance(c.get("reference_benchmark"), dict) else None
+    raw_crit = c.get("critical_comparison") if isinstance(c.get("critical_comparison"), dict) else None
+    legacy = c.get("comparisons") if isinstance(c.get("comparisons"), dict) else {}
+
+    def _clean_shamela(items: Any) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        for it in (items or [])[:3]:
+            if not isinstance(it, dict):
+                continue
+            bid = _book_id_value(it.get("id") or it.get("book_id"))
+            if not bid or bid in seen:
+                continue
+            seen.add(bid)
+            out.append({
+                "id": bid,
+                "title": str(it.get("title") or "").strip(),
+                "mode": str(it.get("mode") or "silent").strip().lower(),
+            })
+        return out
+
+    def _clean_tavily(items: Any) -> List[str]:
+        out: List[str] = []
+        for x in (items or [])[:3]:
+            s = str(x.get("query") or x.get("title") or "").strip() if isinstance(x, dict) else str(x or "").strip()
+            if s and s not in out:
+                out.append(s)
+        return out
+
+    def _clean_udocs(items: Any) -> List[Dict[str, Any]]:
+        out: List[Dict[str, Any]] = []
+        seen = set()
+        for it in (items or [])[:3]:
+            if not isinstance(it, dict):
+                continue
+            did = str(it.get("id") or it.get("doc_id") or "").strip()
+            if not did or did in seen:
+                continue
+            seen.add(did)
+            out.append({
+                "id": did,
+                "name": str(it.get("name") or it.get("title") or "مرجع المستخدم").strip(),
+                "mode": str(it.get("mode") or "silent").strip().lower(),
+            })
+        return out
+
+    if raw_ref is not None:
+        r_sh = _clean_shamela(raw_ref.get("internal_shamela"))
+        r_tv = _clean_tavily(raw_ref.get("external_tavily"))
+        r_ud = _clean_udocs(raw_ref.get("user_docs"))
+        r_mode = str(raw_ref.get("mode") or "").strip().lower()
+        if r_mode not in ("auto", "custom", "none"):
+            r_mode = "custom" if (r_sh or r_tv or r_ud) else ("none" if raw_ref.get("none") else "auto")
+        ref_bench = {
+            "mode": r_mode,
+            "internal_shamela": r_sh,
+            "external_tavily": r_tv,
+            "user_docs": r_ud,
+        }
+    else:
+        # ترحيل تلقائي من العقد القديم: عناصر silent -> مقارنة مرجعية
+        r_sh = [x for x in _clean_shamela(legacy.get("internal_shamela")) if x.get("mode") == "silent"]
+        r_ud = [x for x in _clean_udocs(legacy.get("user_docs")) if x.get("mode") == "silent"]
+        ref_bench = {
+            "mode": "custom" if (r_sh or r_ud) else "auto",
+            "internal_shamela": r_sh,
+            "external_tavily": [],
+            "user_docs": r_ud,
+        }
+
+    if raw_crit is not None:
+        c_sh = _clean_shamela(raw_crit.get("internal_shamela"))
+        c_tv = _clean_tavily(raw_crit.get("external_tavily"))
+        c_ud = _clean_udocs(raw_crit.get("user_docs"))
+        has_c = bool(c_sh or c_tv or c_ud)
+        crit_comp = {
+            "none": (not has_c) or bool(raw_crit.get("none") and not has_c),
+            "internal_shamela": c_sh,
+            "external_tavily": c_tv,
+            "user_docs": c_ud,
+        }
+    else:
+        # ترحيل تلقائي من العقد القديم: عناصر explicit + external_tavily -> مقارنة نقدية بعد اكتمال البحث
+        c_sh = [x for x in _clean_shamela(legacy.get("internal_shamela")) if x.get("mode") != "silent"]
+        c_tv = _clean_tavily(legacy.get("external_tavily"))
+        c_ud = [x for x in _clean_udocs(legacy.get("user_docs")) if x.get("mode") != "silent"]
+        has_c = bool(c_sh or c_tv or c_ud)
+        crit_comp = {
+            "none": not has_c,
+            "internal_shamela": c_sh,
+            "external_tavily": c_tv,
+            "user_docs": c_ud,
+        }
+
+    return ref_bench, crit_comp
+
+
 def _build_pre_research_benchmark(
     query: str,
     api_key: str,
     model_id: str = "",
     death_max: Optional[int] = None,
     research_type: str = "",
+    reference_benchmark: Optional[Dict[str, Any]] = None,
+    owner_id: str = "admin",
+    tavily_key: str = "",
 ) -> Dict[str, Any]:
-    """بناء خطة وبنش مارك مسبق قبل بدء الوكلاء:
-    - في الأبحاث التفسيرية: يستطلع أمهات التفسير والوقف والإعراب (الطبري #2839، القرطبي #5614، ابن عطية #6116،
-      البحر المحيط #6083، إيضاح الوقف #5077، الدر المصون #3225) لبناء خطة تفسيرية سباعية دقيقة ومراسي الآية.
-    - في الأبحاث الفقهية: يستطلع الموسوعة الفقهية الكويتية (#4278 — للاستدلال الداخلي فقط دون ذكرها)
-      مع بداية المجتهد (#5841) والأوسط (#5653) والاستذكار (#1478) والإشراف (#5068)."""
+    """بناء خطة وبنش مارك مسبق (المقارنة المرجعية — القدوة) قبل بدء الوكلاء (1.12.5):
+    - إن حدّد الباحث بنش مارك مرجعي مخصص (من الشاملة أو الإنترنت عبر تافيلي أو رفع المستخدم PDF/نص)،
+      تُبنى خطة البحث والفروع والمراسي منه مباشرة كقدوة علمية.
+    - إن اختار «بدون» (mode=none) تُتجاوز المقايسة الصامتة.
+    - وإلا يعمل التلقائي حسب الفن: أمهات التفسير والوقف للتفسير، والموسوعة الفقهية الكويتية (#4278)
+      مع أمهات الخلاف (بداية المجتهد، الأوسط، الاستذكار، الإشراف) للفقه."""
     if not (query or "").strip() or not (api_key or "").strip():
         return {}
+    rb = reference_benchmark if isinstance(reference_benchmark, dict) else {}
+    rb_mode = str(rb.get("mode") or "auto").strip().lower()
+    if rb_mode == "none":
+        return {"_mode": "none", "_custom_bench": False}
+
+    # 1) البنش مارك المرجعي المخصص (من الشاملة / الإنترنت / رفع المستخدم)
+    rb_sh = [b for b in (rb.get("internal_shamela") or []) if isinstance(b, dict) and _book_id_value(b.get("id") or b.get("book_id"))]
+    rb_tv = [str(x).strip() for x in (rb.get("external_tavily") or []) if str(x).strip()]
+    rb_ud = [u for u in (rb.get("user_docs") or []) if isinstance(u, dict) and str(u.get("id") or u.get("doc_id") or "").strip()]
+    if rb_sh or rb_tv or rb_ud:
+        _custom_ctx: List[str] = []
+        _bench_sources_used: List[str] = []
+        _toks_c = [w for w in re.findall(r"[\u0621-\u064A]{2,}", query) if w not in ("حكم", "مسألة", "مسالة", "في", "من", "على", "عن", "إلى", "الى", "ما", "هل")]
+        _q_c = [query.strip()]
+        if len(_toks_c) >= 2:
+            _q_c.append(" ".join(_toks_c[:3]))
+        for b in rb_sh[:3]:
+            bid = _book_id_value(b.get("id") or b.get("book_id"))
+            bt = str(b.get("title") or f"كتاب #{bid}").strip()
+            try:
+                hits = _fts_fetch_passages_for_books(_q_c, [bid], 3, 4, "بنش مارك مرجعي مخصص", "words", None)
+                if hits:
+                    _bench_sources_used.append(f"الشاملة: {bt}")
+                    _custom_ctx.append(f"### مرجع القدوة (الشاملة — «{bt}» — لبناء الخطة واستيعاب الفروع فقط):")
+                    for h in hits[:4]:
+                        _custom_ctx.append(f"- ({h.get('part')}-{h.get('page')}): {str(h.get('snippet') or '')[:1500]}")
+            except Exception:
+                pass
+        if rb_tv and tavily_key:
+            for tq in rb_tv[:3]:
+                try:
+                    tres = _tavily_search_sync(f"{tq} {query}"[:300], tavily_key, max_results=4, timeout=20, search_depth="basic")
+                    t_results = (tres or {}).get("results") or []
+                    if t_results:
+                        _bench_sources_used.append(f"الإنترنت: {tq}")
+                        _custom_ctx.append(f"### مرجع القدوة (الإنترنت — «{tq}» — لبناء الخطة واستيعاب الفروع فقط):")
+                        for r in t_results[:3]:
+                            _custom_ctx.append(f"- {r.get('title', '')}: {str(r.get('content') or '')[:900]}")
+                except Exception:
+                    pass
+        if rb_ud:
+            try:
+                import doc_convert
+                for ud in rb_ud[:3]:
+                    did = str(ud.get("id") or ud.get("doc_id") or "").strip()
+                    dname = str(ud.get("name") or "مرجع المستخدم").strip()
+                    rc = doc_convert.relevant_context(did, owner_id, query)
+                    txt = ""
+                    if isinstance(rc, dict):
+                        txt = str(rc.get("context") or rc.get("text") or "").strip()
+                        if not txt and isinstance(rc.get("chunks"), list):
+                            txt = "\n".join(str(c.get("text") or c)[:900] for c in rc["chunks"][:5])
+                    elif isinstance(rc, str):
+                        txt = rc.strip()
+                    if txt:
+                        _bench_sources_used.append(f"مرجع مرفوع: {dname}")
+                        _custom_ctx.append(f"### مرجع القدوة (مرجع المستخدم «{dname}» — لبناء الخطة واستيعاب الفروع فقط):\n{txt[:3600]}")
+            except Exception as _rb_ud_err:
+                print(f"📐 [Custom Benchmark UserDocs] {_rb_ud_err}", flush=True)
+
+        if _custom_ctx:
+            _sys_cb = (
+                "أنت مهندس خطة البحث العلمي والمقارنة المرجعية القدوة (Reference Benchmark Architect). لا تكتب بحثًا.\n"
+                "مهمتك قبل انطلاق فريق الوكلاء: استخلص من مادة المرجع القدوة (البنش مارك) المرفقة خريطة قياس دقيقة بصيغة JSON صافية تضم:\n"
+                '{\n'
+                '  "plan_outline": "خطة بحث محكمة ومنهجية مستفيدة من ترتيب واستيعاب المرجع القدوة بلا ذكر اسمه في المتن",\n'
+                '  "sub_issues": ["كل فرع ومسألة فرعية وردت في المرجع القدوة وتتصل بالمسألة المطروحة"],\n'
+                '  "required_hadiths": ["ألفاظ قصيرة 2-4 كلمات لكل حديث محوري في المسألة"],\n'
+                '  "required_athars_salaf": ["ألفاظ قصيرة 2-4 كلمات لكل أثر سلف أو قول إمام محوري"],\n'
+                '  "required_roots": ["جذور ثلاثية لأهم المصطلحات اللغوية في المسألة"],\n'
+                '  "classical_anchors": ["عبارات تراثية قصيرة 2-4 كلمات من لغة المصنفين للبحث في الشاملة"]\n'
+                '}\n'
+                "أخرج JSON صافيًا فقط بلا شروح خارجه."
+            )
+            _use_model = model_id or "google/gemini-3.8-flash"
+            try:
+                _raw = call_openrouter_raw(
+                    model_id=_use_model,
+                    messages=[
+                        {"role": "system", "content": _sys_cb},
+                        {"role": "user", "content": f"المسألة: {query}\n\n" + "\n".join(_custom_ctx)},
+                    ],
+                    api_key=api_key,
+                    temperature=0.1,
+                    max_tokens=1300,
+                    timeout=32,
+                    thinking_level="low",
+                ) or ""
+                _jm = re.search(r"\{[\s\S]*\}", _raw)
+                if _jm:
+                    _parsed = json.loads(_jm.group(0))
+                    if isinstance(_parsed, dict):
+                        _parsed["_mode"] = "custom_benchmark"
+                        _parsed["_custom_bench"] = True
+                        _parsed["_bench_sources"] = _bench_sources_used
+                        _parsed["_kuwaiti_hits"] = len(rb_sh)
+                        _parsed["_khilaf_hits"] = len(rb_tv) + len(rb_ud)
+                        return _parsed
+            except Exception as _cbe:
+                print(f"📐 [Custom Benchmark] تعذر بناء المقايسة المخصصة: {_cbe}", flush=True)
+
     _rt = str(research_type or "").strip().lower()
     _is_tafsir_q = (
         _rt == "tafsir"
@@ -28247,6 +28457,560 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
         raise HTTPException(status_code=502, detail=f"تعذر إتمام التحليل والنقد: {str(exc)[:260]}")
 
 
+def _scan_research_critical_metrics(raw_html: str) -> Dict[str, Any]:
+    """فحص حتمي تمهيدي لنص البحث المكتمل قبل المقارنة النقدية (1.12.5):
+    يرصد مؤشرات موضوعية: النقول الطويلة من كتاب محدد، الإفراط في مصدر واحد،
+    إشارات النقول بالواسطة، الأحاديث بلا تخريج أو بلا بيان درجة، والمواضع المكررة."""
+    html = str(raw_html or "")
+    m_hr = re.search(r"<hr\b[^>]*>", html, flags=re.I)
+    body_html = html[:m_hr.start()] if m_hr else html
+    tail_html = html[m_hr.start():] if m_hr else ""
+    body_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body_html)).strip()
+
+    # 1) تركّز الإحالات في كتاب واحد (مؤشر الإفراط في مصدر محدد)
+    book_counts: Dict[str, int] = {}
+    for bm in re.finditer(r'data-book="([^"]+)"', html):
+        bname = bm.group(1).strip()
+        if bname:
+            book_counts[bname] = book_counts.get(bname, 0) + 1
+    total_stamps = sum(book_counts.values())
+    heavy_books = []
+    for bk, cnt in sorted(book_counts.items(), key=lambda x: -x[1])[:5]:
+        pct = round(100.0 * cnt / total_stamps, 1) if total_stamps else 0.0
+        if cnt >= 5 and pct >= 22.0:
+            heavy_books.append({"book": bk, "count": cnt, "pct": pct})
+
+    # 2) نقول طويلة جدًا بين علامتي تنصيص (> 420 حرفًا)
+    long_quotes = []
+    for qm in re.finditer(r"«([^»]{420,})»", body_plain):
+        qtxt = qm.group(1).strip()
+        long_quotes.append({"chars": len(qtxt), "excerpt": qtxt[:140] + "…"})
+    long_quotes = long_quotes[:8]
+
+    # 3) إشارات نقول بالواسطة
+    mediated_signals = []
+    for mm in re.finditer(
+        r"([^.،؛\n]{0,60}(?:نقله\s+عنه|نقله\s+ابن|بواسطة|نقلًا\s+عن|كما\s+نقله|حكاه\s+عنه\s+في|وذكره\s+عنه)[^.؛\n]{0,80})",
+        body_plain,
+    ):
+        s = mm.group(1).strip()
+        if s and s not in mediated_signals:
+            mediated_signals.append(s[:160])
+    mediated_signals = mediated_signals[:8]
+
+    # 4) مواضع مكررة (تكرار جُمل ذات 9+ كلمات متطابقة داخل المتن)
+    words = re.findall(r"[\u0621-\u064A]{2,}", body_plain)
+    ngram_pos: Dict[str, int] = {}
+    repeated_phrases: List[str] = []
+    seen_rep = set()
+    for i in range(0, max(0, len(words) - 9), 3):
+        ng = " ".join(words[i:i + 9])
+        if ng in ngram_pos and (i - ngram_pos[ng]) >= 25:
+            if ng not in seen_rep:
+                seen_rep.add(ng)
+                repeated_phrases.append(ng)
+                if len(repeated_phrases) >= 8:
+                    break
+        else:
+            ngram_pos[ng] = i
+
+    # 5) مؤشرات أحاديث وردت بلا ألفاظ تخريج أو بلا بيان درجة قريبة
+    hadith_mentions = len(re.findall(r"(?:قال\s+رسول\s+الله|قال\s+النبي|عن\s+أبي\s+هريرة|عن\s+ابن\s+عمر|حديث\s+«|رواه|أخرجه)", body_plain))
+    grading_mentions = len(re.findall(r"(?:صحيح|متفق\s+عليه|أخرجه\s+البخاري|أخرجه\s+مسلم|إسناده\s+صحيح|حسن|ضعيف|منكر|معلول|مضطرب|موقوف|مرسل|لا\s+يصح|صححه|ضعفه)", body_plain + " " + re.sub(r"<[^>]+>", " ", tail_html)))
+
+    return {
+        "total_stamps": total_stamps,
+        "heavy_books": heavy_books,
+        "long_quotes_count": len(long_quotes),
+        "long_quotes": long_quotes,
+        "mediated_signals": mediated_signals,
+        "repeated_phrases": repeated_phrases,
+        "hadith_mentions": hadith_mentions,
+        "grading_mentions": grading_mentions,
+    }
+
+
+def _fetch_critical_comparison_materials(
+    critical_spec: Dict[str, Any],
+    question: str,
+    *,
+    owner_id: str = "admin",
+    tavily_key: str = "",
+    anchors: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """استرجاع مادة المقارنة النقدية الثرية من جميع المصادر المطلوبة (1.12.5):
+    - كتب الشاملة الداخلية: بلا أي تقييد بسقف الوفاة (death_max=None) مع فهرس الكتاب + حتى 10 مواضع مفصّلة
+    - المصادر الخارجية عبر تافيلي: بحث متقدم (search_depth=advanced) بلا تقييد بقاعدة المكتبة الحاكمة
+    - ملفات المستخدم المرفوعة (PDF/نص): مقاطع متجهية/نصية ثرية."""
+    cs = critical_spec if isinstance(critical_spec, dict) else {}
+    q_clean = str(question or "").strip()
+    extra_anchors = [str(a).strip() for a in (anchors or []) if str(a).strip()]
+    q_list = [q_clean] + [a for a in extra_anchors[:5] if a != q_clean]
+    q_list = [x for x in q_list if x] or ["المسألة"]
+
+    materials: List[Dict[str, Any]] = []
+
+    # 1) كتب الشاملة الداخلية (حتى 3 كتب — بلا تقييد بسقف الوفاة!)
+    for ib in (cs.get("internal_shamela") or [])[:3]:
+        if not isinstance(ib, dict):
+            continue
+        bid = _book_id_value(ib.get("id") or ib.get("book_id"))
+        btitle = str(ib.get("title") or "").strip()
+        if not bid:
+            continue
+        snippets: List[str] = []
+        toc_lines: List[str] = []
+        # أ) فهرس الكتاب أو عناوينه لإدراك بنية الكتاب المقارَن ومسائله كاملة
+        try:
+            toc_res = shamela_local_mcp.execute_mcp_tool("get_book_toc", {"book_id": bid, "limit": 60})
+            if isinstance(toc_res, dict):
+                for item in (toc_res.get("toc") or toc_res.get("headings") or toc_res.get("results") or [])[:45]:
+                    if isinstance(item, dict):
+                        ht = str(item.get("title") or item.get("heading") or item.get("text") or "").strip()
+                        pg = item.get("page") or item.get("page_num") or ""
+                        if ht:
+                            toc_lines.append(f"- {ht}" + (f" (ص {pg})" if pg else ""))
+        except Exception:
+            pass
+        if not toc_lines:
+            try:
+                h_res = shamela_local_mcp.execute_mcp_tool("search_headings", {"query": q_clean[:120], "book_ids": [bid], "limit": 15})
+                for item in ((h_res or {}).get("results") or [])[:15]:
+                    ht = str(item.get("snippet") or item.get("heading") or "").strip()
+                    if ht:
+                        toc_lines.append(f"- {ht[:180]}")
+            except Exception:
+                pass
+        # ب) استخراج مواضع مفصّلة (حتى 10 مواضع، كل موضع حتى 1500 حرف)
+        try:
+            hits = _fts_fetch_passages_for_books(
+                q_list, [bid], limit_per_book=10, max_total=10,
+                layer_label="مقارنة نقدية داخلية", mode="words", death_max=None,
+            )
+            for h in (hits or [])[:10]:
+                if not btitle and h.get("title"):
+                    btitle = str(h.get("title")).strip()
+                loc = f"({h.get('part')}-{h.get('page')})" if h.get("part") else f"ص ({h.get('page')})"
+                snippets.append(f"[{loc}]: {str(h.get('snippet') or '')[:1500]}")
+        except Exception as _sh_err:
+            print(f"⚖️ [CriticalCompare Shamela #{bid}] {_sh_err}", flush=True)
+        # ج) إذا كان الكتاب رسالة مفردة في المسألة ولم يرجع FTS مواضع كافية، نقرأ أوائل صفحاته مباشرة
+        if len(snippets) < 3:
+            try:
+                pgs = shamela_local_mcp.execute_mcp_tool("read_book_pages", {"book_id": bid, "page_from": 1, "page_to": 8})
+                for p in ((pgs or {}).get("pages") or [])[:6]:
+                    txt = str(p.get("text") or p.get("content") or "").strip()
+                    if txt:
+                        loc = f"({p.get('part')}-{p.get('page')})" if p.get("part") else f"ص ({p.get('page')})"
+                        snippets.append(f"[{loc}]: {txt[:1400]}")
+            except Exception:
+                pass
+
+        body_parts = []
+        if toc_lines:
+            body_parts.append("فهرس وعناوين أبواب الكتاب المقارَن:\n" + "\n".join(toc_lines[:35]))
+        if snippets:
+            body_parts.append("مقاطع مختارة من نص الكتاب المقارَن:\n" + "\n\n".join(snippets[:10]))
+        materials.append({
+            "kind": "shamela",
+            "id": bid,
+            "title": btitle or f"كتاب الشاملة #{bid}",
+            "meta": f"الشاملة #{bid}",
+            "retrieved_count": len(snippets),
+            "text": "\n\n".join(body_parts)[:13000],
+        })
+
+    # 2) مصادر خارجية عبر تافيلي (حتى 3 موضوعات/نصوص — مثل نصوص التوراة أو أبحاث خارجية)
+    ext_items = [str(x).strip() for x in (cs.get("external_tavily") or []) if str(x).strip()][:3]
+    for ext_q in ext_items:
+        t_blocks: List[str] = []
+        urls_used: List[str] = []
+        if tavily_key:
+            queries_to_try = [ext_q]
+            if q_clean and q_clean not in ext_q and len(ext_q) < 60:
+                queries_to_try.append(f"{ext_q} {q_clean}"[:260])
+            # إن كان الطلب يتعلق بنصوص التوراة/العهد القديم، نُضيف استعلامًا مباشرًا لنص سفر التكوين
+            if re.search(r"التوراة|سفر\s+التكوين|العهد\s+القديم|الكتاب\s+المقدس", ext_q + " " + q_clean):
+                queries_to_try.append("سفر التكوين الإصحاح الأول خلق الله الإنسان على صورته كشبهنا النص العبري والعربي")
+            seen_u = set()
+            for tq in queries_to_try[:2]:
+                try:
+                    tres = _tavily_search_sync(tq[:300], tavily_key, max_results=5, timeout=24, search_depth="advanced")
+                    for r in ((tres or {}).get("results") or []):
+                        u = str(r.get("url") or "").strip()
+                        if u and u in seen_u:
+                            continue
+                        if u:
+                            seen_u.add(u)
+                            urls_used.append(u)
+                        ttl = str(r.get("title") or "").strip()
+                        cnt = str(r.get("content") or "").strip()
+                        if cnt:
+                            t_blocks.append(f"- العنوان: {ttl}\n  الرابط: {u}\n  النص: {cnt[:1400]}")
+                except Exception as _tv_err:
+                    print(f"⚖️ [CriticalCompare Tavily] {_tv_err}", flush=True)
+        else:
+            t_blocks.append("(تنبيه: مفتاح Tavily غير مضبوط في الإعدادات — استعن بما هو ثابت ومعلوم بدقة حول النص المطلوب مع التنبيه على عدم توفر جلب حي من الويب.)")
+        materials.append({
+            "kind": "tavily",
+            "title": ext_q,
+            "meta": f"مقارنة خارجية عبر تافيلي ({len(urls_used)} مصدرًا)" if urls_used else "مقارنة خارجية عبر تافيلي",
+            "retrieved_count": len(t_blocks),
+            "urls": urls_used[:6],
+            "text": "\n\n".join(t_blocks[:8])[:10000],
+        })
+
+    # 3) أبحاث/كتب مرفوعة من المستخدم (PDF عبر OCR + متجهات / نص)
+    user_docs = (cs.get("user_docs") or [])[:3]
+    if user_docs:
+        try:
+            import doc_convert
+            for ud in user_docs:
+                if not isinstance(ud, dict):
+                    continue
+                did = str(ud.get("id") or ud.get("doc_id") or "").strip()
+                dname = str(ud.get("name") or "مرجع المستخدم").strip()
+                if not did:
+                    continue
+                rc = doc_convert.relevant_context(did, owner_id, q_clean or dname)
+                txt = ""
+                n_chunks = 0
+                if isinstance(rc, dict):
+                    txt = str(rc.get("context") or rc.get("text") or "").strip()
+                    if isinstance(rc.get("chunks"), list):
+                        n_chunks = len(rc["chunks"])
+                        if not txt:
+                            txt = "\n\n".join(str(c.get("text") or c)[:1400] for c in rc["chunks"][:8])
+                elif isinstance(rc, str):
+                    txt = rc.strip()
+                    n_chunks = 1 if txt else 0
+                materials.append({
+                    "kind": "user_doc",
+                    "id": did,
+                    "title": dname,
+                    "meta": f"مرجع المستخدم المرفوع ({n_chunks} مقطعًا)",
+                    "retrieved_count": n_chunks,
+                    "text": txt[:12000],
+                })
+        except Exception as _ud_err:
+            print(f"⚖️ [CriticalCompare UserDocs] {_ud_err}", flush=True)
+
+    return materials
+
+
+def _run_critical_comparison_sync(
+    *,
+    question: str,
+    research_html: str,
+    critical_spec: Dict[str, Any],
+    api_key: str,
+    owner_id: str = "admin",
+    tavily_key: str = "",
+    model_id: str = "",
+    anchors: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """تنفيذ المقارنة النقدية الشاملة بعد اكتمال البحث (1.12.5):
+    يعقد مقارنة ونقدًا محكّمًا بين بحثنا والمصادر المقارَنة (من الشاملة أو الإنترنت أو رفع المستخدم)
+    في جميع المحاور المطلوبة: الدقة، الاستيعاب، النقول بالواسطة، النقول الطويلة من كتاب محدد،
+    عدم تخريج الأحاديث، عدم بيان درجة الأحاديث، القصور في المسائل وعدم الشمول، المواضع المكررة،
+    ومواضع يجب استكمالها في البحث."""
+    t0 = time.monotonic()
+    materials = _fetch_critical_comparison_materials(
+        critical_spec, question, owner_id=owner_id, tavily_key=tavily_key, anchors=anchors,
+    )
+    if not materials:
+        return {"status": "empty", "overall_verdict": "لم تُحدَّد مصادر للمقارنة النقدية."}
+
+    pre_scan = _scan_research_critical_metrics(research_html)
+    plain_research = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(research_html or ""))).strip()[:36000]
+
+    mat_blocks: List[str] = []
+    for idx, m in enumerate(materials, 1):
+        mat_blocks.append(
+            f"=== [المصدر المقارَن #{idx} | النوع: {m.get('kind')} | العنوان: {m.get('title')} | {m.get('meta')}] ===\n"
+            + (m.get("text") or "(لم يُسترجع نص مباشر من هذا المصدر)")
+        )
+    materials_str = "\n\n".join(mat_blocks)[:30000]
+
+    scan_hint = json.dumps(pre_scan, ensure_ascii=False)
+    use_model = normalize_model_id(model_id or "google/gemini-4-neon")
+
+    sys_prompt = (
+        "أنت ناقد علمي ومحكّم مقارن صارم في العلوم الشرعية والتراثية (Critical Comparison & Audit Judge).\n"
+        "مهمتك بعد اكتمال البحث: عقد **مقارنة نقدية شاملة وموضوعية** بين «بحثنا المكتمل» وبين كل «مصدر مقارَن» مُرفق "
+        "(سواء كان كتابًا من الشاملة ولو كان معاصرًا ككتب الشيخ حمود التويجري، أو نصًا/مبحثًا خارجيًا من الإنترنت مثل نصوص التوراة في سياق كلام ابن تيمية وابن قتيبة، أو بحثًا مرفوعًا من المستخدم).\n"
+        "ضوابط صارمة:\n"
+        "1) هذه مرحلة نقد ومقارنة لاحقة لاختتام البحث، فلا تُقصِ أي مصدر مقارَن بسبب تاريخ وفاة مؤلفه ولا بسبب كونه خارج الشاملة.\n"
+        "2) قارن كل مصدر مقارَن على حدة بدقة، مع ذكر الشواهد والأمثلة المحددة من البحثين (أرقام الحواشي أو الفقرات أو نصوص المصدر المقارَن).\n"
+        "3) استوفِ جميع محاور النقد العشرة بصراحة وأمانة علمية دون مجاملة ولا اختلاق:\n"
+        "   - الدقة العلمية والتوثيقية (accuracy_notes)\n"
+        "   - الاستيعاب والقصور في المسائل وعدم شمول البحث (coverage_gaps)\n"
+        "   - النقول بالواسطة (mediated_quotes)\n"
+        "   - نقول طويلة جدًا من كتاب محدد أو إفراط في مصدر واحد (long_single_book_quotes)\n"
+        "   - عدم تخريج الأحاديث والآثار (missing_takhrij)\n"
+        "   - عدم بيان درجة الأحاديث (missing_grading)\n"
+        "   - مواضع مكررة داخل البحث (redundancies)\n"
+        "   - مواضع يجب استكمالها في البحث — بصيغ استدراك عملية واضحة يمكن للباحث إرسالها مباشرة (completion_points)\n"
+        "4) أخرج JSON صالحًا صافيًا فقط (بلا أي نص خارج JSON) بهذه البنية الحرفية:\n"
+        "{\n"
+        '  "overall_verdict": "حكم مقارن نقدي شامل في 3-4 جمل يوازن بين بحثنا والمصادر المقارَنة",\n'
+        '  "scores": {"accuracy": 0-100, "coverage": 0-100, "rigor": 0-100},\n'
+        '  "sources_compared": [\n'
+        '    {\n'
+        '      "kind": "shamela|tavily|user_doc",\n'
+        '      "title": "اسم الكتاب أو الموضوع المقارَن",\n'
+        '      "meta": "معرّف المصدر",\n'
+        '      "agreements": ["مواطن الاتفاق بين بحثنا والمصدر المقارَن"],\n'
+        '      "our_advantages": ["ما تميّز به بحثنا وتفوّق فيه على المصدر المقارَن"],\n'
+        '      "their_advantages": ["ما زاد به المصدر المقارَن على بحثنا أو فصّله أو حرّره أفضل (مثل نصوص التوراة أو مسائل/آثار/أقوال لم يذكرها بحثنا)"],\n'
+        '      "critical_notes": ["مناقشة نقدية مقارنة لأبرز الفروق العلمية والمنهجية والنصوص بينهما"]\n'
+        '    }\n'
+        '  ],\n'
+        '  "critique_axes": {\n'
+        '    "accuracy_notes": ["ملاحظات الدقة العلمية والتوثيقية..."],\n'
+        '    "coverage_gaps": ["القصور في المسائل وعدم شمول البحث..."],\n'
+        '    "mediated_quotes": ["النقول بالواسطة وموضعها والأصل المباشر المطلوب..."],\n'
+        '    "long_single_book_quotes": ["نقول طويلة جدًا من كتاب محدد أو اعتماد مفرط على كتاب بعينه..."],\n'
+        '    "missing_takhrij": ["أحاديث أو آثار لم تُخرَّج من أصولها..."],\n'
+        '    "missing_grading": ["أحاديث لم يُبيَّن حكمها ودرجتها..."],\n'
+        '    "redundancies": ["مواضع مكررة في البحث وكيفية دمجها أو اختصارها..."],\n'
+        '    "completion_points": ["طلب استدراك مباشر ومحدد لاستكمال موضع ناقص في البحث..."]\n'
+        '  }\n'
+        "}\n"
+        "إذا خلا محور من العيوب (مثل عدم وجود تكرار أو عدم وجود حديث بلا تخريج)، فأعد قائمة فارغة [] لهذا المحور ولا تختلق عيبًا غير موجود."
+    )
+
+    user_prompt = (
+        f"موضوع البحث وسؤال الباحث:\n{question or '(غير محدد)'}\n\n"
+        f"مؤشرات الفحص الحتمي التمهيدي على بحثنا (للاسترشاد والتحقق):\n{scan_hint}\n\n"
+        f"=== [نص بحثنا المكتمل] ===\n{plain_research}\n\n"
+        f"=== [مواد المصادر المطلوب المقارنة النقدية بها ({len(materials)} مصدر)] ===\n{materials_str}"
+    )
+
+    msgs = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+
+    raw = ""
+    used_model = use_model
+    for cand_model in [use_model, "anthropic/claude-sonnet-5.5"]:
+        cand_norm = normalize_model_id(cand_model)
+        try:
+            max_tok = resolve_model_max_output_tokens(cand_norm, min_floor=16384)
+            raw = call_openrouter_raw(
+                model_id=cand_norm,
+                messages=msgs,
+                api_key=api_key,
+                temperature=0.2,
+                max_tokens=max_tok,
+                timeout=180,
+                thinking_level="low",
+            ) or ""
+            if raw.strip():
+                used_model = cand_norm
+                break
+        except Exception as _ce:
+            print(f"⚖️ [CriticalCompare LLM {cand_norm}] {_ce}", flush=True)
+
+    parsed: Dict[str, Any] = {}
+    if raw.strip():
+        jm = re.search(r"\{[\s\S]*\}", raw)
+        if jm:
+            try:
+                parsed = json.loads(jm.group(0))
+            except Exception:
+                parsed = {}
+
+    if not isinstance(parsed, dict) or not parsed.get("overall_verdict"):
+        raise RuntimeError(f"تعذر استخلاص تقرير المقارنة النقدية من النموذج ({used_model}).")
+
+    # ضمان اكتمال جميع المفاتيح والميتاداتا
+    axes_in = parsed.get("critique_axes") if isinstance(parsed.get("critique_axes"), dict) else {}
+    axes_clean = {}
+    for k in (
+        "accuracy_notes", "coverage_gaps", "mediated_quotes", "long_single_book_quotes",
+        "missing_takhrij", "missing_grading", "redundancies", "completion_points",
+    ):
+        v = axes_in.get(k)
+        axes_clean[k] = [str(x).strip() for x in v if str(x).strip()] if isinstance(v, list) else []
+
+    sources_out = parsed.get("sources_compared") if isinstance(parsed.get("sources_compared"), list) else []
+    # إلحاق عدد المقاطع المسترجعة والروابط من materials
+    for i, sc in enumerate(sources_out):
+        if isinstance(sc, dict) and i < len(materials):
+            sc.setdefault("kind", materials[i].get("kind"))
+            sc.setdefault("title", materials[i].get("title"))
+            sc.setdefault("meta", materials[i].get("meta"))
+            sc["retrieved_count"] = materials[i].get("retrieved_count", 0)
+            if materials[i].get("urls"):
+                sc["urls"] = materials[i]["urls"]
+
+    scores_in = parsed.get("scores") if isinstance(parsed.get("scores"), dict) else {}
+    def _clamp_sc(val: Any) -> Optional[int]:
+        try:
+            return max(0, min(100, int(round(float(val)))))
+        except Exception:
+            return None
+
+    return {
+        "status": "ok",
+        "overall_verdict": str(parsed.get("overall_verdict") or "").strip(),
+        "scores": {
+            "accuracy": _clamp_sc(scores_in.get("accuracy")),
+            "coverage": _clamp_sc(scores_in.get("coverage")),
+            "rigor": _clamp_sc(scores_in.get("rigor")),
+        },
+        "sources_compared": sources_out,
+        "critique_axes": axes_clean,
+        "pre_scan": pre_scan,
+        "targets_spec": critical_spec,
+        "model": used_model,
+        "elapsed_sec": round(time.monotonic() - t0, 1),
+        "created_at": datetime.now().isoformat(timespec="seconds"),
+    }
+
+
+def _find_contract_for_chat(owner_id: str, chat_id: str = "", group_name: str = "") -> Dict[str, Any]:
+    """العثور على العقد البحثي المرتبط بمحادثة أو مجموعة وكلاء (بما في ذلك الرسائل المغلقة والأبحاث القديمة)."""
+    try:
+        pkg = _load_research_package(owner_id, chat_id) if chat_id else None
+        candidates: List[str] = []
+        for raw_n in (
+            (pkg.get("group") if isinstance(pkg, dict) else ""),
+            group_name,
+        ):
+            s = str(raw_n or "").strip()
+            if s and not s.startswith("🔒") and s not in candidates:
+                candidates.append(s)
+        conn = _ensure_app_memory()
+        try:
+            # إضافة عنوان الجلسة كاحتياط إن لم يُعرف اسم المجموعة (مثل الرسالة المغلقة)
+            if chat_id:
+                row_cs = conn.execute("SELECT title FROM chat_sessions WHERE id=?", (chat_id,)).fetchone()
+                if row_cs and row_cs["title"]:
+                    ct = str(row_cs["title"]).strip()
+                    if ct and ct not in candidates:
+                        candidates.append(ct)
+            norm_cands = {c.lstrip("⚡ ").strip() for c in candidates if c}
+            if not norm_cands:
+                return {}
+            # 1) فحص مجموعات الوكلاء
+            row_ag = conn.execute("SELECT payload FROM kv_documents WHERE key=?", (_owner_key("agents", owner_id),)).fetchone()
+            if row_ag:
+                ag_list = json.loads(row_ag["payload"]) or []
+                for g in ag_list:
+                    if not isinstance(g, dict):
+                        continue
+                    gn = str(g.get("name") or "").strip().lstrip("⚡ ").strip()
+                    if gn and gn in norm_cands:
+                        if isinstance(g.get("mcp_contract"), dict) and g["mcp_contract"]:
+                            return dict(g["mcp_contract"])
+            # 2) فحص المشاريع
+            row_pr = conn.execute("SELECT payload FROM kv_documents WHERE key=?", (_owner_key("projects", owner_id),)).fetchone()
+            if row_pr:
+                pr_list = json.loads(row_pr["payload"]) or []
+                for pr in pr_list:
+                    if not isinstance(pr, dict):
+                        continue
+                    pt = str(pr.get("title") or "").strip().lstrip("⚡ ").strip()
+                    sg = pr.get("subagents_group") if isinstance(pr.get("subagents_group"), dict) else {}
+                    sgn = str(sg.get("name") or "").strip().lstrip("⚡ ").strip()
+                    if (pt and pt in norm_cands) or (sgn and sgn in norm_cands):
+                        mc = pr.get("mcp_contract") or sg.get("mcp_contract")
+                        if isinstance(mc, dict) and mc:
+                            return dict(mc)
+        finally:
+            conn.close()
+    except Exception:
+        pass
+    return {}
+
+
+@app.get("/api/chat/critical-compare/config")
+async def api_chat_critical_compare_config(
+    request: Request,
+    chat_id: str = "",
+    group_name: str = "",
+):
+    """إرجاع إعدادات المقارنة النقدية والمقارنة المرجعية المرتبطة بمحادثة (مع الترحيل التلقائي للعقود السابقة)."""
+    owner_id = current_owner_id(request)
+    contract = _find_contract_for_chat(owner_id, chat_id=chat_id, group_name=group_name)
+    ref_bench, crit_comp = _split_mcp_contract_comparisons(contract)
+    saved_res = None
+    if chat_id:
+        pkg = _load_research_package(owner_id, chat_id)
+        if isinstance(pkg, dict) and isinstance(pkg.get("critical_comparison"), dict):
+            saved_res = pkg["critical_comparison"]
+    return {
+        "status": "ok",
+        "found_contract": bool(contract),
+        "issue_title": str(contract.get("issue_title") or contract.get("title") or ""),
+        "reference_benchmark": ref_bench,
+        "critical_comparison": crit_comp,
+        "saved_result": saved_res,
+    }
+
+
+@app.post("/api/chat/critical-compare")
+async def api_chat_critical_compare(request: Request, payload: Dict[str, Any] = Body(...)):
+    """تشغيل المقارنة النقدية الشاملة بعد اكتمال البحث (يدويًا أو لإعادة المقارنة أو لإضافة مصادر جديدة — 1.12.5)."""
+    p = payload or {}
+    owner_id = current_owner_id(request)
+    api_key = owner_openrouter_key(request, p.get("api_key"))
+    if not api_key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في حسابك لتشغيل المقارنة النقدية.")
+    answer = str(p.get("answer") or p.get("content") or "").strip()
+    if not answer:
+        raise HTTPException(status_code=400, detail="لا يوجد نص بحث لعقد المقارنة النقدية عليه.")
+    chat_id = str(p.get("chat_id") or "").strip()
+    group_name = str(p.get("group_name") or "").strip()
+    contract = _find_contract_for_chat(owner_id, chat_id=chat_id, group_name=group_name)
+    _, default_crit = _split_mcp_contract_comparisons(contract)
+
+    crit_spec = p.get("critical_comparison") if isinstance(p.get("critical_comparison"), dict) else default_crit
+    has_any = bool(
+        (crit_spec.get("internal_shamela") or [])
+        or (crit_spec.get("external_tavily") or [])
+        or (crit_spec.get("user_docs") or [])
+    )
+    if not has_any:
+        raise HTTPException(status_code=400, detail="حدّد مصدرًا واحدًا على الأقل للمقارنة النقدية (كتابًا من الشاملة أو موضوعًا خارجيًا عبر تافيلي أو ملفًا مرفوعًا).")
+
+    question = str(p.get("question") or "").strip()
+    if not question or question in ("ابحث", "بحث"):
+        question = str(contract.get("issue_title") or contract.get("title") or question).strip()
+    brief = contract.get("issue_briefing") if isinstance(contract.get("issue_briefing"), dict) else {}
+    anchors = [str(x).strip() for x in (brief.get("classical_anchors") or []) if str(x).strip()]
+    tavily_key = (load_provider_keys(owner_id).get("tavily") or "").strip()
+    model_id = str(p.get("model") or "google/gemini-4-neon").strip()
+
+    try:
+        res = await asyncio.to_thread(
+            _run_critical_comparison_sync,
+            question=question,
+            research_html=answer,
+            critical_spec=crit_spec,
+            api_key=api_key,
+            owner_id=owner_id,
+            tavily_key=tavily_key,
+            model_id=model_id,
+            anchors=anchors,
+        )
+        # حفظ نتيجة المقارنة النقدية في حزمة البحث إن وُجدت
+        if chat_id:
+            try:
+                pkg = _load_research_package(owner_id, chat_id)
+                if isinstance(pkg, dict):
+                    pkg["critical_comparison"] = res
+                    _save_research_package(owner_id, chat_id, pkg)
+            except Exception:
+                pass
+        return res
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام المقارنة النقدية: {str(exc)[:260]}")
+
+
 def _strip_cit_src_to_plain_citation(raw_html: str) -> str:
     """تجريد وسوم <span class="cit-src"> قبل إرسال النص لنموذج الدمج (1.10.961):
     يوفّر أكثر من 55% من توكنات الدخل والخرج فيمنع انقطاع الحواشي،
@@ -30648,12 +31412,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 or (locals().get("_research_lens") or {}).get("discipline")
                 or ""
             ).strip().lower()
+            _ref_bench_spec, _crit_comp_spec = _split_mcp_contract_comparisons(_active_mcp_contract)
+            _owner_tavily_key = (load_provider_keys(current_owner_id(request)).get("tavily") or "").strip()
             _benchmark_plan = _build_pre_research_benchmark(
                 search_query,
                 owner_openrouter_key(request, req.api_key),
                 model_id=_bp_model,
                 death_max=_parse_death_year(req.death_max),
                 research_type=_bp_rtype,
+                reference_benchmark=_ref_bench_spec,
+                owner_id=current_owner_id(request),
+                tavily_key=_owner_tavily_key,
             ) or {}
             if _active_mcp_contract:
                 _benchmark_plan, _mcp_contract_directive = _enrich_benchmark_with_mcp_contract(
@@ -30661,7 +31430,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     _active_mcp_contract,
                     search_query,
                     owner_id=current_owner_id(request),
-                    tavily_key=(load_provider_keys(current_owner_id(request)).get("tavily") or "").strip(),
+                    tavily_key=_owner_tavily_key,
                     death_max=_parse_death_year(req.death_max),
                 )
             if _benchmark_plan:
@@ -33776,6 +34545,69 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         "agent_group": group_name if req.agent_group else None,
         "witnesses": witness_rows
     }
+    # ⚖️ 1.12.5: تنفيذ المقارنة النقدية تلقائيًا بعد اكتمال البحث إذا طلب الباحث مقارنة نقدية في العقد
+    try:
+        _cc_contract = locals().get("_active_mcp_contract") or {}
+        _, _cc_spec = _split_mcp_contract_comparisons(_cc_contract)
+        _cc_has_targets = bool(
+            (_cc_spec.get("internal_shamela") or [])
+            or (_cc_spec.get("external_tavily") or [])
+            or (_cc_spec.get("user_docs") or [])
+        )
+        _is_amend_run = bool(locals().get("_audit_control_items")) or str(last_user_msg or "").strip().startswith("🧠 استدراك ومعالجة")
+        if (
+            _cc_has_targets
+            and reply_text
+            and len(reply_text) >= 600
+            and not req.context_only
+            and not req.graph_only
+            and not req.table_only
+            and not req.reading_assistant
+            and not _is_amend_run
+        ):
+            _cc_owner = current_owner_id(request)
+            _cc_key = owner_openrouter_key(request, req.api_key)
+            _cc_tav = (load_provider_keys(_cc_owner).get("tavily") or "").strip()
+            _cc_brief = _cc_contract.get("issue_briefing") if isinstance(_cc_contract.get("issue_briefing"), dict) else {}
+            _cc_anchors = [str(x).strip() for x in (_cc_brief.get("classical_anchors") or []) if str(x).strip()]
+            _cc_q = str(_cc_contract.get("issue_title") or _cc_contract.get("title") or search_query or last_user_msg or "").strip()
+            if _cc_key:
+                print(
+                    f"⚖️ [Post-Research Critical Comparison] بدء المقارنة النقدية التلقائية بعد اكتمال البحث "
+                    f"(شاملة={len(_cc_spec.get('internal_shamela') or [])}، تافيلي={len(_cc_spec.get('external_tavily') or [])}، مرفوع={len(_cc_spec.get('user_docs') or [])})",
+                    flush=True,
+                )
+                _cc_res = _run_critical_comparison_sync(
+                    question=_cc_q,
+                    research_html=reply_text,
+                    critical_spec=_cc_spec,
+                    api_key=_cc_key,
+                    owner_id=_cc_owner,
+                    tavily_key=_cc_tav,
+                    anchors=_cc_anchors,
+                )
+                if isinstance(_cc_res, dict) and _cc_res.get("status") == "ok":
+                    _out["critical_comparison"] = _cc_res
+                    _auto_au = _build_research_audit(
+                        reply_text,
+                        duration_sec=round(time.time() - _chat_t0, 1),
+                        model=call_model if live_reply else (req.model or "unknown"),
+                    )
+                    _auto_au["critical_comparison"] = _cc_res
+                    _out["research_audit"] = _auto_au
+                    if req.chat_id:
+                        _pkg_cc = _load_research_package(_cc_owner, req.chat_id)
+                        if isinstance(_pkg_cc, dict):
+                            _pkg_cc["critical_comparison"] = _cc_res
+                            _save_research_package(_cc_owner, req.chat_id, _pkg_cc)
+                    print(
+                        f"⚖️ [Post-Research Critical Comparison] اكتملت المقارنة النقدية في {_cc_res.get('elapsed_sec')}ث "
+                        f"({len(_cc_res.get('sources_compared') or [])} مصدرًا)",
+                        flush=True,
+                    )
+    except Exception as _cc_auto_err:
+        print(f"⚖️ [Post-Research Critical Comparison] تعذرت المقارنة النقدية التلقائية: {_cc_auto_err}", flush=True)
+
     if req.chat_id:
         try:
             _pkg_out = _load_research_package(current_owner_id(request), req.chat_id)
@@ -43266,90 +44098,80 @@ def _enrich_benchmark_with_mcp_contract(
             "• 📖 أسلوب الإخراج المعتمد: **متن وحواشٍ (الإخراج الطباعي الأكاديمي)** — في المتن أرقام مرتفعة `<sup><small>(١)</small></sup>` وحدها، والتوثيق الكامل في ذيل البحث داخل `<hr><ol><li id=\"fn1\">...</li></ol>` بالصيغة المعيارية المعتمدة."
         )
 
-    # 4) المقارنات المرجعية (داخلية من الشاملة + خارجية تافيلي + مرفوعة من المستخدم بالمتجهات)
-    comps = contract.get("comparisons") if isinstance(contract.get("comparisons"), dict) else {}
+    # 4) المقارنة المرجعية (القدوة / Benchmark فقط أثناء التحرير) — أما المقارنة النقدية فتُنفذ في مرحلة مستقلة بعد اكتمال البحث (1.12.5)
+    ref_bench, crit_comp = _split_mcp_contract_comparisons(contract)
     silent_notes: List[str] = []
-    explicit_blocks: List[str] = []
 
-    # أ) مقارنة مرجعية داخلية من الشاملة (حتى 3 كتب)
-    int_books = (comps.get("internal_shamela") or [])[:3]
-    for ib in int_books:
-        if not isinstance(ib, dict):
-            continue
-        bid = _book_id_value(ib.get("id") or ib.get("book_id"))
-        btitle = str(ib.get("title") or "").strip()
-        bmode = str(ib.get("mode") or "explicit").strip().lower()
-        if not bid:
-            continue
-        try:
-            hits = _fts_fetch_passages_for_books(
-                [query] + (bp.get("classical_anchors") or [])[:2],
-                [bid], limit_per_book=3, max_total=3,
-                layer_label="مقارنة مرجعية داخلية", mode="words", death_max=None,
-            )
-            if hits:
-                joined = "\n".join(
-                    f"  - #{bid} {h.get('title') or btitle} ({h.get('part')}-{h.get('page')}): {str(h.get('snippet') or '')[:900]}"
-                    for h in hits[:3]
-                )
-                if bmode == "silent":
-                    silent_notes.append(f"[مقايسة صامتة — يُمنع ذكر اسم «{btitle}» في البحث وإنما يُقاس عليه الاستيعاب فقط]:\n{joined}")
-                else:
-                    explicit_blocks.append(f"### مقارنة مرجعية داخلية من الشاملة — «{btitle}» (#{bid}):\n{joined}")
-        except Exception:
-            pass
-
-    # ب) مقارنة مرجعية خارجية عبر تافيلي (حتى 3 كتب/أبحاث)
-    ext_items = [str(x).strip() for x in (comps.get("external_tavily") or []) if str(x).strip()][:3]
-    if ext_items and tavily_key:
-        for ext_title in ext_items:
+    if ref_bench.get("mode") != "none":
+        # أ) مراجع قدوة من الشاملة (حتى 3 كتب — لضبط الخطة والشمول والفروع دون ذكر اسمها في المتن)
+        for ib in (ref_bench.get("internal_shamela") or [])[:3]:
+            bid = _book_id_value(ib.get("id") or ib.get("book_id"))
+            btitle = str(ib.get("title") or "").strip()
+            if not bid:
+                continue
             try:
-                tres = _tavily_search_sync(f"{ext_title} {query}"[:300], tavily_key, max_results=3, timeout=18, search_depth="basic")
-                t_results = (tres or {}).get("results") or []
-                if t_results:
-                    t_lines = "\n".join(
-                        f"  - {r.get('title', '')} ({r.get('url', '')}): {str(r.get('content') or '')[:600]}"
-                        for r in t_results[:2]
+                hits = _fts_fetch_passages_for_books(
+                    [query] + (bp.get("classical_anchors") or [])[:2],
+                    [bid], limit_per_book=3, max_total=3,
+                    layer_label="مقارنة مرجعية قدوة", mode="words", death_max=None,
+                )
+                if hits:
+                    joined = "\n".join(
+                        f"  - ({h.get('part')}-{h.get('page')}): {str(h.get('snippet') or '')[:900]}"
+                        for h in hits[:3]
                     )
-                    explicit_blocks.append(f"### مقارنة مرجعية خارجية (عبر تافيلي) — «{ext_title}»:\n{t_lines}")
+                    silent_notes.append(f"[قدوة مرجعية لضبط الخطة واستيعاب الفروع — يُمنع ذكر اسم «{btitle}» في البحث]:\n{joined}")
             except Exception:
                 pass
 
-    # ج) مقارنة مرجعية مرفوعة من المستخدم (PDF عبر OCR + متجهات / نص)
-    user_docs = (comps.get("user_docs") or [])[:3]
-    if user_docs:
-        try:
-            import doc_convert
-            for ud in user_docs:
-                if not isinstance(ud, dict):
-                    continue
-                did = str(ud.get("id") or ud.get("doc_id") or "").strip()
-                dname = str(ud.get("name") or "مرجع المستخدم").strip()
-                dmode = str(ud.get("mode") or "explicit").strip().lower()
-                if not did:
-                    continue
-                rc = doc_convert.relevant_context(did, owner_id, query)
-                ctx_txt = ""
-                if isinstance(rc, dict):
-                    ctx_txt = str(rc.get("context") or rc.get("text") or "").strip()
-                    if not ctx_txt and isinstance(rc.get("chunks"), list):
-                        ctx_txt = "\n".join(str(c.get("text") or c)[:700] for c in rc["chunks"][:4])
-                elif isinstance(rc, str):
-                    ctx_txt = rc.strip()
-                if ctx_txt:
-                    if dmode == "silent":
-                        silent_notes.append(f"[مقايسة صامتة مع مرجع المستخدم «{dname}» — استوعب فروعه دون ذكره]:\n{ctx_txt[:2200]}")
-                    else:
-                        explicit_blocks.append(f"### مقارنة مرجعية مع كتاب/بحث المستخدم — «{dname}»:\n{ctx_txt[:2200]}")
-        except Exception as _ude:
-            print(f"📄 [MCP Contract UserDocs] تعذّر استرجاع مرجع المستخدم: {_ude}", flush=True)
+        # ب) مراجع قدوة من الإنترنت عبر تافيلي (لضبط الخطة والشمول فقط)
+        ext_ref = [str(x).strip() for x in (ref_bench.get("external_tavily") or []) if str(x).strip()][:3]
+        if ext_ref and tavily_key:
+            for ext_title in ext_ref:
+                try:
+                    tres = _tavily_search_sync(f"{ext_title} {query}"[:300], tavily_key, max_results=3, timeout=18, search_depth="basic")
+                    t_results = (tres or {}).get("results") or []
+                    if t_results:
+                        t_lines = "\n".join(
+                            f"  - {r.get('title', '')}: {str(r.get('content') or '')[:600]}"
+                            for r in t_results[:2]
+                        )
+                        silent_notes.append(f"[قدوة مرجعية خارجية لضبط الفروع والشمول — بلا نقل عنها في المتن التراثي — «{ext_title}»]:\n{t_lines}")
+                except Exception:
+                    pass
+
+        # ج) مراجع قدوة مرفوعة من المستخدم (PDF عبر OCR + متجهات / نص)
+        ref_udocs = (ref_bench.get("user_docs") or [])[:3]
+        if ref_udocs:
+            try:
+                import doc_convert
+                for ud in ref_udocs:
+                    did = str(ud.get("id") or ud.get("doc_id") or "").strip()
+                    dname = str(ud.get("name") or "مرجع المستخدم").strip()
+                    if not did:
+                        continue
+                    rc = doc_convert.relevant_context(did, owner_id, query)
+                    ctx_txt = ""
+                    if isinstance(rc, dict):
+                        ctx_txt = str(rc.get("context") or rc.get("text") or "").strip()
+                        if not ctx_txt and isinstance(rc.get("chunks"), list):
+                            ctx_txt = "\n".join(str(c.get("text") or c)[:700] for c in rc["chunks"][:4])
+                    elif isinstance(rc, str):
+                        ctx_txt = rc.strip()
+                    if ctx_txt:
+                        silent_notes.append(f"[قدوة مرجعية من مرجع المستخدم «{dname}» — استوعب الفروع والمسائل دون ذكره في المتن]:\n{ctx_txt[:2200]}")
+            except Exception as _ude:
+                print(f"📄 [MCP Contract UserDocs] تعذّر استرجاع مرجع القدوة: {_ude}", flush=True)
 
     if silent_notes:
-        directives.append("📐 [مادة المقايسة الصامتة لضمان الشمول دون ذكر مصدرها]:\n" + "\n".join(silent_notes))
-    if explicit_blocks:
+        directives.append("📐 [المقارنة المرجعية — القدوة والـ Benchmark لضبط الخطة والشمول دون ذكر مصدرها]:\n" + "\n".join(silent_notes))
+
+    # ملاحظة صريحة: إن كان في العقد مقارنة نقدية فستُعقد آليًا بعد اكتمال هذا البحث في مرحلة مستقلة
+    _has_crit = bool((crit_comp.get("internal_shamela") or []) or (crit_comp.get("external_tavily") or []) or (crit_comp.get("user_docs") or []))
+    if _has_crit:
         directives.append(
-            "🔎 [مادة المقارنة المرجعية الصريحة — قارن نتائج بحثك بها وناقش مواطن الاتفاق والاختلاف بأمانة]:\n"
-            + "\n\n".join(explicit_blocks)
+            "⚖️ [ملاحظة تنظيمية]: طلب الباحث «مقارنة نقدية» بمصادر محددة؛ ستُعقد هذه المقارنة النقدية تلقائيًا في مرحلة مستقلة بعد اكتمال بحثك، "
+            "فركّز الآن على إتقان البحث التراثي ذاته بدقة واستيعاب وتخريج وبيان درجة الأحاديث وتجنّب النقول بالواسطة أو التكرار."
         )
 
     return bp, "\n".join(directives)
@@ -43395,7 +44217,10 @@ async def mcp_engineer_auto_plan(request: Request, payload: dict = Body(...)):
         "أنت «مهندس المشاريع البحثية التراثية الموحّد (MCP)» في منظومة المغني.\n"
         "مهمتك في الوضع الآلي: دراسة كل ما يكتبه الباحث بعناية، مناقشته علميًا واقتراح خطة محكمة، "
         "واستخلاص مواصفات العقد البحثي الدقيقة لتشغيل فريق MCP متخصص فور موافقته.\n"
-        "أجب بالعربية الفصيحة المختصرة والمنظمة (خطة مبدئية + الفريق المقترح + إن كانت هناك نقطة تستحق الاستيضاح فاسأل سؤالًا واحدًا محددًا فقط).\n"
+        "ميّز دائمًا وبوضوح بين المقارنتين:\n"
+        "1) المقارنة المرجعية (القدوة والـ Benchmark): قدوة لضبط خطة البحث وفروعه واستيعابه قبل البدء (تلقائي حسب الفن مثل الموسوعة الفقهية الكويتية للفقه، أو كتاب من الشاملة، أو مصدر من الإنترنت، أو ملف مرفوع من الباحث).\n"
+        "2) المقارنة النقدية (بعد اكتمال البحث): عقد مقارنة ونقد محكّم بعد انتهاء البحث بين بحثنا وبحث/كتاب آخر (من الشاملة بلا قيد زمني، أو من الإنترنت عبر تافيلي كالتوراة أو الدراسات المعاصرة، أو من رفع الباحث) من حيث الدقة والاستيعاب والنقول بالواسطة والإطالة من كتاب واحد وتخريج الأحاديث ودرجتها والقصور والتكرار ومواضع الاستكمال.\n"
+        "أجب بالعربية الفصيحة المختصرة والمنظمة (خطة مبدئية + الفريق المقترح + البنش مارك المرجعي المقترح + المقارنة النقدية إن طلبها الباحث + إن كانت هناك نقطة تستحق الاستيضاح فاسأل سؤالًا واحدًا محددًا فقط).\n"
         "وفي آخر ردّك أضف إلزامًا كتلة JSON محصورة بـ ```mcp_spec ... ``` بهذه الحقول بالضبط:\n"
         '{\n'
         '  "title": "عنوان مقترح للمشروع",\n'
@@ -43410,11 +44235,13 @@ async def mcp_engineer_auto_plan(request: Request, payload: dict = Body(...)):
         '  "aux_sciences": ["lugha","takhrij_grading","usul"],\n'
         '  "aux_custom": "",\n'
         '  "allow_tarjih": true,\n'
+        '  "reference_benchmark": {"mode": "auto|custom|none", "internal_shamela": [], "external_tavily": [], "user_docs": []},\n'
+        '  "critical_comparison": {"none": true, "internal_shamela": [], "external_tavily": [], "user_docs": []},\n'
         '  "issue_mode": "general|specific",\n'
         '  "issue_title": "اسم المسألة إن كانت معيّنة",\n'
         '  "output_format": "footnotes|narrative"\n'
         '}\n'
-        "ملاحظة: اجعل death_max=1000 للتراثي الأصيل، 1300 للتراثي الشامل، وnull للمعاصر أو العام."
+        "ملاحظة: اجعل death_max=1000 للتراثي الأصيل، 1300 للتراثي الشامل، وnull للمعاصر أو العام. وإذا ذكر الباحث مقارنة خارجية (مثل نصوص التوراة أو دراسة من النت) فضَعها في critical_comparison.external_tavily واجعل critical_comparison.none=false."
     )
     chat_msgs = [{"role": "system", "content": sys_prompt}] + [
         {"role": str(m.get("role") or "user"), "content": str(m.get("content") or "")}
@@ -43694,7 +44521,10 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
     elif time_scope in ("contemporary", "all"):
         death_max = None
 
-    comps = payload.get("comparisons") if isinstance(payload.get("comparisons"), dict) else {}
+    ref_bench_in, _ = _split_mcp_contract_comparisons({
+        "reference_benchmark": payload.get("reference_benchmark"),
+        "comparisons": payload.get("comparisons"),
+    })
 
     def _run_brief():
         hits_summary: List[str] = []
@@ -43726,25 +44556,26 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
         except Exception:
             pass
 
-        # مقارنة داخلية صامتة من الكتب المختارة أو الموسوعة الكويتية (لاستخلاص الفروع والألفاظ فقط دون ذكر اسمها)
+        # مقارنة مرجعية (القدوة / البنش مارك) لاستخلاص الفروع والألفاظ فقط دون ذكر اسمها
         try:
-            int_ids = [_book_id_value(b.get("id")) for b in (comps.get("internal_shamela") or []) if isinstance(b, dict)]
+            int_ids = [_book_id_value(b.get("id")) for b in (ref_bench_in.get("internal_shamela") or []) if isinstance(b, dict)]
             int_ids = [b for b in int_ids if b]
-            probe_ids = int_ids or ([_KUWAITI_ENCYCLOPEDIA_ID] if research_type in ("fiqh", "fatawa", "qawaid") else [])
+            rb_mode = str(ref_bench_in.get("mode") or "auto").strip().lower()
+            probe_ids = int_ids or ([_KUWAITI_ENCYCLOPEDIA_ID] if (rb_mode != "none" and research_type in ("fiqh", "fatawa", "qawaid")) else [])
             if probe_ids:
                 kw_hits = _fts_fetch_passages_for_books(
                     [issue_title], probe_ids[:3], limit_per_book=2, max_total=4,
                     layer_label="استطلاع مرجعي", mode="words", death_max=None,
                 )
                 for h in kw_hits:
-                    hits_summary.append(f"[مرجع قياس داخلي لا يُذكر اسمه]: {str(h.get('snippet') or '')[:700]}")
+                    hits_summary.append(f"[مرجع قدوة داخلي لا يُذكر اسمه]: {str(h.get('snippet') or '')[:700]}")
         except Exception:
             pass
 
-        # مقارنة مع وثيقة المستخدم المرفوعة إن وُجدت
+        # مقارنة مرجعية (القدوة) مع وثيقة المستخدم المرفوعة إن وُجدت
         try:
-            udocs = comps.get("user_docs") or []
-            if udocs:
+            udocs = ref_bench_in.get("user_docs") or []
+            if udocs and str(ref_bench_in.get("mode") or "auto").strip().lower() != "none":
                 import doc_convert
                 for ud in udocs[:2]:
                     did = str((ud or {}).get("id") or "").strip()
@@ -43752,7 +44583,7 @@ async def mcp_engineer_brief_issue(request: Request, payload: dict = Body(...)):
                         rc = doc_convert.relevant_context(did, owner_id, issue_title)
                         txt = str((rc or {}).get("context") or (rc or {}).get("text") or "")[:900] if isinstance(rc, dict) else str(rc or "")[:900]
                         if txt:
-                            hits_summary.append(f"[مرجع المستخدم «{ud.get('name','')}»]: {txt}")
+                            hits_summary.append(f"[مرجع القدوة المرفوع «{ud.get('name','')}»]: {txt}")
         except Exception:
             pass
 
@@ -43976,7 +44807,17 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     aux_list = [str(x).strip().lower() for x in (spec.get("aux_sciences") or []) if str(x).strip()]
     aux_custom = str(spec.get("aux_custom") or "").strip()
     allow_tarjih = bool(spec.get("allow_tarjih", True))
-    comparisons = spec.get("comparisons") if isinstance(spec.get("comparisons"), dict) else {}
+    reference_benchmark, critical_comparison = _split_mcp_contract_comparisons(spec)
+    # إبقاء حقل comparisons متوافقًا مع العروض القديمة عند الحاجة
+    comparisons = {
+        "none": bool(
+            reference_benchmark.get("mode") == "none"
+            and critical_comparison.get("none")
+        ),
+        "internal_shamela": list(critical_comparison.get("internal_shamela") or []) + list(reference_benchmark.get("internal_shamela") or []),
+        "external_tavily": list(critical_comparison.get("external_tavily") or []) + list(reference_benchmark.get("external_tavily") or []),
+        "user_docs": list(critical_comparison.get("user_docs") or []) + list(reference_benchmark.get("user_docs") or []),
+    }
     issue_mode = str(spec.get("issue_mode") or "general").strip().lower()
     issue_title = str(spec.get("issue_title") or "").strip()
     issue_briefing = spec.get("issue_briefing") if isinstance(spec.get("issue_briefing"), dict) else {}
@@ -44329,6 +45170,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "aux_sciences": aux_list,
         "aux_custom": aux_custom,
         "allow_tarjih": allow_tarjih,
+        "reference_benchmark": reference_benchmark,
+        "critical_comparison": critical_comparison,
         "comparisons": comparisons,
         "issue_mode": issue_mode,
         "issue_title": issue_title,
@@ -44425,6 +45268,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "depth": depth,
             "pace": pace,
             "allow_tarjih": allow_tarjih,
+            "reference_benchmark": reference_benchmark,
+            "critical_comparison": critical_comparison,
             "output_format": output_format,
             "issue_mode": issue_mode,
             "issue_title": issue_title,

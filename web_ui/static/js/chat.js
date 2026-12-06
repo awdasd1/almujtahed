@@ -2449,7 +2449,11 @@ function renderSessionMessages(sessionId, options) {
           const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
           const _cls = _sc === null ? '' : (_mism > 0 || _sc < 70 ? 'is-low' : (_sc >= 88 ? 'is-high' : 'is-mid'));
           const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
-          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي المحكّم">🧭 تقرير وتدقيق البحث ${_pill}</button>`;
+          const _cc = msg.critical_comparison || (_au && _au.critical_comparison) || null;
+          const _ccBtn = (_cc && _cc.status === 'ok')
+            ? `<button type="button" class="btn-msg-export" style="border-color:rgba(180,83,9,0.45);color:#9a3412;" onclick="openResearchAuditDashboard(${idx}, false, 'critical_compare')" title="استعراض تقرير المقارنة النقدية الشامل بعد اكتمال البحث">⚖️ المقارنة النقدية (${(_cc.sources_compared || []).length})</button>`
+            : '';
+          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي والمقارنة النقدية">🧭 تقرير وتدقيق البحث ${_pill}</button>${_ccBtn}`;
         })()}
         ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
@@ -4439,6 +4443,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       thinking_label: (typeof thinkingEffortLabel === 'function') ? thinkingEffortLabel(data.thinking_effort) : '',
       witnesses: Array.isArray(data.witnesses) ? data.witnesses : [],
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
+      critical_comparison: (data.critical_comparison && typeof data.critical_comparison === 'object') ? data.critical_comparison : undefined,
       request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
       is_amendment_reply: !!(options && options.isAmendment),
       amendment_parent_idx: (options && options.isAmendment && typeof options.amendmentParentIdx === 'number') ? options.amendmentParentIdx : undefined,
@@ -12969,9 +12974,10 @@ function _raRenderAuditData(audit, msg) {
     fnBadge.textContent = _issN > 0 ? `${m.stamps || 0} (⚠${_issN})` : `${m.stamps || 0}`;
   }
 
-  // تهيئة قسم «تحليل ونقد» المستقل عن المحرك الحتمي (1.10.957)
+  // تهيئة قسم «تحليل ونقد» والمقارنة النقدية بعد اكتمال البحث (1.12.5)
   _raPopulateCritiqueModels(msg && msg.model ? msg.model : (m.model || ''));
   _raRenderCritique(audit.critique || null);
+  _raInitCriticalCompareTab(msg, audit);
 
   // إظهار التبويب الافتراضي (أو الحالي) ورسم ECharts بعد إظهار الحاوية
   const _tabKey = (_raState.activeTab && _raState.activeTab !== 'governance') ? _raState.activeTab : 'overview';
@@ -13153,11 +13159,12 @@ window.switchResearchAuditTab = switchResearchAuditTab;
 window._raUpdateCritiqueSelectionBadge = _raUpdateCritiqueSelectionBadge;
 window.sendUnifiedGovernanceItems = sendUnifiedGovernanceItems;
 
-async function openResearchAuditDashboard(idx, forceRefresh = false) {
+async function openResearchAuditDashboard(idx, forceRefresh = false, initialTab = null) {
   const session = chatSessions.find(s => s.id === activeSessionId);
   if (!session || !session.messages || !session.messages[idx]) return;
   const msg = session.messages[idx];
   _raState.msgIdx = idx;
+  if (initialTab) _raState.activeTab = initialTab;
 
   const modal = document.getElementById('researchAuditModal');
   const loading = document.getElementById('raLoadingBox');
@@ -13168,6 +13175,9 @@ async function openResearchAuditDashboard(idx, forceRefresh = false) {
   const _auditVersion = (msg.research_audit && typeof msg.research_audit.version === 'number')
     ? msg.research_audit.version : 0;
   if (msg.research_audit && !forceRefresh && _auditVersion >= 2) {
+    if (msg.critical_comparison && !msg.research_audit.critical_comparison) {
+      msg.research_audit.critical_comparison = msg.critical_comparison;
+    }
     if (loading) loading.style.display = 'none';
     if (wrap) wrap.style.display = '';
     _raRenderAuditData(msg.research_audit, msg);
@@ -13189,9 +13199,13 @@ async function openResearchAuditDashboard(idx, forceRefresh = false) {
     });
     if (!resp.ok) throw new Error('تعذر تدقيق الإجابة');
     const audit = await resp.json();
-    // الحفاظ على «تحليل ونقد» السابق عند إعادة الفحص الحتمي حتى لا يضيع
+    // الحفاظ على «تحليل ونقد» والمقارنة النقدية عند إعادة الفحص الحتمي
     if (msg.research_audit && msg.research_audit.critique && !audit.critique) {
       audit.critique = msg.research_audit.critique;
+    }
+    const prevCC = msg.critical_comparison || (msg.research_audit && msg.research_audit.critical_comparison) || null;
+    if (prevCC && !audit.critical_comparison) {
+      audit.critical_comparison = prevCC;
     }
     msg.research_audit = audit;
     saveChatSessions();
@@ -13416,6 +13430,402 @@ async function runResearchAuditCritique() {
     if (btn) btn.disabled = false;
   }
 }
+
+// =============================================================================
+// ⚖️ المقارنة النقدية بعد اكتمال البحث (1.12.5)
+// =============================================================================
+let _raCritCompState = {
+  spec: { none: true, internal_shamela: [], external_tavily: [], user_docs: [] },
+  catalog: null,
+  userDocs: [],
+  shamelaQ: '',
+};
+
+async function _raEnsureCritCompCatalog() {
+  if (Array.isArray(_raCritCompState.catalog) && _raCritCompState.catalog.length) return _raCritCompState.catalog;
+  try {
+    const r = await fetch('/api/books');
+    if (r.ok) _raCritCompState.catalog = await r.json();
+  } catch (_) { _raCritCompState.catalog = []; }
+  return _raCritCompState.catalog || [];
+}
+
+async function _raEnsureCritCompUserDocs() {
+  try {
+    const r = await fetch('/api/projects/mcp-engineer/user-docs');
+    if (r.ok) {
+      const d = await r.json();
+      _raCritCompState.userDocs = Array.isArray(d.documents) ? d.documents : [];
+    }
+  } catch (_) { _raCritCompState.userDocs = []; }
+  return _raCritCompState.userDocs;
+}
+
+function _raPopulateCritCompModels(currentModel) {
+  const src = document.getElementById('raCritiqueModelSelect');
+  const dst = document.getElementById('raCritCompModelSelect');
+  if (!dst) return;
+  if (src && src.innerHTML) {
+    const prev = dst.value;
+    dst.innerHTML = src.innerHTML;
+    if (prev) dst.value = prev;
+    if (!dst.value && dst.options.length) dst.selectedIndex = 0;
+  } else {
+    dst.innerHTML = `<option value="google/gemini-4-neon">Gemini 4 Neon</option><option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5</option>`;
+  }
+}
+
+async function _raInitCriticalCompareTab(msg, audit) {
+  _raPopulateCritCompModels(msg && msg.model ? msg.model : '');
+  const existing = (msg && msg.critical_comparison) || (audit && audit.critical_comparison) || null;
+  _raRenderCriticalComparison(existing);
+
+  const sid = String(activeSessionId || '');
+  const gname = String((msg && msg.agent_group) || '').trim();
+  _raCritCompState.spec = { none: true, internal_shamela: [], external_tavily: [], user_docs: [] };
+  if (existing && existing.targets_spec && typeof existing.targets_spec === 'object') {
+    _raCritCompState.spec = {
+      none: false,
+      internal_shamela: [...(existing.targets_spec.internal_shamela || [])],
+      external_tavily: [...(existing.targets_spec.external_tavily || [])],
+      user_docs: [...(existing.targets_spec.user_docs || [])],
+    };
+  }
+  _raRenderCriticalCompareTargets();
+  try {
+    const qs = new URLSearchParams({ chat_id: sid, group_name: gname }).toString();
+    const [cfgRes] = await Promise.all([
+      fetch('/api/chat/critical-compare/config?' + qs),
+      _raEnsureCritCompUserDocs(),
+    ]);
+    if (cfgRes && cfgRes.ok) {
+      const cfg = await cfgRes.json();
+      if (cfg && cfg.critical_comparison && !existing) {
+        const cc = cfg.critical_comparison;
+        _raCritCompState.spec = {
+          none: !!cc.none,
+          internal_shamela: [...(cc.internal_shamela || [])],
+          external_tavily: [...(cc.external_tavily || [])],
+          user_docs: [...(cc.user_docs || [])],
+        };
+      }
+      if (!existing && cfg && cfg.saved_result && cfg.saved_result.status === 'ok') {
+        if (msg) msg.critical_comparison = cfg.saved_result;
+        if (audit) audit.critical_comparison = cfg.saved_result;
+        _raRenderCriticalComparison(cfg.saved_result);
+      }
+    }
+  } catch (_) {}
+  _raRenderCriticalCompareTargets();
+}
+
+function _raRenderCriticalCompareTargets() {
+  const box = document.getElementById('raCritCompTargetsBox');
+  if (!box) return;
+  const sp = _raCritCompState.spec;
+  const chips = [
+    ...(sp.internal_shamela || []).map((b, i) => `<span class="ra-cc-chip">📚 #${b.id} ${escapeHtml(b.title || '')} <button type="button" onclick="_raCritCompDrop('internal_shamela',${i})">×</button></span>`),
+    ...(sp.external_tavily || []).map((t, i) => `<span class="ra-cc-chip">🌐 ${escapeHtml(t)} <button type="button" onclick="_raCritCompDrop('external_tavily',${i})">×</button></span>`),
+    ...(sp.user_docs || []).map((u, i) => `<span class="ra-cc-chip">📄 ${escapeHtml(u.name || u.id)} <button type="button" onclick="_raCritCompDrop('user_docs',${i})">×</button></span>`),
+  ];
+  const udocs = (_raCritCompState.userDocs || []).filter(d => d && d.status === 'done').slice(0, 6);
+  box.innerHTML = `
+    <div style="font-size:12px; font-weight:700; color:#9a3412;">المصادر المحددة للمقارنة النقدية (بلا تقييد بسقف الوفاة ولا الشاملة وحدها):</div>
+    <div class="ra-cc-targets-row">
+      ${chips.length ? chips.join('') : '<span style="font-size:12px; opacity:0.75;">لا توجد مصادر محددة بعد — أضف كتابًا من الشاملة أو موضوعًا خارجيًا عبر تافيلي أو اختر من ملفاتك المرفوعة أدناه.</span>'}
+    </div>
+    <div class="ra-cc-add-bar">
+      <input type="text" id="raCcShamelaSearch" value="${escapeHtml(_raCritCompState.shamelaQ || '')}" oninput="_raCritCompFilterShamela(this.value)" placeholder="📚 ابحث لإضافة كتاب من الشاملة (مثل: التويجري، عقيدة أهل الإيمان)…">
+      <input type="text" id="raCcTavilyInput" placeholder="🌐 أضف مقارنة خارجية عبر تافيلي (مثل: نصوص التوراة في خلق آدم)…" onkeydown="if(event.key==='Enter'){event.preventDefault(); _raCritCompAddTavily();}">
+      <button type="button" class="ra-btn-action" onclick="_raCritCompAddTavily()">+ إضافة خارجي</button>
+    </div>
+    <div id="raCcShamelaHits" class="mcpe-search-results" style="max-height:110px;"></div>
+    ${udocs.length ? `
+      <div class="ra-cc-targets-row" style="font-size:11.5px;">
+        <span style="opacity:0.75;">📄 ملفاتك المرفوعة:</span>
+        ${udocs.map(d => {
+          const on = (sp.user_docs || []).some(x => x.id === d.id);
+          return `<button type="button" class="mcpe-chip-btn ${on ? 'is-on' : ''}" onclick="_raCritCompToggleDoc('${escapeHtml(d.id)}','${escapeHtml(d.name)}')">${on ? '✓ ' : '+ '}${escapeHtml(d.name)}</button>`;
+        }).join('')}
+      </div>` : ''}
+  `;
+}
+
+async function _raCritCompFilterShamela(q) {
+  _raCritCompState.shamelaQ = q;
+  const hitsBox = document.getElementById('raCcShamelaHits');
+  if (!hitsBox) return;
+  const s = String(q || '').trim();
+  if (s.length < 2) { hitsBox.innerHTML = ''; return; }
+  const cat = await _raEnsureCritCompCatalog();
+  const list = cat.filter(b => (b.title || '').includes(s) || (b.author || '').includes(s) || String(b.id) === s).slice(0, 8);
+  if (!list.length) { hitsBox.innerHTML = '<small style="opacity:0.7;">لا توجد نتائج مطابقة.</small>'; return; }
+  hitsBox.innerHTML = list.map(b => `
+    <button type="button" class="mcpe-book-hit" onclick="_raCritCompAddShamela(${b.id}, '${escapeHtml(b.title || '').replace(/'/g, "\\'")}')">
+      <span>#${b.id} ${escapeHtml(b.title || '')}</span>
+      <small>${escapeHtml(b.author || '')}${b.death ? ` (ت ${b.death}هـ)` : ''}</small>
+    </button>
+  `).join('');
+}
+
+function _raCritCompAddShamela(id, title) {
+  const arr = _raCritCompState.spec.internal_shamela;
+  if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 كتب من الشاملة', 2800); return; }
+  if (!arr.some(x => Number(x.id) === Number(id))) arr.push({ id: Number(id), title });
+  _raCritCompState.spec.none = false;
+  _raCritCompState.shamelaQ = '';
+  _raRenderCriticalCompareTargets();
+}
+
+function _raCritCompAddTavily() {
+  const inp = document.getElementById('raCcTavilyInput');
+  const val = String(inp ? inp.value : '').trim();
+  const arr = _raCritCompState.spec.external_tavily;
+  if (!val) return;
+  if (arr.length >= 3) { if (typeof showToast === 'function') showToast('الحد الأقصى 3 موضوعات خارجية', 2800); return; }
+  if (!arr.includes(val)) arr.push(val);
+  _raCritCompState.spec.none = false;
+  if (inp) inp.value = '';
+  _raRenderCriticalCompareTargets();
+}
+
+function _raCritCompToggleDoc(id, name) {
+  const arr = _raCritCompState.spec.user_docs;
+  const idx = arr.findIndex(x => x.id === id);
+  if (idx >= 0) arr.splice(idx, 1);
+  else if (arr.length < 3) arr.push({ id, name });
+  _raCritCompState.spec.none = !(arr.length || _raCritCompState.spec.internal_shamela.length || _raCritCompState.spec.external_tavily.length);
+  _raRenderCriticalCompareTargets();
+}
+
+function _raCritCompDrop(bucket, idx) {
+  if (_raCritCompState.spec[bucket]) _raCritCompState.spec[bucket].splice(idx, 1);
+  const sp = _raCritCompState.spec;
+  sp.none = !(sp.internal_shamela.length || sp.external_tavily.length || sp.user_docs.length);
+  _raRenderCriticalCompareTargets();
+}
+
+function _raRenderCriticalComparison(cc) {
+  const body = document.getElementById('raCritCompBody');
+  const btn = document.getElementById('raCritCompRunBtn');
+  const status = document.getElementById('raCritCompStatus');
+  const badge = document.getElementById('raTabCritCompBadge');
+  if (status) status.style.display = 'none';
+  if (!body) return;
+
+  if (!cc || typeof cc !== 'object' || cc.status !== 'ok') {
+    if (btn) btn.textContent = '⚖️ بدء المقارنة النقدية';
+    if (badge) badge.textContent = '';
+    body.innerHTML = '<div class="ra-critique-empty">حدّد المصادر المطلوبة أعلاه (أو اعتمد المصادر المسجّلة في عقد المشروع) ثم اضغط <b>«⚖️ بدء المقارنة النقدية»</b> لعقد مقارنة ونقد شاملين بعد اكتمال البحث.</div>';
+    _raUpdateCritCompSelBadge();
+    return;
+  }
+
+  if (btn) btn.textContent = '🔄 إعادة المقارنة النقدية';
+  const sc = cc.scores || {};
+  const srcList = Array.isArray(cc.sources_compared) ? cc.sources_compared : [];
+  if (badge) badge.textContent = `${srcList.length} مصدر`;
+  const metaBits = [cc.model, cc.elapsed_sec ? `${cc.elapsed_sec}ث` : ''].filter(Boolean).join(' · ');
+
+  const renderCheckList = (arr, emptyMsg, tag) => {
+    const items = Array.isArray(arr) ? arr.filter(Boolean) : [];
+    if (!items.length) return `<li style="opacity:0.7;">${emptyMsg}</li>`;
+    return items.map(txt => {
+      const s = String(txt);
+      const payload = `${tag}: ${s}`;
+      return `<li class="ra-crit-check-item"><label style="display:flex;align-items:flex-start;gap:8px;flex:1;cursor:pointer;"><input type="checkbox" class="ra-cc-gov-check" data-cc-text="${escapeHtml(payload)}" onchange="_raUpdateCritCompSelBadge()" style="margin-top:4px;flex-shrink:0;"><span>${escapeHtml(s)}</span></label></li>`;
+    }).join('');
+  };
+
+  const renderBullets = (arr, emptyTxt) => {
+    const items = Array.isArray(arr) ? arr.filter(Boolean) : [];
+    if (!items.length) return `<div style="opacity:0.7;">${emptyTxt}</div>`;
+    return `<ul>${items.map(x => `<li>${escapeHtml(String(x))}</li>`).join('')}</ul>`;
+  };
+
+  const sourcesHtml = srcList.map(s => {
+    const icon = s.kind === 'tavily' ? '🌐' : (s.kind === 'user_doc' ? '📄' : '📚');
+    const urlsHtml = (Array.isArray(s.urls) && s.urls.length)
+      ? `<div style="font-size:11px;opacity:0.8;margin-top:4px;">المصادر الخارجية: ${s.urls.slice(0, 4).map((u, idx) => `<a href="${escapeHtml(u)}" target="_blank" rel="noopener noreferrer">[${idx + 1}]</a>`).join(' ')}</div>`
+      : '';
+    return `
+      <div class="ra-cc-source-card">
+        <div class="ra-cc-source-head">
+          <span>${icon} المقارنة مع: ${escapeHtml(s.title || 'مصدر مقارَن')}</span>
+          <span style="font-size:11.5px;font-weight:600;opacity:0.8;">${escapeHtml(s.meta || '')}${s.retrieved_count ? ` · ${s.retrieved_count} مقطعًا` : ''}</span>
+        </div>
+        <div class="ra-cc-source-cols">
+          <div class="ra-cc-subbox"><b>✅ أوجه الاتفاق بين البحثين</b>${renderBullets(s.agreements, '—')}</div>
+          <div class="ra-cc-subbox"><b>🌟 ما تميّز به بحثنا</b>${renderBullets(s.our_advantages, '—')}</div>
+          <div class="ra-cc-subbox"><b>📌 ما زاد به المصدر المقارَن على بحثنا</b>${renderBullets(s.their_advantages, '—')}</div>
+          <div class="ra-cc-subbox"><b>⚖️ مناقشة نقدية لأهم الفروق والنصوص</b>${renderBullets(s.critical_notes, '—')}</div>
+        </div>
+        ${urlsHtml}
+      </div>`;
+  }).join('');
+
+  const ax = cc.critique_axes || {};
+  body.innerHTML = `
+    <div class="ra-critique-summary" style="background:rgba(180,83,9,0.08);border-color:rgba(180,83,9,0.22);">
+      <div class="ra-cc-scores-row">
+        <div class="ra-cc-score-mini"><b>${typeof sc.accuracy === 'number' ? sc.accuracy + '%' : '—'}</b><span>الدقة</span></div>
+        <div class="ra-cc-score-mini"><b>${typeof sc.coverage === 'number' ? sc.coverage + '%' : '—'}</b><span>الاستيعاب</span></div>
+        <div class="ra-cc-score-mini"><b>${typeof sc.rigor === 'number' ? sc.rigor + '%' : '—'}</b><span>الإحكام النقدي</span></div>
+      </div>
+      <div class="ra-critique-verdict">
+        <div>${escapeHtml(cc.overall_verdict || '')}</div>
+        ${metaBits ? `<div class="ra-critique-meta">النموذج المقارِن: ${escapeHtml(metaBits)}</div>` : ''}
+      </div>
+    </div>
+
+    ${sourcesHtml ? `<div class="ra-cc-sources-grid">${sourcesHtml}</div>` : ''}
+
+    <div class="ra-critique-grid">
+      <div class="ra-critique-box is-attr">
+        <h4>🎯 الدقة العلمية والتوثيقية</h4>
+        <ul>${renderCheckList(ax.accuracy_notes, 'لم تُرصد مآخذ جوهرية في الدقة.', 'الدقة العلمية')}</ul>
+      </div>
+      <div class="ra-critique-box is-gaps">
+        <h4>🕳️ القصور في المسائل وعدم شمول البحث</h4>
+        <ul>${renderCheckList(ax.coverage_gaps, 'لا يوجد قصور ظاهر في المسائل.', 'القصور في المسائل')}</ul>
+      </div>
+      <div class="ra-critique-box is-gaps">
+        <h4>🔗 النقول بالواسطة</h4>
+        <ul>${renderCheckList(ax.mediated_quotes, 'لم يُرصد نقل بالواسطة.', 'نقل بالواسطة')}</ul>
+      </div>
+      <div class="ra-critique-box is-attr">
+        <h4>📏 نقول طويلة جدًا من كتاب محدد</h4>
+        <ul>${renderCheckList(ax.long_single_book_quotes, 'توزيع النقول وطولها متوازن.', 'إطالة من كتاب محدد')}</ul>
+      </div>
+      <div class="ra-critique-box is-gaps">
+        <h4>📜 عدم تخريج الأحاديث والآثار</h4>
+        <ul>${renderCheckList(ax.missing_takhrij, 'جميع الأحاديث والآثار مخرّجة.', 'تخريج حديث/أثر')}</ul>
+      </div>
+      <div class="ra-critique-box is-attr">
+        <h4>⚖️ عدم بيان درجة الأحاديث</h4>
+        <ul>${renderCheckList(ax.missing_grading, 'درجة الأحاديث مبيّنة ومضبوطة.', 'بيان درجة حديث')}</ul>
+      </div>
+      <div class="ra-critique-box is-str">
+        <h4>♻️ مواضع مكررة في البحث</h4>
+        <ul>${renderCheckList(ax.redundancies, 'لا يوجد تكرار ظاهر في المتن.', 'معالجة تكرار')}</ul>
+      </div>
+      <div class="ra-critique-box is-act">
+        <h4>🛠️ مواضع يجب استكمالها في البحث</h4>
+        <ul>${renderCheckList(ax.completion_points, 'لا توجد مواضع ناقصة عاجلة.', 'موضع للاستكمال')}</ul>
+      </div>
+    </div>
+  `;
+  _raUpdateCritCompSelBadge();
+}
+
+function _raSelectedCritCompItems() {
+  return Array.from(document.querySelectorAll('.ra-cc-gov-check:checked'))
+    .map(el => String(el.getAttribute('data-cc-text') || '').trim())
+    .filter(Boolean);
+}
+
+function _raUpdateCritCompSelBadge() {
+  const sel = _raSelectedCritCompItems();
+  const bar = document.getElementById('raCritCompGovBar');
+  const sum = document.getElementById('raCritCompSelSummary');
+  if (bar) bar.style.display = sel.length ? 'flex' : 'none';
+  if (sum) sum.textContent = `تم تحديد ${sel.length} موضعًا من المقارنة النقدية للاستدراك والمعالجة`;
+}
+
+async function runResearchCriticalComparison() {
+  const idx = _raState.msgIdx;
+  const session = chatSessions.find(s => s.id === activeSessionId);
+  if (idx === null || !session || !session.messages || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  const sp = _raCritCompState.spec;
+  const hasAny = (sp.internal_shamela || []).length || (sp.external_tavily || []).length || (sp.user_docs || []).length;
+  if (!hasAny) {
+    if (typeof showToast === 'function') showToast('أضف مصدرًا واحدًا على الأقل (كتابًا من الشاملة أو موضوعًا خارجيًا عبر تافيلي أو ملفًا مرفوعًا)', 3800);
+    return;
+  }
+  const sel = document.getElementById('raCritCompModelSelect');
+  const btn = document.getElementById('raCritCompRunBtn');
+  const status = document.getElementById('raCritCompStatus');
+  const chosenModel = (sel && sel.value) || 'google/gemini-4-neon';
+
+  let question = String(session.title || '').trim();
+  for (let i = idx - 1; i >= 0; i--) {
+    if (session.messages[i] && session.messages[i].role === 'user') {
+      const q = String(session.messages[i].content || '').trim();
+      if (q && q !== 'ابحث' && q !== 'بحث') { question = q; break; }
+    }
+  }
+
+  if (btn) btn.disabled = true;
+  if (status) {
+    status.style.display = '';
+    status.textContent = `⏳ جارٍ جلب نصوص المصادر المقارَنة وعقد المقارنة النقدية الشاملة عبر ${chosenModel}…`;
+  }
+  try {
+    const resp = await fetch('/api/chat/critical-compare', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: activeSessionId || '',
+        group_name: msg.agent_group || '',
+        question,
+        answer: msg.content || '',
+        critical_comparison: sp,
+        model: chosenModel,
+      }),
+    });
+    const data = await resp.json();
+    if (!resp.ok) throw new Error(data.detail || 'تعذر إتمام المقارنة النقدية');
+    msg.critical_comparison = data;
+    if (!msg.research_audit) msg.research_audit = _raState.audit || {};
+    msg.research_audit.critical_comparison = data;
+    if (_raState.audit) _raState.audit.critical_comparison = data;
+    saveChatSessions();
+    _raRenderCriticalComparison(data);
+    try { renderSessionMessages(activeSessionId); } catch (_) {}
+  } catch (err) {
+    if (status) {
+      status.style.display = '';
+      status.textContent = `⚠️ ${err.message || 'تعذر إتمام المقارنة النقدية'}`;
+    }
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function sendCriticalCompareAmendments() {
+  const items = _raSelectedCritCompItems();
+  if (!items.length) {
+    if (typeof showToast === 'function') showToast('حدّد موضعًا واحدًا على الأقل من المقارنة النقدية أولًا', 3500);
+    return;
+  }
+  const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  if (!session) return;
+  const parentIdx = _raState.msgIdx;
+  const listTxt = items.map((it, i) => `${i + 1}. ${it}`).join('\n');
+  session.messages.push({
+    role: 'user',
+    content: `⚖️ استدراك ومعالجة (${items.length}) موضعًا مختارًا من المقارنة النقدية:\n${listTxt}`,
+  });
+  saveChatSessions();
+  closeResearchAuditModal();
+  renderSessionMessages(activeSessionId);
+  await requestChatReply(session, {
+    riskControl: { items: [], audit_items: items },
+    isAmendment: true,
+    amendmentParentIdx: parentIdx,
+  });
+  if (typeof showToast === 'function') showToast('⚖️ تم استكمال الاستدراكات من المقارنة النقدية — يمكنك دمجها عبر زر «✅ إغلاق البحث»', 4500);
+}
+
+window.runResearchCriticalComparison = runResearchCriticalComparison;
+window.sendCriticalCompareAmendments = sendCriticalCompareAmendments;
+window._raCritCompFilterShamela = _raCritCompFilterShamela;
+window._raCritCompAddShamela = _raCritCompAddShamela;
+window._raCritCompAddTavily = _raCritCompAddTavily;
+window._raCritCompToggleDoc = _raCritCompToggleDoc;
+window._raCritCompDrop = _raCritCompDrop;
+window._raUpdateCritCompSelBadge = _raUpdateCritCompSelBadge;
 
 function applyCritiqueFollowup(stepIndex) {
   const crit = (_raState.audit && _raState.audit.critique) || null;
