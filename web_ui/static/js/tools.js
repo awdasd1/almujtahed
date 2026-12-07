@@ -541,7 +541,7 @@ async function generatePythonToolAI() {
     const res = await fetch('/api/tools/generate-code', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ prompt, model, api_key: apiKey })
+      body: JSON.stringify({ prompt, model, api_key: apiKey, modern_python: true })
     });
     if (!res.ok) {
       const errData = await res.json().catch(() => ({}));
@@ -2948,27 +2948,73 @@ async function buildToolArchitect(forcePython = false) {
       const install = await architectFetch('/api/tools/architect/install', { packages: generated.packages, urls: [] });
       pushToolArchitectLine(`المهندس: تنصيب مكتبة الكود «${generated.packages.join('، ')}»:\n${String(install.log || '').slice(0, 700)}`);
     }
+    const _validateContract = (srcCode, resObj) => {
+      if (!resObj || !resObj.success) {
+        return resObj?.error || resObj?.message || 'فشل تنفيذ الكود';
+      }
+      const readsResearch = /['"](?:research_text|text|content|answer)['"]/.test(srcCode || '');
+      if (!readsResearch) {
+        return 'عقد الأدوات الإلزامي: يجب أن تقرأ دالة run_tool(input_data) النص الكامل من input_data.get("research_text") (أو "text") لمعالجة ناتج البحث الحقيقي بدل الاكتفاء بمعامل مفرد أو بيانات ثابتة.';
+      }
+      const out = resObj.output;
+      if (out == null || (typeof out === 'string' && !out.trim())) {
+        return 'أرجعت run_tool مخرجاً فارغاً. يجب إرجاع قاموس يحوي markdown أو html أو figure_json أو svg أو image_base64.';
+      }
+      if (typeof out === 'object') {
+        const hasRenderable = Boolean(
+          (typeof out.markdown === 'string' && out.markdown.trim()) ||
+          (typeof out.formatted_text === 'string' && out.formatted_text.trim()) ||
+          (typeof out.result_text === 'string' && out.result_text.trim()) ||
+          (typeof out.summary === 'string' && out.summary.trim()) ||
+          (typeof out.html === 'string' && out.html.trim()) ||
+          (typeof out.chart_html === 'string' && out.chart_html.trim()) ||
+          (typeof out.svg === 'string' && out.svg.includes('<svg')) ||
+          (out.figure_json && Array.isArray(out.figure_json.data) && out.figure_json.data.length) ||
+          (typeof (out.image_base64 || out.png_base64 || out.chart_base64 || out.image_data_url) === 'string' && (out.image_base64 || out.png_base64 || out.chart_base64 || out.image_data_url).trim())
+        );
+        if (!hasRenderable) {
+          return 'عقد العرض الإلزامي: يجب أن يُرجع القاموس مخرجاً جاهزاً للعرض الفوري في المحادثة: حقل markdown (لتنسيق النصوص والجداول) و/أو html أو figure_json أو svg أو image_base64 (للرسوم والشارتات).';
+        }
+      }
+      return '';
+    };
+    const _compactOutputPreview = (out) => {
+      if (!out || typeof out !== 'object') return JSON.stringify(out, null, 2);
+      const copy = { ...out };
+      ['html', 'chart_html', 'styled_html', 'formatted_html', 'svg', 'chart_svg', 'diagram_svg', 'image_base64', 'png_base64', 'chart_base64', 'image_data_url', 'chart_image'].forEach((k) => {
+        if (typeof copy[k] === 'string' && copy[k].length > 260) {
+          copy[k] = `[مخرج مرئي/منسّق جاهز للعرض — ${copy[k].length} حرفاً]`;
+        }
+      });
+      return JSON.stringify(copy, null, 2);
+    };
     let code = generated.code || '';
     let sample = generated.sample_input || toolArchitectState.spec?.example_input || {};
+    if (typeof sample === 'object' && sample && !sample.research_text && !sample.text) {
+      sample = { ...sample, research_text: '<p><b>مقتطف اختبار واقعي:</b> نص عربي تجريبي بوسوم HTML وتعدد عناصر لاختبار الأداة.</p>' };
+    }
     let result = await testToolArchitectCode(code, sample);
+    let contractErr = _validateContract(code, result);
     let repairs = 0;
-    while (!result.success && repairs < 3) {
+    while (contractErr && repairs < 3) {
       repairs += 1;
-      pushToolArchitectLine(`المهندس: فشلت التجربة، وأرسلت الخطأ إلى نموذج البرمجة لإصلاحه. الجولة ${repairs} من 3.`);
-      showCoderWait(`وكيل البرمجة يصلح الكود. الجولة ${repairs} من 3. فضلاً الانتظار.`);
-        const fixed = await architectFetch('/api/tools/architect/repair', { code, error: result.error || result.message || JSON.stringify(result.output || {}), spec: toolArchitectState.spec || {}, model: codingModel, api_key: keys.openrouter || '', allowed_packages: generated.packages || [] });
+      pushToolArchitectLine(`المهندس: تحتاج الأداة إلى ضبط تلقائي (${contractErr.slice(0, 140)}) — أرسلتها لنموذج البرمجة للإصلاح. الجولة ${repairs} من 3.`);
+      showCoderWait(`وكيل البرمجة يصلح الكود ويتحقق من عقد العرض. الجولة ${repairs} من 3. فضلاً الانتظار.`);
+      const fixed = await architectFetch('/api/tools/architect/repair', { code, error: contractErr, spec: toolArchitectState.spec || {}, model: codingModel, api_key: keys.openrouter || '', allowed_packages: generated.packages || [] });
       if (!fixed.code || fixed.code === code) break;
       code = fixed.code;
       result = await testToolArchitectCode(code, sample);
+      contractErr = _validateContract(code, result);
     }
-    toolArchitectState.draft = { web: false, name: plan.tool_name || generated.tool_name || 'أداة بايثون', id: plan.tool_id || generated.tool_id || `tool_py_${Date.now()}`, description: plan.description || '', code, sample_input: sample, test_output: JSON.stringify(result.output ?? result, null, 2), build_model: codingModel, packages: generated.packages || [], engineer_tested: !!result.success };
+    const passedAll = !!result.success && !contractErr;
+    toolArchitectState.draft = { web: false, name: plan.tool_name || generated.tool_name || 'أداة بايثون', id: plan.tool_id || generated.tool_id || `tool_py_${Date.now()}`, description: plan.description || '', code, sample_input: sample, test_output: JSON.stringify(result.output ?? result, null, 2), build_model: codingModel, packages: generated.packages || [], engineer_tested: passedAll };
     toolArchitectState.tested = false;
     const box = document.getElementById('toolArchitectCodeBox');
     if (box) box.style.display = 'block';
     document.getElementById('toolArchitectCodePre').textContent = code;
-    document.getElementById('toolArchitectTestResult').innerHTML = result.success
-      ? `<span style="color:#16a34a; font-weight:700;">✅ اختبر المهندس الكود بنجاح${repairs ? ` بعد ${repairs} جولة إصلاح مع نموذج البرمجة` : ''} (${result.execution_time_ms || 0} ms). اضغط الآن «اختبار الأداة» لترى نتيجتها بنفسك، ثم اعتمدها إن ارتضيتها.</span><pre style="direction:ltr; text-align:left; white-space:pre-wrap;">${escapeHtml(JSON.stringify(result.output, null, 2))}</pre>`
-      : `<span style="color:#dc2626; font-weight:700;">❌ لم تنجح الأداة بعد ثلاث جولات إصلاح:</span> ${escapeHtml(result.error || result.message || '')}`;
+    document.getElementById('toolArchitectTestResult').innerHTML = passedAll
+      ? `<span style="color:#16a34a; font-weight:700;">✅ اختبر المهندس الكود وتحقق من عقد العرض بنجاح${repairs ? ` بعد ${repairs} جولة إصلاح مع نموذج البرمجة` : ''} (${result.execution_time_ms || 0} ms). اضغط الآن «اختبار الأداة» لترى نتيجتها بنفسك، ثم اعتمدها إن ارتضيتها.</span><pre style="direction:ltr; text-align:left; white-space:pre-wrap;">${escapeHtml(_compactOutputPreview(result.output))}</pre>`
+      : `<span style="color:#dc2626; font-weight:700;">❌ لم تجتز الأداة اختبار العقد بعد ثلاث جولات إصلاح:</span> ${escapeHtml(contractErr || result.error || result.message || '')}`;
     const preview = String(code || '').slice(0, 1800);
     toolArchitectState.messages.push({
       role: 'assistant',

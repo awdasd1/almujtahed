@@ -11976,6 +11976,36 @@ async function renderChatAssistantTools() {
   }).join('');
 }
 
+function _extractToolImageSrc(output) {
+  if (!output || typeof output !== 'object') return '';
+  const raw = output.image_data_url || output.chart_image || output.image_base64 || output.png_base64 || output.chart_base64 || '';
+  if (typeof raw !== 'string' || !raw.trim()) return '';
+  const s = raw.trim();
+  if (/^data:image\//i.test(s)) return s;
+  return `data:image/png;base64,${s.replace(/\s+/g, '')}`;
+}
+
+function _extractToolHtmlOrVisual(output) {
+  if (!output || typeof output !== 'object') return '';
+  const directHtml = output.html || output.chart_html || output.styled_html || output.formatted_html || '';
+  if (typeof directHtml === 'string' && directHtml.trim()) return directHtml;
+  const svg = output.svg || output.chart_svg || output.diagram_svg || '';
+  if (typeof svg === 'string' && svg.trim().includes('<svg')) {
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+      body{margin:0;padding:16px;background:#fff;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,Arial,sans-serif;display:flex;justify-content:center;align-items:flex-start;}
+      svg{max-width:100%;height:auto;display:block;}
+    </style></head><body>${svg}</body></html>`;
+  }
+  const imgSrc = _extractToolImageSrc(output);
+  if (imgSrc) {
+    return `<!doctype html><html lang="ar" dir="rtl"><head><meta charset="utf-8"><style>
+      body{margin:0;padding:16px;background:#fff;text-align:center;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Tahoma,Arial,sans-serif;}
+      img{max-width:100%;height:auto;border-radius:8px;box-shadow:0 2px 10px rgba(0,0,0,0.08);}
+    </style></head><body><img src="${imgSrc}" alt="مخرج الأداة" /></body></html>`;
+  }
+  return '';
+}
+
 function summarizeToolOutput(name, output) {
   const title = `نتيجة تطبيق أداة «${name}» على ناتج البحث:`;
   if (!output || typeof output !== 'object') return title;
@@ -11994,19 +12024,17 @@ function summarizeToolOutput(name, output) {
       lines.push(`| ${entry.name || ''} | ${entry.year ?? ''} | ${entry.position || entry.القول || ''} |`);
     });
   }
-  if (output.markdown) {
-    lines.push('', String(output.markdown));
-  } else if (output.summary) {
-    lines.push('', String(output.summary));
+  const textBody = output.markdown || output.formatted_text || output.result_text || output.output_text || output.formatted || output.report || output.summary || '';
+  if (typeof textBody === 'string' && textBody.trim()) {
+    lines.push('', textBody.trim());
   }
-  if (output.status === 'error' || output.message) {
-    lines.push('', String(output.message || 'لم تُنتج الأداة رسماً من هذا النص.'));
+  if (output.status === 'error' || (output.message && !textBody)) {
+    lines.push('', String(output.message || 'لم تُنتج الأداة نتيجة من هذا النص.'));
   }
-  if (lines.length === 1) {
+  const hasVisual = Boolean(plotlyFigureFromOutput(output) || _extractToolHtmlOrVisual(output));
+  if (lines.length === 1 && !hasVisual) {
     const preview = { ...output };
-    delete preview.html;
-    delete preview.figure_json;
-    delete preview.html_path;
+    ['html', 'chart_html', 'styled_html', 'formatted_html', 'svg', 'chart_svg', 'diagram_svg', 'image_base64', 'png_base64', 'chart_base64', 'image_data_url', 'chart_image', 'figure_json', 'html_path'].forEach(k => delete preview[k]);
     lines.push('', '```json', JSON.stringify(preview, null, 2), '```');
   }
   return lines.join('\n');
@@ -12023,12 +12051,15 @@ function formatAppliedToolOutput(name, output) {
   if (output == null) return { markdown: `${title}\n\nلم تُرجع الأداة نتيجة.`, html: '', figure: null };
   if (typeof output === 'string') {
     const trimmed = output.trim();
+    if (trimmed.startsWith('<svg')) {
+      return { markdown: title, html: _extractToolHtmlOrVisual({ svg: trimmed }), figure: null };
+    }
     if (trimmed.startsWith('<')) return { markdown: title, html: trimmed, figure: null };
     return { markdown: `${title}\n\n${trimmed}`, html: '', figure: null };
   }
   if (typeof output === 'object') {
     const figure = plotlyFigureFromOutput(output);
-    const html = figure ? '' : (typeof output.html === 'string' ? output.html : '');
+    const html = figure ? '' : _extractToolHtmlOrVisual(output);
     return { markdown: summarizeToolOutput(name, output), html, figure };
   }
   return { markdown: `${title}\n\n${String(output)}`, html: '', figure: null };
@@ -12036,16 +12067,76 @@ function formatAppliedToolOutput(name, output) {
 
 function placeToolResultHtml(node, html) {
   if (!node || !html) return;
+  const wrap = document.createElement('div');
+  wrap.style.cssText = 'border:1px solid var(--border-subtle);border-radius:10px;overflow:hidden;background:#fff;margin-top:8px;';
+
+  const bar = document.createElement('div');
+  bar.style.cssText = 'display:flex;align-items:center;justify-content:flex-end;gap:6px;padding:6px 10px;background:#f8fafc;border-bottom:1px solid #e2e8f0;direction:rtl;font-size:12px;';
+
+  const mkBtn = (label, onClick) => {
+    const b = document.createElement('button');
+    b.type = 'button';
+    b.textContent = label;
+    b.style.cssText = 'border:1px solid #cbd5e1;background:#fff;color:#334155;border-radius:6px;padding:3px 9px;font-size:12px;cursor:pointer;';
+    b.addEventListener('click', onClick);
+    return b;
+  };
+
+  bar.appendChild(mkBtn('📋 نسخ النص', () => {
+    try {
+      const tmp = document.createElement('div');
+      tmp.innerHTML = html;
+      tmp.querySelectorAll('script,style').forEach(el => el.remove());
+      const txt = (tmp.innerText || tmp.textContent || '').trim();
+      if (txt && navigator.clipboard) {
+        navigator.clipboard.writeText(txt);
+        if (typeof showToast === 'function') showToast('تم نسخ النص المنسّق ✅');
+      }
+    } catch (e) {}
+  }));
+
+  bar.appendChild(mkBtn('🔍 فتح مستقل', () => {
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    window.open(url, '_blank', 'noopener');
+    setTimeout(() => URL.revokeObjectURL(url), 60000);
+  }));
+
+  bar.appendChild(mkBtn('⬇️ حفظ HTML', () => {
+    const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `almoghni-tool-output-${Date.now()}.html`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 10000);
+  }));
+
   const frame = document.createElement('iframe');
-  frame.title = 'رسم الأداة';
+  frame.title = 'مخرج الأداة';
   frame.setAttribute('sandbox', 'allow-scripts allow-same-origin allow-popups');
   frame.style.width = '100%';
-  frame.style.height = '800px';
-  frame.style.border = '1px solid var(--border-subtle)';
-  frame.style.borderRadius = '8px';
+  frame.style.height = '420px';
+  frame.style.border = '0';
+  frame.style.display = 'block';
   frame.style.background = '#fff';
   frame.srcdoc = html;
-  node.replaceChildren(frame);
+  frame.addEventListener('load', () => {
+    try {
+      const doc = frame.contentDocument;
+      if (!doc || !doc.body) return;
+      const syncH = () => {
+        const h = Math.max(doc.body.scrollHeight || 0, doc.documentElement ? doc.documentElement.scrollHeight : 0);
+        if (h > 40) frame.style.height = `${Math.min(920, Math.max(240, h + 28))}px`;
+      };
+      syncH();
+      setTimeout(syncH, 350);
+    } catch (e) {}
+  });
+
+  wrap.appendChild(bar);
+  wrap.appendChild(frame);
+  node.replaceChildren(wrap);
 }
 
 async function mountChatToolFigures(container, session) {
