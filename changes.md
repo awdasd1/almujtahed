@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.3 (نسخة تجريبية)
+
+- **تسريع جولة الإصلاح الصامت الموضعي (`silent_repair`) في محرك MCP الموحد باستخدام `google/gemini-4-neon` تلقائيًا** (`web_ui/unified_mcp_engine.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - فصل نموذج جولة الاستدراك الصامت الموضعي (`silent_repair_model`، افتراضيًا `google/gemini-4-neon`) عن النموذج القائد الثقيل (مثل `google/gemini-4-argon`)، لتتولى جولة الإصلاح استدعاء أدوات الشاملة واستدراك الملاحظات بسرعة عالية مع سياق `1M`، ما يوفّر `3–5` دقائق تلقائيًا عند كل استدراك صامت قبل العرض مع تسجيل النموذج المستخدم بدقة في التتبع وبطاقة التدقيق.
+
 ## 1.15.2 (نسخة تجريبية)
 
 - **بنية «المصوّرات السحابية» الكاملة (Cloud PDF Scans) على `https://mcp.almoghni.ai` وفي قارئ المغني الداخلي والويب** (`web_ui/shamela_pdf.py`, `remote_mcp_server/mcp_api.py`, `remote_mcp_server/book_reader.py`, `remote_mcp_server/requirements.txt`, `remote_mcp_server/sync_pdfs_to_server.sh`, `web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

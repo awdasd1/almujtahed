@@ -566,6 +566,9 @@ def run_unified_mcp_research(
     silent_critic_model = normalize_model_id(
         str(mcp_contract.get("silent_critic_model") or "google/gemini-4-neon").strip()
     )
+    silent_repair_model = normalize_model_id(
+        str(mcp_contract.get("silent_repair_model") or "google/gemini-4-neon").strip()
+    )
 
     discipline_prof = detect_discipline_profile(mcp_contract, grp, search_query)
     active_tool_names = list(UNIFIED_MCP_CORE_TOOLS)
@@ -799,8 +802,8 @@ def run_unified_mcp_research(
                     if tid:
                         trace_event(
                             tid, stage="critic", action="silent_repair_start",
-                            label=f"إصلاح صامت موضعي قبل العرض (درجة المسودة {_c_score}/100 · {_total_notes} ملاحظة)",
-                            model=leader_model,
+                            label=f"إصلاح صامت موضعي سريع ({silent_repair_model} · مسودة {_c_score}/100 · {_total_notes} ملاحظة)",
+                            model=silent_repair_model,
                             detail=pre_critic_meta["verdict"][:180],
                         )
                     _lines_dir = [
@@ -830,7 +833,7 @@ def run_unified_mcp_research(
                     t_rep0 = time.monotonic()
                     rep_out = mcp_model_loop(
                         key=api_key,
-                        model=leader_model,
+                        model=silent_repair_model,
                         request=request,
                         messages=repair_msgs,
                         tools=tools,
@@ -901,8 +904,14 @@ def run_unified_mcp_research(
                             _rr_copy["tools"] = [f"استدراك صامت: {t}" if t == "كتابة الجواب" else t for t in (_rr.get("tools") or [])]
                             combined_round_log.append(_rr_copy)
                         pre_critic_meta["repaired"] = True
+                        pre_critic_meta["repair_model"] = silent_repair_model
                         pre_critic_meta["repair_sec"] = rep_sec
                         pre_critic_meta["repair_rounds"] = int(rep_out.get("rounds") or 0)
+                        print(
+                            f"⚡ [Silent Pre-Repair] {silent_repair_model} أنجز الاستدراك في {rep_sec}ث "
+                            f"({pre_critic_meta['repair_rounds']} جولات)",
+                            flush=True,
+                        )
                         stages_used.append(f"تعقب صامت قبل العرض ({pre_critic_meta['model']})")
                     else:
                         print(f"🛡️ [Silent Pre-Repair] أُبقيت المسودة الأصلية أمانًا", flush=True)
@@ -949,7 +958,7 @@ def run_unified_mcp_research(
                 "title": f"تعقب علمي صامت قبل العرض وإصلاح موضعي سريع ({pre_critic_meta['model']})",
                 "detail": (
                     f"دقّق {pre_critic_meta['model']} المسودة الأولى صامتًا ({pre_critic_meta['draft_score']}/100) "
-                    f"واستدرك النموذج القائد {pre_critic_meta['gaps_count'] + pre_critic_meta['attribution_notes_count']} ملاحظة مباشرة من الشاملة "
+                    f"واستدرك {pre_critic_meta.get('repair_model') or silent_repair_model} {pre_critic_meta['gaps_count'] + pre_critic_meta['attribution_notes_count']} ملاحظة مباشرة من الشاملة "
                     f"قبل عرض البحث ({pre_critic_meta['critic_sec']}ث نقد + {pre_critic_meta['repair_sec']}ث إصلاح). "
                     "ويمكنك تشغيل «التعقب العلمي» مرة أخرى بعد العرض للتحقق المستقل."
                 ),

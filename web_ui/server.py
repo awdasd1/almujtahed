@@ -48829,6 +48829,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "pre_research_plan": pre_research_plan,
         "silent_pre_critic": silent_pre_critic,
         "silent_critic_model": "google/gemini-4-neon",
+        "silent_repair_model": "google/gemini-4-neon",
     }
 
     _eff_dispatch_engine = "unified_mcp" if execution_mode == "unified_mcp" else "mcp"
