@@ -27,6 +27,8 @@ cp -p "$ROOT/.gitignore" "$ROOT/README.md" "$ROOT/changes.md" "$ROOT/dev.md" \
   "$ROOT/local_bundle.py" \
   "$STAGE/source/"
 cp -p "$ROOT/web_ui/server.py" "$STAGE/source/web_ui/server.py"
+cp -p "$ROOT/web_ui/unified_mcp_engine.py" "$STAGE/source/web_ui/unified_mcp_engine.py"
+cp -p "$ROOT/web_ui/shamela_remote_client.py" "$STAGE/source/web_ui/shamela_remote_client.py"
 cp -p "$ROOT/web_ui/journey_motion.py" "$STAGE/source/web_ui/journey_motion.py"
 cp -p "$ROOT/web_ui/shamela_pdf.py" "$STAGE/source/web_ui/shamela_pdf.py"
 cp -p "$ROOT/web_ui/doc_convert.py" "$STAGE/source/web_ui/doc_convert.py"
