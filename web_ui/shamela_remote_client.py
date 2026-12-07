@@ -14,6 +14,7 @@ import os
 import threading
 import time
 from collections import OrderedDict
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,7 +30,7 @@ _ORIGINALS: Dict[str, Any] = {}
 _BOOK_CACHE: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
 _PAGE_CACHE: "OrderedDict[Tuple[str, int, str], Tuple[float, Any]]" = OrderedDict()
 _BOOK_CACHE_MAX = 4096
-_PAGE_CACHE_MAX = 1024
+_PAGE_CACHE_MAX = 4096
 _CACHE_TTL_SEC = 1800.0
 
 _STATE: Dict[str, Any] = {
@@ -185,6 +186,26 @@ def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -
         return {"ok": False, "error": str(exc)[:240], "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
 
 
+def _cache_book_unlocked(qs: str, res: Any, now: float) -> None:
+    _BOOK_CACHE[qs] = (now, res)
+    if isinstance(res, dict):
+        bid = res.get("book_id")
+        if bid not in (None, ""):
+            s_bid = str(bid).strip()
+            if s_bid:
+                _BOOK_CACHE[s_bid] = (now, res)
+                _BOOK_CACHE[f"#{s_bid}"] = (now, res)
+    while len(_BOOK_CACHE) > _BOOK_CACHE_MAX:
+        _BOOK_CACHE.popitem(last=False)
+
+
+def _cache_page_unlocked(book: Any, page_num: int, part: Optional[str], res: Any, now: float) -> None:
+    ckey = (str(book), int(page_num or 0), str(part or ""))
+    _PAGE_CACHE[ckey] = (now, res)
+    while len(_PAGE_CACHE) > _PAGE_CACHE_MAX:
+        _PAGE_CACHE.popitem(last=False)
+
+
 def resolve_books_batch_remote(queries: List[str]) -> Dict[str, Any]:
     """حل مجموعة كتب دفعة واحدة عبر السيرفر البعيد مع تخزينها في الكاش المحلي."""
     if not is_remote_enabled() or not queries:
@@ -203,23 +224,118 @@ def resolve_books_batch_remote(queries: List[str]) -> Dict[str, Any]:
             elif qs not in missing:
                 missing.append(qs)
     if missing:
-        data = _post("/v1/resolve-books-batch", {"queries": missing[:250]})
-        got = data.get("results") or {}
+        chunks = [missing[i:i + 200] for i in range(0, len(missing), 200)]
+        def _fetch_chunk(ch: List[str]) -> Dict[str, Any]:
+            return (_post("/v1/resolve-books-batch", {"queries": ch}).get("results") or {})
+        if len(chunks) == 1:
+            got_list = [_fetch_chunk(chunks[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
+                got_list = list(ex.map(_fetch_chunk, chunks))
         with _LOCK:
-            for k, v in got.items():
-                _BOOK_CACHE[k] = (now, v)
-                if len(_BOOK_CACHE) > _BOOK_CACHE_MAX:
-                    _BOOK_CACHE.popitem(last=False)
-                out[k] = v
+            for got in got_list:
+                for k, v in got.items():
+                    _cache_book_unlocked(k, v, now)
+                    out[k] = v
     return out
 
 
 def get_pages_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
-    """جلب عشرات الصفحات للتحقق وختم الحواشي في نداء شبكة واحد بدل عشرات النداءات."""
+    """جلب عشرات أو مئات الصفحات للتحقق وختم الحواشي بدفعات متوازية مع حفظها في _PAGE_CACHE."""
     if not is_remote_enabled() or not items:
         return []
-    data = _post("/v1/pages-batch", {"items": items[:120]})
-    return list(data.get("results") or [])
+    now = time.monotonic()
+    results: List[Any] = [None] * len(items)
+    missing_idx: Dict[Tuple[str, int, str], List[int]] = {}
+    missing_payloads: List[Tuple[Tuple[str, int, str], Dict[str, Any]]] = []
+    with _LOCK:
+        for i, it in enumerate(items):
+            bk = it.get("book")
+            pg = int(it.get("page_num") or 0)
+            pt = it.get("part")
+            ckey = (str(bk), pg, str(pt or ""))
+            hit = _PAGE_CACHE.get(ckey)
+            if hit and (now - hit[0]) < _CACHE_TTL_SEC:
+                _PAGE_CACHE.move_to_end(ckey)
+                results[i] = hit[1]
+            else:
+                if ckey not in missing_idx:
+                    missing_idx[ckey] = []
+                    missing_payloads.append((ckey, {"book": bk, "page_num": pg, "part": pt}))
+                missing_idx[ckey].append(i)
+
+    if missing_payloads:
+        chunks = [missing_payloads[i:i + 100] for i in range(0, len(missing_payloads), 100)]
+        def _fetch_chunk(ch: List[Tuple[Tuple[str, int, str], Dict[str, Any]]]) -> List[Tuple[Tuple[str, int, str], Any]]:
+            data = _post("/v1/pages-batch", {"items": [p for _, p in ch]})
+            got = list(data.get("results") or [])
+            return [(ch[j][0], got[j] if j < len(got) else None) for j in range(len(ch))]
+        if len(chunks) == 1:
+            chunk_results = [_fetch_chunk(chunks[0])]
+        else:
+            with ThreadPoolExecutor(max_workers=min(4, len(chunks))) as ex:
+                chunk_results = list(ex.map(_fetch_chunk, chunks))
+        with _LOCK:
+            for pairs in chunk_results:
+                for ckey, val in pairs:
+                    _PAGE_CACHE[ckey] = (now, val)
+                    while len(_PAGE_CACHE) > _PAGE_CACHE_MAX:
+                        _PAGE_CACHE.popitem(last=False)
+                    for orig_i in missing_idx.get(ckey, ()):
+                        results[orig_i] = val
+    return results
+
+
+def prefetch_pages_remote(items: List[Tuple[Any, int, Optional[str]]]) -> int:
+    """تسخين _PAGE_CACHE مسبقًا بمجموعة صفحات في نداءات Batch متوازية (بلا رمي استثناءات)."""
+    if not is_remote_enabled() or not items:
+        return 0
+    seen = set()
+    req_items: List[Dict[str, Any]] = []
+    for bk, pg, pt in items:
+        try:
+            pg_i = int(pg)
+        except Exception:
+            continue
+        ck = (str(bk), pg_i, str(pt or ""))
+        if ck in seen:
+            continue
+        seen.add(ck)
+        req_items.append({"book": bk, "page_num": pg_i, "part": (str(pt) if pt not in (None, "") else None)})
+    if not req_items:
+        return 0
+    try:
+        get_pages_batch_remote(req_items)
+        return len(req_items)
+    except Exception:
+        return 0
+
+
+def _warm_cache_from_tool_result(tool_name: str, res: Any) -> None:
+    """استثمار نتائج read_pages_batch وغيرها لإحماء _PAGE_CACHE مجانًا قبل مرحلة الختم."""
+    if tool_name != "read_pages_batch" or not isinstance(res, dict):
+        return
+    pages = res.get("pages") or res.get("results") or []
+    if not isinstance(pages, list):
+        return
+    now = time.monotonic()
+    with _LOCK:
+        for p in pages:
+            if not isinstance(p, dict):
+                continue
+            bid = p.get("book_id")
+            pg = p.get("page_num") if p.get("page_num") is not None else p.get("page")
+            if bid in (None, "") or pg in (None, ""):
+                continue
+            try:
+                pg_i = int(pg)
+            except Exception:
+                continue
+            pt = p.get("part") if p.get("part") not in (None, "") else p.get("part_raw")
+            wrapped = {"status": "ok", "page": p}
+            _cache_page_unlocked(str(bid), pg_i, str(pt or "") or None, wrapped, now)
+            if pt in (None, ""):
+                _cache_page_unlocked(str(bid), pg_i, None, wrapped, now)
 
 
 def verify_quotes_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
@@ -262,7 +378,12 @@ def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None
             if not is_remote_enabled():
                 return _ORIGINALS["execute_mcp_tool"](name, args)
             try:
-                return _post("/v1/tool", {"name": name, "args": args or {}}).get("result")
+                res = _post("/v1/tool", {"name": name, "args": args or {}}).get("result")
+                try:
+                    _warm_cache_from_tool_result(name, res)
+                except Exception:
+                    pass
+                return res
             except Exception as exc:
                 return _maybe_fallback("execute_mcp_tool", exc, name, args)
 
@@ -279,9 +400,7 @@ def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None
             try:
                 res = _post("/v1/resolve-book", {"query": qs}).get("result")
                 with _LOCK:
-                    _BOOK_CACHE[qs] = (now, res)
-                    if len(_BOOK_CACHE) > _BOOK_CACHE_MAX:
-                        _BOOK_CACHE.popitem(last=False)
+                    _cache_book_unlocked(qs, res, now)
                 return res
             except Exception as exc:
                 return _maybe_fallback("resolve_book", exc, query, *args, **kwargs)

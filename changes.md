@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.14.8 (نسخة تجريبية)
+
+- **تسريع بوابة التوثيق وختم الحواشي (`finalize_ms`) بـ Batch Prefetch متوازٍ + ضبط الحجم التحريري في الإغلاق الاضطراري** (`web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - **تسخين مجمّع متوازٍ للكتب والصفحات (`resolve_books_batch_remote` + `prefetch_pages_remote`)** قبل `enrich_unstamped_citations` و`_verify_and_repair_footnote_context` مع رفع `_PAGE_CACHE` إلى `4096` صفحة وإحمائه تلقائيًا من نتائج `read_pages_batch`، ما يختصر مئات نداءات HTTPS المتسلسلة أثناء الختم إلى دفعتين متوازيتين (`~42.5ث ← ~1–2ث`) ويضمن عمل قراءة الشواهد كاملًا في وضع `remote_only`.
+  - **انضباط حجم التحرير في الجولة الختامية (`إغلاق اضطراري`)** بربط الإرشاد التحريري الصريح بمستوى العمق (`brief` / `medium` / `detailed`: `5,500–8,500` كلمة مركّزة بشواهد قصيرة معبّرة دون نسخ صفحات كاملة) لمنع التمدد غير المنضبط إلى ~`20,000` كلمة في النماذج الثقيلة مثل `gemini-4-argon`.
+
 ## 1.14.7 (نسخة تجريبية)
 
 - **توافق كامل لنقطة `POST /mcp` على خادم الشاملة السحابي مع موصّلات Claude Desktop (Streamable HTTP MCP 2025-06-18 / 2025-03-26)** (`remote_mcp_server/mcp_api.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

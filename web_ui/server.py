@@ -3980,7 +3980,8 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         body = ""
         try:
             rel = str(row.get("rel_path") or "")
-            if key[1] and key[3].isdigit() and rel and shamela_local_mcp._dir_for_rel(rel) is not None:
+            _rem_on = bool(_shamela_remote_client and _shamela_remote_client.is_remote_enabled())
+            if key[1] and key[3].isdigit() and (_rem_on or (rel and shamela_local_mcp._dir_for_rel(rel) is not None)):
                 pg = shamela_local_mcp.get_page(int(key[1]), int(key[3]), part or None)
                 if pg.get("status") == "ok":
                     body = " ".join(str((pg.get("page") or {}).get("body") or "").split())
@@ -28022,12 +28023,17 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                 "citations": collected_cites,
             }
     # إغلاق اضطراري نظيف بعد استنفاد جولات الأدوات (استدعاء واحد فقط):
+    _depth_close_cap = {
+        "brief": "التزم بحجم مركّز (1,200–2,000 كلمة كحد أقصى).",
+        "medium": "التزم بحجم متوازن محكم (2,800–4,500 كلمة كحد أقصى).",
+        "detailed": "التزم بحجم علمي منضبط ومكثّف (5,500–8,500 كلمة كحد أقصى؛ أثبت الشواهد الحرفية القصيرة المعبّرة في سطر إلى ثلاثة أسطر بدل نسخ صفحات كاملة).",
+    }.get(str(research_depth or "").strip().lower(), "التزم بحجم علمي مكثّف ومنضبط بلا إطالة ولا تكرار.")
     dialog.append({
         "role": "user",
         "content": (
             "انتهت جولات استدعاء الأدوات. حرّر الآن تقريرك التخصصي الكامل والمحكم فورًا بناءً على النصوص "
             "والشواهد التي أرجعتها الأدوات أعلاه حصرًا، مع ذكر الإحالة الدقيقة لكل شاهد (رقم الكتاب والجزء والصفحة كما وردت) "
-            "وبإيجاز علمي كثيف بلا تكرار للنصوص نفسها مرتين. لا تطلب أي أداة جديدة."
+            f"وبإيجاز علمي كثيف بلا تكرار للنصوص نفسها مرتين. {_depth_close_cap} لا تطلب أي أداة جديدة."
         ),
     })
     _close_payload = {
@@ -29001,6 +29007,23 @@ def _verify_and_repair_footnote_context(
     li_re = re.compile(r'(<li\s+id="fn(\d+)"[^>]*>)([\s\S]*?)(</li>)', re.I)
     span_re = re.compile(r'<span\s+class="cit-src"([^>]*)>([\s\S]*?)</span>', re.I)
 
+    # تسخين مجمّع متوازٍ للصفحات عبر الخادم السحابي (يختصر مئات نداءات HTTPS المتسلسلة إلى نداءَين في <1ث — v1.14.8)
+    if page_reader is None and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        _prefetch_list: List[Tuple[int, int, Optional[str]]] = []
+        for _pm in li_re.finditer(tail_html):
+            for _sm in list(span_re.finditer(_pm.group(3)))[:6]:
+                _at = _sm.group(1)
+                _mb = re.search(r'data-book-id="(\d+)"', _at)
+                _mp = re.search(r'data-part="([^"]*)"', _at)
+                _mpg = re.search(r'data-page="([^"]*)"', _at)
+                if _mb and _mpg:
+                    _pg_s = _mpg.group(1).strip().translate(_en_d)
+                    if _pg_s.isdigit():
+                        _pt_s = (_mp.group(1) if _mp else "").strip() or None
+                        _prefetch_list.append((int(_mb.group(1)), int(_pg_s), _pt_s))
+        if _prefetch_list:
+            _shamela_remote_client.prefetch_pages_remote(_prefetch_list)
+
     for m in li_re.finditer(tail_html):
         fn_n = int(m.group(2))
         inner = m.group(3)
@@ -29182,6 +29205,36 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
     cleaned = _strip_almoghni_md_links_for_print(_strip_procedural_meta_sections(text))
     structured = _normalize_scholarly_footnotes_html(cleaned)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
+    # تسخين كاش الكتب والصفحات دفعة واحدة قبل الختم عند تفعيل الخادم السحابي (v1.14.8)
+    if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            _en_d_pf = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+            _bid_hits = sorted(set(re.findall(r"(?:#|data-book-id=[\"'])(\d{1,6})", adjusted)))
+            if _bid_hits:
+                _shamela_remote_client.resolve_books_batch_remote([f"#{b}" for b in _bid_hits[:200]])
+            _pg_hits: List[Tuple[int, int, Optional[str]]] = []
+            for _mb, _mp, _mpg in re.findall(
+                r"#(\d{1,6})[^\n()]{0,110}\(\s*([0-9٠-٩]{1,3})\s*[-–—/]\s*([0-9٠-٩]{1,4})\s*\)",
+                adjusted,
+            ):
+                _pg_hits.append((int(_mb), int(_mpg.translate(_en_d_pf)), _mp.translate(_en_d_pf)))
+            for _mb, _mpg in re.findall(
+                r"#(\d{1,6})[^\n()]{0,110}ص\s*\(?\s*([0-9٠-٩]{1,4})\s*\)?",
+                adjusted,
+            ):
+                _pg_hits.append((int(_mb), int(_mpg.translate(_en_d_pf)), None))
+            for _tag in re.findall(r'<span\s+class="cit-src"([^>]*)>', adjusted, re.I):
+                _mb2 = re.search(r'data-book-id="(\d+)"', _tag)
+                _mp2 = re.search(r'data-part="([^"]*)"', _tag)
+                _mpg2 = re.search(r'data-page="([^"]*)"', _tag)
+                if _mb2 and _mpg2:
+                    _ps = _mpg2.group(1).strip().translate(_en_d_pf)
+                    if _ps.isdigit():
+                        _pg_hits.append((int(_mb2.group(1)), int(_ps), (_mp2.group(1).strip() if _mp2 else "") or None))
+            if _pg_hits:
+                _shamela_remote_client.prefetch_pages_remote(_pg_hits[:400])
+        except Exception:
+            pass
     stamped, unresolved = enrich_unstamped_citations(
         enforce_standard_citations(adjusted))
     swept, stats = _footnote_icon_sweep(stamped)
