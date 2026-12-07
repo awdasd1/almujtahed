@@ -12,9 +12,10 @@
 
 from __future__ import annotations
 
+import json
 import re
 import time
-from typing import Any, Callable, Dict, List, Optional
+from typing import Any, Callable, Dict, List, Optional, Tuple
 
 
 UNIFIED_MCP_CORE_TOOLS: List[str] = [
@@ -440,7 +441,7 @@ def silent_pre_display_critique(
         "قواعد صارمة:\n"
         "1. لا تختلق فجوة وهمية، ولا تطلب مؤلفًا خارج نطاق الوفاة المحدد في العقد.\n"
         "2. ركّز على أهم 2–4 إصلاحات عالية الأثر فقط حتى لا تطول المراجعة بلا طائل.\n"
-        "3. إذا بلغت المسودة 92/100 فأعلى وخَلَت من الفجوات الجوهرية فاجعل needs_revision = false."
+        "3. إذا بلغت المسودة 88/100 فأعلى وخَلَت من الفجوات الجوهرية المتعددة فاجعل needs_revision = false."
     )
     user_prompt = (
         f"سؤال الباحث:\n{(question or '(غير متوفر)')[:2000]}\n\n"
@@ -478,25 +479,143 @@ def silent_pre_display_critique(
     parsed = parse_critique_json(raw or "")
     needs_rev = False
     if parsed.get("parsed_ok"):
+        _sc_val = int(parsed.get("scientific_score") or 0)
+        _gaps_n = len([x for x in (parsed.get("gaps") or []) if str(x).strip()])
+        _attr_n = len([x for x in (parsed.get("attribution_notes") or []) if str(x).strip()])
+        _steps_n = len([x for x in (parsed.get("actionable_steps") or []) if str(x).strip()])
         try:
             _m_nr = re.search(r'"needs_revision"\s*:\s*(true|false)', raw or "", re.I)
             if _m_nr:
                 needs_rev = (_m_nr.group(1).lower() == "true")
             else:
-                needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
+                needs_rev = (_sc_val < 88)
         except Exception:
-            needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
-        has_actionable = bool(
-            (parsed.get("gaps") or [])
-            or (parsed.get("attribution_notes") or [])
-            or (parsed.get("actionable_steps") or [])
-        )
+            needs_rev = (_sc_val < 88)
+        has_actionable = bool(_gaps_n or _attr_n or _steps_n)
+        # عتبة ذكية (1.15.4): لا تُهدر دقيقتان على إصلاح صامت لمسودة قوية (>= 88/100) ما لم تتعدد فجواتها الجوهرية
         if not has_actionable:
+            needs_rev = False
+        elif _sc_val >= 88 and (_gaps_n + _attr_n) < 3:
             needs_rev = False
     parsed["needs_revision"] = bool(needs_rev)
     parsed["model"] = used_model
     parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
     return parsed
+
+
+def _extract_json_object(raw_text: str) -> Optional[Dict[str, Any]]:
+    """استخراج أول كائن JSON صالح من نص قد يحوي أسوار ```json ... ``` أو حاشية قبلية/بعدية."""
+    txt = (raw_text or "").strip()
+    if not txt:
+        return None
+    m_fence = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, re.I)
+    candidates = []
+    if m_fence:
+        candidates.append(m_fence.group(1))
+    first_b = txt.find("{")
+    last_b = txt.rfind("}")
+    if first_b != -1 and last_b > first_b:
+        candidates.append(txt[first_b : last_b + 1])
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            continue
+    return None
+
+
+def _find_span_flexible(text: str, needle: str) -> Optional[Tuple[int, int]]:
+    """البحث عن عبارة داخل النص بمطابقة حرفية أولًا ثم بمطابقة مرنة للمسافات والأسطر."""
+    n = (needle or "").strip()
+    if len(n) < 8:
+        return None
+    idx = text.find(n)
+    if idx != -1:
+        return (idx, idx + len(n))
+    parts = [re.escape(tok) for tok in re.split(r"\s+", n) if tok]
+    if not parts:
+        return None
+    pat = r"\s+".join(parts)
+    m = re.search(pat, text)
+    if m:
+        return (m.start(), m.end())
+    return None
+
+
+def _advance_past_closing_tag(text: str, pos: int) -> int:
+    """إذا وقع الموضع داخل وسم HTML كـ <h3> أو <p>، نتقدم إلى ما بعد وسم الإغلاق حتى لا يُشق الوسم."""
+    tail = text[pos : pos + 600]
+    m = re.search(r"</(?:h[1-6]|p|li|blockquote|div|section)\s*>", tail, re.I)
+    if m:
+        # تأكد أنه لا يسبقه وسم فتح جديد من النوع نفسه قبل الإغلاق
+        open_before = re.search(r"<(?:h[1-6]|p|li|blockquote|div|section)\b", tail[: m.start()], re.I)
+        if not open_before:
+            return pos + m.end()
+    nl = text.find("\n", pos)
+    return (nl + 1) if nl != -1 else pos
+
+
+def _find_safe_append_point(text: str) -> int:
+    """موضع آمن لإدراج استدراك قبل الخاتمة أو قبل قسم الحواشي حتى لا تتبعثر الهوامش."""
+    for pat in (
+        r"<h[2-4][^>]*>[^<]*(?:الخاتمة|الخلاصة)[^<]*</h[2-4]>",
+        r"\n##+\s*[^\n]*(?:الخاتمة|الخلاصة)",
+        r"<(?:section|div|footer)[^>]+class=[\"'][^\"']*footnote",
+        r"<hr\b[^>]*>\s*(?:<h[2-4][^>]*>)?\s*(?:الهوامش|الحواشي|المراجع|المصادر)",
+        r"\n\s*(?:##+\s*)?(?:الهوامش|الحواشي|المصادر والمراجع)\s*\n",
+        r"\n\[\^1\]:",
+    ):
+        m = re.search(pat, text, re.I)
+        if m:
+            return m.start()
+    return len(text)
+
+
+def apply_surgical_patch(draft: str, patch_raw: str) -> Tuple[str, int]:
+    """تطبيق حزمة تعديلات JSON جراحية موضعيًا في بايثون خلال <10ms بلا إعادة كتابة كاملة للمقال (1.15.4)."""
+    obj = _extract_json_object(patch_raw)
+    if not obj:
+        return draft, 0
+    repls = obj.get("replacements") if isinstance(obj.get("replacements"), list) else []
+    ins_list = obj.get("insertions") if isinstance(obj.get("insertions"), list) else []
+    if not repls and not ins_list:
+        return draft, 0
+
+    out = draft
+    applied = 0
+
+    for item in repls[:12]:
+        if not isinstance(item, dict):
+            continue
+        find_s = str(item.get("find") or "").strip()
+        rep_s = str(item.get("replace") or "").strip()
+        if len(find_s) < 10 or not rep_s or find_s == rep_s:
+            continue
+        span = _find_span_flexible(out, find_s)
+        if span:
+            out = out[: span[0]] + rep_s + out[span[1] :]
+            applied += 1
+
+    for item in ins_list[:8]:
+        if not isinstance(item, dict):
+            continue
+        anchor_s = str(item.get("anchor") or item.get("after_heading") or "").strip()
+        block_s = str(item.get("html") or item.get("content") or "").strip()
+        if len(block_s) < 25:
+            continue
+        ins_pos = None
+        if anchor_s:
+            span = _find_span_flexible(out, anchor_s)
+            if span:
+                ins_pos = _advance_past_closing_tag(out, span[1])
+        if ins_pos is None:
+            ins_pos = _find_safe_append_point(out)
+        out = out[:ins_pos].rstrip() + "\n\n" + block_s + "\n\n" + out[ins_pos:].lstrip()
+        applied += 1
+
+    return out, applied
 
 
 def run_unified_mcp_research(
@@ -808,11 +927,19 @@ def run_unified_mcp_research(
                         )
                     _lines_dir = [
                         f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث (تقييم المسودة الأولى: {_c_score}/100).",
-                        "مهمتك السريعة الآن (الإصلاح الموضعي بلا إعادة كتابة البحث كله!):",
+                        "مهمتك السريعة الآن (حقن جراحي موضعي فائق السرعة بلا إعادة كتابة البحث كله!):",
                         "1. استعمل أدوات الشاملة المتاحة لك لجلب النصوص الأصلية الناقصة والتحقق من أرقام صفحاتها حرفيًا (ممنوع اختراع أي نص أو صفحة!).",
-                        "2. أخرج فقط **«حزمة التعديلات والاستدراكات الموضعية»** تشمل:",
-                        "   - **التصويبات النصية الدقيقة** (العبارة القديمة ← العبارة المصوّبة).",
-                        "   - **الفقرات الاستدراكية الجاهزة للإدراج** موثّقة بالإحالات القياسية الحرفية مع تحديد اسم المبحث الذي تُدرج فيه.",
+                        "2. أخرج **كائن JSON صالحًا فقط** (بلا أي مقدمة أو إعادة كتابة للبحث) بهذه البنية بالضبط لكي تُحقَن التعديلات آليًا في المسودة خلال أجزاء من الثانية:",
+                        "```json",
+                        "{",
+                        '  "replacements": [',
+                        '    {"find": "عبارة حرفية مطابقة من المسودة (10 أحرف فأكثر)", "replace": "العبارة المصوّبة الموثّقة"}',
+                        "  ],",
+                        '  "insertions": [',
+                        '    {"anchor": "عنوان مبحث أو جملة حرفية من المسودة يُدرج الاستدراك بعدها مباشرة", "html": "<p>فقرة استدراكية محررة بلغة البحث وموثّقة بإحالة صريحة بين قوسين مثل (اسم الكتاب، للمؤلف، ج/ص)</p>"}',
+                        "  ]",
+                        "}",
+                        "```",
                     ]
                     if _gaps:
                         _lines_dir.append("\n### فجوات علمية يلزم سدّها من الشاملة:")
@@ -824,7 +951,7 @@ def run_unified_mcp_research(
                         _lines_dir.append("\n### خطوات الاستدراك المطلوبة:")
                         _lines_dir.extend(f"- {s}" for s in _steps)
                     _lines_dir.append(
-                        "\nمهم جدًا للسرعة: لا تُعد كتابة البحث كاملًا! أخرج فقط التصويبات والفقرات الجديدة الموثّقة."
+                        "\nمهم جدًا للسرعة: لا تُعد كتابة البحث كاملًا! أخرج JSON التعديلات الجراحية أعلاه فقط (ولا تُشِر فيه إلى وجود مراجعة أو مسودة)."
                     )
                     repair_msgs = list(dialog_msgs) + [
                         {"role": "assistant", "content": reply_text},
@@ -851,14 +978,26 @@ def run_unified_mcp_research(
                     )
                     patch_text = strip_meta(rep_out.get("text") or "")
                     revised_text = ""
-                    if patch_text and len(patch_text) >= int(len(reply_text) * 0.80):
+                    _surgical_applied = 0
+                    if patch_text:
+                        _surg_out, _surgical_applied = apply_surgical_patch(reply_text, patch_text)
+                        if _surgical_applied > 0 and len(_surg_out) >= int(len(reply_text) * 0.85):
+                            revised_text = _surg_out
+                            if tid:
+                                trace_event(
+                                    tid, stage="critic", action="silent_surgical_patch",
+                                    label=f"حقن موضعي فوري لـ {_surgical_applied} تعديلات بلا إعادة كتابة (0.01ث)",
+                                    model=silent_repair_model,
+                                )
+                            print(f"⚡ [Surgical Patch] حُقنت {_surgical_applied} تعديلات موضعية في المسودة مباشرةً في 0.01ث بلا إعادة كتابة!", flush=True)
+                    if not revised_text and patch_text and len(patch_text) >= int(len(reply_text) * 0.80):
                         revised_text = patch_text
-                    elif patch_text and len(patch_text) >= 180:
+                    elif not revised_text and patch_text and len(patch_text) >= 180:
                         if tid:
                             trace_event(
                                 tid, stage="critic", action="silent_fast_merge",
-                                label="دمج سريع للاستدراكات الموضعية في البحث النهائي (Gemini Flash)",
-                                model="google/gemini-3.8-flash",
+                                label="دمج احتياطي للاستدراكات الموضعية في البحث النهائي",
+                                model="google/gemini-4-neon",
                             )
                         _merge_sys = (
                             "أنت محرر دمج علمي فائق الدقة. لديك (1) مسودة بحث كاملة موثّقة، و(2) حزمة تعديلات واستدراكات موضعية موثقة من الشاملة.\n"
@@ -872,7 +1011,7 @@ def run_unified_mcp_research(
                             f"### المسودة الأصلية الكاملة:\n{reply_text}\n\n"
                             f"### حزمة التصويبات والاستدراكات الموضعية:\n{patch_text}"
                         )
-                        for _m_cand in ("google/gemini-3.8-flash", "google/gemini-4-neon"):
+                        for _m_cand in ("google/gemini-4-neon", "google/gemini-3.8-flash"):
                             try:
                                 _merged = call_openrouter_raw(
                                     model_id=_m_cand,
