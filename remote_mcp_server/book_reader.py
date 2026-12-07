@@ -9,6 +9,7 @@
 from __future__ import annotations
 
 import html as _html
+import json
 import os
 import re
 from typing import Any, Dict, List, Optional, Tuple
@@ -502,6 +503,7 @@ def render_book_page_html(
     <button type="submit" class="btn">انتقال</button>
   </form>
   <span class="spacer"></span>
+  <button type="button" class="btn btn-primary" id="webPdfBtn" style="display:none;" onclick="openWebPdf()">🖼️ النسخة المصوّرة</button>
   <button type="button" class="btn" onclick="copyCite()" id="copyBtn" data-cite="{cite_js}">📋 نسخ الإحالة</button>
   <button type="button" class="btn" onclick="adjFont(2)" title="تكبير الخط">أ+</button>
   <button type="button" class="btn" onclick="adjFont(-2)" title="تصغير الخط">أ-</button>
@@ -533,6 +535,22 @@ def render_book_page_html(
     </nav>
   </article>
 </main>
+
+<div id="webPdfModal" style="display:none;position:fixed;inset:0;z-index:100;background:rgba(0,0,0,.78);align-items:center;justify-content:center;padding:16px;">
+  <div style="background:var(--paper);border-radius:14px;max-width:940px;width:100%;max-height:94vh;display:flex;flex-direction:column;overflow:hidden;border:1px solid var(--border);">
+    <div style="padding:10px 14px;border-bottom:1px solid var(--border);display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+      <strong style="font-family:system-ui,sans-serif;font-size:14px;">🖼️ النسخة المصوّرة — {_e(title)}</strong>
+      <span id="webPdfMeta" class="pill"></span>
+      <span class="spacer"></span>
+      <button type="button" class="btn" onclick="stepWebPdf(-1)">→ السابقة</button>
+      <button type="button" class="btn" onclick="stepWebPdf(1)">التالية ←</button>
+      <button type="button" class="btn" onclick="closeWebPdf()">✕ إغلاق</button>
+    </div>
+    <div style="overflow:auto;padding:14px;text-align:center;background:var(--bg);flex:1;">
+      <img id="webPdfImg" alt="صفحة النسخة المصوّرة" style="max-width:100%;height:auto;border-radius:8px;box-shadow:var(--shadow);">
+    </div>
+  </div>
+</div>
 
 <div class="footer-note">
   المكتبة الشاملة السحابية — المغني (قراءة فقط · صفر تسجيل للاستعلامات) ·
@@ -595,6 +613,38 @@ def render_book_page_html(
       }});
     }});
   }}
+
+  // زر النسخة المصوّرة (يظهر تلقائيًا متى كانت المصوّرة متاحة على الخادم السحابي)
+  let _pdfInfo = null, _pdfCur = 1;
+  const _pdfQs = 'book_id={book_id}&page_num={cur_page}' + ({json.dumps(cur_part)} ? '&part=' + encodeURIComponent({json.dumps(cur_part)}) : '');
+  fetch('/v1/reader/pdf-info?' + _pdfQs).then(r => r.ok ? r.json() : null).then(d => {{
+    if (d && d.available) {{
+      _pdfInfo = d;
+      _pdfCur = d.pdf_page || 1;
+      const b = document.getElementById('webPdfBtn');
+      if (b) b.style.display = '';
+    }}
+  }}).catch(() => {{}});
+  function _loadWebPdfImg() {{
+    const img = document.getElementById('webPdfImg');
+    const meta = document.getElementById('webPdfMeta');
+    if (meta && _pdfInfo) meta.textContent = 'ص ' + _pdfCur + (_pdfInfo.pdf_pages ? ' / ' + _pdfInfo.pdf_pages : '');
+    if (img) img.src = '/v1/reader/pdf-image?' + _pdfQs + '&pdf_page=' + _pdfCur;
+  }}
+  window.openWebPdf = function() {{
+    if (!_pdfInfo) return;
+    document.getElementById('webPdfModal').style.display = 'flex';
+    _loadWebPdfImg();
+  }};
+  window.closeWebPdf = function() {{
+    document.getElementById('webPdfModal').style.display = 'none';
+  }};
+  window.stepWebPdf = function(delta) {{
+    if (!_pdfInfo) return;
+    const maxP = _pdfInfo.pdf_pages || 99999;
+    _pdfCur = Math.max(1, Math.min(maxP, _pdfCur + delta));
+    _loadWebPdfImg();
+  }};
 
   // تظليل آمن غير حساس للتشكيل للجملة الممررة عبر ?q=...
   const bodyEl = document.getElementById('pageBody');

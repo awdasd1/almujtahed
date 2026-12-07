@@ -455,6 +455,70 @@ def reader_search_books_remote(q: str = "", category_id: Optional[int] = None, l
     return data if isinstance(data, dict) else {"books": [], "total": 0}
 
 
+def reader_pdf_info_remote(
+    *,
+    book_id: Optional[int] = None,
+    rel_path: str = "",
+    part: Optional[str] = None,
+    page_num: Optional[int] = None,
+) -> Dict[str, Any]:
+    """الاستعلام عن توفر النسخة المصوّرة (PDF) وموضع الصفحة على الخادم السحابي."""
+    if not is_remote_enabled():
+        return {"available": False, "reason": "الوضع السحابي غير مفعّل"}
+    params: Dict[str, Any] = {}
+    if book_id is not None:
+        params["book_id"] = int(book_id)
+    if rel_path:
+        params["rel_path"] = str(rel_path)
+    if part not in (None, ""):
+        params["part"] = str(part)
+    if page_num is not None:
+        params["page_num"] = int(page_num)
+    data = _get("/v1/reader/pdf-info", params=params)
+    return data if isinstance(data, dict) else {"available": False}
+
+
+def reader_pdf_volumes_remote(*, book_id: Optional[int] = None, rel_path: str = "") -> Dict[str, Any]:
+    """جلب قائمة مجلدات النسخة المصوّرة (PDF) للكتاب من الخادم السحابي."""
+    if not is_remote_enabled():
+        return {"available": False, "volumes": []}
+    params: Dict[str, Any] = {}
+    if book_id is not None:
+        params["book_id"] = int(book_id)
+    if rel_path:
+        params["rel_path"] = str(rel_path)
+    data = _get("/v1/reader/pdf-volumes", params=params)
+    return data if isinstance(data, dict) else {"available": False, "volumes": []}
+
+
+def reader_pdf_image_remote(
+    *,
+    book_id: Optional[int] = None,
+    rel_path: str = "",
+    part: Optional[str] = None,
+    page_num: Optional[int] = None,
+    pdf_page: Optional[int] = None,
+) -> bytes:
+    """جلب صورة PNG لصفحة النسخة المصوّرة (PDF) مباشرة من الخادم السحابي."""
+    if not is_remote_enabled():
+        raise RuntimeError("الوضع السحابي غير مفعّل")
+    params: Dict[str, Any] = {}
+    if book_id is not None:
+        params["book_id"] = int(book_id)
+    if rel_path:
+        params["rel_path"] = str(rel_path)
+    if part not in (None, ""):
+        params["part"] = str(part)
+    if page_num is not None:
+        params["page_num"] = int(page_num)
+    if pdf_page is not None:
+        params["pdf_page"] = int(pdf_page)
+    cli = _get_http()
+    r = cli.get(f"{_STATE['url']}/v1/reader/pdf-image", params=params, timeout=(8.0, _STATE["timeout_sec"]))
+    r.raise_for_status()
+    return r.content
+
+
 def verify_quotes_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
     """التحقق المجمّع من عشرات الشواهد في نداء شبكة واحد."""
     if not is_remote_enabled() or not items:

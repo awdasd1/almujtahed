@@ -28,7 +28,10 @@ _HERE = Path(__file__).resolve().parent
 if str(_HERE) not in sys.path:
     sys.path.insert(0, str(_HERE))
 
-import shamela_link
+try:
+    import shamela_link
+except Exception:
+    shamela_link = None
 
 _INTRO_TAGS = {"المقدمة", "المقدمه", "تقديم", "مقدمة", "التمهيد"}
 _FILE_INDEX = {"root": None, "by_name": {}}
@@ -251,6 +254,13 @@ def pdf_book_ids() -> frozenset:
 
 
 def _pdf_root():
+    env_dir = os.environ.get("SHAMELA_PDF_DIR", "").strip()
+    if env_dir:
+        p = Path(env_dir).resolve()
+        if p.is_dir():
+            return p
+    if shamela_link is None:
+        return None
     root = shamela_link.find_shamela_root()
     if not root:
         return None
@@ -271,8 +281,11 @@ def _file_index(root: Path) -> dict:
 
 def _their_id(book_id, rel_path: str = ""):
     """رقم الكتاب عند الشاملة: من عمود shamela_id في كتالوجنا أو خريطة الهوية."""
-    cat = shamela_link._catalog_path()
-    if cat.exists():
+    env_db = os.environ.get("SHAMELA_DB_PATH", "").strip()
+    cat = Path(env_db).resolve() if env_db and Path(env_db).is_file() else (
+        shamela_link._catalog_path() if shamela_link is not None else None
+    )
+    if cat and cat.exists():
         try:
             con = sqlite3.connect(f"file:{cat}?mode=ro", uri=True)
             row = None
@@ -285,7 +298,7 @@ def _their_id(book_id, rel_path: str = ""):
                 return int(row[0])
         except Exception:
             pass
-    if book_id:
+    if book_id and shamela_link is not None:
         mapped = shamela_link.load_id_map().get(str(book_id))
         if mapped:
             return int(mapped)
@@ -293,11 +306,15 @@ def _their_id(book_id, rel_path: str = ""):
 
 
 def _master_row(their_id: int):
-    db_dir = shamela_link.data_database_dir()
-    if not db_dir:
-        return None
-    master = db_dir / "master.db"
-    if not master.exists():
+    env_master = os.environ.get("SHAMELA_MASTER_DB", "").strip()
+    master = Path(env_master).resolve() if env_master and Path(env_master).is_file() else None
+    if master is None and shamela_link is not None:
+        db_dir = shamela_link.data_database_dir()
+        if db_dir:
+            cand = db_dir / "master.db"
+            if cand.exists():
+                master = cand
+    if master is None or not master.exists():
         return None
     con = sqlite3.connect(f"file:{master}?mode=ro", uri=True)
     con.row_factory = sqlite3.Row
@@ -309,6 +326,8 @@ def _master_row(their_id: int):
 
 
 def _their_book_db(their_id: int):
+    if shamela_link is None:
+        return None
     db_dir = shamela_link.data_database_dir()
     if not db_dir:
         return None
@@ -333,20 +352,51 @@ def _their_parts(their_id: int) -> list:
         return []
 
 
-def _part_ranges(their_id: int) -> list:
-    """[(الجزء، عدد صفحاته، أول صفحة مطبوعة، آخرها)] بترتيب الكتاب."""
+def _part_ranges(their_id: int, book_id: Any = None) -> list:
+    """[(الجزء، عدد صفحاته، أول صفحة مطبوعة، آخرها)] بترتيب الكتاب.
+    يقرأ من database/book عند توفره، وإلا يستنتج النطاقات مباشرة من ملف الكتاب المستخرج في shamela4_data (للخادم السحابي)."""
     cand = _their_book_db(their_id)
-    if not cand:
-        return []
-    try:
-        con = sqlite3.connect(f"file:{cand}?mode=ro", uri=True)
-        rows = con.execute(
-            "SELECT part, COUNT(*), MIN(page), MAX(page) FROM page GROUP BY part ORDER BY MIN(id)"
-        ).fetchall()
-        con.close()
-        return [(str(r[0] or ""), int(r[1]), int(r[2] or 0), int(r[3] or 0)) for r in rows]
-    except Exception:
-        return []
+    if cand:
+        try:
+            con = sqlite3.connect(f"file:{cand}?mode=ro", uri=True)
+            rows = con.execute(
+                "SELECT part, COUNT(*), MIN(page), MAX(page) FROM page GROUP BY part ORDER BY MIN(id)"
+            ).fetchall()
+            con.close()
+            if rows:
+                return [(str(r[0] or ""), int(r[1]), int(r[2] or 0), int(r[3] or 0)) for r in rows]
+        except Exception:
+            pass
+    if book_id:
+        try:
+            import shamela_local_mcp as _slm
+            rb = _slm._readable_book(int(book_id))
+            entries = (rb or {}).get("entries") or []
+            if entries:
+                order = []
+                stats = {}
+                for e in entries:
+                    pt = str(e.get("part") or "")
+                    try:
+                        pn = int(e.get("page_num") or 0)
+                    except Exception:
+                        pn = 0
+                    if pt not in stats:
+                        order.append(pt)
+                        stats[pt] = [0, pn if pn > 0 else 10**9, pn]
+                    stats[pt][0] += 1
+                    if pn > 0:
+                        if pn < stats[pt][1]:
+                            stats[pt][1] = pn
+                        if pn > stats[pt][2]:
+                            stats[pt][2] = pn
+                return [
+                    (pt, stats[pt][0], 0 if stats[pt][1] == 10**9 else stats[pt][1], stats[pt][2])
+                    for pt in order
+                ]
+        except Exception:
+            pass
+    return []
 
 
 def _printed_span(mn, mx, count=0) -> int:
@@ -507,7 +557,7 @@ def resolve_pdf(book_id=None, rel_path: str = "", part=None, page_num=None) -> d
         out["reason"] = "مجلد مصوّرات الشاملة غير موجود على هذا الجهاز"
         return out
     index = _file_index(root)
-    ranges = _part_ranges(their_id)
+    ranges = _part_ranges(their_id, book_id=book_id)
     parts = [r[0] for r in ranges]
     pdf_map = _pdf_map(entries)
     entry, map_key = _select_entry(pdf_map, part, parts)
@@ -580,7 +630,7 @@ def list_volumes(book_id=None, rel_path: str = "") -> dict:
         return out
     root = _pdf_root()
     index = _file_index(root) if root else {}
-    ranges = _part_ranges(their_id)
+    ranges = _part_ranges(their_id, book_id=book_id)
     parts = [r[0] for r in ranges]
     pdf_map = _pdf_map(entries)
     volumes = []

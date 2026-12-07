@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.2 (نسخة تجريبية)
+
+- **بنية «المصوّرات السحابية» الكاملة (Cloud PDF Scans) على `https://mcp.almoghni.ai` وفي قارئ المغني الداخلي والويب** (`web_ui/shamela_pdf.py`, `remote_mcp_server/mcp_api.py`, `remote_mcp_server/book_reader.py`, `remote_mcp_server/requirements.txt`, `remote_mcp_server/sync_pdfs_to_server.sh`, `web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تهيئة `shamela_pdf.py` للعمل مستقلاً على السيرفر السحابي عبر متغيرات `SHAMELA_PDF_DIR` و`SHAMELA_MASTER_DB` و`SHAMELA_DB_PATH` مع استنتاج نطاقات الأجزاء مباشرةً من ملفات الكتب المستخرجة دون الحاجة لنسخ `database/book/`.
+  - إضافة نقاط المصوّرات العامة المحمية بحدّ السرعة (`/v1/reader/pdf-info`, `/v1/reader/pdf-volumes`, `/v1/reader/pdf-image`) وإظهار حالة جاهزية المصوّرات `pdf_ready` في `/health` مع تثبيت `pymupdf` لتصيير الصفحات كصور PNG عالية الوضوح مع تخزين مؤقت (`Cache-Control`).
+  - إضافة زر «🖼️ النسخة المصوّرة» ونافذة العارض التفاعلي (مع التنقل بين صفحات الـ PDF) في قارئ الويب `https://mcp.almoghni.ai/book/{id}/{page}`، وربط `/api/book/pdf-info` و`/api/book/pdf-volumes` و`/api/book/pdf-image` في تطبيق المغني السحابي (`remote_only` و`hybrid`) لتعمل المصوّرات تلقائيًا بمجرد اكتمال رفع ملفات الـ PDF عبر سكربت `sync_pdfs_to_server.sh` القابل للاستئناف.
+
 ## 1.15.1 (نسخة تجريبية)
 
 - **تشغيل قارئ الكتب الداخلي وفهرس المكتبة في تطبيق «المغني» 100% عبر السيرفر السحابي لمن لا يملك الشاملة محليًا** (`remote_mcp_server/book_reader.py`, `remote_mcp_server/mcp_api.py`, `web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

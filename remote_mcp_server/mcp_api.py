@@ -55,6 +55,10 @@ if os.environ.get("SHAMELA_DB_PATH"):
     _db = Path(os.environ["SHAMELA_DB_PATH"]).resolve()
     if _db.is_file():
         slm.DB_PATH = _db
+# ضبط مسارات المصوّرات (PDF) وقاعدة master.db افتراضيًا داخل /srv/shamela إن لم تُمرّر في البيئة
+if Path("/srv/shamela").is_dir():
+    os.environ.setdefault("SHAMELA_PDF_DIR", "/srv/shamela/pdf")
+    os.environ.setdefault("SHAMELA_MASTER_DB", "/srv/shamela/database/master.db")
 
 # ── إعدادات الأمان والسرعة ────────────────────────────────────────────────────
 PUBLIC_ACCESS = os.environ.get("REMOTE_SHAMELA_PUBLIC_ACCESS", "1").strip().lower() not in ("0", "false", "no", "off")
@@ -402,6 +406,9 @@ def health() -> Dict[str, Any]:
         fts_ok = bool((_ls.index_status() or {}).get("available"))
     except Exception:
         fts_ok = False
+    pdf_dir_p = Path(os.environ.get("SHAMELA_PDF_DIR", "/srv/shamela/pdf"))
+    master_p = Path(os.environ.get("SHAMELA_MASTER_DB", "/srv/shamela/database/master.db"))
+    pdf_ready = bool(pdf_dir_p.is_dir() and master_p.is_file() and any(pdf_dir_p.iterdir()))
     return {
         "status": "ok",
         "service": "almoghni-remote-shamela-mcp",
@@ -409,6 +416,7 @@ def health() -> Dict[str, Any]:
         "public_access": PUBLIC_ACCESS,
         "books_indexed": books_count,
         "fts_ready": fts_ok,
+        "pdf_ready": pdf_ready,
         "data_dir_exists": bool(getattr(slm, "SHAMELA_DATA_DIR", None) and Path(slm.SHAMELA_DATA_DIR).is_dir()),
         "tools_count": len(_ALLOWED_TOOLS),
     }
@@ -640,6 +648,57 @@ async def api_reader_books_search(
             conn.close()
 
     return await asyncio.to_thread(_run)
+
+
+@app.get("/v1/reader/pdf-info")
+async def api_reader_pdf_info(
+    book_id: Optional[int] = Query(default=None),
+    rel_path: Optional[str] = Query(default=""),
+    part: Optional[str] = Query(default=None),
+    page_num: Optional[int] = Query(default=None),
+    tok: Dict[str, Any] = Depends(_verify_token),
+) -> Dict[str, Any]:
+    _check_rate(tok)
+    import shamela_pdf as _spdf
+    info = await asyncio.to_thread(_spdf.resolve_pdf, book_id, rel_path or "", part, page_num)
+    info.pop("pdf_path", None)
+    info["remote"] = True
+    return info
+
+
+@app.get("/v1/reader/pdf-volumes")
+async def api_reader_pdf_volumes(
+    book_id: Optional[int] = Query(default=None),
+    rel_path: Optional[str] = Query(default=""),
+    tok: Dict[str, Any] = Depends(_verify_token),
+) -> Dict[str, Any]:
+    _check_rate(tok)
+    import shamela_pdf as _spdf
+    res = await asyncio.to_thread(_spdf.list_volumes, book_id, rel_path or "")
+    res["remote"] = True
+    return res
+
+
+@app.get("/v1/reader/pdf-image")
+async def api_reader_pdf_image(
+    book_id: Optional[int] = Query(default=None),
+    rel_path: Optional[str] = Query(default=""),
+    part: Optional[str] = Query(default=None),
+    page_num: Optional[int] = Query(default=None),
+    pdf_page: Optional[int] = Query(default=None),
+    tok: Dict[str, Any] = Depends(_verify_token),
+) -> Response:
+    _check_rate(tok)
+    import shamela_pdf as _spdf
+    try:
+        raw = await asyncio.to_thread(_spdf.render_pdf_page, book_id, rel_path or "", part, page_num, pdf_page)
+    except Exception as exc:
+        raise HTTPException(status_code=404, detail=str(exc))
+    return Response(
+        content=raw,
+        media_type="image/png",
+        headers={"Cache-Control": "public, max-age=86400"},
+    )
 
 
 # ── نقطة MCP القياسية (Streamable HTTP · JSON-RPC 2.0) لـ Claude Desktop وسائر عملاء MCP ──

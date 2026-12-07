@@ -12174,32 +12174,87 @@ async def get_book_page(
 @app.get("/api/book/pdf-info")
 async def book_pdf_info(book_id: Optional[int] = None, rel_path: Optional[str] = None,
                         part: Optional[str] = None, page_num: Optional[int] = None):
-    """هل لصفحة النص هذه مقابل في النسخة المصوّرة عند الشاملة، وأين؟"""
+    """هل لصفحة النص هذه مقابل في النسخة المصوّرة عند الشاملة، وأين؟ (يدعم المصوّرات السحابية — v1.15.2)"""
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            return await asyncio.to_thread(
+                _shamela_remote_client.reader_pdf_info_remote,
+                book_id=book_id, rel_path=rel_path or "", part=part, page_num=page_num,
+            )
+        except Exception as exc:
+            return {"available": False, "reason": f"تعذر الاستعلام عن المصوّرة السحابية: {exc}"}
     import shamela_pdf
     info = await asyncio.to_thread(shamela_pdf.resolve_pdf, book_id, rel_path or "", part, page_num)
+    if not info.get("available") and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            rem = await asyncio.to_thread(
+                _shamela_remote_client.reader_pdf_info_remote,
+                book_id=book_id, rel_path=rel_path or "", part=part, page_num=page_num,
+            )
+            if rem.get("available"):
+                return rem
+        except Exception:
+            pass
     info.pop("pdf_path", None)
     return info
 
 
 @app.get("/api/book/pdf-volumes")
 async def book_pdf_volumes(book_id: Optional[int] = None, rel_path: Optional[str] = None):
-    """أجزاء النسخة المصوّرة للكتاب وهل كل جزء منزّل."""
+    """أجزاء النسخة المصوّرة للكتاب وهل كل جزء منزّل (يدعم المصوّرات السحابية — v1.15.2)."""
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            return await asyncio.to_thread(
+                _shamela_remote_client.reader_pdf_volumes_remote,
+                book_id=book_id, rel_path=rel_path or "",
+            )
+        except Exception as exc:
+            return {"available": False, "volumes": [], "reason": str(exc)}
     import shamela_pdf
-    return await asyncio.to_thread(shamela_pdf.list_volumes, book_id, rel_path or "")
+    res = await asyncio.to_thread(shamela_pdf.list_volumes, book_id, rel_path or "")
+    if not res.get("available") and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            rem = await asyncio.to_thread(
+                _shamela_remote_client.reader_pdf_volumes_remote,
+                book_id=book_id, rel_path=rel_path or "",
+            )
+            if rem.get("available"):
+                return rem
+        except Exception:
+            pass
+    return res
 
 
 @app.get("/api/book/pdf-image")
 async def book_pdf_image(book_id: Optional[int] = None, rel_path: Optional[str] = None,
                          part: Optional[str] = None, page_num: Optional[int] = None,
                          pdf_page: Optional[int] = None):
-    """صورة صفحة الشاهد من النسخة المصوّرة."""
+    """صورة صفحة الشاهد من النسخة المصوّرة (يدعم المصوّرات السحابية — v1.15.2)."""
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            raw = await asyncio.to_thread(
+                _shamela_remote_client.reader_pdf_image_remote,
+                book_id=book_id, rel_path=rel_path or "", part=part, page_num=page_num, pdf_page=pdf_page,
+            )
+            return Response(content=raw, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+        except Exception as exc:
+            raise HTTPException(status_code=404, detail=str(exc))
     import shamela_pdf
     try:
         raw = await asyncio.to_thread(
             shamela_pdf.render_pdf_page, book_id, rel_path or "", part, page_num, pdf_page)
+        return Response(content=raw, media_type="image/png")
     except Exception as exc:
+        if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+            try:
+                raw = await asyncio.to_thread(
+                    _shamela_remote_client.reader_pdf_image_remote,
+                    book_id=book_id, rel_path=rel_path or "", part=part, page_num=page_num, pdf_page=pdf_page,
+                )
+                return Response(content=raw, media_type="image/png", headers={"Cache-Control": "public, max-age=3600"})
+            except Exception:
+                pass
         raise HTTPException(status_code=404, detail=str(exc))
-    return Response(content=raw, media_type="image/png")
 
 
 @app.post("/api/book/pdf-crop-text")
