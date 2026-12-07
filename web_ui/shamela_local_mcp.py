@@ -5079,11 +5079,18 @@ def search_toc_across_books(
         page_lookup: Dict[int, Dict[str, Any]] = {}
         if used_direct and _sl_mod is not None and their_id and pid_set:
             try:
+                pmap_by_seq = {
+                    int(pm["seq"]): pm
+                    for pm in (_sl_mod.direct_page_map(int(their_id)) or [])
+                    if pm.get("seq") is not None
+                }
                 dp = _sl_mod.direct_read_pages(int(their_id), sorted(pid_set)) or {}
-                for seq_k, po in dp.items():
+                for seq_k in pid_set:
+                    pm = pmap_by_seq.get(int(seq_k)) or {}
+                    po = dp.get(int(seq_k)) or {}
                     page_lookup[int(seq_k)] = {
-                        "part": str(po.get("part") or "").strip(),
-                        "page_num": po.get("page") or po.get("page_num"),
+                        "part": str(pm.get("part") or "").strip(),
+                        "page_num": pm.get("page_num"),
                         "body": str(po.get("body") or ""),
                     }
             except Exception:
