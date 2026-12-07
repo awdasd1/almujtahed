@@ -32444,7 +32444,7 @@ _UNIFIED_MCP_CORE_TOOLS = [
 # مستخرجة من مصدرين: (1) هيكلة أقسام وفهارس الشاملة (40 قسمًا)،
 # (2) الأعراف المنهجية وأمهات التحرير عند أئمة كل فن (كأبي الخطاب في التمهيد،
 # والزركشي في البحر المحيط، والآمدي، وابن قدامة، والطبري، والدارقطني...).
-_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
+_UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
     "usul": {
         "key": "usul",
         "label": "أصول الفقه",
@@ -32617,7 +32617,7 @@ def _detect_discipline_profile(
         "nawazil": "nawazil", "نوازل": "nawazil",
     }
     if rt in _rt_map:
-        return _DISCIPLINE_PROFILES[_rt_map[rt]]
+        return _UNIFIED_DISCIPLINE_PROFILES[_rt_map[rt]]
 
     hay = " ".join([
         str(mcp_contract.get("title") or ""),
@@ -32627,12 +32627,12 @@ def _detect_discipline_profile(
     ])
     best_k = None
     best_hits = 0
-    for k, prof in _DISCIPLINE_PROFILES.items():
+    for k, prof in _UNIFIED_DISCIPLINE_PROFILES.items():
         hits = sum(1 for kw in prof.get("keywords", ()) if kw in hay)
         if hits > best_hits:
             best_hits = hits
             best_k = k
-    return _DISCIPLINE_PROFILES.get(best_k) if best_k else None
+    return _UNIFIED_DISCIPLINE_PROFILES.get(best_k) if best_k else None
 
 
 def _pre_research_blueprint(

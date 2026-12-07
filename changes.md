@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.14.1 (نسخة تجريبية)
+
+- **إصلاح خطأ تجميع العقد البحثي في «مهندس البحث» (`mcp_engineer_compile`)** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إزالة تضارب اسم الثابت `_DISCIPLINE_PROFILES` الذي كان يحجب القاموس الأصلي ويسبّب `KeyError: 'ar'` عند تجميع المشاريع الأصولية والفقهية، بإعادة تسمية قوالب محرك MCP الموحد إلى `_UNIFIED_DISCIPLINE_PROFILES` والتحقق الفوري من نجاح تجميع العقود لجميع الفنون التسعة.
+
 ## 1.14.0 (نسخة تجريبية)
 
 - **الباقة المعمارية المتكاملة لمحرك MCP الموحد: خطة ومراسي قبلية عبر Gemini 4 Neon + مسح فهارس الأمهات الجماعي + قوالب وسلال الفنون الديناميكية + إنهاء البتر نهائيًا** (`web_ui/shamela_local_mcp.py`, `web_ui/server.py`, `web_ui/static/js/mcp_engineer.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
