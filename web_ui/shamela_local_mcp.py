@@ -4987,12 +4987,23 @@ def search_toc_across_books(
                 pass
         allowed_bids.append(bid)
 
+    # تحميل خريطة معرفات الشاملة مرة واحدة لدعم قراءة الفهارس مباشرة من قاعدة الشاملة على ويندوز بلا استخراج كسول (v1.14.3)
+    _sl_mod = None
+    _sl_id_map: Dict[str, Any] = {}
+    try:
+        import shamela_link as _SL_TOC
+        if _SL_TOC.mirror_ready() or _SL_TOC.find_shamela_db():
+            _sl_mod = _SL_TOC
+            _sl_id_map = _SL_TOC.ensure_id_map() or {}
+    except Exception:
+        _sl_mod = None
+        _sl_id_map = {}
+
     def _scan_one_toc(bid: int) -> List[Dict[str, Any]]:
         bm = meta_map.get(bid) or {}
         rel = bm.get("rel_path") or ""
         b_dir = _dir_for_rel(rel) if rel else None
         if b_dir is None:
-            # محاولة الاستدلال عبر المسار القياسي إن لم تتطابق rel_path
             try:
                 _res = resolve_book(f"#{bid}")
                 if _res and _res.get("rel_path"):
@@ -5002,22 +5013,39 @@ def search_toc_across_books(
                     b_dir = _dir_for_rel(_res.get("rel_path") or "")
             except Exception:
                 b_dir = None
-        if b_dir is None:
-            return []
-        toc_p = b_dir / "toc.jsonl"
-        if not toc_p.is_file():
-            return []
+
         toc_rows: List[Dict[str, Any]] = []
-        try:
-            with open(toc_p, "r", encoding="utf-8", errors="ignore") as tf:
-                for line in tf:
-                    if line.strip():
-                        try:
-                            toc_rows.append(json.loads(line))
-                        except Exception:
-                            pass
-        except Exception:
-            return []
+        used_direct = False
+        their_id = None
+        if b_dir is not None and (b_dir / "toc.jsonl").is_file():
+            try:
+                with open(b_dir / "toc.jsonl", "r", encoding="utf-8", errors="ignore") as tf:
+                    for line in tf:
+                        if line.strip():
+                            try:
+                                toc_rows.append(json.loads(line))
+                            except Exception:
+                                pass
+            except Exception:
+                toc_rows = []
+        elif _sl_mod is not None:
+            # مسار ويندوز المباشر: قراءة فهرس الكتاب من قاعدة الشاملة مباشرةً بلا استخراج كسول لـ pages.jsonl!
+            their_id = _sl_id_map.get(str(bid))
+            if their_id:
+                try:
+                    dtoc = _sl_mod.direct_toc(int(their_id)) or []
+                    for r in dtoc:
+                        if r.get("title"):
+                            toc_rows.append({
+                                "title_text": r["title"],
+                                "title": r["title"],
+                                "page_id": int(r.get("seq") or 0),
+                                "title_id": int(r.get("their_title_id") or 0),
+                                "parent_id": int(r.get("parent_their_id") or 0) or None,
+                            })
+                    used_direct = bool(toc_rows)
+                except Exception:
+                    toc_rows = []
         if not toc_rows:
             return []
 
@@ -5039,7 +5067,6 @@ def search_toc_across_books(
                 sc += 25
             if matched == len(tok_variants):
                 sc += 15
-            # تفضيل العناوين الأخص (الأقصر والأدق) عند التساوي
             sc -= min(6, len(t_clean) // 40)
             scored.append((sc, tr))
         if not scored:
@@ -5050,10 +5077,20 @@ def search_toc_across_books(
         # تحميل الصفحات المطابقة فقط لجلب (part, page_num) ومطلع النص
         pid_set = {int(tr.get("page_id")) for _, tr in top_rows if str(tr.get("page_id") or "").isdigit()}
         page_lookup: Dict[int, Dict[str, Any]] = {}
-        pages_p = b_dir / "pages.jsonl"
-        if pid_set and pages_p.is_file():
+        if used_direct and _sl_mod is not None and their_id and pid_set:
             try:
-                with open(pages_p, "r", encoding="utf-8", errors="ignore") as pf:
+                dp = _sl_mod.direct_read_pages(int(their_id), sorted(pid_set)) or {}
+                for seq_k, po in dp.items():
+                    page_lookup[int(seq_k)] = {
+                        "part": str(po.get("part") or "").strip(),
+                        "page_num": po.get("page") or po.get("page_num"),
+                        "body": str(po.get("body") or ""),
+                    }
+            except Exception:
+                pass
+        elif b_dir is not None and pid_set and (b_dir / "pages.jsonl").is_file():
+            try:
+                with open(b_dir / "pages.jsonl", "r", encoding="utf-8", errors="ignore") as pf:
                     for line in pf:
                         if not line.strip():
                             continue

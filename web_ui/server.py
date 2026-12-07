@@ -27408,6 +27408,82 @@ def _relax_long_search_query(q: str) -> Optional[str]:
     return relaxed if relaxed and relaxed != (q or "").strip() else None
 
 
+def _compact_old_tool_messages(
+    dialog: List[Dict[str, Any]],
+    *,
+    keep_recent_tool_msgs: int = 6,
+    trigger_chars: int = 3500,
+    max_compact_chars: int = 2600,
+) -> int:
+    """ضغط متدرّج ذكي لرسائل الأدوات القديمة داخل dialog (v1.14.3):
+    يُبقي آخر 6 رسائل أدوات (≈ آخر جولتين) بحالتها الحرفية الكاملة، ويُكثّف الرسائل الأقدم
+    التي تتجاوز 3500 حرف إلى خلاصة مهيكلة تحفظ أرقام الكتب والإحالات والعناوين ومطلع النصوص
+    (≤ 2600 حرف)؛ مما يخفض تضخّم السياق والتكلفة بنسبة 60–80% ويزيل البطء المتصاعد في الجولات الأخيرة."""
+    tool_indices = [i for i, m in enumerate(dialog) if isinstance(m, dict) and m.get("role") == "tool"]
+    if len(tool_indices) <= keep_recent_tool_msgs:
+        return 0
+    saved_chars = 0
+    old_indices = tool_indices[:-keep_recent_tool_msgs]
+    for idx in old_indices:
+        msg = dialog[idx]
+        raw = str(msg.get("content") or "")
+        if len(raw) <= trigger_chars or '"_compacted": true' in raw[:120] or "[مُكثّف لتسريع السياق]" in raw[:120]:
+            continue
+        compacted = ""
+        try:
+            obj = json.loads(raw)
+            if isinstance(obj, dict):
+                lines_c: List[str] = []
+                # جمع قائمة النتائج/الصفحات/الأقسام بأي مفتاح قياسي من أدوات الشاملة
+                items_list = None
+                for k_list in ("results", "pages", "hits", "books", "sections", "entries", "items"):
+                    v = obj.get(k_list)
+                    if isinstance(v, list) and v:
+                        items_list = (k_list, v)
+                        break
+                if items_list:
+                    k_name, arr = items_list
+                    lines_c.append(f"[مُكثّف لتسريع السياق · {k_name}: {len(arr)} عنصرًا]")
+                    for it in arr[:24]:
+                        if not isinstance(it, dict):
+                            continue
+                        bid = it.get("book_id") or it.get("id") or ""
+                        title = str(it.get("title") or it.get("book_title") or "").strip()[:60]
+                        part = it.get("part") or it.get("part_raw") or ""
+                        pg = it.get("page_num") or it.get("page") or it.get("page_id") or ""
+                        cite = str(it.get("citation") or "").strip()[:75]
+                        loc = cite or (f"#{bid} {title} ({part}-{pg})" if part and pg else f"#{bid} {title} ص({pg})")
+                        hc = it.get("heading_chain") or it.get("heading") or ""
+                        if isinstance(hc, list):
+                            hc = " > ".join(str(x).strip() for x in hc[:3] if x)
+                        hc_s = f" [{str(hc)[:70]}]" if hc else ""
+                        snip = str(it.get("snippet") or it.get("body") or it.get("text") or it.get("excerpt") or "").strip()
+                        snip = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", snip))[:150]
+                        lines_c.append(f"- {loc}{hc_s}: {snip}")
+                        if sum(len(x) for x in lines_c) >= max_compact_chars - 120:
+                            break
+                    compacted = "\n".join(lines_c)[:max_compact_chars]
+                else:
+                    # كائن مهيكَل آخر (مثل دوسيه بأقسام فرعية): نأخذ المفاتيح الأساسية + مقتطفات
+                    summary_obj: Dict[str, Any] = {"_compacted": True}
+                    for k, v in list(obj.items())[:14]:
+                        if isinstance(v, (str, int, float, bool)) or v is None:
+                            summary_obj[k] = v if not isinstance(v, str) else v[:220]
+                        elif isinstance(v, list):
+                            summary_obj[k] = f"[{len(v)} عنصرًا]"
+                        elif isinstance(v, dict):
+                            summary_obj[k] = f"{{{len(v)} حقول}}"
+                    compacted = json.dumps(summary_obj, ensure_ascii=False)[:max_compact_chars]
+        except Exception:
+            compacted = ""
+        if not compacted:
+            compacted = "[مُكثّف لتسريع السياق]\n" + raw[: max_compact_chars - 40] + "…"
+        if len(compacted) < len(raw):
+            saved_chars += len(raw) - len(compacted)
+            dialog[idx] = dict(msg, content=compacted)
+    return saved_chars
+
+
 def _mcp_model_loop(*, key: str, model: str, request: Any,
                     messages: List[Dict[str, Any]], tools: List[dict],
                     mapping: Dict[str, dict], thinking_level: Any = None,
@@ -27877,6 +27953,11 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
         t_rnd = now_t
         print(f"🔁 [MCP Loop] {model} جولة {rnd}: {names} "
               f"({now_t - t0:.0f}ث تراكمي)", flush=True)
+        # ضغط متدرّج لرسائل الأدوات الأقدم من آخر جولتين لمنع تضخّم السياق (v1.14.3)
+        if rnd >= 2:
+            _saved_c = _compact_old_tool_messages(dialog, keep_recent_tool_msgs=6, trigger_chars=3500, max_compact_chars=2600)
+            if _saved_c > 0:
+                print(f"🗜️ [Context Compact] جولة {rnd}: وُفّر {_saved_c:,} حرفًا من نتائج الأدوات القديمة", flush=True)
         payload["messages"] = dialog
         # ⚡ 1.11.1: في الجولة الأخيرة لا نُعيد استدعاء النموذج بـ tools ثم نرمي ناتجه!
         # ننتقل مباشرةً إلى نداء الإغلاق الواحد النظيف (_close_payload) فيُكتب التقرير النهائي مرة واحدة فقط.
@@ -29360,8 +29441,17 @@ def _build_research_audit(
     if total_stamps == 0 and unstamped_cites == 0:
         ver_score = 50
     else:
-        ver_score -= min(60, mismatches_eff * 18)
-        ver_score -= min(25, unresolved_eff * 10 + unstamped_cites * 6)
+        _total_ver_base = max(1, total_stamps + unresolved_eff_all)
+        if _total_ver_base > 25:
+            # تقييم نسبي عادل للأبحاث الموسوعية (أكثر من 25 إحالة — v1.14.3):
+            # يعكس النسبة المئوية الفعلية للمخالفات بدل الخصم الثابت الذي يسحق بحثًا بـ 380 ختمًا سليمًا!
+            _mm_pen = min(55, round((mismatches_eff / _total_ver_base) * 280) + min(12, mismatches_eff * 2))
+            _un_pen = min(28, round(((unresolved_eff + unstamped_cites * 0.7) / _total_ver_base) * 220))
+            ver_score -= _mm_pen
+            ver_score -= _un_pen
+        else:
+            ver_score -= min(60, mismatches_eff * 18)
+            ver_score -= min(25, unresolved_eff * 10 + unstamped_cites * 6)
         ver_score -= min(10, len(proc_phrases) * 5)
         ver_score = max(0, min(100, ver_score))
 
@@ -32454,961 +32544,56 @@ def _critique_amendment_mcp_sync(req: "ChatRequest", request: Request) -> Dict[s
         return {**base, "reply": f"⚠️ تعذر إتمام الاستدراك العلمي عبر المكتبة الشاملة: {exc}"}
 
 
-_UNIFIED_MCP_CORE_TOOLS = [
-    "list_books",
-    "search_library",
-    "search_toc_across_books",
-    "get_book_toc",
-    "search_in_book",
-    "read_pages_batch",
-    "scan_books_exhaustive",
-]
+# ── محرك البحث الموحد عبر الشاملة MCP (معزول في وحدة مستقلة: unified_mcp_engine.py — v1.14.3) ──
+import unified_mcp_engine as _unified_mcp_engine
+
+_UNIFIED_MCP_CORE_TOOLS = _unified_mcp_engine.UNIFIED_MCP_CORE_TOOLS
+_UNIFIED_DISCIPLINE_PROFILES = _unified_mcp_engine.UNIFIED_DISCIPLINE_PROFILES
+_detect_discipline_profile = _unified_mcp_engine.detect_discipline_profile
 
 
-# ── قوالب الصياغة وسلال الفنون المنضبطة (v1.13.10) ───────────────────────────
-# مستخرجة من مصدرين: (1) هيكلة أقسام وفهارس الشاملة (40 قسمًا)،
-# (2) الأعراف المنهجية وأمهات التحرير عند أئمة كل فن (كأبي الخطاب في التمهيد،
-# والزركشي في البحر المحيط، والآمدي، وابن قدامة، والطبري، والدارقطني...).
-_UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
-    "usul": {
-        "key": "usul",
-        "label": "أصول الفقه",
-        "shamela_category": "أصول الفقه",
-        "dossier_tool": "usul_dossier",
-        "keywords": ("أصول الفقه", "الأصولي", "النسخ", "الأمر", "النهي", "العموم", "الخصوص", "المطلق", "المقيد", "المجمل", "المبين", "القياس", "الاستحسان", "الاستصحاب", "سد الذرائع", "الإجماع", "العلة", "المناسبة", "التعارض والترجيح", "التكليف", "الحكم الوضعي", "شرع من قبلنا", "قول الصحابي"),
-        "baskets": (
-            "الحنفية: أصول السرخسي، أصول الجصاص، تقويم الأدلة للدبوسي، كشف الأسرار لعبد العزيز البخاري، تيسير التحرير، التقرير والتحبير لابن أمير حاج.\n"
-            "المالكية: إحكام الفصول للباجي، نفائس الأصول وشرح تنقيح الفصول للقرافي، التحقيق والبيان للأبياري، شروح مختصر ابن الحاجب، الموافقات للشاطبي.\n"
-            "الشافعية: البرهان والتلخيص للجويني، المستصفى للغزالي، المحصول للرازي، الإحكام للآمدي، البحر المحيط للزركشي، الإبهاج والتمهيد للإسنوي.\n"
-            "الحنابلة: العدة لأبي يعلى، التمهيد في أصول الفقه لأبي الخطاب الكلوذاني، الواضح لابن عقيل، روضة الناظر لابن قدامة، شرح مختصر الروضة للطوفي، التحبير للمرداوي."
-        ),
-        "methodology": (
-            "1. تحرير محل النزاع والاحترازات وتفكيك صور المسألة (على طريقة الآمدي في الإحكام والزركشي في البحر المحيط).\n"
-            "2. استيعاب مذاهب الأصوليين من أمهات المدارس الأربع مباشرةً بلا واسطة (الحنفية، المالكية، الشافعية، الحنابلة) مع تمييز الخلاف داخل كل مذهب بدقة.\n"
-            "3. بسط الأدلة النقلية والعقلية والإيرادات والاعتراضات والأجوبة (على طريقة أبي الخطاب في التمهيد والرازي والآمدي).\n"
-            "4. تحرير ثمرة الخلاف الفقهية والأصولية والحديثية والعقدية (على طريقة الزركشي في البحر المحيط والإسنوي في التمهيد)، ثم الخاتمة الموحّدة المتسقة مع صلب البحث."
-        ),
-    },
-    "fiqh": {
-        "key": "fiqh",
-        "label": "الفقه المقارن",
-        "shamela_category": "الفقه",
-        "dossier_tool": "fiqh_dossier",
-        "keywords": ("فقه", "الفقه", "المذاهب الأربعة", "الحكم الشرعي", "حكم ", "الصلاة", "الزكاة", "الصيام", "الحج", "البيوع", "النكاح", "الطلاق", "الوقف", "المواريث", "الجنايات", "الحدود", "القضاء", "الطهارة", "التيمم"),
-        "baskets": (
-            "الحنفية: المبسوط للسرخسي، بدائع الصنائع للكاساني، الهداية وفتح القدير، رد المحتار.\n"
-            "المالكية: المدونة، التمهيد والاستذكار لابن عبد البر، مواهب الجليل، الشرح الكبير للدردير.\n"
-            "الشافعية: الأم، الحاوي الكبير للماوردي، المجموع للنووي، روضة الطالبين، مغني المحتاج.\n"
-            "الحنابلة: المغني لابن قدامة، الفروع لابن مفلح، الإنصاف للمرداوي، كشاف القناع؛ مع المحلى لابن حزم ومجموع الفتاوى."
-        ),
-        "methodology": (
-            "1. تصوير المسألة وتحرير محل النزاع والاتفاق.\n"
-            "2. حكاية الأقوال من معتمدات المذاهب الأربعة والظاهرية مباشرةً مع ضبط الروايات والأوجه.\n"
-            "3. بسط أدلة كل قول ومناقشتها وتخريج الأحاديث المستدل بها من مصادرها الأصيلة.\n"
-            "4. بيان منشأ الخلاف وثمرته الفقهية، ثم الترجيح المنضبط (إذا أذن العقد بالترجيح)."
-        ),
-    },
-    "hadith": {
-        "key": "hadith",
-        "label": "الحديث وعلله",
-        "shamela_category": "الحديث",
-        "dossier_tool": "hadith_dossier",
-        "keywords": ("حديث", "الحديث", "علل الحديث", "إسناد", "الإسناد", "تخريج", "روايات", "شواهد", "متابعات", "الجرح والتعديل", "الدارقطني", "صحيح البخاري", "صحيح مسلم", "التربة"),
-        "baskets": (
-            "المصادر المسندة: الكتب الستة، الموطأ، مسند أحمد، مصنف عبد الرزاق، مصنف ابن أبي شيبة، السنن الكبرى للبيهقي، صحيح ابن خزيمة وابن حبان.\n"
-            "كتب العلل والرجال: العلل للدارقطني، علل ابن أبي حاتم، علل أحمد، التاريخ الكبير للبخاري، الكامل لابن عدي، تهذيب الكمال؛ وشروح الحديث كفتح الباري وشرح النووي."
-        ),
-        "methodology": (
-            "1. تحرير متن الحديث وألفاظه وفروق رواياته بين المصادر المسندة.\n"
-            "2. جمع الطرق والمدار والمخارج وبيان التفرد والمتابعات والشواهد.\n"
-            "3. نقل أحكام أئمة العلل المتقدمين بنصوصهم الدقيقة ومقارنتها.\n"
-            "4. دراسة الأسانيد والعلل الظاهرة والخفية ثم الخلاصة الحديثية المحررة."
-        ),
-    },
-    "aqeedah": {
-        "key": "aqeedah",
-        "label": "العقيدة والفرق",
-        "shamela_category": "العقيدة",
-        "dossier_tool": "aqeedah_dossier",
-        "keywords": ("عقيدة", "العقيدة", "التوحيد", "الصفات", "القدر", "الإيمان", "الفرق", "الأشاعرة", "المعتزلة", "الماتريدية", "الجهمية", "الخوارج", "الشيعة", "درء تعارض", "الطحاوية"),
-        "baskets": (
-            "أمهات السلف والردود: السنة لعبد الله بن أحمد، التوحيد لابن خزيمة، الشريعة للآجري، الإبانة لابن بطة، شرح أصول اعتقاد أهل السنة للالكائي، مجموع الفتاوى ودرء تعارض العقل والنقل لابن تيمية، شرح الطحاوية لابن أبي العز.\n"
-            "كتب المقالات والفرق: مقالات الإسلاميين للأشعري، الملل والنحل للشهرستاني، الفصل لابن حزم، المواقف وشرحه، شرح المقاصد."
-        ),
-        "methodology": (
-            "1. تحرير المصطلح ومحل النزاع وضبط الألفاظ المجملة.\n"
-            "2. تقرير الدليل النقلي من الكتاب والسنة وآثار السلف الصالح.\n"
-            "3. عرض أقوال المدارس والفرق من مصادرهم المعتمدة بأمانة علمية.\n"
-            "4. المناقشة العقلية والنقلية وبيان أثر المسألة وثمرتها العقدية."
-        ),
-    },
-    "tafsir": {
-        "key": "tafsir",
-        "label": "التفسير وعلوم القرآن",
-        "shamela_category": "التفسير",
-        "dossier_tool": "tafsir_dossier",
-        "keywords": ("تفسير", "التفسير", "الآية", "قوله تعالى", "سورة", "أسباب النزول", "القراءات", "إعراب القرآن", "أحكام القرآن"),
-        "baskets": (
-            "أمهات التفسير بالمأثور واللغة والأحكام: جامع البيان للطبري، المحرر الوجيز لابن عطية، الجامع لأحكام القرآن للقرطبي، تفسير ابن كثير، الدر المنثور، البحر المحيط لأبي حيان، مفاتيح الغيب للرازي، التحرير والتنوير لابن عاشور."
-        ),
-        "methodology": (
-            "1. سياق الآية ومناسبتها وأسباب النزول والقراءات المؤثرة في المعنى.\n"
-            "2. استيعاب أقوال الصحابة والتابعين وأئمة المفسرين من أمهات التفسير.\n"
-            "3. التحليل اللغوي والنحوي والبلاغي والفقهي للآية.\n"
-            "4. الجمع أو الترجيح بين الأقوال على منهج الطبري وابن عطية."
-        ),
-    },
-    "tarikh": {
-        "key": "tarikh",
-        "label": "التاريخ والحوليات والتراجم",
-        "shamela_category": "التاريخ",
-        "dossier_tool": "tarikh_dossier",
-        "keywords": ("تاريخ", "التاريخ", "حوليات", "حوادث", "كسوف", "خسوف", "زلزال", "وباء", "طاعون", "غزوة", "خليفة", "تراجم", "السيرة", "القرن", "من سنة"),
-        "baskets": (
-            "الحوليات الكبرى: تاريخ خليفة، تاريخ الطبري، المنتظم لابن الجوزي، الكامل لابن الأثير، مرآة الزمان، البداية والنهاية لابن كثير، العبر وتاريخ الإسلام للذهبي، السلوك للمقريزي، إنباء الغمر لابن حجر، النجوم الزاهرة، تاريخ الخلفاء للسيوطي، نيل الأمل، بدائع الزهور."
-        ),
-        "methodology": (
-            "1. ضبط النطاق الزمني للمؤلفين وللحوادث بدقة حتمية.\n"
-            "2. الجرد الاستقصائي الكرونولوجي عبر scan_books_exhaustive في الحوليات الكبرى.\n"
-            "3. عرض جميع الوقائع المرصودة في جدول HTML زمني موحّد مرتّب بالسنوات بلا اختصار مخل.\n"
-            "4. التحقيق النقدي ومقارنة الروايات وتمييز الشهادات المعاصرة عن المتأخرة."
-        ),
-    },
-    "qawaid": {
-        "key": "qawaid",
-        "label": "القواعد الفقهية والمقاصد",
-        "shamela_category": "القواعد الفقهية",
-        "dossier_tool": "qawaid_dossier",
-        "keywords": ("قاعدة", "القواعد الفقهية", "الأشباه والنظائر", "المقاصد", "الفروق", "الضوابط الفقهية"),
-        "baskets": (
-            "أمهات القواعد: الأشباه والنظائر للسيوطي، الأشباه والنظائر لابن نجيم، الفروق للقرافي، قواعد الأحكام للعز بن عبد السلام، القواعد لابن رجب، المنثور في القواعد للزركشي، الموافقات للشاطبي."
-        ),
-        "methodology": (
-            "1. تحرير صيغة القاعدة وألفاظها عند المذاهب.\n"
-            "2. التأصيل الشرعي من النصوص والأصول.\n"
-            "3. الفروع والتطبيقات والمستثنيات والضوابط المقيدة لها.\n"
-            "4. الفروق بينها وبين القواعد القريبة منها."
-        ),
-    },
-    "lugha": {
-        "key": "lugha",
-        "label": "اللغة والمعاجم والنحو والبلاغة",
-        "shamela_category": "اللغة",
-        "dossier_tool": "lugha_dossier",
-        "keywords": ("لغة", "معجم", "الجذر", "النحو", "الصرف", "البلاغة", "الاشتقاق", "دلالة لفظ", "لسان العرب"),
-        "baskets": (
-            "المعاجم والأصول: العين، تهذيب اللغة، مقاييس اللغة لابن فارس، الصحاح، لسان العرب، تاج العروس، المفردات للراغب، كتاب سيبويه، شرح ابن عقيل، مغني اللبيب، دلائل الإعجاز."
-        ),
-        "methodology": (
-            "1. الجذر والدلالة المعجمية الأصلية والمجازية من الأمهات.\n"
-            "2. الشواهد القرآنية والحديثية والشعرية المحتج بها.\n"
-            "3. التحليل النحوي والصرفي والبلاغي ومذاهب البصريين والكوفيين عند الحاجة."
-        ),
-    },
-    "nawazil": {
-        "key": "nawazil",
-        "label": "النوازل الفقهية",
-        "shamela_category": "الفقه",
-        "dossier_tool": "nawazil_dossier",
-        "keywords": ("نازلة", "النوازل", "معاصرة", "المعاملات المالية المعاصرة", "البنوك", "التأمين", "العملات الرقمية", "الذكاء الاصطناعي"),
-        "baskets": (
-            "أصول التكييف والتخريج في المذاهب الأربعة، القواعد الفقهية والمقاصد، والمجامع الفقهية."
-        ),
-        "methodology": (
-            "1. التصور الواقعي الدقيق للنازلة وبيان حقيقتها.\n"
-            "2. التكييف الفقهي وتخريجها على أصول وقواعد المذاهب الأربعة.\n"
-            "3. استعراض الأدلة والمآلات والمقاصد ثم الحكم المحرر."
-        ),
-    },
-}
-
-
-def _detect_discipline_profile(
-    mcp_contract: Dict[str, Any],
-    grp: Dict[str, Any],
-    search_query: str,
-) -> Optional[Dict[str, Any]]:
-    """استنباط قالب الفن التخصصي المطابق للمشروع أو السؤال لتحميل سلاله وأداته الواحدة بدقة (v1.13.10)."""
-    rt = str(mcp_contract.get("research_type") or "").strip().lower()
-    _rt_map = {
-        "usul": "usul", "usul_fiqh": "usul", "أصول": "usul",
-        "fiqh": "fiqh", "fiqh_comparative": "fiqh", "فقه": "fiqh",
-        "hadith": "hadith", "hadith_ilal": "hadith", "حديث": "hadith",
-        "aqeedah": "aqeedah", "creed": "aqeedah", "عقيدة": "aqeedah",
-        "tafsir": "tafsir", "quran": "tafsir", "تفسير": "tafsir",
-        "tarikh": "tarikh", "history": "tarikh", "siyar": "tarikh", "تاريخ": "tarikh",
-        "qawaid": "qawaid", "maqasid": "qawaid", "قواعد": "qawaid",
-        "lugha": "lugha", "arabic": "lugha", "لغة": "lugha",
-        "nawazil": "nawazil", "نوازل": "nawazil",
-    }
-    if rt in _rt_map:
-        return _UNIFIED_DISCIPLINE_PROFILES[_rt_map[rt]]
-
-    hay = " ".join([
-        str(mcp_contract.get("title") or ""),
-        str(grp.get("name") or ""),
-        str(grp.get("desc") or ""),
-        str(search_query or ""),
-    ])
-    best_k = None
-    best_hits = 0
-    for k, prof in _UNIFIED_DISCIPLINE_PROFILES.items():
-        hits = sum(1 for kw in prof.get("keywords", ()) if kw in hay)
-        if hits > best_hits:
-            best_hits = hits
-            best_k = k
-    return _UNIFIED_DISCIPLINE_PROFILES.get(best_k) if best_k else None
-
-
-def _pre_research_blueprint(
-    *,
-    question: str,
-    api_key: str,
-    discipline: Optional[Dict[str, Any]],
-    seed_books: List[str],
-    model_id: str = "google/gemini-4-neon",
-    death_min: Optional[int] = None,
-    death_max: Optional[int] = None,
-    event_year_min: Optional[Any] = None,
-    event_year_max: Optional[Any] = None,
-    allow_tarjih: bool = True,
-) -> Dict[str, Any]:
-    """مهندس الخطة ومراسي البحث القبلية عبر Gemini 4 Neon (v1.13.10):
-    1) يجري مسح فهارس فوريًا (search_toc_across_books في <0.5ث) على قسم الفن في الشاملة
-       لاستخراج مظانّ المسألة الحقيقية بأرقام الكتب والصفحات عبر المدارس.
-    2) يرسم Gemini 4 Neon في ~10–15ث خطة علمية صارمة ومراسي إلزامية (تحرير النزاع،
-       سلال المذاهب/الأمهات الإلزامية، الأدلة والمناقشات، ثمرة الخلاف، وقالب الصياغة)
-       تُسلَّم للنموذج القائد قبل أن يكتب حرفًا واحدًا ليخرج البحث رصينًا من الجولة الأولى."""
-    t0 = time.monotonic()
-    q_str = str(question or "").strip()
-    if len(q_str) < 8 or not api_key:
-        return {"ok": False, "skipped": True}
-
-    # 1) مسح فهارس سريع في الشاملة (<0.5ث) لتزويد المخطِّط بمظانّ حقيقية لا افتراضية
-    toc_anchors: List[Dict[str, Any]] = []
-    if discipline and discipline.get("shamela_category"):
-        try:
-            # اختصار السؤال إلى أهم الكلمات الدلالية لمسح الفهارس مع تطبيع المرادفات الأصولية/الفقهية الشائعة (v1.14.2)
-            _q_words = [w for w in re.split(r"[\s،,؟?؛:.()\[\]«»\"'—-]+", q_str) if len(w) >= 3]
-            _toc_stop = {
-                "بحث", "ابحث", "مسألة", "مساله", "تحقيق", "تحرير", "بيان", "حكم", "مقارن", "علمي", "شامل",
-                "حول", "بين", "عند", "في", "من", "على", "عن", "هل", "وما", "كيف", "أريد", "اريد",
-                "بالتفصيل", "تفصيل", "مفصل", "بالتحقيق", "مع", "ثمرة", "الخلاف", "المسألة", "المساله",
-                "القول", "الأقوال", "دراسة", "تأصيلية", "تأصيل", "موسع", "موسعة", "عرض", "مناقشة",
-            }
-            _syn_map = {
-                "الامتثال": "الفعل", "امتثال": "الفعل", "الاداء": "الفعل", "الأداء": "الفعل",
-                "التمكن": "وقت", "تمكن": "وقت", "الوقوع": "الفعل",
-            }
-            _q_core: List[str] = []
-            for w in _q_words:
-                if w in _toc_stop:
-                    continue
-                w2 = _syn_map.get(w, w)
-                if w2 not in _q_core:
-                    _q_core.append(w2)
-                if len(_q_core) >= 4:
-                    break
-            _toc_q = " ".join(_q_core) if _q_core else q_str[:60]
-            _ts = shamela_local_mcp.search_toc_across_books(
-                query=_toc_q,
-                category=discipline["shamela_category"],
-                death_min=death_min,
-                death_max=death_max,
-                max_hits=16,
-                per_book_limit=2,
-            )
-            if _ts.get("status") == "ok":
-                toc_anchors = list(_ts.get("results") or [])[:16]
-            # خط رجعة مرن: إن لم يطابق التركيب، نجرب أول كلمتين جوهريتين (مثل «النسخ قبل» أو «النسخ الفعل»)
-            if not toc_anchors and len(_q_core) >= 2:
-                _ts2 = shamela_local_mcp.search_toc_across_books(
-                    query=" ".join(_q_core[:2]),
-                    category=discipline["shamela_category"],
-                    death_min=death_min,
-                    death_max=death_max,
-                    max_hits=16,
-                    per_book_limit=2,
-                )
-                if _ts2.get("status") == "ok":
-                    toc_anchors = list(_ts2.get("results") or [])[:16]
-        except Exception as _te:
-            print(f"🧭 [Pre-Blueprint TOC] تعذر المسح المبدئي: {_te}", flush=True)
-
-    toc_lines = ""
-    if toc_anchors:
-        toc_lines = "\n### مظانّ حقيقية التُقطت لتوّها من فهارس الشاملة (`toc.jsonl`):\n" + "\n".join(
-            f"- #{h['book_id']} {h['title']} ({h.get('author') or ''}) ← «{h['heading'][:75]}» | {h.get('citation') or ''}"
-            for h in toc_anchors
-        )
-
-    disc_label = discipline["label"] if discipline else "بحث علمي شرعي وتراثي عام"
-    disc_baskets = discipline.get("baskets") if discipline else ""
-    disc_method = discipline.get("methodology") if discipline else ""
-    constraints = []
-    if death_min or death_max:
-        constraints.append(f"نطاق وفيات المؤلفين المسموح: من {death_min or 'البداية'}هـ إلى {death_max or '∞'}هـ (ممنوع طلب أي مؤلف خارج هذا النطاق!).")
-    if event_year_min or event_year_max:
-        constraints.append(f"نطاق سنوات الحوادث المطلوب: من {event_year_min or 'البداية'}هـ إلى {event_year_max or 'النهاية'}هـ.")
-    constraints.append("الترجيح: " + ("مطلوب بدليل منضبط." if allow_tarjih else "ممنوع الترجيح الإلزامي — عرض محايد للأقوال."))
-
-    sys_prompt = (
-        "أنت «مهندس خطة ومراسي بحث» ومحكّم علمي رفيع المستوى في التراث الإسلامي.\n"
-        "مهمتك قبل أن يبدأ النموذج الباحث عمله هي رسم **خطة تنفيذية مركّزة ومراسي إلزامية** "
-        "تجعل المسودة الأولى تخرج رصينةً ومستوعبةً لجميع المدارس والأمهات بلا فجوات ولا تناقض.\n"
-        "أخرج خطة موجزة ومنظمة بنقاط واضحة بالعربية (بحد أقصى 450 كلمة — بدون مقدمات إنشائية ولا كتابة للبحث نفسه) تضمّ هذه البنود الخمسة فقط:\n"
-        "1. **تحرير محل النزاع والاحترازات:** (ما يدخل في المسألة وما يخرج عنها).\n"
-        "2. **المدارس/المذاهب وسلة الأمهات الإلزامية:** (سمِّ المدارس الواجب تغطيتها وأهم الكتب من الشاملة — مع الاستفادة من مظانّ الفهارس المرفقة بأرقامها).\n"
-        "3. **كلمات ومفاتيح القفز الفهرسي (`search_toc_across_books` / `search_library`):** (3–5 عبارات بحث دقيقة قصيرة).\n"
-        "4. **الأدلة والمناقشات والمحاور الجوهرية الواجب استيفاؤها:** (مع التزام قالب الصياغة المنهجي للفن).\n"
-        "5. **ثمرة الخلاف وضوابط الاتساق:** (تنبيهات مانعة لاضطراب النسبة بين صلب البحث والخلاصة)."
-    )
-    user_prompt = (
-        f"سؤال الباحث:\n{q_str[:2500]}\n\n"
-        f"الفن التخصصي: {disc_label}\n"
-        f"قيود العقد:\n" + "\n".join(f"- {c}" for c in constraints) + "\n"
-        + (f"\nسلال أمهات الفن المعتمدة:\n{disc_baskets}\n" if disc_baskets else "")
-        + (f"\nقالب الصياغة المنهجي المعتمد لهذا الفن:\n{disc_method}\n" if disc_method else "")
-        + (f"\nرفّ انطلاق المشروع:\n{' ؛ '.join(seed_books[:18])}\n" if seed_books else "")
-        + toc_lines
-    )
-    msgs = [
-        {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": user_prompt},
-    ]
-    plan_text = ""
-    used_model = normalize_model_id(model_id or "google/gemini-4-neon")
-    for cand_model in list(dict.fromkeys([used_model, "google/gemini-4-neon", "google/gemini-3.8-flash"])):
-        try:
-            plan_text = call_openrouter_raw(
-                model_id=cand_model,
-                messages=msgs,
-                api_key=api_key,
-                temperature=0.2,
-                max_tokens=resolve_model_max_output_tokens(cand_model),
-                timeout=90,
-                thinking_level="low",
-            ) or ""
-            if plan_text.strip():
-                used_model = cand_model
-                break
-        except Exception as exc:
-            print(f"🧭 [Pre-Blueprint] تعذر {cand_model}: {exc}", flush=True)
-            continue
-
-    dt = round(time.monotonic() - t0, 1)
-    if not plan_text.strip():
-        return {"ok": False, "elapsed_sec": dt, "toc_anchors": toc_anchors}
-    print(
-        f"🧭 [Pre-Blueprint] {used_model} رسم خطة ومراسي البحث ({disc_label}) في {dt}ث "
-        f"(مظانّ فهرسية: {len(toc_anchors)}، طول الخطة: {len(plan_text.split())} كلمة)",
-        flush=True,
-    )
+def _unified_mcp_hooks() -> Dict[str, Any]:
     return {
-        "ok": True,
-        "model": used_model,
-        "discipline": disc_label,
-        "plan_text": plan_text.strip(),
-        "toc_anchors": toc_anchors,
-        "elapsed_sec": dt,
+        "normalize_model_id": normalize_model_id,
+        "call_openrouter_raw": call_openrouter_raw,
+        "resolve_model_max_output_tokens": resolve_model_max_output_tokens,
+        "parse_audit_critique_json": _parse_audit_critique_json,
+        "parse_death_year": _parse_death_year,
+        "normalize_research_depth": _normalize_research_depth,
+        "resolve_tavily_key_for_req": _resolve_tavily_key_for_req,
+        "inmemory_almoghni_mcp_tools": _inmemory_almoghni_mcp_tools,
+        "current_trace_id": _current_trace_id,
+        "trace_event": _trace_event,
+        "trace_snapshot": _trace_snapshot,
+        "mcp_model_loop": _mcp_model_loop,
+        "strip_procedural_meta_sections": _strip_procedural_meta_sections,
+        "mcp_print_finalize": _mcp_print_finalize,
+        "build_research_audit": _build_research_audit,
+        "mcp_print_rule": _MCP_PRINT_RULE,
+        "amendment_critical_verify_rule": _AMENDMENT_CRITICAL_VERIFY_RULE,
     }
 
 
-def _silent_pre_display_critique(
-    *,
-    question: str,
-    draft_text: str,
-    api_key: str,
-    model_id: str = "google/gemini-4-neon",
-    death_min: Optional[int] = None,
-    death_max: Optional[int] = None,
-    event_year_min: Optional[Any] = None,
-    event_year_max: Optional[Any] = None,
-    allow_tarjih: bool = True,
-) -> Dict[str, Any]:
-    """تعقّب علمي صامت قبل عرض البحث (v1.13.9):
-    يدقّق Gemini 4 Neon المسودة الأولى كاملًا (حتى 160 ألف حرف بلا بتر) ليكشف
-    الفجوات العلمية الجوهرية، المذاهب أو المصادر الأصيلة الغائبة، التناقض الداخلي
-    بين صلب البحث وخلاصته، أو اضطراب النسبة، ثم يسلّم ملاحظاته المحددة للنموذج القائد
-    لاستدراكها من الشاملة قبل العرض — مع بقاء «التعقب العلمي» بعد العرض متاحًا مستقلًا."""
-    t0 = time.monotonic()
-    plain = re.sub(r"<[^>]+>", " ", str(draft_text or ""))
-    plain = re.sub(r"\s+", " ", plain).strip()[:160000]
-    if len(plain) < 400 or not api_key:
-        return {"parsed_ok": False, "needs_revision": False, "skipped": True}
+def _pre_research_blueprint(**kwargs: Any) -> Dict[str, Any]:
+    return _unified_mcp_engine.pre_research_blueprint(hooks=_unified_mcp_hooks(), **kwargs)
 
-    constraints = []
-    if death_min or death_max:
-        constraints.append(f"نطاق وفيات المؤلفين المسموح: من {death_min or 'البداية'}هـ إلى {death_max or '∞'}هـ (لا تطلب مؤلفًا خارج هذا النطاق!).")
-    if event_year_min or event_year_max:
-        constraints.append(f"نطاق سنوات الحوادث المطلوب: من {event_year_min or 'البداية'}هـ إلى {event_year_max or 'النهاية'}هـ.")
-    constraints.append("الموقف النقدي: " + ("الترجيح المنضبط مطلوب عند الاقتضاء." if allow_tarjih else "عرض الأقوال بلا ترجيح إلزامي."))
-    cons_txt = "\n".join(f"- {c}" for c in constraints)
 
-    sys_prompt = (
-        "أنت ناقد ومحكّم علمي رفيع المستوى في جميع فنون التراث الإسلامي "
-        "(الفقه وأصوله، الحديث وعلله، العقيدة، التفسير، التاريخ والحوليات، التراجم، واللغة).\n"
-        "مهمتك الآن مراجعة «مسودة أولى» لبحث قبل عرضه على الباحث لتقويته وإغلاق فجواته الحقيقية "
-        "(دون إعادة كتابة البحث).\n"
-        "أخرج JSON صالحًا فقط بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
-        "{\n"
-        '  "scientific_score": رقم من 0 إلى 100 يقيّم العمق والاكتمال ودقة النسبة,\n'
-        '  "needs_revision": true إذا وجدت فجوة علمية حقيقية أو تناقض داخلي أو خلل نسبة أو نقص في مذهب/مصدر أصيل أو بتر يستحق الإصلاح قبل العرض، وfalse إذا كان البحث محكمًا مستوفيًا بحق,\n'
-        '  "verdict": "حكم علمي موجز في جملتين",\n'
-        '  "gaps": ["فجوة حقيقية محددة: مذهب أو مصدر أصيل في الشاملة غاب، أو شق من السؤال/فترة زمنية لم تُستوفَ", ...],\n'
-        '  "attribution_notes": ["تناقض داخلي بين صلب البحث وخلاصته، أو اضطراب في نسبة قول، أو تحرير محل نزاع يحتاج ضبطًا", ...],\n'
-        '  "strengths": ["نقطة قوة بارزة يجب الحفاظ عليها كما هي عند المراجعة", ...],\n'
-        '  "actionable_steps": ["خطوة إصلاح محددة ومباشرة باسم الكتاب/المذهب/المسألة لكي يستدركها النموذج القائد من الشاملة فورًا", ...]\n'
-        "}\n"
-        "قواعد صارمة:\n"
-        "1. لا تختلق فجوة وهمية، ولا تطلب مؤلفًا خارج نطاق الوفاة المحدد في العقد.\n"
-        "2. ركّز على أهم 2–4 إصلاحات عالية الأثر فقط حتى لا تطول المراجعة بلا طائل.\n"
-        "3. إذا بلغت المسودة 92/100 فأعلى وخَلَت من الفجوات الجوهرية فاجعل needs_revision = false."
-    )
-    user_prompt = (
-        f"سؤال الباحث:\n{(question or '(غير متوفر)')[:2000]}\n\n"
-        f"قيود عقد المشروع:\n{cons_txt}\n\n"
-        f"مسودة البحث المراد تدقيقها صامتًا قبل العرض:\n{plain}"
-    )
-    msgs = [
-        {"role": "system", "content": sys_prompt},
-        {"role": "user", "content": user_prompt},
-    ]
-    raw = ""
-    used_model = normalize_model_id(model_id or "google/gemini-4-neon")
-    for cand_model in list(dict.fromkeys([used_model, "google/gemini-4-neon", "google/gemini-3.8-flash"])):
-        try:
-            crit_max_tok = resolve_model_max_output_tokens(cand_model)
-            raw = call_openrouter_raw(
-                model_id=cand_model,
-                messages=msgs,
-                api_key=api_key,
-                temperature=0.2,
-                max_tokens=crit_max_tok,
-                timeout=120,
-                thinking_level="low",
-            )
-            if (raw or "").strip():
-                used_model = cand_model
-                break
-        except Exception as exc:
-            print(f"🛡️ [Silent Critic] تعذر {cand_model}: {exc}", flush=True)
-            continue
-
-    parsed = _parse_audit_critique_json(raw or "")
-    # استخلاص needs_revision من الـ JSON الخام إن لم يحتفظ به المحلل القياسي
-    needs_rev = False
-    if parsed.get("parsed_ok"):
-        try:
-            _m_nr = re.search(r'"needs_revision"\s*:\s*(true|false)', raw or "", re.I)
-            if _m_nr:
-                needs_rev = (_m_nr.group(1).lower() == "true")
-            else:
-                needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
-        except Exception:
-            needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
-        has_actionable = bool(
-            (parsed.get("gaps") or [])
-            or (parsed.get("attribution_notes") or [])
-            or (parsed.get("actionable_steps") or [])
-        )
-        if not has_actionable:
-            needs_rev = False
-    parsed["needs_revision"] = bool(needs_rev)
-    parsed["model"] = used_model
-    parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
-    return parsed
+def _silent_pre_display_critique(**kwargs: Any) -> Dict[str, Any]:
+    return _unified_mcp_engine.silent_pre_display_critique(hooks=_unified_mcp_hooks(), **kwargs)
 
 
 def _run_unified_mcp_research(
     req: "ChatRequest",
     request: Request,
-    search_query: str,
-    mcp_contract: Dict[str, Any],
-    group_director: Optional[Dict[str, Any]],
-    active_agents: List[Dict[str, Any]],
+    grp: Dict[str, Any],
     api_key: str,
+    search_query: str,
+    dialog_msgs: List[Dict[str, str]],
 ) -> Dict[str, Any]:
-    """محرك MCP الموحد الخفيف الشامل لجميع الفنون (v1.14.0):
-    نموذج قائد واحد يقود 6 أدوات شاملة عامة خارقة (list_books, search_library, get_book_toc,
-    search_in_book, read_pages_batch بسلسلة العناوين الحاكمة، scan_books_exhaustive للجرد الاستقصائي
-    الشامل لأي موضوع أو فن) + تعقب علمي صامت قبل العرض عبر Gemini 4 Neon مع استدراك تلقائي من الشاملة
-    + ختم وتوثيق حواشٍ حتمي قابل للنقر — بلا كود مخصص لفن واحد ولا بطء تعدد الوكلاء."""
-    t0 = time.monotonic()
-    tid = _current_trace_id()
-    grp = req.agent_group if isinstance(req.agent_group, dict) else {}
-    group_name = str(grp.get("name") or mcp_contract.get("title") or "⚡ محرك MCP الموحد").strip()
-
-    # اختيار النموذج القائد (نموذج مدير المشروع أو نموذج المحادثة) ومستوى تفكيره
-    leader_model = normalize_model_id(
-        (group_director or {}).get("model")
-        or mcp_contract.get("engineer_model")
-        or req.model
-        or "~anthropic/claude-sonnet-latest"
+    return _unified_mcp_engine.run_unified_mcp_research(
+        req, request, grp, api_key, search_query, dialog_msgs,
+        hooks=_unified_mcp_hooks(),
     )
-    leader_thinking = str(
-        (group_director or {}).get("thinking")
-        or req.thinking_level
-        or "medium"
-    ).strip() or "medium"
-
-    death_min = _parse_death_year(getattr(req, "death_min", None) or mcp_contract.get("death_min") or grp.get("death_min"))
-    death_max = _parse_death_year(req.death_max or mcp_contract.get("death_max") or grp.get("death_max"))
-    ev_min = getattr(req, "event_year_min", None) or mcp_contract.get("event_year_min") or grp.get("event_year_min")
-    ev_max = getattr(req, "event_year_max", None) or mcp_contract.get("event_year_max") or grp.get("event_year_max")
-    depth_norm = _normalize_research_depth(req.research_depth or mcp_contract.get("depth") or "medium") or "medium"
-    allow_tarjih = bool(mcp_contract.get("allow_tarjih", True))
-    output_format = str(mcp_contract.get("output_format") or ("footnotes" if req.print_format else "narrative")).strip().lower()
-    want_print = (output_format != "narrative")
-    # التعقب العلمي الصامت قبل العرض والخطة والمراسي القبلية (Gemini 4 Neon) — مفعّلان افتراضيًا في المتوسط والعميق
-    _sc_flag = mcp_contract.get("silent_pre_critic")
-    if _sc_flag is None:
-        _sc_flag = grp.get("silent_pre_critic")
-    want_silent_critic = (bool(_sc_flag) if _sc_flag is not None else (depth_norm != "brief"))
-    _pp_flag = mcp_contract.get("pre_research_plan")
-    if _pp_flag is None:
-        _pp_flag = grp.get("pre_research_plan")
-    want_pre_plan = (bool(_pp_flag) if _pp_flag is not None else (depth_norm != "brief"))
-    silent_critic_model = normalize_model_id(
-        str(mcp_contract.get("silent_critic_model") or "google/gemini-4-neon").strip()
-    )
-
-    # استنباط قالب الفن التخصصي وتحميل أداته الواحدة + سلال أمهاته ديناميكيًا (8 أدوات حادة بلا تضخم!)
-    discipline_prof = _detect_discipline_profile(mcp_contract, grp, search_query)
-    active_tool_names = list(_UNIFIED_MCP_CORE_TOOLS)
-    if discipline_prof and discipline_prof.get("dossier_tool"):
-        _dt_name = discipline_prof["dossier_tool"]
-        if _dt_name not in active_tool_names:
-            active_tool_names.append(_dt_name)
-
-    # تجميع الكتب المرشحة في المشروع كرفّ انطلاق سريع (مع حرية النموذج في اكتشاف كتب إضافية بـ list_books)
-    seed_books: List[str] = []
-    seen_sb = set()
-    for _ag in ([group_director] if group_director else []) + list(active_agents or []):
-        for _b in ((_ag or {}).get("booksScope") or (_ag or {}).get("books") or []):
-            bs = str(_b or "").strip()
-            if bs and bs not in seen_sb:
-                seen_sb.add(bs)
-                seed_books.append(bs)
-
-    want_web = bool(getattr(req, "web_search", False))
-    tavily_key = _resolve_tavily_key_for_req(req, request) if want_web else ""
-    tools, mapping = _inmemory_almoghni_mcp_tools(active_tool_names, include_web=bool(want_web and tavily_key))
-
-    if tid:
-        _trace_event(
-            tid, stage="server", action="unified_mcp_start",
-            label=f"انطلاق محرك MCP الموحد الخفيف ({leader_model} · {len(tools)} أدوات" + (f" · فن: {discipline_prof['label']}" if discipline_prof else "") + ")",
-            model=leader_model,
-            detail=f"عمق: {depth_norm} | وفاة: {death_min or '∞'}–{death_max or '∞'}هـ | خطة قبلية: {'نعم' if want_pre_plan else 'لا'} | تعقب صامت: {'نعم' if want_silent_critic else 'لا'}",
-        )
-
-    # تحضير الرسائل مبكرًا لمعرفة السؤال الصريح قبل رسم الخطة القبلية
-    dialog_msgs = [{"role": m.role, "content": m.content} for m in req.messages
-                   if m.role in ("user", "assistant") and (m.content or "").strip()]
-    if dialog_msgs and dialog_msgs[-1]["role"] == "user" and len(dialog_msgs[-1]["content"].strip().split()) <= 3 and search_query:
-        dialog_msgs[-1] = {"role": "user", "content": search_query}
-    _effective_q = search_query or (dialog_msgs[-1]["content"] if dialog_msgs else "")
-
-    # ── المرحلة التمهيدية: رسم خطة ومراسي البحث قبليًا عبر Gemini 4 Neon + مسح فهارس الشاملة (<0.5ث) ──
-    blueprint_meta: Optional[Dict[str, Any]] = None
-    blueprint_block = ""
-    if want_pre_plan and _effective_q and not getattr(req, "is_amendment", False):
-        try:
-            if tid:
-                _trace_event(
-                    tid, stage="plan", action="pre_blueprint_start",
-                    label=f"رسم خطة ومراسي البحث قبليًا ({silent_critic_model}" + (f" · {discipline_prof['label']}" if discipline_prof else "") + ")",
-                    model=silent_critic_model,
-                )
-            bp = _pre_research_blueprint(
-                question=_effective_q,
-                api_key=api_key,
-                discipline=discipline_prof,
-                seed_books=seed_books,
-                model_id=silent_critic_model,
-                death_min=death_min,
-                death_max=death_max,
-                event_year_min=ev_min,
-                event_year_max=ev_max,
-                allow_tarjih=allow_tarjih,
-            )
-            if bp.get("ok") and bp.get("plan_text"):
-                blueprint_meta = {
-                    "model": bp.get("model") or silent_critic_model,
-                    "discipline": bp.get("discipline") or "",
-                    "toc_anchors_count": len(bp.get("toc_anchors") or []),
-                    "elapsed_sec": bp.get("elapsed_sec") or 0.0,
-                }
-                _toc_hints = ""
-                if bp.get("toc_anchors"):
-                    _toc_hints = "\n\n#### مظانّ فهرسية مؤكدة التُقطت لتوّها من `toc.jsonl` (يمكنك فتحها مباشرةً بـ `read_pages_batch`):\n" + "\n".join(
-                        f"- #{h['book_id']} {h['title']} ← «{h['heading'][:70]}» | {h.get('citation') or ''}"
-                        for h in (bp.get("toc_anchors") or [])[:12]
-                    )
-                blueprint_block = (
-                    "\n\n### 🧭 خطة ومراسي البحث الإلزامية (التزم بجميع محاورها ومدارسها من الجولة الأولى):\n"
-                    + bp["plan_text"]
-                    + _toc_hints
-                )
-                if tid:
-                    _trace_event(
-                        tid, stage="plan", action="pre_blueprint_done",
-                        label=f"اكتملت الخطة والمراسي القبلية في {bp.get('elapsed_sec', 0)}ث ({len(bp.get('toc_anchors') or [])} مظنّة فهرسية)",
-                        model=bp.get("model") or silent_critic_model,
-                    )
-        except Exception as _bpe:
-            print(f"🧭 [Pre-Blueprint] تعذر رسم الخطة القبلية ({_bpe}) — متابعة مباشرة", flush=True)
-
-    # ميثاق واحد صافٍ وعام لجميع الفنون مع قالب الفن التخصصي عند تطابقه
-    time_line = ""
-    if death_min or death_max:
-        time_line = (
-            f"\n- **الحد الزمني للمؤلفين (مفروض حتميًا على الأدوات):** "
-            + (f"من سنة {death_min}هـ " if death_min else "")
-            + (f"حتى سنة {death_max}هـ" if death_max else "")
-            + " — لا تستشهد بأي مؤلف خارج هذا النطاق."
-        )
-    ev_line = ""
-    if ev_min or ev_max:
-        ev_line = f"\n- **نطاق سنوات الحوادث المطلوب:** من سنة {ev_min or 'البداية'}هـ إلى سنة {ev_max or 'النهاية'}هـ."
-    books_line = ""
-    if seed_books:
-        books_line = (
-            "\n- **رفّ الانطلاق المقترح للمشروع (ويمكنك اكتشاف كتب إضافية عبر `list_books` في أي قسم متى احتجت):**\n  "
-            + " ؛ ".join(seed_books[:24])
-        )
-    disc_block = ""
-    if discipline_prof:
-        disc_block = (
-            f"\n\n### قالب الفن التخصصي ({discipline_prof['label']}):\n"
-            f"- **الأداة التخصصية المتاحة لك:** `{discipline_prof['dossier_tool']}` (تجلب أمهات المدارس الأربع ومظانّ الفن في ضربة واحدة) + `search_toc_across_books` (مسح فهارس 45 أمًا في `<0.5` ثانية).\n"
-            f"- **سلال أمهات الفن المعتمدة:**\n{discipline_prof['baskets']}\n"
-            f"- **منهجية التحرير والصياغة المطلوبة:**\n{discipline_prof['methodology']}"
-        )
-    tarjih_line = (
-        "- **الموقف النقدي:** بيّن الأقوال أو الروايات ومستند كل منها، ثم رجّح بدليل علمي منضبط عند الاقتضاء."
-        if allow_tarjih else
-        "- **الموقف النقدي:** اعرض الأقوال والروايات بأمانة وتوثيق كامل دون ترجيح إلزامي (التزامًا برغبة الباحث)."
-    )
-    depth_line = {
-        "brief": "- **العمق:** مختصر مركز ومحكم (1000–2000 كلمة) مباشر في صلب المطلوب.",
-        "medium": "- **العمق:** متوسط متوازن ومستوعب (2500–5000 كلمة) يجمع الشمول والإحكام دون إطناب.",
-        "detailed": "- **العمق:** استقصائي معمّق (4500–9000 كلمة) مستوعب للأصول والفروع والشواهد بلا حشو إنشائي.",
-    }.get(depth_norm, "")
-
-    unified_guidance = (
-        f"أنت باحث محقق رفيع المستوى تقود مكتبة الشاملة مباشرة عبر {len(tools)} أدوات MCP عالية الدقة.\n\n"
-        "### منهجك البحثي الموحّد:\n"
-        "1. **القفز المباشر عبر الفهارس وسلة الفن (`search_toc_across_books` + الدوسيه التخصصي + `list_books`):**\n"
-        "   - ابدأ مباشرةً بالأداة التخصصية للفن (إن وُجدت مثل `usul_dossier` / `fiqh_dossier` / `hadith_dossier`) أو بمسح الفهارس الجماعي **`search_toc_across_books`** عبر سلة الأمهات لتقفز إلى الباب/المسألة بعينها في كل مذهب في أجزاء من الثانية.\n"
-        "   - إذا احتجت كتبًا إضافية ضمن نطاق الوفاة استدعِ `list_books`.\n"
-        "2. **البحث والجرد الحقيقي (`search_library`, `search_in_book`, `scan_books_exhaustive`):**\n"
-        "   - للبحث اللفظي السريع استعمل `search_library` بعبارات قصيرة دلالية (2–3 كلمات) أو `search_in_book` داخل كتاب محدد.\n"
-        "   - **متى احتاج السؤال جردًا استقصائيًا عبر عشرات الكتب** (رصد حوادث عبر قرون، تتبع مصطلح، جرد روايات أو شواهد أو تراجم أو مسائل...)، استدعِ **`scan_books_exhaustive`** مع قائمة `book_ids` (حتى 40 كتابًا) ونمط عربي مرن (`pattern`) و`exclude_pattern` — ستُرجع النتائج مرفقةً بـ `heading_chain`!\n"
-        "3. **التحقق من السياق الكامل (`read_pages_batch`, `get_book_toc`):**\n"
-        "   - لفتح أي نص محوري استدعِ `read_pages_batch` مع `prev_pages=1` و`next_pages=1` (أو `scope='section'`)، واعتمد دائمًا حقل **`heading_chain`**.\n"
-        "4. **التحرير العلمي المحكم والصدق الحرفي المطلق:**\n"
-        "   - ادخل في البحث مباشرةً بلا مقدمات إجرائية أو ذكر أسماء الأدوات أو الخطة.\n"
-        "   - إن كان المطلوب رصدًا زمنيًا أو مقارنة أو جردًا استقصائيًا، فاجعل **جدول HTML منظمًا كاملًا (`<table>`)** عمودَ البحث الفقري.\n"
-        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات؛ وكل إحالة تكون بالصيغة القياسية الحرفية كما أعادتها الأداة، واحرص على الاتساق التام بين صلب البحث والخلاصة.\n"
-        f"\n### عقد هذا المشروع:\n"
-        f"- **المشروع:** {group_name}"
-        f"{time_line}{ev_line}{books_line}\n"
-        f"{tarjih_line}\n"
-        f"{depth_line}"
-        f"{disc_block}"
-        f"{blueprint_block}"
-    )
-    if want_print:
-        unified_guidance += "\n\n" + _MCP_PRINT_RULE
-    if getattr(req, "is_amendment", False):
-        unified_guidance += "\n\n" + _AMENDMENT_CRITICAL_VERIFY_RULE
-
-    max_rnds = 16 if depth_norm == "detailed" else (12 if depth_norm == "medium" else 6)
-    out = _mcp_model_loop(
-        key=api_key,
-        model=leader_model,
-        request=request,
-        messages=dialog_msgs,
-        tools=tools,
-        mapping=mapping,
-        thinking_level=leader_thinking,
-        guidance=unified_guidance,
-        max_rounds=max_rnds,
-        temperature=float(req.temperature if req.temperature is not None else 0.2),
-        enforced_death_min=death_min,
-        enforced_death_max=death_max,
-        research_depth=depth_norm,
-        tavily_key=tavily_key or None,
-        collect_citations=True,
-    )
-
-    reply_text = _strip_procedural_meta_sections(out.get("text") or "")
-    combined_round_log = list(out.get("round_log") or [])
-    cits_collected = list(out.get("citations") or [])
-    stages_used = ["محرك MCP الموحد", depth_norm]
-    pre_critic_meta: Optional[Dict[str, Any]] = None
-
-    # ── التعقب العلمي الصامت قبل العرض (Gemini 4 Neon) + الاستدراك الفوري من الشاملة ──
-    if (
-        want_silent_critic
-        and reply_text
-        and len(reply_text) >= 600
-        and not getattr(req, "is_amendment", False)
-    ):
-        try:
-            _q_for_critic = search_query or (dialog_msgs[-1]["content"] if dialog_msgs else "")
-            if tid:
-                _trace_event(
-                    tid, stage="critic", action="silent_critic_start",
-                    label=f"التعقب العلمي الصامت قبل العرض ({silent_critic_model})",
-                    model=silent_critic_model,
-                )
-            crit = _silent_pre_display_critique(
-                question=_q_for_critic,
-                draft_text=reply_text,
-                api_key=api_key,
-                model_id=silent_critic_model,
-                death_min=death_min,
-                death_max=death_max,
-                event_year_min=ev_min,
-                event_year_max=ev_max,
-                allow_tarjih=allow_tarjih,
-            )
-            if crit.get("parsed_ok"):
-                _c_score = int(crit.get("scientific_score") or 0)
-                _gaps = [str(x).strip() for x in (crit.get("gaps") or []) if str(x).strip()][:5]
-                _attr = [str(x).strip() for x in (crit.get("attribution_notes") or []) if str(x).strip()][:5]
-                _steps = [str(x).strip() for x in (crit.get("actionable_steps") or []) if str(x).strip()][:5]
-                _strengths = [str(x).strip() for x in (crit.get("strengths") or []) if str(x).strip()][:4]
-                _total_notes = len(_gaps) + len(_attr) + len(_steps)
-                pre_critic_meta = {
-                    "model": crit.get("model") or silent_critic_model,
-                    "draft_score": _c_score,
-                    "verdict": str(crit.get("verdict") or "").strip(),
-                    "gaps_count": len(_gaps),
-                    "attribution_notes_count": len(_attr),
-                    "actionable_steps_count": len(_steps),
-                    "gaps": _gaps,
-                    "attribution_notes": _attr,
-                    "actionable_steps": _steps,
-                    "critic_sec": crit.get("elapsed_sec") or 0.0,
-                    "repaired": False,
-                    "repair_sec": 0.0,
-                }
-                print(
-                    f"🛡️ [Silent Pre-Critic] {pre_critic_meta['model']} قيّم المسودة بـ {_c_score}/100 "
-                    f"في {pre_critic_meta['critic_sec']}ث (فجوات={len(_gaps)}، نسب={len(_attr)}، إصلاح={bool(crit.get('needs_revision'))})",
-                    flush=True,
-                )
-                if crit.get("needs_revision") and _total_notes > 0:
-                    if tid:
-                        _trace_event(
-                            tid, stage="critic", action="silent_repair_start",
-                            label=f"إصلاح صامت قبل العرض (درجة المسودة {_c_score}/100 · استدراك {_total_notes} ملاحظة من الشاملة)",
-                            model=leader_model,
-                            detail=pre_critic_meta["verdict"][:180],
-                        )
-                    _lines_dir = [
-                        f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث (تقييم المسودة الأولى: {_c_score}/100).",
-                        "مهمتك السريعة الآن (الإصلاح الموضعي بلا إعادة كتابة البحث كله!):",
-                        "1. استعمل أدوات الشاملة المتاحة لك (`list_books`, `search_toc_across_books`, `search_library`, `search_in_book`, `read_pages_batch`) لجلب النصوص الأصلية الناقصة والتحقق من أرقام صفحاتها حرفيًا (ممنوع اختراع أي نص أو صفحة!).",
-                        "2. بدل أن تعيد كتابة كامل البحث (5000 كلمة)، أخرج فقط **«حزمة التعديلات والاستدراكات الموضعية»** بصيغة واضحة ومباشرة تشمل:",
-                        "   - **التصويبات النصية الدقيقة** (العبارة القديمة ← العبارة المصوّبة، مثل تصحيح اسم علم أو توحيد نسبة مذهب بين صلب البحث والخلاصة).",
-                        "   - **الفقرات الاستدراكية الجاهزة للإدراج** (مكتوبة بنفس الأسلوب الأكاديمي وموثقة بالإحالات القياسية الحرفية من الشاملة، مع تحديد اسم المبحث الذي تُدرج فيه).",
-                    ]
-                    if _gaps:
-                        _lines_dir.append("\n### فجوات علمية يلزم سدّها من الشاملة:")
-                        _lines_dir.extend(f"- {g}" for g in _gaps)
-                    if _attr:
-                        _lines_dir.append("\n### ملاحظات دقة النسبة والاتساق الداخلي:")
-                        _lines_dir.extend(f"- {a}" for a in _attr)
-                    if _steps:
-                        _lines_dir.append("\n### خطوات الاستدراك المطلوبة:")
-                        _lines_dir.extend(f"- {s}" for s in _steps)
-                    _lines_dir.append(
-                        "\nمهم جدًا للسرعة: لا تُعد كتابة البحث كاملًا! أخرج فقط التصويبات والفقرات الجديدة الموثّقة "
-                        "وسيقوم محرّر الدمج السريع بإدراجها بدقة في المسودة الأصلية مع الحفاظ على جميع نقولك الصحيحة وحواشيك."
-                    )
-                    repair_msgs = list(dialog_msgs) + [
-                        {"role": "assistant", "content": reply_text},
-                        {"role": "user", "content": "\n".join(_lines_dir)},
-                    ]
-                    t_rep0 = time.monotonic()
-                    rep_out = _mcp_model_loop(
-                        key=api_key,
-                        model=leader_model,
-                        request=request,
-                        messages=repair_msgs,
-                        tools=tools,
-                        mapping=mapping,
-                        thinking_level="low",
-                        guidance=unified_guidance,
-                        max_rounds=5,
-                        temperature=float(req.temperature if req.temperature is not None else 0.2),
-                        enforced_death_min=death_min,
-                        enforced_death_max=death_max,
-                        research_depth=depth_norm,
-                        tavily_key=tavily_key or None,
-                        collect_citations=True,
-                        seed_citations=cits_collected,
-                    )
-                    patch_text = _strip_procedural_meta_sections(rep_out.get("text") or "")
-                    revised_text = ""
-                    # إذا أعاد القائد بحثًا كاملًا مباشرًا (≥80% من الأصل) نقبله مباشرة؛
-                    # وإلا ندمج حزمة الاستدراكات الموضعية عبر google/gemini-3.8-flash فائق السرعة (~15ث بدل 198ث!)
-                    if patch_text and len(patch_text) >= int(len(reply_text) * 0.80):
-                        revised_text = patch_text
-                    elif patch_text and len(patch_text) >= 180:
-                        if tid:
-                            _trace_event(
-                                tid, stage="critic", action="silent_fast_merge",
-                                label="دمج سريع للاستدراكات الموضعية في البحث النهائي (Gemini Flash)",
-                                model="google/gemini-3.8-flash",
-                            )
-                        _merge_sys = (
-                            "أنت محرر دمج علمي فائق الدقة. لديك (1) مسودة بحث كاملة موثّقة، و(2) حزمة تعديلات واستدراكات موضعية موثقة من الشاملة.\n"
-                            "مهمتك إخراج **البحث النهائي الكامل الموحّد** بتنسيق HTML الأكاديمي نفسه:\n"
-                            "- حافظ على كامل نص المسودة الأصلية وجميع فقراتها ونقولها الصحيحة وحواشيها دون أي اختصار أو حذف!\n"
-                            "- نفّذ كل تصويب لفظي أو علمي في موضعه بدقة (في صلب البحث والخلاصة معًا).\n"
-                            "- أدرج الفقرات الاستدراكية الجديدة في مباحثها المناسبة وأضف حواشيها الموثقة مع ضبط تسلسل أرقام الحواشي <sup><small>(١)</small></sup> و<ol><li id=\"fn1\">... بدقة تامة.\n"
-                            "- لا تُشِر أبدًا في النص إلى وجود مراجعة أو استدراك أو مسودة سابقة، وادخل في البحث مباشرةً."
-                        )
-                        _merge_user = (
-                            f"### المسودة الأصلية الكاملة:\n{reply_text}\n\n"
-                            f"### حزمة التصويبات والاستدراكات الموضعية الواجب دمجها بدقة:\n{patch_text}"
-                        )
-                        for _m_cand in ("google/gemini-3.8-flash", "google/gemini-4-neon"):
-                            try:
-                                _merged = call_openrouter_raw(
-                                    model_id=_m_cand,
-                                    messages=[
-                                        {"role": "system", "content": _merge_sys},
-                                        {"role": "user", "content": _merge_user},
-                                    ],
-                                    api_key=api_key,
-                                    temperature=0.1,
-                                    max_tokens=resolve_model_max_output_tokens(_m_cand),
-                                    timeout=120,
-                                    thinking_level="minimal",
-                                ) or ""
-                                _merged = _strip_procedural_meta_sections(_merged)
-                                if _merged and len(_merged) >= int(len(reply_text) * 0.85):
-                                    revised_text = _merged
-                                    print(f"⚡ [Fast Patch Merge] دُمجت الاستدراكات بنجاح عبر {_m_cand} ({len(revised_text.split())} كلمة)", flush=True)
-                                    break
-                            except Exception as _me:
-                                print(f"⚡ [Fast Patch Merge] تعذر {_m_cand}: {_me}", flush=True)
-                    rep_sec = round(time.monotonic() - t_rep0, 1)
-                    # حارس أمان: لا نقبل النسخة المعدّلة إلا إذا كانت مكتملة ولا تقل عن 80% من المسودة الأصلية
-                    if revised_text and len(revised_text) >= int(len(reply_text) * 0.80):
-                        reply_text = revised_text
-                        cits_collected = list(rep_out.get("citations") or cits_collected)
-                        _base_rnd = len(combined_round_log)
-                        for _rr in (rep_out.get("round_log") or []):
-                            _rr_copy = dict(_rr)
-                            _rr_copy["round"] = _base_rnd + int(_rr.get("round") or 1)
-                            _rr_copy["tools"] = [f"استدراك صامت: {t}" if t == "كتابة الجواب" else t for t in (_rr.get("tools") or [])]
-                            combined_round_log.append(_rr_copy)
-                        pre_critic_meta["repaired"] = True
-                        pre_critic_meta["repair_sec"] = rep_sec
-                        pre_critic_meta["repair_rounds"] = int(rep_out.get("rounds") or 0)
-                        stages_used.append(f"تعقب صامت قبل العرض ({pre_critic_meta['model']})")
-                        print(
-                            f"🛡️ [Silent Pre-Repair] أُصلحت المسودة في {rep_sec}ث "
-                            f"({rep_out.get('rounds', 0)} جولات، {len(reply_text.split())} كلمة)",
-                            flush=True,
-                        )
-                    else:
-                        print(
-                            f"🛡️ [Silent Pre-Repair] أُبقيت المسودة الأصلية أمانًا (طول المعدّل {len(revised_text)} مقابل {len(reply_text)})",
-                            flush=True,
-                        )
-                else:
-                    stages_used.append(f"اجتياز التعقب الصامت ({_c_score}/100)")
-        except Exception as exc:
-            print(f"🛡️ [Silent Pre-Critic] تعذر التعقب الصامت ({exc}) — استمرار بالمسودة الأصلية", flush=True)
-
-    _unres, _pstats = 0, {}
-    if want_print and reply_text:
-        try:
-            reply_text, _unres, _pstats = _mcp_print_finalize(reply_text, api_key)
-            print(
-                f"🖨 [Unified MCP Print] {group_name}: {_pstats.get('defs', 0)} حاشية، "
-                f"{_pstats.get('with_icon', 0)} مختومة بزر تصفح، {_unres} لم تُحلّ",
-                flush=True,
-            )
-        except Exception as exc:
-            print(f"🖨 [Unified MCP Print] تعذرت الطباعة ({exc}) — أُبقي الأصل", flush=True)
-
-    dur_ms = int((time.monotonic() - t0) * 1000)
-    audit_obj = _build_research_audit(
-        reply_text,
-        round_log=combined_round_log,
-        print_stats=_pstats,
-        unresolved=_unres,
-        duration_sec=round(dur_ms / 1000.0, 1),
-        model=leader_model,
-        stages=stages_used,
-    )
-    if blueprint_meta:
-        audit_obj["pre_research_blueprint"] = blueprint_meta
-        audit_obj.setdefault("successes", []).insert(0, {
-            "title": f"خطة ومراسي بحث قبلية ({blueprint_meta['discipline'] or 'متخصص'} · {blueprint_meta['model']})",
-            "detail": (
-                f"رسم {blueprint_meta['model']} خطة البحث ومراسيه قبل الانطلاق في {blueprint_meta['elapsed_sec']}ث "
-                f"استنادًا إلى {blueprint_meta['toc_anchors_count']} مظنّة فهرسية حقيقية من الشاملة وقالب الفن المنهجي."
-            ),
-        })
-    if pre_critic_meta:
-        audit_obj["pre_display_critique"] = pre_critic_meta
-        if pre_critic_meta.get("repaired"):
-            audit_obj.setdefault("successes", []).insert(0, {
-                "title": f"تعقب علمي صامت قبل العرض وإصلاح فوري ({pre_critic_meta['model']})",
-                "detail": (
-                    f"دقّق {pre_critic_meta['model']} المسودة الأولى صامتًا ({pre_critic_meta['draft_score']}/100) "
-                    f"واستدرك النموذج القائد {pre_critic_meta['gaps_count'] + pre_critic_meta['attribution_notes_count']} ملاحظة مباشرة من الشاملة "
-                    f"قبل عرض البحث ({pre_critic_meta['critic_sec']}ث نقد + {pre_critic_meta['repair_sec']}ث إصلاح). "
-                    "ويمكنك تشغيل «التعقب العلمي» مرة أخرى بعد العرض للتحقق المستقل."
-                ),
-            })
-        else:
-            audit_obj.setdefault("successes", []).insert(0, {
-                "title": f"اجتياز التعقب العلمي الصامت قبل العرض ({pre_critic_meta['draft_score']}/100)",
-                "detail": (
-                    f"راجع {pre_critic_meta['model']} البحث صامتًا قبل العرض في {pre_critic_meta['critic_sec']}ث "
-                    f"ولم يرصد فجوات جوهرية تستدعي تعديلًا ({pre_critic_meta['verdict'][:140]})."
-                ),
-            })
-    if tid:
-        _trace_event(
-            tid, stage="done", action="completed",
-            label=f"اكتمل البحث بالمحرك الموحد في {round(dur_ms / 1000.0, 1)}ث ({len(combined_round_log)} جولات، {len(cits_collected)} شاهدًا)",
-            model=leader_model,
-            latency_ms=float(dur_ms),
-        )
-    print(
-        f"⚡ [Unified MCP Done] «{group_name}» ({leader_model}) في {round(dur_ms / 1000.0, 1)}ث — "
-        f"{len(combined_round_log)} جولات، {len(cits_collected)} شاهدًا، {len(reply_text.split())} كلمة",
-        flush=True,
-    )
-    return {
-        "reply": reply_text,
-        "model": leader_model,
-        "provider": req.provider or "openrouter",
-        "thinking_level": leader_thinking,
-        "agent_group": group_name,
-        "witnesses": cits_collected[:80],
-        "citations": cits_collected[:80],
-        "tool_trace": out.get("trace") or [],
-        "round_log": out.get("round_log") or [],
-        "research_audit": audit_obj,
-        "duration_ms": dur_ms,
-        "unified_mcp": True,
-        "request_trace": _trace_snapshot(tid) if tid else None,
-    }
-
 
 def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
     """أنماط MCP في المحادثات: كل خادم محدد يقوده نموذجه المحدد عند
