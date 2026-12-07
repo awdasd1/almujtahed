@@ -1153,10 +1153,188 @@ def bridge_diagnostics() -> dict:
     }
 
 
+def _remote_search_via_mcp(query, mode="phrase", death_max=None, death_min=None,
+                           categories=None, book_ids=None, include_alive=False, limit=10):
+    """جسر البحث السحابي لـ shamela_search عند تفعيل الوضع السحابي (remote_only أو احتياطي) — v1.15.5.
+    يمنع استدعاء حوض جسور Java المحلي وقاطع الأمان (120ث) عندما لا توجد شاملة محلية."""
+    import concurrent.futures as _cf
+    import shamela_remote_client as _SRC
+    q_clean = str(query or "").strip()
+    if not q_clean:
+        return {"status": "ok", "query": "", "mode": mode, "source": "remote_mcp", "count": 0, "results": []}
+
+    eff_mode = str(mode or "smart").strip().lower()
+    if eff_mode not in ("phrase", "words", "smart", "root", "any", "boolean"):
+        eff_mode = "smart"
+    args = {"query": q_clean, "mode": eff_mode, "limit": int(limit or 10)}
+    if death_max is not None:
+        args["death_max"] = int(death_max)
+    if death_min is not None:
+        args["death_min"] = int(death_min)
+    if categories:
+        args["categories"] = list(categories)
+    norm_bids = [int(b) for b in (book_ids or []) if str(b).isdigit()]
+    if norm_bids:
+        args["book_ids"] = norm_bids
+    if include_alive:
+        args["include_alive"] = True
+
+    def _norm_hits(raw_list, fallback_bid=None, fallback_title=""):
+        out = []
+        for h in (raw_list or []):
+            if not isinstance(h, dict):
+                continue
+            bid = h.get("book_id") or fallback_bid
+            try:
+                bid = int(bid)
+            except Exception:
+                continue
+            pnum = h.get("page_num") if h.get("page_num") is not None else h.get("page")
+            try:
+                pnum = int(pnum) if pnum not in (None, "") else 0
+            except Exception:
+                pnum = 0
+            out.append({
+                "book_id": bid,
+                "shamela_id": h.get("shamela_id") or bid,
+                "title": h.get("title") or h.get("book_title") or fallback_title or "",
+                "author": h.get("author") or "",
+                "author_death_hijri": h.get("author_death_hijri") if h.get("author_death_hijri") is not None else h.get("death"),
+                "category": h.get("category") or "",
+                "rel_path": h.get("rel_path") or "",
+                "part": str(h.get("part") or ""),
+                "page_num": pnum,
+                "snippet": str(h.get("snippet") or h.get("text") or ""),
+                "score": float(h.get("score") or 1.0),
+            })
+        return out
+
+    try:
+        res = _SRC.execute_tool_remote("search_library", args)
+    except Exception as exc:
+        return {"status": "error", "message": f"تعذر البحث السحابي: {exc}", "results": []}
+
+    hits = _norm_hits((res or {}).get("results") or [])
+
+    # إذا كان النطاق محصورًا بكتب محددة (مثل «تعليق وشرح مختصر» 4–11 كتابًا) ولم تُرجِع FTS5
+    # نتائج كافية (مثل مفردة لغوية أو كلمة بلاصق مثل «والاستصباح» ← «استصبح»)، نبحث متوازيًا داخل تلك الكتب
+    if len(hits) < 3 and norm_bids and len(norm_bids) <= 12:
+        q_variants = []
+        if len(q_clean.split()) == 1:
+            w = q_clean
+            base = w
+            for pref in ("وال", "فال", "بال", "كال", "لل", "ال", "و", "ف", "ب", "ل"):
+                if w.startswith(pref) and len(w) - len(pref) >= 4:
+                    base = w[len(pref):]
+                    break
+            # اشتقاق مصدري شائع: استفعال (استصباح) -> استفعل (استصبح) يُقدَّم للمعاجم
+            if base.startswith("است") and len(base) >= 6 and base[-2] == "ا":
+                v_verb = base[:-2] + base[-1]
+                q_variants.append(v_verb)
+            if base not in q_variants:
+                q_variants.append(base)
+            if w not in q_variants and w != base and len(q_variants) < 2:
+                q_variants.append(w)
+        else:
+            q_variants.append(q_clean)
+
+        def _scan_one_book(bid_int):
+            per_book = []
+            for qv in q_variants[:2]:
+                try:
+                    r = _SRC.execute_tool_remote("search_in_book", {
+                        "book": bid_int,
+                        "query": qv,
+                        "limit": max(2, min(4, int(limit or 10))),
+                    })
+                    if isinstance(r, dict) and r.get("results"):
+                        per_book.extend(_norm_hits(
+                            r.get("results"),
+                            fallback_bid=bid_int,
+                            fallback_title=str(r.get("book_title") or ""),
+                        ))
+                        if len(per_book) >= 2:
+                            break
+                except Exception:
+                    continue
+            return per_book
+
+        seen_k = {(h["book_id"], h["part"], h["page_num"]) for h in hits}
+        with _cf.ThreadPoolExecutor(max_workers=min(6, len(norm_bids))) as ex:
+            for sub in ex.map(_scan_one_book, norm_bids):
+                for h in sub:
+                    k = (h["book_id"], h["part"], h["page_num"])
+                    if k not in seen_k:
+                        seen_k.add(k)
+                        hits.append(h)
+
+    hits = hits[: int(limit or 10)]
+    return {
+        "status": "ok",
+        "query": q_clean,
+        "mode": mode,
+        "effective_mode": eff_mode,
+        "source": "remote_mcp",
+        "count": len(hits),
+        "results": hits,
+    }
+
+
+def _remote_search_headings_via_mcp(query, mode="phrase", death_max=None,
+                                    categories=None, book_ids=None, limit=10):
+    """جسر بحث العناوين السحابي لـ shamela_search (v1.15.5)."""
+    import shamela_remote_client as _SRC
+    q_clean = str(query or "").strip()
+    if not q_clean:
+        return {"status": "ok", "query": "", "mode": mode, "source": "remote_mcp", "count": 0, "results": []}
+    eff_mode = str(mode or "words").strip().lower()
+    if eff_mode not in ("phrase", "words", "root", "any"):
+        eff_mode = "words"
+    args = {"query": q_clean, "mode": eff_mode, "limit": int(limit or 10)}
+    if death_max is not None:
+        args["death_max"] = int(death_max)
+    if categories:
+        args["categories"] = list(categories)
+    norm_bids = [int(b) for b in (book_ids or []) if str(b).isdigit()]
+    if norm_bids:
+        args["book_ids"] = norm_bids
+    try:
+        res = _SRC.execute_tool_remote("search_headings", args)
+    except Exception as exc:
+        return {"status": "error", "message": f"تعذر بحث العناوين السحابي: {exc}", "results": []}
+    raw = (res or {}).get("results") if isinstance(res, dict) else []
+    out = []
+    for h in (raw or []):
+        if not isinstance(h, dict):
+            continue
+        out.append({
+            "book_id": int(h.get("book_id") or 0),
+            "title": h.get("title") or h.get("book_title") or "",
+            "author": h.get("author") or "",
+            "author_death_hijri": h.get("author_death_hijri"),
+            "category": h.get("category") or "",
+            "rel_path": h.get("rel_path") or "",
+            "part": str(h.get("part") or ""),
+            "page_num": int(h.get("page_num") or 0),
+            "snippet": str(h.get("heading") or h.get("snippet") or ""),
+            "heading": str(h.get("heading") or h.get("snippet") or ""),
+            "score": float(h.get("score") or 1.0),
+        })
+    return {
+        "status": "ok",
+        "query": q_clean,
+        "mode": mode,
+        "effective_mode": eff_mode,
+        "source": "remote_mcp",
+        "count": len(out),
+        "results": out,
+    }
+
+
 def search(query, mode="phrase", death_max=None, death_min=None, categories=None,
            book_ids=None, include_alive=False, limit=10):
-    """بحث الجسر: ذاكرة نتائج أولًا، ثم توزيع على جسور العمال المتوازية إن
-    قامت، وإلا تنفيذ محلي. أي سقوط من عامل يُبتلع وينفَّذ محليًا."""
+    """بحث الجسر: ذاكرة نتائج أولًا، ثم الخادم السحابي في وضع remote_only،
+    ثم توزيع على جسور العمال المتوازية إن قامت، وإلا تنفيذ محلي."""
     _ckey = (_cache_query_key(query), mode, death_max, death_min,
              tuple(categories or ()), tuple(sorted(int(b) for b in book_ids or [])),
              bool(include_alive), int(limit))
@@ -1165,6 +1343,26 @@ def search(query, mode="phrase", death_max=None, death_min=None, categories=None
         if _hit_cache is not None:
             _RESULT_CACHE.move_to_end(_ckey)
             return {**_hit_cache, "results": [dict(r) for r in _hit_cache["results"]]}
+    try:
+        import shamela_remote_client as _SRC
+        _rem_only = _SRC.is_remote_only()
+        _rem_on = _SRC.is_remote_enabled()
+    except Exception:
+        _rem_only = False
+        _rem_on = False
+    if _rem_only:
+        result = _remote_search_via_mcp(
+            query, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids, include_alive=include_alive, limit=limit,
+        )
+        if result.get("status") == "ok":
+            with _CACHE_LOCK:
+                _RESULT_CACHE[_ckey] = result
+                _RESULT_CACHE.move_to_end(_ckey)
+                while len(_RESULT_CACHE) > _CACHE_MAX:
+                    _RESULT_CACHE.popitem(last=False)
+            return {**result, "results": [dict(r) for r in result["results"]]}
+        return result
     result = None
     # قاطع أمان: انهيارات جسر متتالية (JVM لا يُقلع على الجهاز) لا يجوز
     # أن يدفع كل بحث لاحق ثمن إعادة المحاولة؛ راحة دقيقتين ثم محاولة.
@@ -1199,6 +1397,11 @@ def search(query, mode="phrase", death_max=None, death_min=None, categories=None
                                death_min=death_min, categories=categories,
                                book_ids=book_ids, include_alive=include_alive,
                                limit=limit)
+    if result.get("status") != "ok" and _rem_on:
+        result = _remote_search_via_mcp(
+            query, mode=mode, death_max=death_max, death_min=death_min,
+            categories=categories, book_ids=book_ids, include_alive=include_alive, limit=limit,
+        )
     if result.get("status") != "ok":
         import time as _time
         _LAST_ERROR.update({"message": str(result.get("message") or "")[:300],
@@ -1216,7 +1419,7 @@ def search(query, mode="phrase", death_max=None, death_min=None, categories=None
 def search_headings(query, mode="phrase", death_max=None, death_min=None,
                     categories=None, book_ids=None, include_alive=False,
                     limit=10, demote_lexica=True):
-    """بحث حقيقي في فهرس عناوين الأبواب (store/title) مع التخزين المؤقت وتوزيع حوض الجسور."""
+    """بحث حقيقي في فهرس عناوين الأبواب (store/title) مع التخزين المؤقت وتوزيع حوض الجسور ودعم السحابة."""
     _ckey = ("H", _cache_query_key(query), mode, death_max, death_min,
              tuple(categories or ()), tuple(sorted(int(b) for b in book_ids or [])),
              bool(include_alive), int(limit), bool(demote_lexica))
@@ -1225,6 +1428,23 @@ def search_headings(query, mode="phrase", death_max=None, death_min=None,
         if _hit_cache is not None:
             _RESULT_CACHE.move_to_end(_ckey)
             return {**_hit_cache, "results": [dict(r) for r in _hit_cache["results"]]}
+    try:
+        import shamela_remote_client as _SRC
+        if _SRC.is_remote_only():
+            result = _remote_search_headings_via_mcp(
+                query, mode=mode, death_max=death_max,
+                categories=categories, book_ids=book_ids, limit=limit,
+            )
+            if result.get("status") == "ok":
+                with _CACHE_LOCK:
+                    _RESULT_CACHE[_ckey] = result
+                    _RESULT_CACHE.move_to_end(_ckey)
+                    while len(_RESULT_CACHE) > _CACHE_MAX:
+                        _RESULT_CACHE.popitem(last=False)
+                return {**result, "results": [dict(r) for r in result["results"]]}
+            return result
+    except Exception:
+        pass
     result = None
     import time as _tmod
     if _tmod.time() >= _POOL_FAIL["until"] and os.environ.get("ALMOGHNI_BRIDGE_WORKER") != "1" and _POOL_N > 0:

@@ -2340,6 +2340,7 @@ class ChatRequest(BaseModel):
     semantic_enhanced: Optional[bool] = None # خيار معزّز: تشغيل قناة البحث الدلالي في مخزن المتجهات إن توفرت؛ تعطيله بحث لفظي فقط
     library_only: Optional[bool] = False # بحث مباشر في الشاملة من نص محدد، بلا وكلاء
     reading_assistant: bool = False # مساعد قراءة في وضع المحرر: بحث مباشر في النطاق المحدد بلا لجنة مراس ولا وكلاء ولا مكتب مخاطر
+    selection_brief: bool = False   # «تعليق وشرح مختصر» لكل الفنون الـ 11: بحث مباشر فائق السرعة في كتب الفن بلا لجنة مراسٍ ولا وكلاء (v1.15.5)
     free_mode: bool = False # سيناريو البحث الحر: دردشة عامة بلا كتب ولا استرجاع ولا أي توجيه خفي — النموذج يجيب من ذاكرته
     document_id: Optional[str] = None # وثيقة مرفوعة محوّلة مرتبطة بالمحادثة: مقاطعها الأقرب للسؤال تُلحق خادميًا بآخر رسالة مستخدم
     document_name: Optional[str] = None
@@ -15921,14 +15922,20 @@ def _fts_candidates(query: str, dynamic_anchors, selected_books, top_k: int, dea
     حين يكون المصدر الحاكم هو الشاملة المثبتة يُبحث في فهرسها مباشرة."""
     try:
         import shamela_link as _SL
-        if _SL.library_source() == "shamela":
+        _use_shamela_bridge = (_SL.library_source() == "shamela")
+    except Exception:
+        _use_shamela_bridge = False
+    if not _use_shamela_bridge and _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        _use_shamela_bridge = True
+    if _use_shamela_bridge:
+        try:
             _bridge_hits = _shamela_bridge_candidates(query, dynamic_anchors, selected_books, top_k,
                                                       death_max=death_max, categories=categories, mode=mode)
             if _bridge_hits:
                 return _bridge_hits
             # الجسر ساقط أو فارغ: لا صمت — نكمل إلى الفهرس المحلي إن وُجد
-    except Exception:
-        pass
+        except Exception:
+            pass
     try:
         import library_search
         if not library_search.index_status().get("available"):
@@ -33467,7 +33474,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         }
 
     thinking_indicator = ""
-    if not req.reading_assistant:
+    if not req.reading_assistant and not req.selection_brief:
         if req.thinking_level == "high":
             thinking_indicator = "### [تحرير المسألة الفقهية بالاستدلال التراثي العميق والتوثيق المرجعي]\n\n"
         elif req.thinking_level == "medium":
@@ -33651,7 +33658,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     _research_lens: Dict[str, Any] = {}
     
     # 4. فحص طلبات استعراض وقراءة صفحات محددة من كتاب تراثي (Direct Page Reading)
-    page_req = None if req.reading_assistant else detect_book_page_request(last_user_msg)
+    page_req = None if (req.reading_assistant or req.selection_brief) else detect_book_page_request(last_user_msg)
     page_reading_instruction = ""
     is_direct_page_reading = False
 
@@ -34170,12 +34177,27 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 "death_max": _parse_death_year(req.death_max),
             })
             honor_scope = bool(req.agent_group) or (bool(target_books) and not req.library_only)
-        if req.reading_assistant:
+        _is_fast_brief_chat = (
+            not req.agent_group
+            and not req.reading_assistant
+            and not req.selection_brief
+            and bool(search_query)
+            and len((search_query or "").split()) <= 10
+            and (
+                str(req.research_depth or "").strip().lower() == "brief"
+                or bool(re.search(
+                    r"(?:باختصار|بإيجاز|بالمختصر|مختصرًا|ما\s+معنى|معنى\s+(?:لفظ|كلمة|قول)|تعريف\s+(?:لفظ|مصطلح|كلمة))",
+                    (last_user_msg or "") + " " + (search_query or ""),
+                ))
+            )
+        )
+        if req.reading_assistant or req.selection_brief or _is_fast_brief_chat:
             _rd_top = witness_limit if req.witness_limit else agent_top_k
             _rd_pool = max(agent_pool_size, _rd_top * 4, 40)
+            _fast_tag = "Selection Brief" if req.selection_brief else ("Reading Assistant" if req.reading_assistant else "Fast Brief Chat")
             print(
-                f"📖 [Reading Assistant] بحث مباشر بلا لجنة ولا وكلاء ولا مكتب مخاطر — "
-                f"q={search_query[:80]!r} books={len(target_books or [])} top_k={_rd_top} pool={_rd_pool} hybrid={use_hybrid_search}",
+                f"⚡ [{_fast_tag}] بحث مباشر فائق السرعة بلا لجنة مراسٍ ولا وكلاء — "
+                f"q={search_query[:80]!r} books={len(target_books or [])} top_k={_rd_top}",
                 flush=True,
             )
             try:
@@ -34188,13 +34210,13 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     use_hybrid=use_hybrid_search,
                     honor_agent_limit=bool(target_books),
                     include_query=True,
-                    semantic_channel=_sem_pass,
+                    semantic_channel=(_sem_pass if not req.selection_brief else False),
                     death_max=_parse_death_year(req.death_max),
                 )
             except Exception as _rd_err:
-                print(f"📖 [Reading Assistant] تعذر البحث المباشر: {_rd_err}", flush=True)
+                print(f"⚡ [{_fast_tag}] تعذر البحث المباشر: {_rd_err}", flush=True)
                 _rd_hits = []
-            print(f"📖 [Reading Assistant] استُخرج {len(_rd_hits or [])} مقطعًا من النطاق مباشرة", flush=True)
+            print(f"⚡ [{_fast_tag}] استُخرج {len(_rd_hits or [])} مقطعًا من النطاق مباشرة", flush=True)
             anchor_prefetch = {"direct": _rd_hits or []}
         elif _reuse_package:
             _pkg: List[Dict[str, Any]] = []
@@ -36024,6 +36046,11 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "2. تحرير المسائل، وبيان أوجه القوة ومواضع الاستدراك أو ما يحتاج إلى مزيد تدقيق وتوثيق ومطابقة.\n"
                     "3. مناقشة الأدلة والاعتراضات والموازنة بين المذاهب والأقوال بأمانة علمية وتجرد تام."
                 )
+            elif req.selection_brief:
+                system_instruction = (req.system_prompt or "").strip()
+                if citations_text:
+                    _mat = "الشواهد المسترجعة من كتب هذا الفن:\n\n" + citations_text
+                    system_instruction = (system_instruction + "\n\n" + _mat) if system_instruction else _mat
             elif req.reading_assistant:
                 system_instruction = (req.system_prompt or "").strip()
                 if citations_text:
@@ -36047,7 +36074,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     "الجواب البحثي يلتزم الإخراج القياسي العام للمسائل الشرعية واللغوية والتاريخية: هيكل البحث، ثم الحواشي المطابقة لأرقام المتن، وتتولى المنظومة إظهار قائمة المصادر والمراجع من قاعدة الكتب، بوسوم HTML.\n"
                     "إذا طُلب مشجر، أخرج كتلة ```force3d واحدة واختر نوعاً واحداً لا تخلطه بغيره: إسناد (صحابي|تابعي|مدار|طريق|كتاب، والسهم من الشيخ إلى التلميذ)، أو خلاف فقهي (مسألة ثم قول ومذهب ودليل ومناقشة وجواب وترجيح)، أو خلاف عقدي (مسألة ثم مذهب ومقالة وشبهة وجواب)، أو استدلال (حكم ثم دليل ثم وجه الدلالة ثم مناقشة ثم جواب)، أو مناقشة (محل النزاع ثم دعوى كل طرف ثم دليله). source هو الأعلى و target هو الفرع."
                 )
-            if req.reading_assistant:
+            if req.reading_assistant or req.selection_brief:
                 pass
             elif req.custom_generation and not req.graph_only and not req.table_only and not is_study_discussion:
                 pass
@@ -37321,7 +37348,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _clean_live = _clean_procedural_research_prose(_clean_live)
             _mc_out_final = str(((req.agent_group or {}).get("mcp_contract") or {}).get("output_format") or "").strip().lower()
             _should_academic_html = (
-                not req.graph_only and not req.table_only and not req.reading_assistant
+                not req.graph_only and not req.table_only and not req.reading_assistant and not req.selection_brief
                 and _mc_out_final != "narrative"
                 and (
                     getattr(req, "print_format", False)
@@ -37690,6 +37717,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             and not req.graph_only
             and not req.table_only
             and not req.reading_assistant
+            and not req.selection_brief
             and not _is_amend_run
         ):
             _cc_owner = current_owner_id(request)

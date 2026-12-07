@@ -519,6 +519,16 @@ def reader_pdf_image_remote(
     return r.content
 
 
+def execute_tool_remote(tool_name: str, args: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
+    """استدعاء أداة MCP على خادم الشاملة السحابي عبر /v1/tool وإرجاع ناتجها مباشرة (v1.15.5)."""
+    if not is_remote_enabled():
+        raise RuntimeError("الوضع السحابي غير مفعّل")
+    data = _post("/v1/tool", {"name": str(tool_name), "args": dict(args or {})})
+    if isinstance(data, dict) and "result" in data and isinstance(data["result"], dict):
+        return data["result"]
+    return data if isinstance(data, dict) else {"status": "error", "results": []}
+
+
 def verify_quotes_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
     """التحقق المجمّع من عشرات الشواهد في نداء شبكة واحد."""
     if not is_remote_enabled() or not items:
