@@ -40269,18 +40269,19 @@ _AR_HIJRI_MONTHS_MAP = {
 
 
 def _extract_hijri_events_for_tool(text: str) -> List[Dict[str, Any]]:
-    """استخراج كل التواريخ الهجرية المذكورة في نص البحث لتغذية الأدوات الفلكية/التاريخية تلقائيًا (v1.15.7)."""
+    """استخراج كل التواريخ الهجرية المذكورة في نص البحث لتغذية الأدوات الفلكية/التاريخية تلقائيًا (v1.15.8)."""
     plain = re.sub(r"<[^>]+>", " ", text or "")
     plain = plain.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+    plain = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", plain)
     plain = re.sub(r"\s+", " ", plain).strip()
     m_alt = "|".join(sorted((re.escape(k) for k in _AR_HIJRI_MONTHS_MAP), key=len, reverse=True))
     events: List[Dict[str, Any]] = []
     seen = set()
 
-    # 1) يوم + شهر + سنة (مثل: 29 رمضان 1445، سلخ شوال سنة 29، لليلتين بقيتا من رجب سنة 571)
+    # 1) يوم + شهر + سنة (مثل: 29 رمضان 1445، سلخ شوال سنة 29، لليلتين بقيتا من رجب سنة 571هـ)
     pat_dmy = re.compile(
-        rf"(?:(?P<day>\d{{1,2}})|(?P<word_day>سلخ|لليلة\s+بقيت|لليلتين\s+بقيتا|النصف|منتصف|غرة|أول))\s+"
-        rf"(?:من\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)?\s*(?P<year>\d{{1,4}})\s*(?:هـ|ه\b)?",
+        rf"(?:(?P<day>\d{{1,2}})|(?P<word_day>سلخ|آخر|اخر|لليلة\s+بقيت|لليلتين\s+بقيتا|النصف|منتصف|غرة|أول))\s+"
+        rf"(?:من\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)?\s*(?P<year>\d{{1,4}})(?=\D|$)",
     )
     for m in pat_dmy.finditer(plain):
         yr = int(m.group("year"))
@@ -40293,7 +40294,7 @@ def _extract_hijri_events_for_tool(text: str) -> List[Dict[str, Any]]:
             dy = int(m.group("day"))
         else:
             wd = m.group("word_day") or ""
-            dy = 29 if "سلخ" in wd or "لليلة" in wd else (28 if "لليلتين" in wd else (14 if "نصف" in wd else 1))
+            dy = 29 if any(x in wd for x in ("سلخ", "آخر", "اخر", "لليلة")) else (28 if "لليلتين" in wd else (14 if "نصف" in wd else 1))
         if not (1 <= dy <= 30):
             continue
         k = (yr, mo, dy)
@@ -40303,7 +40304,7 @@ def _extract_hijri_events_for_tool(text: str) -> List[Dict[str, Any]]:
             events.append({"hijri_year": yr, "hijri_month": mo, "hijri_day": dy, "hijri_date": f"{yr:04d}-{mo:02d}-{dy:02d}", "context": ctx})
 
     # 2) شهر + سنة (بدون يوم صريح: للكسوف نختبر يوم 29 وللخسوف يوم 14)
-    pat_my = re.compile(rf"(?:في\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)\s*(?P<year>\d{{1,4}})\s*(?:هـ|ه\b)?")
+    pat_my = re.compile(rf"(?:في\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)\s*(?P<year>\d{{1,4}})(?=\D|$)")
     for m in pat_my.finditer(plain):
         yr = int(m.group("year"))
         mo = _AR_HIJRI_MONTHS_MAP.get(m.group("month"), 0)
@@ -40318,7 +40319,29 @@ def _extract_hijri_events_for_tool(text: str) -> List[Dict[str, Any]]:
             seen.add(k)
             events.append({"hijri_year": yr, "hijri_month": mo, "hijri_day": dy, "hijri_date": f"{yr:04d}-{mo:02d}-{dy:02d}", "context": ctx})
 
-    return events[:40]
+    # 3) سنة + (يوم/شهر) مثل: سنة 203هـ (آخر ذي الحجة)، سنة 778هـ (28 صفر)، سنة 269هـ (المحرم)
+    pat_ym = re.compile(
+        rf"(?:سنة|عام|سنه)\s+(?P<year>\d{{1,4}})(?=\D|$)(?:[^،\n]{{0,40}}?)"
+        rf"(?:(?P<day>\d{{1,2}})\s+)?(?:من\s+)?(?:شهر\s+)?(?P<month>{m_alt})",
+    )
+    for m in pat_ym.finditer(plain):
+        yr = int(m.group("year"))
+        mo = _AR_HIJRI_MONTHS_MAP.get(m.group("month"), 0)
+        if not (1 <= yr <= 1550) or not mo:
+            continue
+        if any(e["hijri_year"] == yr and e["hijri_month"] == mo for e in events):
+            continue
+        ctx = plain[max(0, m.start() - 40): min(len(plain), m.end() + 60)].strip()
+        if m.group("day") and 1 <= int(m.group("day")) <= 30:
+            dy = int(m.group("day"))
+        else:
+            dy = 14 if ("خسف" in ctx or "خسوف" in ctx) and ("كسف" not in ctx and "كسوف" not in ctx) else 29
+        k = (yr, mo, dy)
+        if k not in seen:
+            seen.add(k)
+            events.append({"hijri_year": yr, "hijri_month": mo, "hijri_day": dy, "hijri_date": f"{yr:04d}-{mo:02d}-{dy:02d}", "context": ctx})
+
+    return events[:50]
 
 
 def _execute_saved_tool(code: str, mock_data: Any, timeout: int = 90) -> Dict[str, Any]:
