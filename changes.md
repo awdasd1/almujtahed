@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.14.7 (نسخة تجريبية)
+
+- **توافق كامل لنقطة `POST /mcp` على خادم الشاملة السحابي مع موصّلات Claude Desktop (Streamable HTTP MCP 2025-06-18 / 2025-03-26)** (`remote_mcp_server/mcp_api.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - دعم كامل لرسائل `notifications/initialized` (بإرجاع `202 Accepted`) و`ping` و`prompts/list` و`resources/list` وطلبات الدفعات (`JSON-RPC batch`) وتفاوض إصدارات البروتوكول (`2024-11-05` / `2025-03-26` / `2025-06-18`) ووسوم القراءة فقط (`readOnlyHint: true`) على جميع أدوات الشاملة الـ `17`، مع دعم `GET /mcp` (`405`) و`DELETE /mcp` (`204`) وترويسات `CORS` القياسية.
+  - تحديث رابط كاش `shamela_link.js?v=1.14.7` في `index.html` لضمان تحميل واجهة الشاملة السحابية فورًا دون الحاجة لتحديث إجباري.
+
 ## 1.14.6 (نسخة تجريبية)
 
 - **واجهة الربط السحابي «المكتبة الشاملة السحابية (Remote Shamela MCP)» + تفعيل الربط الهجين على الماك وويندوز 11 مع `https://mcp.almoghni.ai`** (`web_ui/templates/index.html`, `web_ui/templates/auth.html`, `web_ui/static/js/shamela_link.js`, `remote_mcp_server/mcp_api.py`):

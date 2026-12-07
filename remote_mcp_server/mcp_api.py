@@ -23,8 +23,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
+from fastapi.responses import JSONResponse
 from pydantic import BaseModel, Field
 
 # ربط وحدة أدوات الشاملة نفسها (نفس الأدوات المتفوقة التي بنيناها في المغني!)
@@ -234,8 +235,9 @@ app = FastAPI(
 app.add_middleware(
     CORSMiddleware,
     allow_origins=["*"],
-    allow_methods=["GET", "POST", "OPTIONS"],
-    allow_headers=["Authorization", "Content-Type"],
+    allow_methods=["GET", "POST", "DELETE", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type", "Accept", "Mcp-Session-Id", "MCP-Protocol-Version"],
+    expose_headers=["Mcp-Session-Id", "MCP-Protocol-Version"],
 )
 
 
@@ -379,24 +381,46 @@ async def api_search_toc(body: SearchTocReq, tok: Dict[str, Any] = Depends(_veri
     return {"ok": True, "result": res}
 
 
-# ── نقطة MCP القياسية (JSON-RPC 2.0) للتوافق مع Claude Desktop وسائر عملاء MCP ──
-@app.post("/mcp")
-async def mcp_jsonrpc(request: Request, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
-    payload = await request.json()
+# ── نقطة MCP القياسية (Streamable HTTP · JSON-RPC 2.0) لـ Claude Desktop وسائر عملاء MCP ──
+_SUPPORTED_MCP_PROTOCOLS = {"2024-11-05", "2025-03-26", "2025-06-18"}
+
+
+async def _handle_single_mcp_rpc(payload: Dict[str, Any], tok: Dict[str, Any]) -> Optional[Dict[str, Any]]:
     rpc_id = payload.get("id")
     method = str(payload.get("method") or "")
     params = payload.get("params") or {}
 
+    # الإشعارات القياسية (لا id لها) لا تُعاد لها رسالة JSON-RPC بل 202 Accepted
+    if method.startswith("notifications/") or (rpc_id is None and method in {"initialized", "cancelled"}):
+        return None
+
     if method == "initialize":
+        req_ver = str(params.get("protocolVersion") or "").strip()
+        proto = req_ver if req_ver in _SUPPORTED_MCP_PROTOCOLS else "2025-03-26"
         return {
             "jsonrpc": "2.0",
             "id": rpc_id,
             "result": {
-                "protocolVersion": "2024-11-05",
-                "capabilities": {"tools": {}},
-                "serverInfo": {"name": "almoghni-shamela-mcp", "version": "1.0.0"},
+                "protocolVersion": proto,
+                "capabilities": {"tools": {"listChanged": False}},
+                "serverInfo": {
+                    "name": "almoghni-shamela-mcp",
+                    "title": "المغني — المكتبة الشاملة (8,602 كتاب)",
+                    "version": "1.14.6",
+                },
+                "instructions": (
+                    "خادم المكتبة الشاملة (المغني) للقراءة والتوثيق التراثي عبر 8,602 كتاب مفهرس. "
+                    "استخدم search_library أو search_batch للبحث الشامل، وsearch_toc_across_books لمسح الفهارس، "
+                    "وread_pages_batch لقراءة الصفحات، وverify_quote للتحقق الحرفي من النصوص قبل الاستشهاد."
+                ),
             },
         }
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {}}
+    if method == "prompts/list":
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"prompts": []}}
+    if method == "resources/list":
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"resources": []}}
     if method == "tools/list":
         specs = []
         for s in getattr(slm, "SHAMELA_MCP_TOOLS_SPEC", []):
@@ -407,6 +431,12 @@ async def mcp_jsonrpc(request: Request, tok: Dict[str, Any] = Depends(_verify_to
                     "name": tname,
                     "description": fn.get("description", ""),
                     "inputSchema": fn.get("inputSchema") or fn.get("parameters") or {"type": "object", "properties": {}},
+                    "annotations": {
+                        "readOnlyHint": True,
+                        "destructiveHint": False,
+                        "idempotentHint": True,
+                        "openWorldHint": False,
+                    },
                 })
         return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": specs}}
     if method == "tools/call":
@@ -416,10 +446,69 @@ async def mcp_jsonrpc(request: Request, tok: Dict[str, Any] = Depends(_verify_to
             return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unknown tool: {tname}"}}
         is_heavy = tname in _HEAVY_TOOLS
         _check_rate(tok, heavy=is_heavy)
-        res = await asyncio.to_thread(slm.execute_mcp_tool, tname, targs)
-        return {
-            "jsonrpc": "2.0",
-            "id": rpc_id,
-            "result": {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]},
-        }
+
+        def _exec_tool() -> Any:
+            if is_heavy:
+                if not _heavy_sem.acquire(timeout=20):
+                    raise RuntimeError("خادم الجرد الشامل مشغول مؤقتًا؛ أعد المحاولة بعد ثوانٍ.")
+                try:
+                    return slm.execute_mcp_tool(tname, targs)
+                finally:
+                    _heavy_sem.release()
+            return slm.execute_mcp_tool(tname, targs)
+
+        try:
+            res = await asyncio.to_thread(_exec_tool)
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}],
+                    "isError": False,
+                },
+            }
+        except Exception as e:
+            return {
+                "jsonrpc": "2.0",
+                "id": rpc_id,
+                "result": {
+                    "content": [{"type": "text", "text": f"Tool execution error: {e}"}],
+                    "isError": True,
+                },
+            }
     return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unsupported method: {method}"}}
+
+
+@app.get("/mcp")
+async def mcp_get_stream() -> Response:
+    # خادم stateless لا يحتاج قناة SSE دفعية؛ معيار Streamable HTTP يجيز 405 Method Not Allowed
+    return Response(status_code=405, headers={"Allow": "POST, DELETE, OPTIONS"})
+
+
+@app.delete("/mcp")
+async def mcp_delete_session() -> Response:
+    return Response(status_code=204)
+
+
+@app.post("/mcp")
+async def mcp_jsonrpc(request: Request, tok: Dict[str, Any] = Depends(_verify_token)) -> Response:
+    payload = await request.json()
+    if isinstance(payload, list):
+        responses = []
+        for item in payload:
+            if isinstance(item, dict):
+                r = await _handle_single_mcp_rpc(item, tok)
+                if r is not None:
+                    responses.append(r)
+        if not responses:
+            return Response(status_code=202)
+        return JSONResponse(content=responses)
+    if not isinstance(payload, dict):
+        return JSONResponse(
+            status_code=400,
+            content={"jsonrpc": "2.0", "id": None, "error": {"code": -32600, "message": "Invalid JSON-RPC payload"}},
+        )
+    resp = await _handle_single_mcp_rpc(payload, tok)
+    if resp is None:
+        return Response(status_code=202)
+    return JSONResponse(content=resp)
