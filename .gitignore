@@ -24,6 +24,7 @@ build/
 *.log
 web_ui/members.json
 web_ui/notices.json
+web_ui/remote_shamela_config.json
 
 # الملفات وقواعد البيانات الضخمة (تُسحب آلياً عبر Coolify عند التنصيب)
 qdrant_service/storage/

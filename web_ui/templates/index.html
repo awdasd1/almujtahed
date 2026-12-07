@@ -28,7 +28,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.14.5 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.14.6 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3659,6 +3659,42 @@
                             <span>إضافة أداة جديدة ➕</span>
                         </button>
                     </div>
+                </div>
+
+                <!-- بطاقة المكتبة الشاملة السحابية البعيدة (Remote Shamela MCP — v1.14.6) -->
+                <div id="remoteShamelaCard" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 18px 20px; margin-bottom: 18px;">
+                    <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
+                        <span style="font-size: 20px;">🌐</span>
+                        <h3 style="margin: 0; font-size: 16.5px;">المكتبة الشاملة السحابية السريعة (Remote Shamela MCP)</h3>
+                        <span id="remoteShamelaBadge" style="font-size: 12px; padding: 3px 10px; border-radius: 20px; background: var(--bg-surface-elevated, #eee); color: var(--text-muted);">محلي فقط</span>
+                        <span style="flex: 1;"></span>
+                        <button type="button" class="btn-secondary-action" id="remoteShamelaTestBtn" onclick="testRemoteShamelaConnection()">فحص الاتصال ⚡</button>
+                        <button type="button" class="btn-primary-gradient" id="remoteShamelaSaveBtn" onclick="saveRemoteShamelaConfig()" style="padding: 9px 16px; font-size: 13.5px;">حفظ وتفعيل ✅</button>
+                    </div>
+                    <p style="font-size: 13px; color: var(--text-muted); line-height: 1.8; margin: 10px 0 12px;">
+                        تبقى واجهة «المغني» ومفاتيحك ومحادثاتك ومشاريعك <strong>100% محليًا على جهازك</strong>، بينما تُنفَّذ استعلامات قراءة الشاملة فقط عبر سيرفر سحابي سريع مخصّص (قراءة فقط · صفر تسجيل للاستعلامات · بلا استخراج كسول).
+                    </p>
+                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: end;">
+                        <div>
+                            <label for="remoteShamelaMode" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">وضع الاتصال</label>
+                            <select id="remoteShamelaMode" style="width: 100%; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
+                                <option value="off">محلي فقط (مكتبة الجهاز)</option>
+                                <option value="hybrid">هجين — السحابي السريع أولًا + تراجع محلي تلقائي (موصى به)</option>
+                                <option value="remote_only">سحابي فقط (مكتبة السيرفر — بلا حاجة للشاملة محليًا)</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label for="remoteShamelaUrl" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">رابط الخادم (HTTPS)</label>
+                            <input id="remoteShamelaUrl" type="url" dir="ltr" placeholder="https://mcp.almoghni.ai"
+                                style="width: 100%; text-align: left; padding: 9px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
+                        </div>
+                        <div>
+                            <label for="remoteShamelaToken" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">مفتاح الوصول (Bearer Token)</label>
+                            <input id="remoteShamelaToken" type="password" dir="ltr" autocomplete="off" placeholder="almoghni_..."
+                                style="width: 100%; text-align: left; padding: 9px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
+                        </div>
+                    </div>
+                    <div id="remoteShamelaStatusNote" style="font-size: 12.5px; color: var(--text-muted); line-height: 1.7; margin-top: 10px;"></div>
                 </div>
 
                 <!-- بطاقة ربط المكتبة الشاملة المحلية -->

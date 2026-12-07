@@ -234,4 +234,111 @@ async function clearShamelaPath() {
   } catch (e) { /* تجاهل */ }
 }
 
-document.addEventListener('DOMContentLoaded', () => { loadShamelaStatus(); });
+// ── بطاقة المكتبة الشاملة السحابية (Remote Shamela MCP — v1.14.6) ──────────
+async function loadRemoteShamelaConfig() {
+  const card = document.getElementById('remoteShamelaCard');
+  if (!card) return;
+  const badge = document.getElementById('remoteShamelaBadge');
+  const modeEl = document.getElementById('remoteShamelaMode');
+  const urlEl = document.getElementById('remoteShamelaUrl');
+  const tokEl = document.getElementById('remoteShamelaToken');
+  const noteEl = document.getElementById('remoteShamelaStatusNote');
+  try {
+    const r = await fetch('/api/remote-shamela/config');
+    if (!r.ok) return;
+    const cfg = await r.json();
+    if (modeEl && cfg.mode) modeEl.value = cfg.mode;
+    if (urlEl && cfg.url) urlEl.value = cfg.url;
+    if (tokEl) {
+      tokEl.value = '';
+      tokEl.placeholder = cfg.has_token ? '•••••••• (مفتاح محفوظ — اتركه فارغًا للإبقاء عليه)' : 'almoghni_...';
+    }
+    if (badge) {
+      if (cfg.active) {
+        badge.textContent = cfg.mode === 'remote_only' ? 'سحابي نشط ⚡' : 'هجين نشط ⚡';
+        badge.style.background = '#e6f6ee';
+        badge.style.color = '#0b6b43';
+      } else {
+        badge.textContent = 'محلي فقط';
+        badge.style.background = 'var(--bg-surface-elevated, #eee)';
+        badge.style.color = 'var(--text-muted)';
+      }
+    }
+    if (noteEl && cfg.active) {
+      noteEl.textContent = `متصل بالوضع (${cfg.mode === 'remote_only' ? 'سحابي فقط' : 'هجين مع تراجع محلي'}) عبر ${cfg.url}`;
+    }
+  } catch (e) { /* تجاهل */ }
+}
+
+async function saveRemoteShamelaConfig() {
+  const mode = (document.getElementById('remoteShamelaMode')?.value || 'off').trim();
+  const url = (document.getElementById('remoteShamelaUrl')?.value || '').trim();
+  const rawTok = (document.getElementById('remoteShamelaToken')?.value || '').trim();
+  const noteEl = document.getElementById('remoteShamelaStatusNote');
+  const body = { mode, url };
+  if (rawTok) body.token = rawTok;
+  try {
+    const r = await fetch('/api/remote-shamela/config', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const res = await r.json();
+    if (!r.ok) {
+      if (noteEl) noteEl.textContent = `❌ تعذّر الحفظ: ${res.detail || 'خطأ غير معروف'}`;
+      return;
+    }
+    if (typeof showToast === 'function') showToast('تم حفظ إعدادات المكتبة السحابية محليًا');
+    await loadRemoteShamelaConfig();
+    if (res.active) await testRemoteShamelaConnection();
+  } catch (e) {
+    if (noteEl) noteEl.textContent = '❌ تعذّر الاتصال بالخادم المحلي لحفظ الإعدادات.';
+  }
+}
+
+async function testRemoteShamelaConnection() {
+  const url = (document.getElementById('remoteShamelaUrl')?.value || '').trim();
+  const rawTok = (document.getElementById('remoteShamelaToken')?.value || '').trim();
+  const noteEl = document.getElementById('remoteShamelaStatusNote');
+  const badge = document.getElementById('remoteShamelaBadge');
+  if (noteEl) noteEl.textContent = '⏳ جارٍ فحص الاتصال بخادم الشاملة السحابي…';
+  const body = {};
+  if (url) body.url = url;
+  if (rawTok) body.token = rawTok;
+  try {
+    const r = await fetch('/api/remote-shamela/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(body),
+    });
+    const res = await r.json();
+    if (res.ok) {
+      const h = res.health || {};
+      const bks = Number(h.books_indexed || 0).toLocaleString('en-US');
+      if (noteEl) {
+        noteEl.style.color = '#0b6b43';
+        noteEl.textContent = `✅ اتصال سليم ومشفّر (${res.latency_ms} مللي ثانية) · ${bks} كتاب مفهرس · وضع قراءة فقط بلا تسجيل استعلامات${res.auth_ok ? ' · مفتاح الوصول معتمد' : ''}.`;
+      }
+      if (badge && res.auth_ok) {
+        badge.textContent = `متصل ⚡ (${res.latency_ms}ms)`;
+        badge.style.background = '#e6f6ee';
+        badge.style.color = '#0b6b43';
+      }
+    } else {
+      if (noteEl) {
+        noteEl.style.color = '#b42318';
+        noteEl.textContent = `⚠️ تعذر التحقق: ${res.error || res.auth_error || 'تحقق من الرابط أو مفتاح الوصول'} (${res.latency_ms || 0}ms).`;
+      }
+    }
+  } catch (e) {
+    if (noteEl) {
+      noteEl.style.color = '#b42318';
+      noteEl.textContent = '⚠️ فشل فحص الاتصال بالخادم البعيد.';
+    }
+  }
+}
+
+document.addEventListener('DOMContentLoaded', () => {
+  loadShamelaStatus();
+  loadRemoteShamelaConfig();
+});

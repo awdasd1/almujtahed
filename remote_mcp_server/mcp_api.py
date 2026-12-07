@@ -247,10 +247,14 @@ def health() -> Dict[str, Any]:
         conn = slm._books_conn() if hasattr(slm, "_books_conn") else slm._open_meta_db()
         if conn is not None:
             books_count = int(conn.execute("SELECT COUNT(*) FROM books").fetchone()[0])
-            fts_ok = bool(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE '%fts%' LIMIT 1").fetchone())
             conn.close()
     except Exception:
         pass
+    try:
+        import library_search as _ls
+        fts_ok = bool((_ls.index_status() or {}).get("available"))
+    except Exception:
+        fts_ok = False
     return {
         "status": "ok",
         "service": "almoghni-remote-shamela-mcp",
