@@ -32583,15 +32583,23 @@ def _silent_pre_display_critique(**kwargs: Any) -> Dict[str, Any]:
 
 
 def _run_unified_mcp_research(
+    *,
     req: "ChatRequest",
     request: Request,
-    grp: Dict[str, Any],
-    api_key: str,
     search_query: str,
-    dialog_msgs: List[Dict[str, str]],
+    mcp_contract: Dict[str, Any],
+    group_director: Optional[Dict[str, Any]],
+    active_agents: List[Dict[str, Any]],
+    api_key: str,
 ) -> Dict[str, Any]:
     return _unified_mcp_engine.run_unified_mcp_research(
-        req, request, grp, api_key, search_query, dialog_msgs,
+        req=req,
+        request=request,
+        search_query=search_query,
+        mcp_contract=mcp_contract,
+        group_director=group_director,
+        active_agents=active_agents,
+        api_key=api_key,
         hooks=_unified_mcp_hooks(),
     )
 

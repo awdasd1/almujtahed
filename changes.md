@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.14.4 (نسخة تجريبية)
+
+- **إصلاح فوري لتوقيع `_run_unified_mcp_research` عند تمرير العقد البحثي (`mcp_contract`)** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - مطابقة معاملات الغلاف `_run_unified_mcp_research` في `server.py` مع التوقيع المسماة (`req`, `request`, `search_query`, `mcp_contract`, `group_director`, `active_agents`, `api_key`) التي يستدعيها `/api/chat` عند بدء أي بحث بمحرك MCP الموحد، مع التحقق الكامل عبر اختبار مسار حقيقي من البداية حتى الإخراج النهائي.
+
 ## 1.14.3 (نسخة تجريبية)
 
 - **حزمة الاستقرار المعماري والسرعة على ويندوز وماك: عزل محرك MCP الموحد + مسح فهارس الشاملة مباشرةً بلا استخراج كسول + ضغط السياق المتدرّج + تقييم التحقق النسبي للأبحاث الموسوعية** (`web_ui/unified_mcp_engine.py`, `web_ui/shamela_local_mcp.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
