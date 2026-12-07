@@ -12033,6 +12033,31 @@ function summarizeToolOutput(name, output) {
   }
   const hasVisual = Boolean(plotlyFigureFromOutput(output) || _extractToolHtmlOrVisual(output));
   if (lines.length === 1 && !hasVisual) {
+    // تحويل تلقائي لأي قائمة عناصر مهيكلة (مثل extracted_conversions / results / rows) إلى جدول ماركداون عربي نظيف بدل JSON الخام (v1.15.12)
+    const listEntry = Object.entries(output).find(([, v]) => Array.isArray(v) && v.length > 0 && typeof v[0] === 'object' && v[0] !== null);
+    if (listEntry) {
+      const rowsArr = listEntry[1].slice(0, 80);
+      const colSet = new Set();
+      rowsArr.forEach(item => Object.keys(item || {}).forEach(k => colSet.add(k)));
+      const cols = [...colSet].slice(0, 8);
+      const fmtCell = (val) => {
+        if (val == null) return '—';
+        if (typeof val === 'object' && !Array.isArray(val)) {
+          return Object.entries(val).map(([k, v]) => `${k.replace(/_/g, ' ')}: ${v}`).join(' · ').replace(/\|/g, '،');
+        }
+        if (Array.isArray(val)) return val.map(x => (typeof x === 'object' ? JSON.stringify(x) : String(x))).join('، ').replace(/\|/g, '،');
+        return String(val).replace(/\n+/g, ' ').replace(/\|/g, '،');
+      };
+      if (cols.length) {
+        if (output.note) lines.push('', String(output.note));
+        lines.push('', `| # | ${cols.map(c => c.replace(/_/g, ' ')).join(' | ')} |`, `| --- | ${cols.map(() => '---').join(' | ')} |`);
+        rowsArr.forEach((item, idx) => {
+          lines.push(`| ${idx + 1} | ${cols.map(c => fmtCell(item[c])).join(' | ')} |`);
+        });
+      }
+    }
+  }
+  if (lines.length === 1 && !hasVisual) {
     const preview = { ...output };
     ['html', 'chart_html', 'styled_html', 'formatted_html', 'svg', 'chart_svg', 'diagram_svg', 'image_base64', 'png_base64', 'chart_base64', 'image_data_url', 'chart_image', 'figure_json', 'html_path'].forEach(k => delete preview[k]);
     lines.push('', '```json', JSON.stringify(preview, null, 2), '```');

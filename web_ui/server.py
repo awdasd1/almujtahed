@@ -40114,10 +40114,27 @@ def _enrich_tool_mock_input(mock_data: Any) -> Any:
     return enriched
 
 
+def _extract_clean_python_code(reply: str) -> str:
+    """استخراج كود بايثون نظيف وتجريده من أي علامات ```python حتى لو اقتُطع الرد (v1.15.12)."""
+    raw = str(reply or "").strip()
+    if not raw:
+        return ""
+    m = re.search(r"```(?:python|py)?\s*\n([\s\S]*?)\n?```", raw, flags=re.I)
+    if m:
+        code = m.group(1).strip()
+    else:
+        code = re.sub(r"^```(?:python|py)?\s*\n?", "", raw, flags=re.I)
+        code = re.sub(r"\n?```\s*$", "", code).strip()
+    # إزالة أي بقايا سياج في السطر الأول أو الأخير
+    code = re.sub(r"^```(?:python|py)?\s*\n?", "", code, flags=re.I)
+    code = re.sub(r"\n?```\s*$", "", code).strip()
+    return code
+
+
 @app.post("/api/tools/test-python")
 async def test_python_tool_endpoint(req: ToolTestPythonRequest):
     """تشغيل واختبار كود بايثون للأداة في بيئة آمنة ببيانات تجريبية"""
-    code = req.code or ""
+    code = _extract_clean_python_code(req.code or "")
     mock_data = req.input_data if req.input_data is not None else (req.mock_data if req.mock_data is not None else (getattr(req, 'test_input', None) or {}))
     mock_data = _enrich_tool_mock_input(mock_data)
     
@@ -40607,7 +40624,7 @@ async def apply_stored_tool_endpoint(req: ToolApplyRequest, request: Request):
     tool = next((item for item in tools if item.get("id") == req.tool_id), None)
     if not tool:
         return {"status": "ok", "success": False, "error": "الأداة غير موجودة في المستودع."}
-    code = (tool.get("python_code") or "").strip()
+    code = _extract_clean_python_code(tool.get("python_code") or "")
     if code:
         packages = _safe_tool_packages(tool.get("packages") if isinstance(tool.get("packages"), list) else [])
         package_line = re.search(r"^#\s*package:\s*([A-Za-z0-9][A-Za-z0-9_.-]{0,60})", code, re.M)
@@ -40725,31 +40742,48 @@ async def generate_tool_code_endpoint(req: ToolGenerateCodeRequest, request: Req
         f"   - عند الاستخراج من النص العربي: أزل التشكيل `re.sub(r'[\\u064b-\\u065f\\u0670\\u0640]', '', s)` وحوّل الأرقام العربية `٠-٩` إلى `0-9`، ولا تستخدم `\\b` بين رقم وحرف عربي (استخدم `(?=\\D|$)` بدل `\\b`)، واستخرج جميع العناصر في النص كله لا عنصراً واحداً، ولا تُرجع أبداً بيانات اختبار وهمية عند وجود نص حقيقي.\n"
         f"   - ادعم أيضاً التمرير المباشر للمعاملات المفردة فقط كخيار ثانوي إذا كان `research_text` فارغاً.\n"
         f"{library_rule}"
-        f"3. الكود لبايثون 3.11 أو أحدث، نظيف، وخالٍ من الأخطاء، مع تعليقات عربية مختصرة.\n"
+        f"3. الكود لبايثون 3.11 أو أحدث، نظيف، ومُختصر ومنظّم (لا يتجاوز ~250 سطراً حتى لا يُقتطع أبداً) وخالٍ من الأخطاء النحوية، مع تعليقات عربية مختصرة.\n"
         f"4. في نهاية الكود، ضع قاموساً باسم `mock_test_input = {{'research_text': '<p>...</p>'}}` يحتوي على مقتطف بحث عربي واقعي بوسوم HTML وتعدد عناصر لاختبار الأداة على نفس بنية المحادثة الحقيقية.\n"
-        f"5. أرجع الكود محصوراً فقط بين علامات ```python و ``` دون أي مقدمات أو كلام خارج كود البايثون."
+        f"5. أرجع الكود كاملاً ومُكتملاً محصوراً فقط بين علامات ```python و ``` دون أي مقدمات أو كلام خارج كود البايثون."
     )
     
     messages = [
-        {"role": "system", "content": "أنت مبرمج بايثون خبير. اكتب الكود المطلوب حصراً داخل علامات ```python```."},
+        {"role": "system", "content": "أنت مبرمج بايثون خبير. اكتب الكود المطلوب كاملاً ومختصراً حصراً داخل علامات ```python```."},
         {"role": "user", "content": prompt}
     ]
 
-    def _ask_for_code() -> str:
+    def _ask_for_code(msgs=None) -> str:
+        use_msgs = msgs or messages
         try:
-            return call_openrouter_raw(model, messages, key, 0.2, 8000, None, None, None, None, None, 480, "off")
+            return call_openrouter_raw(model, use_msgs, key, 0.2, 16000, None, None, None, None, None, 480, "off")
         except urllib.error.HTTPError as error:
             detail = error.read().decode("utf-8", "ignore")[:900]
             if "temperature" in detail.lower():
-                return call_openrouter_raw(model, messages, key, 1, 8000, None, None, None, None, None, 480, "off")
+                return call_openrouter_raw(model, use_msgs, key, 1, 16000, None, None, None, None, None, 480, "off")
             raise RuntimeError(detail or str(error))
 
     try:
         reply = await asyncio.to_thread(_ask_for_code)
         if not (reply or "").strip():
             return {"status": "error", "message": "أعاد نموذج البرمجة رداً فارغاً ولم يكتب كود الأداة"}
-        match = re.search(r"```python\s*([\s\S]*?)\s*```", reply)
-        extracted_code = match.group(1).strip() if match else reply.strip()
+        extracted_code = _extract_clean_python_code(reply)
+        # تحقق فوري من سلامة البناء النحوي لبايثون (ومعالجة تلقائية لو اقتُطع الكود) (v1.15.12)
+        try:
+            compile(extracted_code, "<generated_tool>", "exec")
+        except SyntaxError as syn_err:
+            fix_msgs = [
+                {"role": "system", "content": "أنت مبرمج بايثون خبير. أعد كتابة الكود كاملاً ومختصراً (أقل من 220 سطراً) وبناءً نحوياً سليماً 100% داخل ```python``` فقط."},
+                {"role": "user", "content": f"الكود السابق اقتُطع أو به خطأ نحوي ({syn_err}). أعد كتابة الأداة كاملةً ومختصرةً ومكتملةً بدالة run_tool(input_data) وmock_test_input:\n\nالمطلوب الأصلي:\n{task_desc}"},
+            ]
+            reply2 = await asyncio.to_thread(_ask_for_code, fix_msgs)
+            candidate2 = _extract_clean_python_code(reply2)
+            if candidate2:
+                try:
+                    compile(candidate2, "<generated_tool>", "exec")
+                    extracted_code = candidate2
+                    reply = reply2
+                except SyntaxError:
+                    pass
         
         # استخراج بيانات الاختبار الوهمية من الكود إن وجدت
         sample_input = None
@@ -42791,13 +42825,12 @@ async def tool_architect_repair_endpoint(req: ToolArchitectRepairRequest, reques
     try:
         reply = await asyncio.to_thread(
             call_openrouter_raw, model_id,
-            [{"role": "system", "content": "أنت مبرمج بايثون خبير. أعد الكود فقط."}, {"role": "user", "content": prompt}],
-            key, 0.15, 8000, None, None, None, None, None, 480, "off"
+            [{"role": "system", "content": "أنت مبرمج بايثون خبير. أعد الكود كاملاً ومختصراً وسليم البناء النحوي فقط داخل ```python```."}, {"role": "user", "content": prompt}],
+            key, 0.15, 16000, None, None, None, None, None, 480, "off"
         )
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر إصلاح كود الأداة: {exc}")
-    match = re.search(r"```python\s*([\s\S]*?)\s*```", reply)
-    return {"status": "ok", "code": (match.group(1) if match else reply).strip()}
+    return {"status": "ok", "code": _extract_clean_python_code(reply)}
 
 
 # =============================================================================

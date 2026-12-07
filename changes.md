@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.12 (نسخة تجريبية)
+
+- **منع اقتطاع أكواد الأدوات المولّدة (`max_tokens=16000` + فحص نحوي فوري) وتحويل القوائم المهيكلة تلقائيًا إلى جداول ماركداون + مزامنة حزمة تطبيق ماك** (`web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - رفع حد مخرجات نموذج البرمجة في `/api/tools/generate-code` و`/api/tools/architect/repair` إلى `16000` توكن مع إضافة `_extract_clean_python_code` لتجريد علامات ` ```python ` في كل المسارات وفحص الكود المولّد بـ `compile()` وإعادة توليده مختصرًا وسليمًا تلقائيًا إذا اقتُطع.
+  - ترقية `summarizeToolOutput` في `chat.js` لتحويل أي قائمة بيانات مهيكلة (مثل `extracted_conversions` أو `results`) إلى جدول ماركداون عربي منسّق تلقائيًا بدل عرض JSON الخام.
+  - مزامنة جميع التحديثات داخل `Contents/Resources/source/` في حزمة تطبيق ماك (`/Applications/almoghni.app`) بحيث لا يُعيد `launch.sh` استبدال الملفات بإصدار قديم عند إعادة التشغيل.
+
 ## 1.15.11 (نسخة تجريبية)
 
 - **إصلاح تجمد وتأخر الأبحاث عند استخدام VPN بمسار IPv6 معطل (تفضيل IPv4 تلقائيًا)** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
