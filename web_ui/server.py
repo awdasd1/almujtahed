@@ -4200,9 +4200,39 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         try:
             _idc = _book_identity_resolve(_key_for_ident or key)
             if _idc.get("status") == "candidates" and _idc.get("candidates"):
-                # إذا ذُكر المؤلف صراحةً في key الأصلي (ولو بعد لاحقة الطبعة مثل «... - ط الأوقاف ... لابن أبي العز»)،
-                # نُرجّح المرشّح الذي يطابق مؤلفه المصرّح به بدل إبطال الإحالة كأنها مبهمة (1.12.0).
+                # 1) تطابق العنوان الدقيق الكامل مع أحد المرشحين (مثل «الإحكام في أصول الأحكام - الآمدي»
+                #    تمييزًا له عن «الإحكام في أصول الأحكام - ابن حزم») — حسم فوري 100% (1.13.9).
+                _key_stk = _stamp_title_key(key)
+                _kfi_stk = _stamp_title_key(_key_for_ident or key)
+                _exact_title_cands = [
+                    _cand for _cand in (_idc.get("candidates") or [])
+                    if _stamp_title_key(str(_cand.get("title") or "")) in (_key_stk, _kfi_stk)
+                    and _key_stk
+                ]
+                # 2) إذا ذُكر المؤلف صراحةً في key الأصلي (ولو بعد لاحقة الطبعة مثل
+                #    «... - ط الأوقاف ... لابن أبي العز» أو بلقب/نسبة مثل «الآمدي» أو «للسيوطي»)،
+                #    نُرجّح المرشّح الذي يطابق مؤلفه المصرّح به بدل إبطال الإحالة كأنها مبهمة (1.13.9).
                 _key_fold_full = _fold_book_text(key)
+                # تطبيع «للسيوطي» ← «السيوطي» و«لابن» ← «ابن» و«للآمدي» ← «الامدي» للمطابقة الدقيقة
+                _key_norm_words = set()
+                for _kw in _key_fold_full.split():
+                    _key_norm_words.add(_kw)
+                    if _kw.startswith("لل") and len(_kw) >= 5:
+                        _key_norm_words.add("ال" + _kw[2:])
+                        _key_norm_words.add(_kw[2:])
+                    elif _kw.startswith("ل") and len(_kw) >= 4:
+                        _key_norm_words.add(_kw[1:])
+                    if _kw.startswith("ال") and len(_kw) >= 5:
+                        _key_norm_words.add(_kw[2:])
+                _key_norm_str = " " + " ".join(sorted(_key_norm_words)) + " "
+                _GENERIC_AUTH_TOKS = {
+                    "الدين", "الله", "عبد", "الرحمن", "محمد", "احمد", "علي", "ابو", "ابي",
+                    "الاسلام", "شيخ", "الامام", "الحافظ", "القاضي", "العلامة", "تقي", "شمس",
+                    "بدر", "سيف", "جلال", "الجلال", "فخر", "نجم", "زين", "كمال", "جمال", "عز",
+                    "شهاب", "محيي", "برهان", "صلاح", "نور", "سعد", "تاج", "مجد", "قطب", "عماد",
+                    "ناصر", "بهاء", "علاء", "موفق", "مجد", "رضي", "ولي", "ابراهيم", "اسماعيل",
+                    "يوسف", "عمر", "عثمان", "حسن", "حسين", "سعيد", "مسعود", "منصور", "محمود",
+                }
                 _author_matched_cands = []
                 for _cand in (_idc.get("candidates") or []):
                     _ca = str(_cand.get("author") or "").strip()
@@ -4212,21 +4242,54 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                     _ca_f = _fold_book_text(_ca_short)
                     _ca_full_f = _fold_book_text(_ca)
                     _ca_toks = [t for t in _ca_f.split() if len(t) >= 3]
+                    _ca_full_toks = [t for t in _ca_full_f.split() if len(t) >= 3]
+                    # استخلاص النسبة/اللقب المميِّز الأخير (مثل «الآمدي» من «سيف الدين الآمدي»
+                    # أو «السيوطي» من «الجلال السيوطي» أو «ابن حزم» من «ابن حزم»)
+                    _distinct_toks = [
+                        t for t in _ca_full_toks
+                        if len(t) >= 4 and t not in _GENERIC_AUTH_TOKS and (not t.startswith("ال") or t[2:] not in _GENERIC_AUTH_TOKS)
+                    ]
+                    _last_nisba = _distinct_toks[-1] if _distinct_toks else ""
+                    _last_nisba_bare = _last_nisba[2:] if (_last_nisba.startswith("ال") and len(_last_nisba) >= 5) else _last_nisba
+                    _ibn_match = False
+                    if "ابن " in _ca_full_f:
+                        _ibn_m = re.search(r"ابن\s+(\S+)", _ca_full_f)
+                        if _ibn_m and f"ابن {_ibn_m.group(1)}" in (_key_fold_full.replace("لابن ", "ابن ")):
+                            _ibn_match = True
                     if (
                         (_ca_f and len(_ca_f) >= 4 and _ca_f in _key_fold_full)
                         or (_ca_full_f and len(_ca_full_f) >= 4 and _ca_full_f in _key_fold_full)
-                        or (_ca_toks and all(t in _key_fold_full for t in _ca_toks))
+                        or (_ca_toks and all(t in _key_norm_words for t in _ca_toks))
+                        or _ibn_match
+                        or (_last_nisba and len(_last_nisba_bare) >= 4 and (_last_nisba in _key_norm_words or _last_nisba_bare in _key_norm_words))
                     ):
                         _author_matched_cands.append(_cand)
-                if len(_author_matched_cands) == 1:
-                    _chosen = _author_matched_cands[0]
+                _picked_cand = None
+                if len(_exact_title_cands) == 1:
+                    _picked_cand = _exact_title_cands[0]
+                elif len(_author_matched_cands) == 1:
+                    _picked_cand = _author_matched_cands[0]
+                elif len(_author_matched_cands) > 1:
+                    # إذا تطابق أكثر من مرشح بالمؤلف، نُرجّح الأعلى ثقة بفارق واضح أو المطابق لعنوان key
+                    _am_sorted = sorted(
+                        _author_matched_cands,
+                        key=lambda c: (
+                            1 if _stamp_title_key(str(c.get("title") or "")) in (_key_stk, _kfi_stk) else 0,
+                            float(c.get("confidence") or c.get("score") or 0),
+                        ),
+                        reverse=True,
+                    )
+                    if float(_am_sorted[0].get("confidence") or 0) - float(_am_sorted[1].get("confidence") or 0) >= 0.08:
+                        _picked_cand = _am_sorted[0]
+                if _picked_cand is not None:
+                    _chosen = _picked_cand
                     _cand_bids = list(_chosen.get("book_ids") or [])
                     if not _cand_bids and _chosen.get("book_id"):
                         _cand_bids = [_chosen.get("book_id")]
                     # تفضيل الطبعة المطابقة للاحقة الطبعة المذكورة في key إن تعددت طبعات العمل
                     _best_r = None
                     _best_r_sc = -1
-                    _key_toks = set(_key_fold_full.split())
+                    _key_toks = _key_norm_words
                     for _cbid in _cand_bids[:8]:
                         _rr = shamela_local_mcp.resolve_book(f"#{int(_cbid)}")
                         if not (_rr and _rr.get("status") == "ok" and _rr.get("book_id")):
@@ -4571,8 +4634,40 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             for _sm_e in re.finditer(r'<span class="cit-src"[^>]*>', _enriched_part):
                 _last_li_cit_tag[0] = _sm_e.group(0)
             out_parts.append(_enriched_part)
+    _joined_out = "".join(out_parts)
+    # عطف صفحة مفردة تالية على كتاب ذي جزء واحد مختوم للتو («سلاسل الذهب ص(294) و(295)»):
+    # نختم (295) على نفس book_id بشاهد صفحتها الحقيقي بدل بقائها نصًا عاريًا (1.13.9).
+    def _stamp_chained_single_pages(html_s: str) -> str:
+        _pat_chain = re.compile(
+            r'(<span class="cit-src"[^>]*data-book-id="(\d+)"[^>]*data-part=""[^>]*>.*?</span>)'
+            r'(\s*(?:و|،\s*و?|أو)\s*)\(\s*([0-9٠-٩۰-۹]{1,4})\s*\)',
+            re.S,
+        )
+        for _ in range(4):
+            _changed = [False]
+            def _rep_chain(mm):
+                _prev_span, _bid_s, _conj, _pg_raw = mm.group(1), mm.group(2), mm.group(3), mm.group(4)
+                _pg = _plain_locator_number(_pg_raw)
+                _trow = _resolve(f"#{_bid_s}")
+                if not (_trow and _pg and _pg.isdigit()):
+                    return mm.group(0)
+                _changed[0] = True
+                _attrs = (
+                    f'data-book="{html.escape(str(_trow.get("title") or ""), quote=True)}" '
+                    f'data-rel-path="{html.escape(str(_trow.get("rel_path") or ""), quote=True)}" '
+                    f'data-book-id="{html.escape(str(_trow.get("book_id") or ""), quote=True)}" '
+                    f'data-part="" '
+                    f'data-page="{html.escape(_pg, quote=True)}" '
+                    f'data-quote="{html.escape(_page_quote(_trow, "", _pg), quote=True)}"'
+                )
+                return f'{_prev_span}{_conj}<span class="cit-src" {_attrs}>{html.escape(canonical_locator("", _pg))}</span>'
+            html_s = _pat_chain.sub(_rep_chain, html_s)
+            if not _changed[0]:
+                break
+        return html_s
+    _joined_out = _stamp_chained_single_pages(_joined_out)
     return _validate_citation_stamps(
-        _realign_citation_stamps("".join(out_parts))), _unresolved[0]
+        _realign_citation_stamps(_joined_out)), _unresolved[0]
 
 _FOOTNOTE_ITEM = re.compile(
     r"<li\b(?P<attrs>[^>]*\bid\s*=\s*[\"']fn(?P<num>[0-9٠-٩۰-۹]{1,3})[\"'][^>]*)>(?P<body>.*?)</li>",
@@ -29147,9 +29242,11 @@ def _build_research_audit(
         for t in first_round_tools
     )
 
-    # احتساب الإحالات العارية غير المختومة ضمن إجمالي غير المحلولة (1.10.979)
-    total_cites = total_stamps + unstamped_cites + unresolved_eff
-    unresolved_eff_all = unresolved_eff + unstamped_cites
+    # احتساب الإحالات العارية غير المختومة ضمن إجمالي غير المحلولة دون ازدواجية عدّ
+    # عندما تُزال علامات ⚠ في بوابة الطباعة وتُقاس نفس الحاشية مرة كـ unresolved ومرة كـ unstamped (1.13.9).
+    unresolved_eff_all = (unresolved_dom + unstamped_cites) if (unresolved_dom > 0 or unstamped_cites > 0) else unresolved_eff
+    unresolved_eff_all = max(unresolved_eff_all, unresolved_eff)
+    total_cites = total_stamps + unresolved_eff_all
 
     # دمج الكتب المختومة مع غير المختومة لكشف التحيّز/الهيمنة حتى لو سقط ختم الكتاب المهيمن
     combined_book_counts: List[Tuple[str, int, int]] = []
@@ -29196,10 +29293,20 @@ def _build_research_audit(
 
     eff_score = 92
     _is_consolidate_round = any("إغلاق البحث" in str(t) for t in first_round_tools)
+    _is_unified_mcp = any("محرك MCP الموحد" in str(s) for s in (stages or []))
     if _is_consolidate_round:
         eff_score = 96 if (not duration_sec or duration_sec <= 150) else 90
         eff_score -= min(25, tool_errors * 12)
         eff_score = max(10, min(100, round(eff_score)))
+    elif _is_unified_mcp and rounds_count > 0:
+        # محرك MCP الموحد يعتمد 6 أدوات عامة (بلا دوسيه مخصص لفن واحد) وقد يحتاج 6–10 جولات للاستيعاب
+        eff_score = 96
+        if rounds_count > 10:
+            eff_score -= min(24, (rounds_count - 10) * 5)
+        eff_score -= min(25, tool_errors * 12)
+        if duration_sec and duration_sec > 360:
+            eff_score -= 6
+        eff_score = max(20, min(100, round(eff_score)))
     elif rounds_count > 0:
         if started_with_dossier:
             eff_score = 98
@@ -29289,7 +29396,7 @@ def _build_research_audit(
             "title": f"بدء ذكي بالدوسيه في الجولة الأولى ({', '.join(first_round_tools)})",
             "detail": "استثمر النموذج أداة الدوسيه الشاملة مباشرة من الجولة الأولى بدل البحث المتشتّت.",
         })
-    elif rounds_count >= 2:
+    elif rounds_count >= 2 and not _is_unified_mcp:
         warnings.append({
             "level": "info",
             "title": "لم يبدأ البحث بدوسيه شامل في الجولة الأولى",
@@ -29338,11 +29445,15 @@ def _build_research_audit(
                 + "مقارنة ببقية المصادر؛ يُستحب توزيع الإحالات على الأمهات المتنوعة بلا إفراط في كتاب واحد."
             ),
         })
-    if rounds_count >= 5:
+    if rounds_count >= (12 if _is_unified_mcp else 5):
         warnings.append({
             "level": "warn",
             "title": f"طول مسار البحث ({rounds_count} جولات)",
-            "detail": "تجاوز البحث 4 جولات أدوات؛ استدعاء الدوسيه والقراءة الدفعية يقلّص الزمن إلى جولتين.",
+            "detail": (
+                "تجاوز البحث 11 جولة أدوات؛ يُفضّل تجميع القراءات في read_pages_batch أو scan_books_exhaustive."
+                if _is_unified_mcp else
+                "تجاوز البحث 4 جولات أدوات؛ استدعاء الدوسيه والقراءة الدفعية يقلّص الزمن إلى جولتين."
+            ),
         })
     try:
         _comp = _consolidate_check_completeness(txt)
@@ -30543,7 +30654,7 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
     if not raw_answer:
         raise HTTPException(status_code=400, detail="لا يوجد نص إجابة لتحليله ونقده.")
     plain_answer = re.sub(r"<[^>]+>", " ", raw_answer)
-    plain_answer = re.sub(r"\s+", " ", plain_answer).strip()[:16000]
+    plain_answer = re.sub(r"\s+", " ", plain_answer).strip()[:160000]
     model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
     audit_hint = str(p.get("audit_summary") or "").strip()[:1200]
 
@@ -32261,6 +32372,112 @@ _UNIFIED_MCP_CORE_TOOLS = [
 ]
 
 
+def _silent_pre_display_critique(
+    *,
+    question: str,
+    draft_text: str,
+    api_key: str,
+    model_id: str = "google/gemini-4-neon",
+    death_min: Optional[int] = None,
+    death_max: Optional[int] = None,
+    event_year_min: Optional[Any] = None,
+    event_year_max: Optional[Any] = None,
+    allow_tarjih: bool = True,
+) -> Dict[str, Any]:
+    """تعقّب علمي صامت قبل عرض البحث (v1.13.9):
+    يدقّق Gemini 4 Neon المسودة الأولى كاملًا (حتى 160 ألف حرف بلا بتر) ليكشف
+    الفجوات العلمية الجوهرية، المذاهب أو المصادر الأصيلة الغائبة، التناقض الداخلي
+    بين صلب البحث وخلاصته، أو اضطراب النسبة، ثم يسلّم ملاحظاته المحددة للنموذج القائد
+    لاستدراكها من الشاملة قبل العرض — مع بقاء «التعقب العلمي» بعد العرض متاحًا مستقلًا."""
+    t0 = time.monotonic()
+    plain = re.sub(r"<[^>]+>", " ", str(draft_text or ""))
+    plain = re.sub(r"\s+", " ", plain).strip()[:160000]
+    if len(plain) < 400 or not api_key:
+        return {"parsed_ok": False, "needs_revision": False, "skipped": True}
+
+    constraints = []
+    if death_min or death_max:
+        constraints.append(f"نطاق وفيات المؤلفين المسموح: من {death_min or 'البداية'}هـ إلى {death_max or '∞'}هـ (لا تطلب مؤلفًا خارج هذا النطاق!).")
+    if event_year_min or event_year_max:
+        constraints.append(f"نطاق سنوات الحوادث المطلوب: من {event_year_min or 'البداية'}هـ إلى {event_year_max or 'النهاية'}هـ.")
+    constraints.append("الموقف النقدي: " + ("الترجيح المنضبط مطلوب عند الاقتضاء." if allow_tarjih else "عرض الأقوال بلا ترجيح إلزامي."))
+    cons_txt = "\n".join(f"- {c}" for c in constraints)
+
+    sys_prompt = (
+        "أنت ناقد ومحكّم علمي رفيع المستوى في جميع فنون التراث الإسلامي "
+        "(الفقه وأصوله، الحديث وعلله، العقيدة، التفسير، التاريخ والحوليات، التراجم، واللغة).\n"
+        "مهمتك الآن مراجعة «مسودة أولى» لبحث قبل عرضه على الباحث لتقويته وإغلاق فجواته الحقيقية "
+        "(دون إعادة كتابة البحث).\n"
+        "أخرج JSON صالحًا فقط بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
+        "{\n"
+        '  "scientific_score": رقم من 0 إلى 100 يقيّم العمق والاكتمال ودقة النسبة,\n'
+        '  "needs_revision": true إذا وجدت فجوة علمية حقيقية أو تناقض داخلي أو خلل نسبة أو نقص في مذهب/مصدر أصيل أو بتر يستحق الإصلاح قبل العرض، وfalse إذا كان البحث محكمًا مستوفيًا بحق,\n'
+        '  "verdict": "حكم علمي موجز في جملتين",\n'
+        '  "gaps": ["فجوة حقيقية محددة: مذهب أو مصدر أصيل في الشاملة غاب، أو شق من السؤال/فترة زمنية لم تُستوفَ", ...],\n'
+        '  "attribution_notes": ["تناقض داخلي بين صلب البحث وخلاصته، أو اضطراب في نسبة قول، أو تحرير محل نزاع يحتاج ضبطًا", ...],\n'
+        '  "strengths": ["نقطة قوة بارزة يجب الحفاظ عليها كما هي عند المراجعة", ...],\n'
+        '  "actionable_steps": ["خطوة إصلاح محددة ومباشرة باسم الكتاب/المذهب/المسألة لكي يستدركها النموذج القائد من الشاملة فورًا", ...]\n'
+        "}\n"
+        "قواعد صارمة:\n"
+        "1. لا تختلق فجوة وهمية، ولا تطلب مؤلفًا خارج نطاق الوفاة المحدد في العقد.\n"
+        "2. ركّز على أهم 2–4 إصلاحات عالية الأثر فقط حتى لا تطول المراجعة بلا طائل.\n"
+        "3. إذا بلغت المسودة 92/100 فأعلى وخَلَت من الفجوات الجوهرية فاجعل needs_revision = false."
+    )
+    user_prompt = (
+        f"سؤال الباحث:\n{(question or '(غير متوفر)')[:2000]}\n\n"
+        f"قيود عقد المشروع:\n{cons_txt}\n\n"
+        f"مسودة البحث المراد تدقيقها صامتًا قبل العرض:\n{plain}"
+    )
+    msgs = [
+        {"role": "system", "content": sys_prompt},
+        {"role": "user", "content": user_prompt},
+    ]
+    raw = ""
+    used_model = normalize_model_id(model_id or "google/gemini-4-neon")
+    for cand_model in list(dict.fromkeys([used_model, "google/gemini-4-neon", "google/gemini-3.8-flash"])):
+        try:
+            crit_max_tok = min(resolve_model_max_output_tokens(cand_model), 16384)
+            raw = call_openrouter_raw(
+                model_id=cand_model,
+                messages=msgs,
+                api_key=api_key,
+                temperature=0.2,
+                max_tokens=crit_max_tok,
+                timeout=120,
+                thinking_level="low",
+            )
+            if (raw or "").strip():
+                used_model = cand_model
+                break
+        except Exception as exc:
+            print(f"🛡️ [Silent Critic] تعذر {cand_model}: {exc}", flush=True)
+            continue
+
+    parsed = _parse_audit_critique_json(raw or "")
+    # استخلاص needs_revision من الـ JSON الخام إن لم يحتفظ به المحلل القياسي
+    needs_rev = False
+    if parsed.get("parsed_ok"):
+        try:
+            _m_nr = re.search(r'"needs_revision"\s*:\s*(true|false)', raw or "", re.I)
+            if _m_nr:
+                needs_rev = (_m_nr.group(1).lower() == "true")
+            else:
+                needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
+        except Exception:
+            needs_rev = (int(parsed.get("scientific_score") or 0) < 92)
+        has_actionable = bool(
+            (parsed.get("gaps") or [])
+            or (parsed.get("attribution_notes") or [])
+            or (parsed.get("actionable_steps") or [])
+        )
+        if not has_actionable:
+            needs_rev = False
+    parsed["needs_revision"] = bool(needs_rev)
+    parsed["model"] = used_model
+    parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
+    return parsed
+
+
 def _run_unified_mcp_research(
     req: "ChatRequest",
     request: Request,
@@ -32273,7 +32490,8 @@ def _run_unified_mcp_research(
     """محرك MCP الموحد الخفيف الشامل لجميع الفنون (v1.14.0):
     نموذج قائد واحد يقود 6 أدوات شاملة عامة خارقة (list_books, search_library, get_book_toc,
     search_in_book, read_pages_batch بسلسلة العناوين الحاكمة، scan_books_exhaustive للجرد الاستقصائي
-    الشامل لأي موضوع أو فن) + ختم وتوثيق حواشٍ حتمي قابل للنقر — بلا كود مخصص لفن واحد ولا بطء تعدد الوكلاء."""
+    الشامل لأي موضوع أو فن) + تعقب علمي صامت قبل العرض عبر Gemini 4 Neon مع استدراك تلقائي من الشاملة
+    + ختم وتوثيق حواشٍ حتمي قابل للنقر — بلا كود مخصص لفن واحد ولا بطء تعدد الوكلاء."""
     t0 = time.monotonic()
     tid = _current_trace_id()
     grp = req.agent_group if isinstance(req.agent_group, dict) else {}
@@ -32300,6 +32518,14 @@ def _run_unified_mcp_research(
     allow_tarjih = bool(mcp_contract.get("allow_tarjih", True))
     output_format = str(mcp_contract.get("output_format") or ("footnotes" if req.print_format else "narrative")).strip().lower()
     want_print = (output_format != "narrative")
+    # التعقب العلمي الصامت قبل العرض (Gemini 4 Neon): مفعّل افتراضيًا في الوضع المتوسط والعميق ويمكن تعطيله من العقد
+    _sc_flag = mcp_contract.get("silent_pre_critic")
+    if _sc_flag is None:
+        _sc_flag = grp.get("silent_pre_critic")
+    want_silent_critic = (bool(_sc_flag) if _sc_flag is not None else (depth_norm != "brief"))
+    silent_critic_model = normalize_model_id(
+        str(mcp_contract.get("silent_critic_model") or "google/gemini-4-neon").strip()
+    )
 
     # تجميع الكتب المرشحة في المشروع كرفّ انطلاق سريع (مع حرية النموذج في اكتشاف كتب إضافية بـ list_books)
     seed_books: List[str] = []
@@ -32320,7 +32546,7 @@ def _run_unified_mcp_research(
             tid, stage="server", action="unified_mcp_start",
             label=f"انطلاق محرك MCP الموحد الخفيف ({leader_model} · {len(tools)} أدوات عامة)",
             model=leader_model,
-            detail=f"عمق: {depth_norm} | وفاة: {death_min or '∞'}–{death_max or '∞'}هـ",
+            detail=f"عمق: {depth_norm} | وفاة: {death_min or '∞'}–{death_max or '∞'}هـ | تعقب صامت: {'مفعّل' if want_silent_critic else 'معطّل'}",
         )
 
     # ميثاق واحد صافٍ وعام لجميع الفنون (دون تضارب مواثيق ولا ترقيع خاص بموضوع)
@@ -32403,6 +32629,149 @@ def _run_unified_mcp_research(
     )
 
     reply_text = _strip_procedural_meta_sections(out.get("text") or "")
+    combined_round_log = list(out.get("round_log") or [])
+    cits_collected = list(out.get("citations") or [])
+    stages_used = ["محرك MCP الموحد", depth_norm]
+    pre_critic_meta: Optional[Dict[str, Any]] = None
+
+    # ── التعقب العلمي الصامت قبل العرض (Gemini 4 Neon) + الاستدراك الفوري من الشاملة ──
+    if (
+        want_silent_critic
+        and reply_text
+        and len(reply_text) >= 600
+        and not getattr(req, "is_amendment", False)
+    ):
+        try:
+            _q_for_critic = search_query or (dialog_msgs[-1]["content"] if dialog_msgs else "")
+            if tid:
+                _trace_event(
+                    tid, stage="critic", action="silent_critic_start",
+                    label=f"التعقب العلمي الصامت قبل العرض ({silent_critic_model})",
+                    model=silent_critic_model,
+                )
+            crit = _silent_pre_display_critique(
+                question=_q_for_critic,
+                draft_text=reply_text,
+                api_key=api_key,
+                model_id=silent_critic_model,
+                death_min=death_min,
+                death_max=death_max,
+                event_year_min=ev_min,
+                event_year_max=ev_max,
+                allow_tarjih=allow_tarjih,
+            )
+            if crit.get("parsed_ok"):
+                _c_score = int(crit.get("scientific_score") or 0)
+                _gaps = [str(x).strip() for x in (crit.get("gaps") or []) if str(x).strip()][:5]
+                _attr = [str(x).strip() for x in (crit.get("attribution_notes") or []) if str(x).strip()][:5]
+                _steps = [str(x).strip() for x in (crit.get("actionable_steps") or []) if str(x).strip()][:5]
+                _strengths = [str(x).strip() for x in (crit.get("strengths") or []) if str(x).strip()][:4]
+                _total_notes = len(_gaps) + len(_attr) + len(_steps)
+                pre_critic_meta = {
+                    "model": crit.get("model") or silent_critic_model,
+                    "draft_score": _c_score,
+                    "verdict": str(crit.get("verdict") or "").strip(),
+                    "gaps_count": len(_gaps),
+                    "attribution_notes_count": len(_attr),
+                    "actionable_steps_count": len(_steps),
+                    "gaps": _gaps,
+                    "attribution_notes": _attr,
+                    "actionable_steps": _steps,
+                    "critic_sec": crit.get("elapsed_sec") or 0.0,
+                    "repaired": False,
+                    "repair_sec": 0.0,
+                }
+                print(
+                    f"🛡️ [Silent Pre-Critic] {pre_critic_meta['model']} قيّم المسودة بـ {_c_score}/100 "
+                    f"في {pre_critic_meta['critic_sec']}ث (فجوات={len(_gaps)}، نسب={len(_attr)}، إصلاح={bool(crit.get('needs_revision'))})",
+                    flush=True,
+                )
+                if crit.get("needs_revision") and _total_notes > 0:
+                    if tid:
+                        _trace_event(
+                            tid, stage="critic", action="silent_repair_start",
+                            label=f"إصلاح صامت قبل العرض (درجة المسودة {_c_score}/100 · استدراك {_total_notes} ملاحظة من الشاملة)",
+                            model=leader_model,
+                            detail=pre_critic_meta["verdict"][:180],
+                        )
+                    _lines_dir = [
+                        f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث على المستخدم (تقييم المسودة الأولى: {_c_score}/100).",
+                        "مهمتك الآن إصلاح الملاحظات الحقيقية الآتية ودمجها بسلاسة في نسخة نهائية أقوى وأتمّ، "
+                        "مع استخدام أدوات الشاملة المتاحة لك (`list_books`, `search_library`, `search_in_book`, `read_pages_batch`, `scan_books_exhaustive`) "
+                        "لفتح أي مصدر أصيل ناقص والتحقق الحرفي من نصوصه وأرقام صفحاته (ممنوع اختراع أي نقل أو رقم صفحة!):",
+                    ]
+                    if _gaps:
+                        _lines_dir.append("\n### فجوات علمية يلزم سدّها من الشاملة:")
+                        _lines_dir.extend(f"- {g}" for g in _gaps)
+                    if _attr:
+                        _lines_dir.append("\n### ملاحظات دقة النسبة والاتساق الداخلي (أصلحها ووحّد النسبة بين المتن والخلاصة):")
+                        _lines_dir.extend(f"- {a}" for a in _attr)
+                    if _steps:
+                        _lines_dir.append("\n### خطوات الاستدراك المطلوبة:")
+                        _lines_dir.extend(f"- {s}" for s in _steps)
+                    if _strengths:
+                        _lines_dir.append("\n### نقاط قوة قائمة حافظ عليها كاملة دون اختصار:")
+                        _lines_dir.extend(f"- {st}" for st in _strengths)
+                    _lines_dir.append(
+                        "\n### شروط إخراج النسخة النهائية:\n"
+                        "1. حافظ على كامل متن المسودة القوي وجميع نقولها الصحيحة وحواشيها الموثقة (لا تختصر البحث ولا تحذف مباحثه).\n"
+                        "2. أضف الاستدراكات الجديدة موثقةً بأرقام أجزائها وصفحاتها الحرفية من الشاملة، وصحّح أي تناقض بين صلب البحث وخلاصته.\n"
+                        "3. أخرج **البحث النهائي الكامل الموحّد مباشرةً** من أوله إلى آخر حاشية فيه، ولا تُشِر أبدًا في النص إلى وجود مراجعة صامتة أو ناقد أو مسودة سابقة."
+                    )
+                    repair_msgs = list(dialog_msgs) + [
+                        {"role": "assistant", "content": reply_text},
+                        {"role": "user", "content": "\n".join(_lines_dir)},
+                    ]
+                    t_rep0 = time.monotonic()
+                    rep_out = _mcp_model_loop(
+                        key=api_key,
+                        model=leader_model,
+                        request=request,
+                        messages=repair_msgs,
+                        tools=tools,
+                        mapping=mapping,
+                        thinking_level=leader_thinking,
+                        guidance=unified_guidance,
+                        max_rounds=5,
+                        temperature=float(req.temperature if req.temperature is not None else 0.2),
+                        enforced_death_min=death_min,
+                        enforced_death_max=death_max,
+                        research_depth=depth_norm,
+                        tavily_key=tavily_key or None,
+                        collect_citations=True,
+                        seed_citations=cits_collected,
+                    )
+                    rep_sec = round(time.monotonic() - t_rep0, 1)
+                    revised_text = _strip_procedural_meta_sections(rep_out.get("text") or "")
+                    # حارس أمان: لا نقبل النسخة المعدّلة إلا إذا كانت مكتملة ولا تقل عن 72% من المسودة الأصلية
+                    if revised_text and len(revised_text) >= int(len(reply_text) * 0.72):
+                        reply_text = revised_text
+                        cits_collected = list(rep_out.get("citations") or cits_collected)
+                        _base_rnd = len(combined_round_log)
+                        for _rr in (rep_out.get("round_log") or []):
+                            _rr_copy = dict(_rr)
+                            _rr_copy["round"] = _base_rnd + int(_rr.get("round") or 1)
+                            _rr_copy["tools"] = [f"استدراك صامت: {t}" if t == "كتابة الجواب" else t for t in (_rr.get("tools") or [])]
+                            combined_round_log.append(_rr_copy)
+                        pre_critic_meta["repaired"] = True
+                        pre_critic_meta["repair_sec"] = rep_sec
+                        pre_critic_meta["repair_rounds"] = int(rep_out.get("rounds") or 0)
+                        stages_used.append(f"تعقب صامت قبل العرض ({pre_critic_meta['model']})")
+                        print(
+                            f"🛡️ [Silent Pre-Repair] أُصلحت المسودة في {rep_sec}ث "
+                            f"({rep_out.get('rounds', 0)} جولات، {len(reply_text.split())} كلمة)",
+                            flush=True,
+                        )
+                    else:
+                        print(
+                            f"🛡️ [Silent Pre-Repair] أُبقيت المسودة الأصلية أمانًا (طول المعدّل {len(revised_text)} مقابل {len(reply_text)})",
+                            flush=True,
+                        )
+                else:
+                    stages_used.append(f"اجتياز التعقب الصامت ({_c_score}/100)")
+        except Exception as exc:
+            print(f"🛡️ [Silent Pre-Critic] تعذر التعقب الصامت ({exc}) — استمرار بالمسودة الأصلية", flush=True)
+
     _unres, _pstats = 0, {}
     if want_print and reply_text:
         try:
@@ -32415,27 +32784,46 @@ def _run_unified_mcp_research(
         except Exception as exc:
             print(f"🖨 [Unified MCP Print] تعذرت الطباعة ({exc}) — أُبقي الأصل", flush=True)
 
-    cits_collected = list(out.get("citations") or [])
     dur_ms = int((time.monotonic() - t0) * 1000)
     audit_obj = _build_research_audit(
         reply_text,
-        round_log=out.get("round_log"),
+        round_log=combined_round_log,
         print_stats=_pstats,
         unresolved=_unres,
         duration_sec=round(dur_ms / 1000.0, 1),
         model=leader_model,
-        stages=["محرك MCP الموحد", depth_norm],
+        stages=stages_used,
     )
+    if pre_critic_meta:
+        audit_obj["pre_display_critique"] = pre_critic_meta
+        if pre_critic_meta.get("repaired"):
+            audit_obj.setdefault("successes", []).insert(0, {
+                "title": f"تعقب علمي صامت قبل العرض وإصلاح فوري ({pre_critic_meta['model']})",
+                "detail": (
+                    f"دقّق {pre_critic_meta['model']} المسودة الأولى صامتًا ({pre_critic_meta['draft_score']}/100) "
+                    f"واستدرك النموذج القائد {pre_critic_meta['gaps_count'] + pre_critic_meta['attribution_notes_count']} ملاحظة مباشرة من الشاملة "
+                    f"قبل عرض البحث ({pre_critic_meta['critic_sec']}ث نقد + {pre_critic_meta['repair_sec']}ث إصلاح). "
+                    "ويمكنك تشغيل «التعقب العلمي» مرة أخرى بعد العرض للتحقق المستقل."
+                ),
+            })
+        else:
+            audit_obj.setdefault("successes", []).insert(0, {
+                "title": f"اجتياز التعقب العلمي الصامت قبل العرض ({pre_critic_meta['draft_score']}/100)",
+                "detail": (
+                    f"راجع {pre_critic_meta['model']} البحث صامتًا قبل العرض في {pre_critic_meta['critic_sec']}ث "
+                    f"ولم يرصد فجوات جوهرية تستدعي تعديلًا ({pre_critic_meta['verdict'][:140]})."
+                ),
+            })
     if tid:
         _trace_event(
             tid, stage="done", action="completed",
-            label=f"اكتمل البحث بالمحرك الموحد في {round(dur_ms / 1000.0, 1)}ث ({out.get('rounds', 0)} جولات، {len(cits_collected)} شاهدًا)",
+            label=f"اكتمل البحث بالمحرك الموحد في {round(dur_ms / 1000.0, 1)}ث ({len(combined_round_log)} جولات، {len(cits_collected)} شاهدًا)",
             model=leader_model,
             latency_ms=float(dur_ms),
         )
     print(
         f"⚡ [Unified MCP Done] «{group_name}» ({leader_model}) في {round(dur_ms / 1000.0, 1)}ث — "
-        f"{out.get('rounds', 0)} جولات، {len(cits_collected)} شاهدًا، {len(reply_text.split())} كلمة",
+        f"{len(combined_round_log)} جولات، {len(cits_collected)} شاهدًا، {len(reply_text.split())} كلمة",
         flush=True,
     )
     return {
@@ -47865,6 +48253,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     execution_mode = str(spec.get("execution_mode") or "unified_mcp").strip().lower()
     if execution_mode not in ("unified_mcp", "multi_agent"):
         execution_mode = "unified_mcp"
+    silent_pre_critic = bool(spec.get("silent_pre_critic", True)) if execution_mode == "unified_mcp" else False
 
     domain_opts = [str(x).strip().lower() for x in (spec.get("domain_options") or []) if str(x).strip()]
     domain_custom = str(spec.get("domain_custom") or "").strip()
@@ -48433,14 +48822,17 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "issue_briefing": issue_briefing,
         "output_format": output_format,
         "execution_mode": execution_mode,
+        "silent_pre_critic": silent_pre_critic,
+        "silent_critic_model": "google/gemini-4-neon",
     }
 
     _eff_dispatch_engine = "unified_mcp" if execution_mode == "unified_mcp" else "mcp"
     unique_models = list(dict.fromkeys([a["model"] for a in full_agents_list if a.get("model")]))
     group_id = f"group_mcp_eng_{ts_id}"
     group_desc = (
-        f"محرك MCP الموحد الخفيف لجميع الفنون: نموذج قائد واحد ({director_agent['model']}) يقود 6 أدوات شاملة عامة + توثيق حواشٍ حتمي "
-        f"({'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
+        f"محرك MCP الموحد الخفيف لجميع الفنون: نموذج قائد واحد ({director_agent['model']}) يقود 6 أدوات شاملة عامة"
+        + (" + تعقب علمي صامت قبل العرض (Gemini 4 Neon)" if silent_pre_critic else "")
+        + f" + توثيق حواشٍ حتمي ({'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
         if _eff_dispatch_engine == "unified_mcp" else
         f"فريق MCP هندسي متكامل: مدير مشروع + مدير أدوات + {len(workers)} وكيلًا تخصصيًا "
         f"({len(unique_models)} نماذج متنوعة حسب الاختصاص، {'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
@@ -48451,6 +48843,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "desc": group_desc,
         "description": group_desc,
         "dispatch_engine": _eff_dispatch_engine,
+        "silent_pre_critic": silent_pre_critic,
         "death_min": death_min,
         "death_max": death_max,
         "event_year_min": event_year_min,
