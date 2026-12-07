@@ -269,6 +269,7 @@
         depth: 'detailed',
         pace: 'balanced',
         execution_mode: 'unified_mcp',
+        pre_research_plan: true,
         silent_pre_critic: true,
         domain_options: ['comparative'],
         domain_custom: '',
@@ -955,6 +956,7 @@
         { id: 'multi_agent', icon: '👥', label: 'فريق الوكلاء المتعددين (خيار متقدم)', desc: 'توزيع العمل على عدة وكلاء تخصصيين متوازين مع مدير مشروع (مناسب للمقارنات المذهبية الواسعة عند الحاجة).' },
       ];
       const curEng = sp.execution_mode || 'unified_mcp';
+      const prePlanOn = (sp.pre_research_plan !== false);
       const preCriticOn = (sp.silent_pre_critic !== false);
       return `
         <div class="mcpe-step-head">
@@ -972,13 +974,20 @@
           `).join('')}
         </div>
         ${curEng === 'unified_mcp' ? `
-        <div style="margin-top:12px;">
-          <button type="button" class="mcpe-choice-card ${preCriticOn ? 'is-selected' : ''}" style="width:100%;text-align:right;" onclick="mcpEngSetField('silent_pre_critic', ${preCriticOn ? 'false' : 'true'}, true)">
+        <div class="mcpe-cards-grid cols-2" style="margin-top:12px;">
+          <button type="button" class="mcpe-choice-card ${prePlanOn ? 'is-selected' : ''}" style="text-align:right;" onclick="mcpEngSetField('pre_research_plan', ${prePlanOn ? 'false' : 'true'}, true)">
+            <div class="mcpe-check-row">
+              <span>${prePlanOn ? '☑' : '☐'}</span>
+              <strong>🧭 خطة ومراسي قبلية + قوالب وأدوات الفن (Gemini 4 Neon)</strong>
+            </div>
+            <small>يمسح فهارس أمهات الفن في الشاملة (&lt;0.5ث) ويرسم خطة ومراسي المذاهب والأدلة وثمرة الخلاف قبل بدء البحث ليخرج رصينًا من الجولة الأولى.</small>
+          </button>
+          <button type="button" class="mcpe-choice-card ${preCriticOn ? 'is-selected' : ''}" style="text-align:right;" onclick="mcpEngSetField('silent_pre_critic', ${preCriticOn ? 'false' : 'true'}, true)">
             <div class="mcpe-check-row">
               <span>${preCriticOn ? '☑' : '☐'}</span>
-              <strong>🛡️ التعقب العلمي الصامت قبل العرض (Gemini 4 Neon) — موصى به</strong>
+              <strong>🛡️ تعقب علمي صامت قبل العرض (Gemini 4 Neon)</strong>
             </div>
-            <small>يدقّق Gemini 4 Neon المسودة الأولى صامتًا (اكتمال المذاهب والمصادر، اتساق النِّسب، وسدّ الفجوات) ويسلّمها للنموذج القائد لإصلاحها مباشرة من الشاملة قبل عرض البحث — مع بقاء «التعقب العلمي» بعد العرض متاحًا مستقلًا.</small>
+            <small>يدقّق المسودة صامتًا بعد التحرير ويسدّ أي فجوة أو اضطراب نسبة مباشرة من الشاملة قبل العرض — مع بقاء «التعقب العلمي» بعد العرض متاحًا مستقلًا.</small>
           </button>
         </div>` : ''}
         <div class="mcpe-section-label" style="margin-top:16px;">سعة البحث:</div>
