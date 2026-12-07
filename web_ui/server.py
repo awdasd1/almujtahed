@@ -4199,6 +4199,18 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         ).strip(" ،,-–—")
         try:
             _idc = _book_identity_resolve(_key_for_ident or key)
+            # إذا بدأت الإحالة بواو العطف المتصلة بعد فاصلة منقوطة («؛ ونفائس الأصول...») ولم تُحسم بالواو،
+            # نجرب فحص الهوية بلا الواو البادئة (ولا نمسّ الكتب التي تبدأ أصلًا بالواو كـ«وفيات الأعيان» لأنها تُحسم أولًا) (1.14.2).
+            if (
+                _idc.get("status") != "resolved"
+                and (_key_for_ident or key).startswith("و")
+                and len((_key_for_ident or key)) >= 5
+            ):
+                _kfi_no_waw = (_key_for_ident or key)[1:].lstrip()
+                _idc_nw = _book_identity_resolve(_kfi_no_waw)
+                if _idc_nw.get("status") == "resolved" and float(_idc_nw.get("confidence") or 0) >= 0.90:
+                    _idc = _idc_nw
+                    _key_for_ident = _kfi_no_waw
             if _idc.get("status") == "candidates" and _idc.get("candidates"):
                 # 1) تطابق العنوان الدقيق الكامل مع أحد المرشحين (مثل «الإحكام في أصول الأحكام - الآمدي»
                 #    تمييزًا له عن «الإحكام في أصول الأحكام - ابن حزم») — حسم فوري 100% (1.13.9).
@@ -28869,25 +28881,35 @@ def _verify_and_repair_footnote_context(
     for m in li_re.finditer(tail_html):
         fn_n = int(m.group(2))
         inner = m.group(3)
-        sm = span_re.search(inner)
-        if not sm:
+        spans = list(span_re.finditer(inner))
+        if not spans:
             continue
-        attrs = sm.group(1)
-        mb = re.search(r'data-book-id="(\d+)"', attrs)
-        mp = re.search(r'data-part="([^"]*)"', attrs)
-        mpg = re.search(r'data-page="([^"]*)"', attrs)
-        if not (mb and mpg and mpg.group(1).strip()):
+        first_bid, first_part, first_page, first_raw = 0, "", "", ""
+        combined_bodies: List[str] = []
+        for idx_sp, sm in enumerate(spans[:6]):
+            attrs = sm.group(1)
+            mb = re.search(r'data-book-id="(\d+)"', attrs)
+            mp = re.search(r'data-part="([^"]*)"', attrs)
+            mpg = re.search(r'data-page="([^"]*)"', attrs)
+            if not (mb and mpg and mpg.group(1).strip()):
+                continue
+            bid = int(mb.group(1))
+            part = (mp.group(1) if mp else "").strip()
+            page = mpg.group(1).strip()
+            raw_page = _read_page(bid, part, page)
+            if idx_sp == 0:
+                first_bid, first_part, first_page, first_raw = bid, part, page, raw_page
+            if raw_page:
+                combined_bodies.append(raw_page)
+        if not first_bid:
             continue
-        bid = int(mb.group(1))
-        part = (mp.group(1) if mp else "").strip()
-        page = mpg.group(1).strip()
-        raw_page = _read_page(bid, part, page)
+        merged_raw = "\n".join(combined_bodies) if combined_bodies else first_raw
         fn_info[fn_n] = {
-            "bid": bid,
-            "part": part,
-            "page": page,
-            "body": raw_page,
-            "body_norm": _fold(raw_page) if raw_page else "",
+            "bid": first_bid,
+            "part": first_part,
+            "page": first_page,
+            "body": first_raw,
+            "body_norm": _fold(merged_raw) if merged_raw else "",
         }
     if not fn_info:
         return text_html, stats
@@ -29366,12 +29388,15 @@ def _build_research_audit(
         eff_score -= min(25, tool_errors * 12)
         eff_score = max(10, min(100, round(eff_score)))
     elif _is_unified_mcp and rounds_count > 0:
-        # محرك MCP الموحد يعتمد 6 أدوات عامة (بلا دوسيه مخصص لفن واحد) وقد يحتاج 6–10 جولات للاستيعاب
+        # محرك MCP الموحد يعتمد أدوات عامة + خطة قبلية وتعقب صامت؛ نُقيّم كفاءة جولات البحث الأساسية
+        # دون معاقبة جولات الاستدراك الصامت التي ترفع جودة البحث (v1.14.2)
+        _has_silent_rep = any("تعقب صامت" in str(s) for s in (stages or []))
+        _eff_rounds_cap = 15 if _has_silent_rep else 10
         eff_score = 96
-        if rounds_count > 10:
-            eff_score -= min(24, (rounds_count - 10) * 5)
+        if rounds_count > _eff_rounds_cap:
+            eff_score -= min(24, (rounds_count - _eff_rounds_cap) * 5)
         eff_score -= min(25, tool_errors * 12)
-        if duration_sec and duration_sec > 360:
+        if duration_sec and duration_sec > (480 if _has_silent_rep else 360):
             eff_score -= 6
         eff_score = max(20, min(100, round(eff_score)))
     elif rounds_count > 0:
@@ -32663,10 +32688,27 @@ def _pre_research_blueprint(
     toc_anchors: List[Dict[str, Any]] = []
     if discipline and discipline.get("shamela_category"):
         try:
-            # اختصار السؤال إلى أهم 5 كلمات دلالية لمسح الفهارس
+            # اختصار السؤال إلى أهم الكلمات الدلالية لمسح الفهارس مع تطبيع المرادفات الأصولية/الفقهية الشائعة (v1.14.2)
             _q_words = [w for w in re.split(r"[\s،,؟?؛:.()\[\]«»\"'—-]+", q_str) if len(w) >= 3]
-            _toc_stop = {"بحث", "ابحث", "مسألة", "مساله", "تحقيق", "تحرير", "بيان", "حكم", "مقارن", "علمي", "شامل", "حول", "بين", "عند", "في", "من", "على", "عن", "هل", "وما", "كيف", "أريد", "اريد"}
-            _q_core = [w for w in _q_words if w not in _toc_stop][:5]
+            _toc_stop = {
+                "بحث", "ابحث", "مسألة", "مساله", "تحقيق", "تحرير", "بيان", "حكم", "مقارن", "علمي", "شامل",
+                "حول", "بين", "عند", "في", "من", "على", "عن", "هل", "وما", "كيف", "أريد", "اريد",
+                "بالتفصيل", "تفصيل", "مفصل", "بالتحقيق", "مع", "ثمرة", "الخلاف", "المسألة", "المساله",
+                "القول", "الأقوال", "دراسة", "تأصيلية", "تأصيل", "موسع", "موسعة", "عرض", "مناقشة",
+            }
+            _syn_map = {
+                "الامتثال": "الفعل", "امتثال": "الفعل", "الاداء": "الفعل", "الأداء": "الفعل",
+                "التمكن": "وقت", "تمكن": "وقت", "الوقوع": "الفعل",
+            }
+            _q_core: List[str] = []
+            for w in _q_words:
+                if w in _toc_stop:
+                    continue
+                w2 = _syn_map.get(w, w)
+                if w2 not in _q_core:
+                    _q_core.append(w2)
+                if len(_q_core) >= 4:
+                    break
             _toc_q = " ".join(_q_core) if _q_core else q_str[:60]
             _ts = shamela_local_mcp.search_toc_across_books(
                 query=_toc_q,
@@ -32678,6 +32720,18 @@ def _pre_research_blueprint(
             )
             if _ts.get("status") == "ok":
                 toc_anchors = list(_ts.get("results") or [])[:16]
+            # خط رجعة مرن: إن لم يطابق التركيب، نجرب أول كلمتين جوهريتين (مثل «النسخ قبل» أو «النسخ الفعل»)
+            if not toc_anchors and len(_q_core) >= 2:
+                _ts2 = shamela_local_mcp.search_toc_across_books(
+                    query=" ".join(_q_core[:2]),
+                    category=discipline["shamela_category"],
+                    death_min=death_min,
+                    death_max=death_max,
+                    max_hits=16,
+                    per_book_limit=2,
+                )
+                if _ts2.get("status") == "ok":
+                    toc_anchors = list(_ts2.get("results") or [])[:16]
         except Exception as _te:
             print(f"🧭 [Pre-Blueprint TOC] تعذر المسح المبدئي: {_te}", flush=True)
 
@@ -33157,28 +33211,25 @@ def _run_unified_mcp_research(
                             detail=pre_critic_meta["verdict"][:180],
                         )
                     _lines_dir = [
-                        f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث على المستخدم (تقييم المسودة الأولى: {_c_score}/100).",
-                        "مهمتك الآن إصلاح الملاحظات الحقيقية الآتية ودمجها بسلاسة في نسخة نهائية أقوى وأتمّ، "
-                        "مع استخدام أدوات الشاملة المتاحة لك (`list_books`, `search_library`, `search_in_book`, `read_pages_batch`, `scan_books_exhaustive`) "
-                        "لفتح أي مصدر أصيل ناقص والتحقق الحرفي من نصوصه وأرقام صفحاته (ممنوع اختراع أي نقل أو رقم صفحة!):",
+                        f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث (تقييم المسودة الأولى: {_c_score}/100).",
+                        "مهمتك السريعة الآن (الإصلاح الموضعي بلا إعادة كتابة البحث كله!):",
+                        "1. استعمل أدوات الشاملة المتاحة لك (`list_books`, `search_toc_across_books`, `search_library`, `search_in_book`, `read_pages_batch`) لجلب النصوص الأصلية الناقصة والتحقق من أرقام صفحاتها حرفيًا (ممنوع اختراع أي نص أو صفحة!).",
+                        "2. بدل أن تعيد كتابة كامل البحث (5000 كلمة)، أخرج فقط **«حزمة التعديلات والاستدراكات الموضعية»** بصيغة واضحة ومباشرة تشمل:",
+                        "   - **التصويبات النصية الدقيقة** (العبارة القديمة ← العبارة المصوّبة، مثل تصحيح اسم علم أو توحيد نسبة مذهب بين صلب البحث والخلاصة).",
+                        "   - **الفقرات الاستدراكية الجاهزة للإدراج** (مكتوبة بنفس الأسلوب الأكاديمي وموثقة بالإحالات القياسية الحرفية من الشاملة، مع تحديد اسم المبحث الذي تُدرج فيه).",
                     ]
                     if _gaps:
                         _lines_dir.append("\n### فجوات علمية يلزم سدّها من الشاملة:")
                         _lines_dir.extend(f"- {g}" for g in _gaps)
                     if _attr:
-                        _lines_dir.append("\n### ملاحظات دقة النسبة والاتساق الداخلي (أصلحها ووحّد النسبة بين المتن والخلاصة):")
+                        _lines_dir.append("\n### ملاحظات دقة النسبة والاتساق الداخلي:")
                         _lines_dir.extend(f"- {a}" for a in _attr)
                     if _steps:
                         _lines_dir.append("\n### خطوات الاستدراك المطلوبة:")
                         _lines_dir.extend(f"- {s}" for s in _steps)
-                    if _strengths:
-                        _lines_dir.append("\n### نقاط قوة قائمة حافظ عليها كاملة دون اختصار:")
-                        _lines_dir.extend(f"- {st}" for st in _strengths)
                     _lines_dir.append(
-                        "\n### شروط إخراج النسخة النهائية:\n"
-                        "1. حافظ على كامل متن المسودة القوي وجميع نقولها الصحيحة وحواشيها الموثقة (لا تختصر البحث ولا تحذف مباحثه).\n"
-                        "2. أضف الاستدراكات الجديدة موثقةً بأرقام أجزائها وصفحاتها الحرفية من الشاملة، وصحّح أي تناقض بين صلب البحث وخلاصته.\n"
-                        "3. أخرج **البحث النهائي الكامل الموحّد مباشرةً** من أوله إلى آخر حاشية فيه، ولا تُشِر أبدًا في النص إلى وجود مراجعة صامتة أو ناقد أو مسودة سابقة."
+                        "\nمهم جدًا للسرعة: لا تُعد كتابة البحث كاملًا! أخرج فقط التصويبات والفقرات الجديدة الموثّقة "
+                        "وسيقوم محرّر الدمج السريع بإدراجها بدقة في المسودة الأصلية مع الحفاظ على جميع نقولك الصحيحة وحواشيك."
                     )
                     repair_msgs = list(dialog_msgs) + [
                         {"role": "assistant", "content": reply_text},
@@ -33192,7 +33243,7 @@ def _run_unified_mcp_research(
                         messages=repair_msgs,
                         tools=tools,
                         mapping=mapping,
-                        thinking_level=leader_thinking,
+                        thinking_level="low",
                         guidance=unified_guidance,
                         max_rounds=5,
                         temperature=float(req.temperature if req.temperature is not None else 0.2),
@@ -33203,10 +33254,55 @@ def _run_unified_mcp_research(
                         collect_citations=True,
                         seed_citations=cits_collected,
                     )
+                    patch_text = _strip_procedural_meta_sections(rep_out.get("text") or "")
+                    revised_text = ""
+                    # إذا أعاد القائد بحثًا كاملًا مباشرًا (≥80% من الأصل) نقبله مباشرة؛
+                    # وإلا ندمج حزمة الاستدراكات الموضعية عبر google/gemini-3.8-flash فائق السرعة (~15ث بدل 198ث!)
+                    if patch_text and len(patch_text) >= int(len(reply_text) * 0.80):
+                        revised_text = patch_text
+                    elif patch_text and len(patch_text) >= 180:
+                        if tid:
+                            _trace_event(
+                                tid, stage="critic", action="silent_fast_merge",
+                                label="دمج سريع للاستدراكات الموضعية في البحث النهائي (Gemini Flash)",
+                                model="google/gemini-3.8-flash",
+                            )
+                        _merge_sys = (
+                            "أنت محرر دمج علمي فائق الدقة. لديك (1) مسودة بحث كاملة موثّقة، و(2) حزمة تعديلات واستدراكات موضعية موثقة من الشاملة.\n"
+                            "مهمتك إخراج **البحث النهائي الكامل الموحّد** بتنسيق HTML الأكاديمي نفسه:\n"
+                            "- حافظ على كامل نص المسودة الأصلية وجميع فقراتها ونقولها الصحيحة وحواشيها دون أي اختصار أو حذف!\n"
+                            "- نفّذ كل تصويب لفظي أو علمي في موضعه بدقة (في صلب البحث والخلاصة معًا).\n"
+                            "- أدرج الفقرات الاستدراكية الجديدة في مباحثها المناسبة وأضف حواشيها الموثقة مع ضبط تسلسل أرقام الحواشي <sup><small>(١)</small></sup> و<ol><li id=\"fn1\">... بدقة تامة.\n"
+                            "- لا تُشِر أبدًا في النص إلى وجود مراجعة أو استدراك أو مسودة سابقة، وادخل في البحث مباشرةً."
+                        )
+                        _merge_user = (
+                            f"### المسودة الأصلية الكاملة:\n{reply_text}\n\n"
+                            f"### حزمة التصويبات والاستدراكات الموضعية الواجب دمجها بدقة:\n{patch_text}"
+                        )
+                        for _m_cand in ("google/gemini-3.8-flash", "google/gemini-4-neon"):
+                            try:
+                                _merged = call_openrouter_raw(
+                                    model_id=_m_cand,
+                                    messages=[
+                                        {"role": "system", "content": _merge_sys},
+                                        {"role": "user", "content": _merge_user},
+                                    ],
+                                    api_key=api_key,
+                                    temperature=0.1,
+                                    max_tokens=resolve_model_max_output_tokens(_m_cand),
+                                    timeout=120,
+                                    thinking_level="minimal",
+                                ) or ""
+                                _merged = _strip_procedural_meta_sections(_merged)
+                                if _merged and len(_merged) >= int(len(reply_text) * 0.85):
+                                    revised_text = _merged
+                                    print(f"⚡ [Fast Patch Merge] دُمجت الاستدراكات بنجاح عبر {_m_cand} ({len(revised_text.split())} كلمة)", flush=True)
+                                    break
+                            except Exception as _me:
+                                print(f"⚡ [Fast Patch Merge] تعذر {_m_cand}: {_me}", flush=True)
                     rep_sec = round(time.monotonic() - t_rep0, 1)
-                    revised_text = _strip_procedural_meta_sections(rep_out.get("text") or "")
-                    # حارس أمان: لا نقبل النسخة المعدّلة إلا إذا كانت مكتملة ولا تقل عن 72% من المسودة الأصلية
-                    if revised_text and len(revised_text) >= int(len(reply_text) * 0.72):
+                    # حارس أمان: لا نقبل النسخة المعدّلة إلا إذا كانت مكتملة ولا تقل عن 80% من المسودة الأصلية
+                    if revised_text and len(revised_text) >= int(len(reply_text) * 0.80):
                         reply_text = revised_text
                         cits_collected = list(rep_out.get("citations") or cits_collected)
                         _base_rnd = len(combined_round_log)
