@@ -12071,6 +12071,18 @@ async def get_book_page(
 
     raw_body = page_data.get("body", "")
     clean_body = re.sub(r"<[^>]+>", "", raw_body).strip()
+    if not clean_body and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            rem_pg = await asyncio.to_thread(
+                _shamela_remote_client.reader_page_remote,
+                book_id=book_id, book_title=book_title, rel_path=rel_path,
+                part=part, page_num=page_num, seq=seq,
+                highlight=highlight, strict=strict_mode,
+            )
+            if rem_pg and (rem_pg.get("body") or rem_pg.get("missing")):
+                return rem_pg
+        except Exception:
+            pass
     quote_words = _quote_words(highlight or "")
     if quote_words and page_num is not None and not _body_matches_quote(clean_body, quote_words) and idx.get("virtual"):
         _cand = [i for i, c in enumerate(entries)
@@ -12616,6 +12628,17 @@ async def get_book_surrounding_pages(
         annalistic = find_annalistic_year_backtrack(resolved_rel, b_title, p_str, p_int, max_back=40)
     except Exception:
         annalistic = None
+    if not any((p.get("body") or "").strip() for p in pages) and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            rem_sp = await asyncio.to_thread(
+                _shamela_remote_client.reader_surrounding_pages_remote,
+                book_id=book_id, book_title=book_title, rel_path=rel_path,
+                part=part, page_num=page_num, before=before, after=after,
+            )
+            if rem_sp and any((p.get("body") or "").strip() for p in (rem_sp.get("pages") or [])):
+                return rem_sp
+        except Exception:
+            pass
     return {
         "book_title": b_title,
         "author": b_author,
