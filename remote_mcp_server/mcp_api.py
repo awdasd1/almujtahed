@@ -54,6 +54,9 @@ if os.environ.get("SHAMELA_DB_PATH"):
         slm.DB_PATH = _db
 
 # ── إعدادات الأمان والسرعة ────────────────────────────────────────────────────
+PUBLIC_ACCESS = os.environ.get("REMOTE_SHAMELA_PUBLIC_ACCESS", "1").strip().lower() not in ("0", "false", "no", "off")
+PUBLIC_RPM = int(os.environ.get("REMOTE_SHAMELA_PUBLIC_RPM", "90"))
+PUBLIC_HEAVY_RPM = int(os.environ.get("REMOTE_SHAMELA_PUBLIC_HEAVY_RPM", "6"))
 DEFAULT_RPM = int(os.environ.get("REMOTE_SHAMELA_RPM", "240"))
 HEAVY_RPM = int(os.environ.get("REMOTE_SHAMELA_HEAVY_RPM", "24"))
 MAX_HEAVY_CONCURRENCY = max(1, int(os.environ.get("REMOTE_SHAMELA_MAX_HEAVY", "6")))
@@ -127,23 +130,44 @@ def _load_tokens() -> Dict[str, Dict[str, Any]]:
     return out
 
 
-def _verify_token(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+def _client_ip(request: Request) -> str:
+    xff = (request.headers.get("x-forwarded-for") or "").strip()
+    if xff:
+        return xff.split(",")[0].strip() or "unknown"
+    xri = (request.headers.get("x-real-ip") or "").strip()
+    if xri:
+        return xri
+    return (request.client.host if request.client else "") or "unknown"
+
+
+def _verify_token(request: Request, authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
     tokens = _load_tokens()
+    auth_raw = (authorization or "").strip()
+    if auth_raw and auth_raw.lower().startswith("bearer "):
+        cand = auth_raw[7:].strip()
+        if cand:
+            for tok, meta in tokens.items():
+                if hmac.compare_digest(cand, tok):
+                    return {
+                        "token_id": meta["label"],
+                        "rpm": meta["rpm"],
+                        "heavy_rpm": meta["heavy_rpm"],
+                        "auth_mode": "token",
+                    }
+            raise HTTPException(status_code=403, detail="رمز الوصول غير صالح أو موقوف.")
+
+    if PUBLIC_ACCESS:
+        ip = _client_ip(request)
+        return {
+            "token_id": f"ip:{ip}",
+            "rpm": PUBLIC_RPM,
+            "heavy_rpm": PUBLIC_HEAVY_RPM,
+            "auth_mode": "public",
+        }
+
     if not tokens:
         raise HTTPException(status_code=503, detail="لم يُضبط أي مفتاح وصول على خادم الشاملة البعيد.")
-    if not authorization or not authorization.lower().startswith("bearer "):
-        raise HTTPException(status_code=401, detail="مطلوب رمز وصول Bearer صالح.")
-    cand = authorization[7:].strip()
-    matched_tok = None
-    matched_meta = None
-    for tok, meta in tokens.items():
-        if hmac.compare_digest(cand, tok):
-            matched_tok = tok
-            matched_meta = meta
-            break
-    if not matched_tok or not matched_meta:
-        raise HTTPException(status_code=403, detail="رمز الوصول غير صالح أو موقوف.")
-    return {"token_id": matched_meta["label"], "rpm": matched_meta["rpm"], "heavy_rpm": matched_meta["heavy_rpm"]}
+    raise HTTPException(status_code=401, detail="مطلوب رمز وصول Bearer صالح.")
 
 
 def _check_rate(token_info: Dict[str, Any], heavy: bool = False) -> None:
@@ -153,6 +177,10 @@ def _check_rate(token_info: Dict[str, Any], heavy: bool = False) -> None:
     cutoff = now - 60.0
     buckets = _heavy_buckets if heavy else _rate_buckets
     with _rate_lock:
+        if len(buckets) > 2000:
+            stale = [k for k, v in buckets.items() if not v or v[-1] < cutoff]
+            for k in stale:
+                buckets.pop(k, None)
         dq = buckets.setdefault(tid, deque())
         while dq and dq[0] < cutoff:
             dq.popleft()
@@ -261,6 +289,7 @@ def health() -> Dict[str, Any]:
         "status": "ok",
         "service": "almoghni-remote-shamela-mcp",
         "mode": "read_only_zero_query_log",
+        "public_access": PUBLIC_ACCESS,
         "books_indexed": books_count,
         "fts_ready": fts_ok,
         "data_dir_exists": bool(getattr(slm, "SHAMELA_DATA_DIR", None) and Path(slm.SHAMELA_DATA_DIR).is_dir()),

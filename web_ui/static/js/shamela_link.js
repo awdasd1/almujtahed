@@ -251,7 +251,9 @@ async function loadRemoteShamelaConfig() {
     if (urlEl && cfg.url) urlEl.value = cfg.url;
     if (tokEl) {
       tokEl.value = '';
-      tokEl.placeholder = cfg.has_token ? '•••••••• (مفتاح محفوظ — اتركه فارغًا للإبقاء عليه)' : 'almoghni_...';
+      tokEl.placeholder = cfg.has_token
+        ? '•••••••• (مفتاح اختياري محفوظ — اتركه فارغًا للإبقاء عليه)'
+        : 'اختياري — اتركه فارغًا للاتصال المفتوح المباشر';
     }
     if (badge) {
       if (cfg.active) {
@@ -317,7 +319,8 @@ async function testRemoteShamelaConnection() {
       const bks = Number(h.books_indexed || 0).toLocaleString('en-US');
       if (noteEl) {
         noteEl.style.color = '#0b6b43';
-        noteEl.textContent = `✅ اتصال سليم ومشفّر (${res.latency_ms} مللي ثانية) · ${bks} كتاب مفهرس · وضع قراءة فقط بلا تسجيل استعلامات${res.auth_ok ? ' · مفتاح الوصول معتمد' : ''}.`;
+        const authTag = res.public_access ? ' · وصول مفتوح بلا مفتاح' : (res.auth_ok ? ' · مفتاح الوصول معتمد' : '');
+        noteEl.textContent = `✅ اتصال سليم ومشفّر (${res.latency_ms} مللي ثانية) · ${bks} كتاب مفهرس · قراءة فقط بلا تسجيل استعلامات${authTag}.`;
       }
       if (badge && res.auth_ok) {
         badge.textContent = `متصل ⚡ (${res.latency_ms}ms)`;

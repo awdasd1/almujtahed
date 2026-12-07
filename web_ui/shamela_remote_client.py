@@ -125,7 +125,7 @@ def public_config() -> Dict[str, Any]:
 
 
 def is_remote_enabled() -> bool:
-    return _STATE["mode"] in ("hybrid", "remote_only") and bool(_STATE["url"]) and bool(_STATE["token"])
+    return _STATE["mode"] in ("hybrid", "remote_only") and bool(_STATE["url"])
 
 
 def _get_http() -> requests.Session:
@@ -136,7 +136,8 @@ def _get_http() -> requests.Session:
             adapter = HTTPAdapter(pool_connections=16, pool_maxsize=24)
             sess.mount("https://", adapter)
             sess.mount("http://", adapter)
-            sess.headers.update({"Authorization": f"Bearer {_STATE['token']}"})
+            if _STATE.get("token"):
+                sess.headers.update({"Authorization": f"Bearer {_STATE['token']}"})
             _CLIENT = sess
         return _CLIENT
 
@@ -163,22 +164,23 @@ def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -
             h_data = h.json()
             auth_ok = False
             auth_err = ""
-            if t:
-                tr = cli.post(
-                    f"{u}/v1/tool",
-                    headers={"Authorization": f"Bearer {t}"},
-                    json={"name": "list_books", "args": {"limit": 1}},
-                    timeout=(6.0, 12.0),
-                )
-                if tr.status_code == 200:
-                    auth_ok = True
-                else:
-                    auth_err = f"HTTP {tr.status_code}"
+            req_hdrs = {"Authorization": f"Bearer {t}"} if t else {}
+            tr = cli.post(
+                f"{u}/v1/tool",
+                headers=req_hdrs,
+                json={"name": "list_books", "args": {"limit": 1}},
+                timeout=(6.0, 12.0),
+            )
+            if tr.status_code == 200:
+                auth_ok = True
+            else:
+                auth_err = f"HTTP {tr.status_code}"
         ms = round((time.monotonic() - t0) * 1000, 1)
         return {
-            "ok": True if (not t or auth_ok) else False,
+            "ok": auth_ok,
             "health": h_data,
             "auth_ok": auth_ok,
+            "public_access": bool(h_data.get("public_access")),
             "auth_error": auth_err,
             "latency_ms": ms,
         }

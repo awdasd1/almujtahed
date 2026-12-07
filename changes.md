@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.14.9 (نسخة تجريبية)
+
+- **إتاحة خادم الشاملة السحابي `https://mcp.almoghni.ai/mcp` بوصول مفتوح بلا مفتاح (مثل الشاملة والخزانة) مع حماية Per-IP Rate Limit** (`remote_mcp_server/mcp_api.py`, `web_ui/shamela_remote_client.py`, `web_ui/static/js/shamela_link.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تفعيل الوصول العام المفتوح افتراضيًا على الخادم السحابي (`PUBLIC_ACCESS=1`) مع حدّ سرعة عادل لكل عنوان IP (`90` طلبًا/دقيقة للأدوات السريعة و`6` طلبات/دقيقة للجرد الثقيل `scan_books_exhaustive` مع عزل التزامن)، وبقاء دعم `Bearer Token` اختياريًا لرفع السقف عند الحاجة — ليعمل الربط في **Claude Desktop** و**المغني** بالرابط وحده (`https://mcp.almoghni.ai/mcp`) دون أي مفتاح أو ترويسات إضافية.
+  - جعل خانة مفتاح الوصول اختيارية في `shamela_remote_client.py` وفي بطاقة «المكتبة الشاملة السحابية السريعة» داخل الواجهة.
+
 ## 1.14.8 (نسخة تجريبية)
 
 - **تسريع بوابة التوثيق وختم الحواشي (`finalize_ms`) بـ Batch Prefetch متوازٍ + ضبط الحجم التحريري في الإغلاق الاضطراري** (`web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
