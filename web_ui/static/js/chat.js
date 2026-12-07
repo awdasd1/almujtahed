@@ -11994,6 +11994,11 @@ function summarizeToolOutput(name, output) {
       lines.push(`| ${entry.name || ''} | ${entry.year ?? ''} | ${entry.position || entry.القول || ''} |`);
     });
   }
+  if (output.markdown) {
+    lines.push('', String(output.markdown));
+  } else if (output.summary) {
+    lines.push('', String(output.summary));
+  }
   if (output.status === 'error' || output.message) {
     lines.push('', String(output.message || 'لم تُنتج الأداة رسماً من هذا النص.'));
   }

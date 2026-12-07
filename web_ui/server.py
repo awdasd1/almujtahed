@@ -40233,17 +40233,92 @@ def _tool_research_payload(tool: Dict[str, Any], text: str) -> Dict[str, Any]:
                 return parsed
         except Exception:
             pass
-    tested = (
-        _as_tool_dict(tool.get("mock_data"))
-        or _as_tool_dict(tool.get("mock_test_data"))
-        or _as_tool_dict(tool.get("example_input"))
-    )
-    payload = dict(tested)
+    # نُمرّر نص البحث الحقيقي أولًا بلا تلويثه بقيم mock_data الوهمية التي تخدع الأدوات
+    # وتجعلها تحسب المثال التجريبي بدل ناتج البحث الفعلي (v1.15.7)
+    code_str = str(tool.get("python_code") or tool.get("code") or "")
+    reads_text = bool(re.search(r"['\"](?:research_text|text|content|answer)['\"]", code_str))
+    payload: Dict[str, Any] = {}
+    if not reads_text:
+        tested = (
+            _as_tool_dict(tool.get("mock_data"))
+            or _as_tool_dict(tool.get("mock_test_data"))
+            or _as_tool_dict(tool.get("example_input"))
+        )
+        payload.update(tested)
     payload["research_text"] = stripped
     payload["text"] = stripped
     payload["content"] = stripped
     payload["answer"] = stripped
     return payload
+
+
+_AR_HIJRI_MONTHS_MAP = {
+    "محرم": 1, "المحرم": 1,
+    "صفر": 2,
+    "ربيع الأول": 3, "ربيع الاول": 3, "ربيع أول": 3, "ربيع اول": 3,
+    "ربيع الآخر": 4, "ربيع الاخر": 4, "ربيع الثاني": 4, "ربيع ثاني": 4,
+    "جمادى الأولى": 5, "جمادى الاولى": 5, "جمادي الأولى": 5, "جمادي الاولى": 5, "جمادى أولى": 5,
+    "جمادى الآخرة": 6, "جمادى الاخرة": 6, "جمادى الثانية": 6, "جمادى الثانيه": 6, "جمادي الآخرة": 6, "جمادي الثانية": 6,
+    "رجب": 7,
+    "شعبان": 8,
+    "رمضان": 9,
+    "شوال": 10,
+    "ذو القعدة": 11, "ذي القعدة": 11, "ذى القعدة": 11, "ذوالقعدة": 11,
+    "ذو الحجة": 12, "ذي الحجة": 12, "ذى الحجة": 12, "ذوالحجة": 12,
+}
+
+
+def _extract_hijri_events_for_tool(text: str) -> List[Dict[str, Any]]:
+    """استخراج كل التواريخ الهجرية المذكورة في نص البحث لتغذية الأدوات الفلكية/التاريخية تلقائيًا (v1.15.7)."""
+    plain = re.sub(r"<[^>]+>", " ", text or "")
+    plain = plain.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+    plain = re.sub(r"\s+", " ", plain).strip()
+    m_alt = "|".join(sorted((re.escape(k) for k in _AR_HIJRI_MONTHS_MAP), key=len, reverse=True))
+    events: List[Dict[str, Any]] = []
+    seen = set()
+
+    # 1) يوم + شهر + سنة (مثل: 29 رمضان 1445، سلخ شوال سنة 29، لليلتين بقيتا من رجب سنة 571)
+    pat_dmy = re.compile(
+        rf"(?:(?P<day>\d{{1,2}})|(?P<word_day>سلخ|لليلة\s+بقيت|لليلتين\s+بقيتا|النصف|منتصف|غرة|أول))\s+"
+        rf"(?:من\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)?\s*(?P<year>\d{{1,4}})\s*(?:هـ|ه\b)?",
+    )
+    for m in pat_dmy.finditer(plain):
+        yr = int(m.group("year"))
+        if not (1 <= yr <= 1550):
+            continue
+        mo = _AR_HIJRI_MONTHS_MAP.get(m.group("month"), 0)
+        if not mo:
+            continue
+        if m.group("day"):
+            dy = int(m.group("day"))
+        else:
+            wd = m.group("word_day") or ""
+            dy = 29 if "سلخ" in wd or "لليلة" in wd else (28 if "لليلتين" in wd else (14 if "نصف" in wd else 1))
+        if not (1 <= dy <= 30):
+            continue
+        k = (yr, mo, dy)
+        if k not in seen:
+            seen.add(k)
+            ctx = plain[max(0, m.start() - 55): min(len(plain), m.end() + 65)].strip()
+            events.append({"hijri_year": yr, "hijri_month": mo, "hijri_day": dy, "hijri_date": f"{yr:04d}-{mo:02d}-{dy:02d}", "context": ctx})
+
+    # 2) شهر + سنة (بدون يوم صريح: للكسوف نختبر يوم 29 وللخسوف يوم 14)
+    pat_my = re.compile(rf"(?:في\s+)?(?:شهر\s+)?(?P<month>{m_alt})\s*(?:سنة|عام|سنه)\s*(?P<year>\d{{1,4}})\s*(?:هـ|ه\b)?")
+    for m in pat_my.finditer(plain):
+        yr = int(m.group("year"))
+        mo = _AR_HIJRI_MONTHS_MAP.get(m.group("month"), 0)
+        if not (1 <= yr <= 1550) or not mo:
+            continue
+        if any(e["hijri_year"] == yr and e["hijri_month"] == mo for e in events):
+            continue
+        ctx = plain[max(0, m.start() - 65): min(len(plain), m.end() + 75)].strip()
+        dy = 14 if ("خسف" in ctx or "خسوف" in ctx) and ("كسف" not in ctx and "كسوف" not in ctx) else 29
+        k = (yr, mo, dy)
+        if k not in seen:
+            seen.add(k)
+            events.append({"hijri_year": yr, "hijri_month": mo, "hijri_day": dy, "hijri_date": f"{yr:04d}-{mo:02d}-{dy:02d}", "context": ctx})
+
+    return events[:40]
 
 
 def _execute_saved_tool(code: str, mock_data: Any, timeout: int = 90) -> Dict[str, Any]:
@@ -40325,7 +40400,45 @@ async def apply_stored_tool_endpoint(req: ToolApplyRequest, request: Request):
         if packages:
             await asyncio.to_thread(_install_tool_packages, packages, [])
         payload = _tool_research_payload(tool, text)
-        result = await asyncio.to_thread(_execute_saved_tool, code, payload, 90)
+        # جسر ذكي للأدوات القديمة التي تقبل تاريخًا هجريًا واحدًا فقط (hijri_year/hijri_date) ولا تقرأ research_text (v1.15.7)
+        _reads_text = bool(re.search(r"['\"](?:research_text|text|content|answer)['\"]", code))
+        _expects_hijri = bool(re.search(r"['\"](?:hijri_year|hijri_date)['\"]", code))
+        if not _reads_text and _expects_hijri:
+            _h_events = _extract_hijri_events_for_tool(text)
+            if _h_events:
+                _batch_code = code + """
+
+def _almoghni_batch_hijri(inp):
+    items = inp.get("_batch_events") or []
+    rows = []
+    for ev in items:
+        r = run_tool(ev)
+        rows.append({"context": ev.get("context", ""), "input": ev.get("hijri_date", ""), "result": r})
+    md_lines = ["| # | التاريخ الهجري | المقابل الميلادي | نتيجة التحقق | السياق من البحث |", "| --- | --- | --- | --- | --- |"]
+    for idx, row in enumerate(rows, 1):
+        rr = row["result"] if isinstance(row["result"], dict) else {}
+        g = (rr.get("gregorian_date") or {}).get("formatted") or rr.get("gregorian") or "—"
+        ast = rr.get("astronomy_analysis") or {}
+        st = ast.get("eclipse_type_ar") or rr.get("message") or rr.get("status") or "—"
+        icon = "✅ " if ast.get("eclipse_occurred") else "❌ "
+        ctx = str(row["context"] or "").replace("|", "،")[:85]
+        md_lines.append(f"| {idx} | {row['input']} هـ | {g} | {icon}{st} | {ctx} |")
+    ok_n = sum(1 for row in rows if isinstance(row["result"], dict) and (row["result"].get("astronomy_analysis") or {}).get("eclipse_occurred"))
+    return {
+        "status": "verified",
+        "total_checked": len(rows),
+        "verified_eclipses": ok_n,
+        "markdown": f"تم فحص **{len(rows)}** حادثة/تاريخ هجري مستخرج من البحث (ثبت فلكيًا: **{ok_n}**):\\n\\n" + "\\n".join(md_lines),
+        "results": rows,
+    }
+run_tool = _almoghni_batch_hijri
+"""
+                payload = {"_batch_events": _h_events, "research_text": text}
+                result = await asyncio.to_thread(_execute_saved_tool, _batch_code, payload, 90)
+            else:
+                result = await asyncio.to_thread(_execute_saved_tool, code, payload, 90)
+        else:
+            result = await asyncio.to_thread(_execute_saved_tool, code, payload, 90)
         if not result.get("success"):
             missing = re.search(r"No module named ['\"]([^'\"]+)['\"]", result.get("error") or "")
             module_name = missing.group(1).split(".")[0] if missing else ""
@@ -40382,10 +40495,13 @@ async def generate_tool_code_endpoint(req: ToolGenerateCodeRequest, request: Req
         f"المطلوب: كتابة دالة بايثون دقيقة وحديثة للأداة التالية:\n"
         f"{task_desc}\n\n"
         f"القواعد البرمجية الصارمة:\n"
-        f"1. اكتب دالة رئيسية باسم `run_tool(input_data)` تقبل قاموس البيانات المدخلة وتُرجع قاموساً (dict) يحتوي نتيجة الحساب بدقة مع حقل 'status': 'success' أو 'verified'.\n"
+        f"1. اكتب دالة رئيسية باسم `run_tool(input_data)` تقبل قاموس البيانات المدخلة وتُرجع قاموساً (dict) يحتوي حقل 'status': 'success' أو 'verified' وحقل 'markdown' (تقرير وجدول ماركداون عربي واضح للعرض الفوري في المحادثة) بالإضافة إلى البيانات المهيكلة.\n"
+        f"1ب. مهم جدًا: عند تطبيق الأداة على نتيجة بحث في المحادثات، يصلها النص الكامل في `input_data.get('research_text')` (نص عربي أو HTML يحتوي على عدة تواريخ/أحداث/شواهد). لذا يجب على `run_tool` أن:\n"
+        f"    - تفحص أولًا وجود `research_text` (أو `text`)، وتزيل وسوم HTML، وتوحّد الأرقام العربية (٠-٩ ← 0-9)، وتستخرج جميع التواريخ/العناصر ذات الصلة من النص كله (وليس عنصرًا واحدًا فقط!) ثم تحسب وتتحقق من كل عنصر منها في جدول ماركداون واحد في `markdown`.\n"
+        f"    - وتدعم كذلك التمرير المباشر للمعاملات المفردة (مثل hijri_year/hijri_month/hijri_day) إذا لم يُمرَّر `research_text`.\n"
         f"{library_rule}"
         f"3. الكود لبايثون 3.11 أو أحدث، نظيف، وخالٍ من الأخطاء، مع تعليقات عربية مختصرة.\n"
-        f"4. في نهاية الكود، ضع قاموساً باسم `mock_test_input = {{...}}` يحتوي على بيانات تجريبية واقعية من ناتج بحث جاهز.\n"
+        f"4. في نهاية الكود، ضع قاموساً باسم `mock_test_input = {{'research_text': '...'}}` يحتوي على مقتطف بحث عربي واقعي فيه أكثر من حدث لاختبار الاستخراج والحساب معًا.\n"
         f"5. أرجع الكود محصوراً فقط بين علامات ```python و ``` دون أي مقدمات أو كلام خارج كود البايثون."
     )
     
