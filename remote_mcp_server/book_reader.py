@@ -652,6 +652,286 @@ def _render_error_page(msg: str) -> str:
 </body></html>"""
 
 
+def _resolve_reader_book_id(
+    slm: Any,
+    book_id: Optional[int] = None,
+    book_title: Optional[str] = None,
+    rel_path: Optional[str] = None,
+) -> Optional[int]:
+    if book_id is not None and str(book_id).strip().lstrip("#").isdigit():
+        return int(str(book_id).strip().lstrip("#"))
+    if rel_path:
+        m = re.search(r"(?:^|[\\/])(\d{1,6})__", str(rel_path))
+        if m:
+            return int(m.group(1))
+        tail = re.split(r"[\\/]", str(rel_path).strip().rstrip("/\\"))[-1]
+        if tail:
+            rb_row = slm.resolve_book(tail)
+            if isinstance(rb_row, dict) and rb_row.get("book_id"):
+                return int(rb_row["book_id"])
+    if book_title:
+        rb_row = slm.resolve_book(str(book_title).strip())
+        if isinstance(rb_row, dict) and rb_row.get("book_id"):
+            return int(rb_row["book_id"])
+    return None
+
+
+def _norm_ar_words(s: str) -> List[str]:
+    s = re.sub(r"<[^>]+>", " ", str(s or ""))
+    s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", s)
+    s = re.sub(r"[أإآٱ]", "ا", s).replace("ة", "ه").replace("ى", "ي")
+    return [w for w in re.split(r"[^\w\u0600-\u06ff]+", s) if len(w) >= 3][:8]
+
+
+def _page_matches_highlight(body: str, words: List[str]) -> bool:
+    if not words or not body:
+        return False
+    b = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", body)
+    b = re.sub(r"[أإآٱ]", "ا", b).replace("ة", "ه").replace("ى", "ي")
+    hits = sum(1 for w in words if w in b)
+    return hits >= max(1, int(len(words) * 0.6))
+
+
+def _page_nums_match(a: Any, b: Any) -> bool:
+    try:
+        return int(a) == int(b)
+    except Exception:
+        return str(a or "").strip() == str(b or "").strip()
+
+
+def build_reader_page_json(
+    slm: Any,
+    *,
+    book_id: Optional[int] = None,
+    book_title: Optional[str] = None,
+    rel_path: Optional[str] = None,
+    part: Optional[str] = None,
+    page_num: Optional[int] = None,
+    seq: Optional[int] = None,
+    highlight: Optional[str] = None,
+    strict: bool = False,
+) -> Tuple[int, Dict[str, Any]]:
+    """استجابة JSON مطابقة 100% لـ /api/book/page لقارئ تطبيق المغني الداخلي."""
+    bid = _resolve_reader_book_id(slm, book_id=book_id, book_title=book_title, rel_path=rel_path)
+    if not bid:
+        return 404, {"detail": "تعذر تحديد الكتاب المطلوب للقراءة."}
+    rb = slm._readable_book(bid)
+    if not rb:
+        return 404, {"detail": f"تعذر العثور على الكتاب #{bid} في المكتبة السحابية."}
+    entries = rb.get("entries") or []
+    if not entries:
+        return 404, {"detail": "الكتاب لا يحتوي صفحات صالحة للقراءة."}
+
+    card = slm.resolve_book(bid) or {}
+    meta = rb.get("meta") or {}
+    parts_list: List[str] = []
+    seen_p = set()
+    for e in entries:
+        ps = str(e.get("part") or "").strip()
+        if ps and ps not in seen_p:
+            seen_p.add(ps)
+            parts_list.append(ps)
+
+    title = str(meta.get("title_ar") or card.get("title") or book_title or f"كتاب #{bid}").strip()
+    author = str(meta.get("main_author_name_ar") or card.get("author") or "أحد أئمة التراث").strip()
+    death_year = meta.get("main_author_death_hijri") if meta.get("main_author_death_hijri") is not None else card.get("death_year")
+    category = str(meta.get("category_name_ar") or card.get("category") or "عام").strip()
+    betaka = str(meta.get("betaka_text") or card.get("betaka_text") or "").strip()
+    resolved_rel = str(card.get("rel_path") or rel_path or f"remote/{bid}").strip()
+
+    target_idx = 0
+    if seq is not None and not strict and 1 <= int(seq) <= len(entries):
+        target_idx = int(seq) - 1
+    elif part is not None and page_num is not None:
+        p_str = str(part).strip()
+        if p_str in ("None", "null"):
+            p_str = ""
+        found = False
+        for i, e in enumerate(entries):
+            if str(e.get("part") or "").strip() == p_str and _page_nums_match(e.get("page_num"), page_num):
+                target_idx = i
+                found = True
+                break
+        if not found and p_str == "1":
+            for i, e in enumerate(entries):
+                if not str(e.get("part") or "").strip() and _page_nums_match(e.get("page_num"), page_num):
+                    target_idx = i
+                    found = True
+                    break
+        if not found and strict:
+            return 200, {
+                "book_id": bid,
+                "book_title": title,
+                "author": author,
+                "death_year": death_year,
+                "category": category,
+                "betaka_text": betaka,
+                "rel_path": resolved_rel,
+                "part": p_str,
+                "page_num": page_num,
+                "seq": None,
+                "total_pages": len(entries),
+                "parts": parts_list,
+                "annalistic_year": None,
+                "body": "",
+                "footnotes": "",
+                "prev_page": None,
+                "next_page": None,
+                "missing": True,
+                "remote": True,
+            }
+        if not found:
+            for i, e in enumerate(entries):
+                if _page_nums_match(e.get("page_num"), page_num):
+                    target_idx = i
+                    break
+    elif page_num is not None:
+        for i, e in enumerate(entries):
+            if _page_nums_match(e.get("page_num"), page_num):
+                target_idx = i
+                break
+    elif part is not None:
+        p_str = str(part).strip()
+        for i, e in enumerate(entries):
+            if str(e.get("part") or "").strip() == p_str:
+                target_idx = i
+                break
+
+    entry = entries[target_idx]
+    fetched = rb["fetch"]([entry])
+    page_data = (fetched[0] if fetched else {}) or {}
+    clean_body = re.sub(r"<[^>]+>", "", str(page_data.get("body") or "")).strip()
+
+    q_words = _norm_ar_words(highlight or "")
+    if q_words and page_num is not None and not _page_matches_highlight(clean_body, q_words):
+        alt_indices = [i for i, e in enumerate(entries) if i != target_idx and _page_nums_match(e.get("page_num"), page_num)][:16]
+        if alt_indices:
+            alt_pages = rb["fetch"]([entries[i] for i in alt_indices])
+            for i, ap in zip(alt_indices, alt_pages):
+                cb = re.sub(r"<[^>]+>", "", str((ap or {}).get("body") or "")).strip()
+                if _page_matches_highlight(cb, q_words):
+                    target_idx = i
+                    entry = entries[i]
+                    page_data = ap or {}
+                    clean_body = cb
+                    break
+
+    footnotes = re.sub(r"<[^>]+>", "", str(page_data.get("footnotes") or "")).strip()
+    prev_p = None
+    if target_idx > 0:
+        prv = entries[target_idx - 1]
+        prev_p = {"seq": target_idx, "part": prv.get("part"), "page_num": prv.get("page_num")}
+    next_p = None
+    if target_idx < len(entries) - 1:
+        nxt = entries[target_idx + 1]
+        next_p = {"seq": target_idx + 2, "part": nxt.get("part"), "page_num": nxt.get("page_num")}
+
+    return 200, {
+        "book_id": bid,
+        "book_title": title,
+        "author": author,
+        "death_year": death_year,
+        "category": category,
+        "betaka_text": betaka,
+        "rel_path": resolved_rel,
+        "part": entry.get("part"),
+        "page_num": entry.get("page_num"),
+        "seq": target_idx + 1,
+        "total_pages": len(entries),
+        "parts": parts_list,
+        "annalistic_year": None,
+        "body": clean_body,
+        "footnotes": footnotes,
+        "prev_page": prev_p,
+        "next_page": next_p,
+        "missing": False,
+        "remote": True,
+    }
+
+
+def build_surrounding_pages_json(
+    slm: Any,
+    *,
+    book_id: Optional[int] = None,
+    book_title: Optional[str] = None,
+    rel_path: Optional[str] = None,
+    part: Optional[str] = None,
+    page_num: Optional[int] = 1,
+    before: int = 3,
+    after: int = 3,
+) -> Tuple[int, Dict[str, Any]]:
+    """استجابة JSON مطابقة 100% لـ /api/book/surrounding-pages لقارئ المغني الداخلي."""
+    bid = _resolve_reader_book_id(slm, book_id=book_id, book_title=book_title, rel_path=rel_path)
+    if not bid:
+        return 404, {"detail": "تعذر تحديد الكتاب المطلوب."}
+    rb = slm._readable_book(bid)
+    if not rb:
+        return 404, {"detail": f"تعذر العثور على الكتاب #{bid}."}
+    entries = rb.get("entries") or []
+    if not entries:
+        return 404, {"detail": "الكتاب لا يحتوي صفحات صالحة للقراءة."}
+
+    before_i = max(0, min(int(before or 3), 30))
+    after_i = max(0, min(int(after or 3), 30))
+    p_int = int(page_num or 1)
+    p_str = str(part or "").strip()
+    if p_str in ("None", "null"):
+        p_str = ""
+
+    target_idx = None
+    for i, e in enumerate(entries):
+        if _page_nums_match(e.get("page_num"), p_int):
+            if not p_str or str(e.get("part") or "").strip() == p_str:
+                target_idx = i
+                break
+    if target_idx is None:
+        for i, e in enumerate(entries):
+            if _page_nums_match(e.get("page_num"), p_int):
+                target_idx = i
+                break
+    if target_idx is None:
+        target_idx = 0
+
+    start_i = max(0, target_idx - before_i)
+    end_i = min(len(entries) - 1, target_idx + after_i)
+    slice_entries = entries[start_i:end_i + 1]
+    fetched = rb["fetch"](slice_entries)
+
+    pages: List[Dict[str, Any]] = []
+    for offset, (e, d) in enumerate(zip(slice_entries, fetched)):
+        cur_i = start_i + offset
+        raw_b = str((d or {}).get("body") or "")
+        clean_b = re.sub(r"<[^>]+>", "", raw_b).strip()
+        fn = re.sub(r"<[^>]+>", "", str((d or {}).get("footnotes") or "")).strip()
+        title_matches = re.findall(r"<span[^>]*data-type=['\"]title['\"][^>]*>([^<]+)</span>", raw_b)
+        clean_titles = [re.sub(r"[\u064B-\u065F\u0670]", "", t).strip() for t in title_matches if t.strip()]
+        pages.append({
+            "seq": cur_i + 1,
+            "part": e.get("part"),
+            "page_num": e.get("page_num"),
+            "is_target": (cur_i == target_idx),
+            "titles": clean_titles,
+            "body": clean_b,
+            "footnotes": fn,
+        })
+
+    card = slm.resolve_book(bid) or {}
+    meta = rb.get("meta") or {}
+    return 200, {
+        "book_id": bid,
+        "book_title": str(meta.get("title_ar") or card.get("title") or book_title or "").strip(),
+        "author": str(meta.get("main_author_name_ar") or card.get("author") or "أحد أئمة التراث").strip(),
+        "death_year": meta.get("main_author_death_hijri") if meta.get("main_author_death_hijri") is not None else card.get("death_year"),
+        "category": str(meta.get("category_name_ar") or card.get("category") or "عام").strip(),
+        "target_part": p_str or entries[target_idx].get("part"),
+        "target_page": p_int,
+        "annalistic_year": None,
+        "pages_count": len(pages),
+        "pages": pages,
+        "remote": True,
+    }
+
+
 def render_landing_html(books_count: int) -> str:
     mcp_url = f"{PUBLIC_BASE_URL}/mcp"
     return f"""<!doctype html>

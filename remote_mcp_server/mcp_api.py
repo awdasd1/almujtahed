@@ -254,6 +254,60 @@ class SearchTocReq(BaseModel):
     per_book_limit: int = 4
 
 
+class ReaderPageReq(BaseModel):
+    book_id: Optional[int] = None
+    book_title: Optional[str] = None
+    rel_path: Optional[str] = None
+    part: Optional[str] = None
+    page_num: Optional[int] = None
+    seq: Optional[int] = None
+    highlight: Optional[str] = None
+    strict: bool = False
+
+
+class ReaderSurroundingReq(BaseModel):
+    book_id: Optional[int] = None
+    book_title: Optional[str] = None
+    rel_path: Optional[str] = None
+    part: Optional[str] = None
+    page_num: Optional[int] = 1
+    before: int = 3
+    after: int = 3
+
+
+_CATALOG_CACHE: Optional[List[Dict[str, Any]]] = None
+_CATALOG_LOCK = threading.Lock()
+
+
+def _load_catalog_rows() -> List[Dict[str, Any]]:
+    global _CATALOG_CACHE
+    with _CATALOG_LOCK:
+        if _CATALOG_CACHE is not None:
+            return _CATALOG_CACHE
+        rows_out: List[Dict[str, Any]] = []
+        try:
+            conn = slm._books_conn() if hasattr(slm, "_books_conn") else slm._open_meta_db()
+            if conn is not None:
+                cur = conn.execute(
+                    "SELECT book_id, title_ar, category_id, category_name_ar, main_author_name_ar, main_author_death_hijri "
+                    "FROM books WHERE title_ar IS NOT NULL AND TRIM(title_ar) != '' ORDER BY category_id, title_ar"
+                )
+                for r in cur.fetchall():
+                    rows_out.append({
+                        "id": r[0],
+                        "title": r[1],
+                        "category_id": r[2],
+                        "category_name": r[3] or "عام",
+                        "author": r[4] or "أحد أئمة التراث",
+                        "death": r[5],
+                    })
+                conn.close()
+        except Exception:
+            rows_out = []
+        _CATALOG_CACHE = rows_out
+        return rows_out
+
+
 # ── تطبيق FastAPI ─────────────────────────────────────────────────────────────
 app = FastAPI(
     title="Almoghni Remote Shamela MCP",
@@ -471,6 +525,121 @@ async def api_search_toc(body: SearchTocReq, tok: Dict[str, Any] = Depends(_veri
         per_book_limit=body.per_book_limit,
     )
     return {"ok": True, "result": res}
+
+
+@app.post("/v1/reader/page")
+async def api_reader_page(body: ReaderPageReq, tok: Dict[str, Any] = Depends(_verify_token)) -> JSONResponse:
+    _check_rate(tok)
+    status_code, data = await asyncio.to_thread(
+        _reader.build_reader_page_json,
+        slm,
+        book_id=body.book_id,
+        book_title=body.book_title,
+        rel_path=body.rel_path,
+        part=body.part,
+        page_num=body.page_num,
+        seq=body.seq,
+        highlight=body.highlight,
+        strict=body.strict,
+    )
+    return JSONResponse(status_code=status_code, content=data)
+
+
+@app.post("/v1/reader/surrounding-pages")
+async def api_reader_surrounding(body: ReaderSurroundingReq, tok: Dict[str, Any] = Depends(_verify_token)) -> JSONResponse:
+    _check_rate(tok)
+    status_code, data = await asyncio.to_thread(
+        _reader.build_surrounding_pages_json,
+        slm,
+        book_id=body.book_id,
+        book_title=body.book_title,
+        rel_path=body.rel_path,
+        part=body.part,
+        page_num=body.page_num,
+        before=body.before,
+        after=body.after,
+    )
+    return JSONResponse(status_code=status_code, content=data)
+
+
+@app.get("/v1/reader/catalog")
+async def api_reader_catalog(
+    category_id: Optional[int] = Query(default=None),
+    tok: Dict[str, Any] = Depends(_verify_token),
+) -> List[Dict[str, Any]]:
+    _check_rate(tok)
+    rows = await asyncio.to_thread(_load_catalog_rows)
+    if category_id is not None:
+        return [b for b in rows if b.get("category_id") == category_id]
+    return rows
+
+
+@app.get("/v1/reader/books-search")
+async def api_reader_books_search(
+    q: str = Query(default=""),
+    category_id: Optional[int] = Query(default=None),
+    limit: int = Query(default=50, ge=1, le=200),
+    tok: Dict[str, Any] = Depends(_verify_token),
+) -> Dict[str, Any]:
+    _check_rate(tok)
+
+    def _run() -> Dict[str, Any]:
+        conn = slm._books_conn() if hasattr(slm, "_books_conn") else slm._open_meta_db()
+        if conn is None:
+            return {"books": [], "total": 0}
+        try:
+            query = (q or "").strip()
+            cur = conn.cursor()
+            if query.lstrip("#").isdigit():
+                bid = int(query.lstrip("#"))
+                rows = cur.execute(
+                    "SELECT book_id, title_ar, category_id, category_name_ar, main_author_name_ar, "
+                    "main_author_death_hijri, volume_count_observed, betaka_text FROM books WHERE book_id = ?",
+                    (bid,),
+                ).fetchall()
+            else:
+                cat_clause = "AND category_id = ?" if category_id else ""
+                params: List[Any] = []
+                if query:
+                    clean_q = query.strip("«»\"'[]()")
+                    sql = (
+                        "SELECT book_id, title_ar, category_id, category_name_ar, main_author_name_ar, "
+                        "main_author_death_hijri, volume_count_observed, betaka_text FROM books "
+                        f"WHERE (title_ar LIKE ? OR main_author_name_ar LIKE ? OR betaka_text LIKE ?) {cat_clause} "
+                        "ORDER BY CASE WHEN title_ar = ? THEN 0 WHEN title_ar LIKE ? THEN 1 "
+                        "WHEN main_author_name_ar LIKE ? THEN 2 ELSE 3 END, "
+                        "CASE WHEN main_author_death_hijri > 0 AND main_author_death_hijri <= 1000 THEN 0 ELSE 1 END, "
+                        "volume_count_observed DESC LIMIT ?"
+                    )
+                    params.extend([f"%{clean_q}%", f"%{clean_q}%", f"%{clean_q}%"])
+                    if category_id:
+                        params.append(category_id)
+                    params.extend([clean_q, f"{clean_q}%", f"{clean_q}%", limit])
+                else:
+                    sql = (
+                        "SELECT book_id, title_ar, category_id, category_name_ar, main_author_name_ar, "
+                        "main_author_death_hijri, volume_count_observed, betaka_text FROM books "
+                        f"WHERE 1=1 {cat_clause} ORDER BY volume_count_observed DESC, book_id ASC LIMIT ?"
+                    )
+                    if category_id:
+                        params.append(category_id)
+                    params.append(limit)
+                rows = cur.execute(sql, params).fetchall()
+            out = [{
+                "book_id": r[0],
+                "title": r[1],
+                "category_id": r[2],
+                "category_name": r[3] or "عام",
+                "author": r[4] or "أحد أئمة التراث",
+                "death": f"{r[5]}هـ" if r[5] and r[5] != 99999 else "—",
+                "volume_count": r[6] or 1,
+                "betaka_snippet": (r[7] or "")[:150],
+            } for r in rows]
+            return {"books": out, "total": len(out)}
+        finally:
+            conn.close()
+
+    return await asyncio.to_thread(_run)
 
 
 # ── نقطة MCP القياسية (Streamable HTTP · JSON-RPC 2.0) لـ Claude Desktop وسائر عملاء MCP ──

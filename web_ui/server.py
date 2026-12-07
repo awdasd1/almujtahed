@@ -11928,6 +11928,21 @@ async def get_book_page(
     """
     جلب صفحة محددة من الكتاب الأصلي مع نصوص الحواشي ومعلومات الأجزاء والتنقل
     """
+    strict_mode = str(strict or "").strip().lower() in ("1", "true", "yes")
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            rem_pg = await asyncio.to_thread(
+                _shamela_remote_client.reader_page_remote,
+                book_id=book_id, book_title=book_title, rel_path=rel_path,
+                part=part, page_num=page_num, seq=seq,
+                highlight=highlight, strict=strict_mode,
+            )
+            if rem_pg is not None:
+                return rem_pg
+        except Exception as _rexc:
+            raise HTTPException(status_code=502, detail=f"تعذر جلب الصفحة من الخادم السحابي: {_rexc}")
+        raise HTTPException(status_code=404, detail=_book_notfound_detail(book_id, rel_path, book_title))
+
     resolved_rel, pages_file, virtual_idx = _resolve_book_for_reading(
         rel_path, book_title, book_id)
     if virtual_idx is None and (not pages_file or not pages_file.exists()) and book_title and not book_id and not rel_path:
@@ -11960,14 +11975,25 @@ async def get_book_page(
     if virtual_idx is not None:
         idx = virtual_idx
     elif not pages_file or not pages_file.exists():
+        # في وضع hybrid (أو غياب الشاملة المحلية): تصفّح الكتاب مباشرةً من الخادم السحابي
+        if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+            try:
+                rem_pg = await asyncio.to_thread(
+                    _shamela_remote_client.reader_page_remote,
+                    book_id=book_id, book_title=book_title, rel_path=rel_path,
+                    part=part, page_num=page_num, seq=seq,
+                    highlight=highlight, strict=strict_mode,
+                )
+                if rem_pg is not None:
+                    return rem_pg
+            except Exception:
+                pass
         raise HTTPException(status_code=404, detail=_book_notfound_detail(book_id, rel_path, book_title))
     else:
         idx = get_or_build_book_index(resolved_rel, pages_file)
     entries = idx["entries"]
     if not entries:
         raise HTTPException(status_code=404, detail="الكتاب لا يحتوي صفحات صالحة للقراءة")
-
-    strict_mode = str(strict or "").strip().lower() in ("1", "true", "yes")
 
     # تحديد الصفحة المستهدفة بدقة
     target_idx = 0
@@ -12460,11 +12486,35 @@ async def get_book_surrounding_pages(
     جلب باقة الصفحات السابقة واللاحقة للصفحة المستهدفة من الأصل التراثي
     مع كشف رأس الحولية التاريخية ومطلع المسألة الفقهية وبيان الهوامش الموثقة.
     """
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            rem_sp = await asyncio.to_thread(
+                _shamela_remote_client.reader_surrounding_pages_remote,
+                book_id=book_id, book_title=book_title, rel_path=rel_path,
+                part=part, page_num=page_num, before=before, after=after,
+            )
+            if rem_sp is not None:
+                return rem_sp
+        except Exception as _rexc:
+            raise HTTPException(status_code=502, detail=f"تعذر جلب الصفحات المجاورة من السيرفر: {_rexc}")
+        raise HTTPException(status_code=404, detail=_book_notfound_detail(book_id, rel_path, book_title))
+
     resolved_rel, pages_file, virtual_idx = _resolve_book_for_reading(
         rel_path, book_title, book_id)
     if virtual_idx is not None:
         idx = virtual_idx
     elif not pages_file or not pages_file.exists():
+        if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+            try:
+                rem_sp = await asyncio.to_thread(
+                    _shamela_remote_client.reader_surrounding_pages_remote,
+                    book_id=book_id, book_title=book_title, rel_path=rel_path,
+                    part=part, page_num=page_num, before=before, after=after,
+                )
+                if rem_sp is not None:
+                    return rem_sp
+            except Exception:
+                pass
         raise HTTPException(status_code=404, detail=_book_notfound_detail(book_id, rel_path, book_title))
     else:
         idx = get_or_build_book_index(resolved_rel, pages_file)
@@ -13537,6 +13587,11 @@ async def get_books_catalog(category_id: Optional[int] = None):
     """
     جلب فهرس كتب الشاملة للاختيار في نافذة نطاق البحث
     """
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            return await asyncio.to_thread(_shamela_remote_client.reader_catalog_remote, category_id)
+        except Exception:
+            pass
     if app_state["books_cache"] is None:
         db = get_db()
         if db:
@@ -13564,6 +13619,11 @@ async def get_books_catalog(category_id: Optional[int] = None):
                 app_state["books_cache"] = []
 
     all_books = app_state["books_cache"] or []
+    if not all_books and _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+        try:
+            return await asyncio.to_thread(_shamela_remote_client.reader_catalog_remote, category_id)
+        except Exception:
+            pass
     if category_id is not None:
         return [b for b in all_books if b["category_id"] == category_id]
     return all_books
@@ -14784,8 +14844,18 @@ async def api_search_books(q: str = "", category_id: Optional[int] = None, limit
     البحث السريع اللحظي في فهرس أمهات كتب الشاملة (8,589 كتاباً مع أرقامها المعيارية)
     يدعم البحث برقم الكتاب المعياري (#1852 أو 1852) أو العنوان أو المؤلف أو التصنيف
     """
+    if _shamela_remote_client and _shamela_remote_client.is_remote_only():
+        try:
+            return await asyncio.to_thread(_shamela_remote_client.reader_search_books_remote, q, category_id, limit)
+        except Exception:
+            pass
     db = get_db()
     if not db:
+        if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
+            try:
+                return await asyncio.to_thread(_shamela_remote_client.reader_search_books_remote, q, category_id, limit)
+            except Exception:
+                pass
         return {"books": [], "total": 0}
     
     query = (q or "").strip()

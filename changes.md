@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.1 (نسخة تجريبية)
+
+- **تشغيل قارئ الكتب الداخلي وفهرس المكتبة في تطبيق «المغني» 100% عبر السيرفر السحابي لمن لا يملك الشاملة محليًا** (`remote_mcp_server/book_reader.py`, `remote_mcp_server/mcp_api.py`, `web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إضافة نقاط القارئ السحابية السريعة (`/v1/reader/page`, `/v1/reader/surrounding-pages`, `/v1/reader/catalog`, `/v1/reader/books-search`) على `https://mcp.almoghni.ai` مطابقةً لبنية قارئ المغني الداخلي بالكامل (النص، حواشي المحقق، تظليل الشاهد، التنقل بين الأجزاء والصفحات، واستيفاء السياق).
+  - ربط مسارات `/api/book/page` و`/api/book/surrounding-pages` و`/api/books` و`/api/books/search` في `web_ui/server.py` بالخادم السحابي مباشرةً في وضع `remote_only` وتلقائيًا عند غياب الكتاب محليًا في وضع `hybrid`، ما يتيح لأي باحث تشغيل المغني بحثًا وتوثيقًا وتصفحًا لجميع الـ `8,602` كتاب دون تثبيت المكتبة الشاملة على جهازه أصلًا.
+
 ## 1.15.0 (نسخة تجريبية)
 
 - **قارئ الكتب التراثي المباشر على `https://mcp.almoghni.ai/book/{id}/{page}` + روابط قابلة للنقر تلقائيًا في Claude Desktop** (`remote_mcp_server/book_reader.py`, `remote_mcp_server/mcp_api.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

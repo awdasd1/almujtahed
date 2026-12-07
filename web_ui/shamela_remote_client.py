@@ -340,6 +340,121 @@ def _warm_cache_from_tool_result(tool_name: str, res: Any) -> None:
                 _cache_page_unlocked(str(bid), pg_i, None, wrapped, now)
 
 
+_CATALOG_CACHE: Tuple[float, Optional[List[Dict[str, Any]]]] = (0.0, None)
+
+
+def is_remote_only() -> bool:
+    return _STATE["mode"] == "remote_only" and bool(_STATE["url"])
+
+
+def _get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
+    cli = _get_http()
+    r = cli.get(f"{_STATE['url']}{path}", params=params or {}, timeout=(8.0, _STATE["timeout_sec"]))
+    r.raise_for_status()
+    return r.json()
+
+
+def reader_page_remote(
+    *,
+    book_id: Optional[int] = None,
+    book_title: Optional[str] = None,
+    rel_path: Optional[str] = None,
+    part: Optional[str] = None,
+    page_num: Optional[int] = None,
+    seq: Optional[int] = None,
+    highlight: Optional[str] = None,
+    strict: bool = False,
+) -> Optional[Dict[str, Any]]:
+    """جلب صفحة قارئ المغني الداخلي بالكامل من الخادم السحابي لمن لا يملك الشاملة محليًا."""
+    if not is_remote_enabled():
+        return None
+    cli = _get_http()
+    r = cli.post(
+        f"{_STATE['url']}/v1/reader/page",
+        json={
+            "book_id": book_id,
+            "book_title": book_title,
+            "rel_path": rel_path,
+            "part": part,
+            "page_num": page_num,
+            "seq": seq,
+            "highlight": highlight,
+            "strict": bool(strict),
+        },
+        timeout=(8.0, _STATE["timeout_sec"]),
+    )
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.json()
+
+
+def reader_surrounding_pages_remote(
+    *,
+    book_id: Optional[int] = None,
+    book_title: Optional[str] = None,
+    rel_path: Optional[str] = None,
+    part: Optional[str] = None,
+    page_num: Optional[int] = 1,
+    before: int = 3,
+    after: int = 3,
+) -> Optional[Dict[str, Any]]:
+    """جلب الصفحات المجاورة لقارئ المغني الداخلي من الخادم السحابي."""
+    if not is_remote_enabled():
+        return None
+    cli = _get_http()
+    r = cli.post(
+        f"{_STATE['url']}/v1/reader/surrounding-pages",
+        json={
+            "book_id": book_id,
+            "book_title": book_title,
+            "rel_path": rel_path,
+            "part": part,
+            "page_num": page_num,
+            "before": int(before),
+            "after": int(after),
+        },
+        timeout=(8.0, _STATE["timeout_sec"]),
+    )
+    if r.status_code == 404:
+        return None
+    r.raise_for_status()
+    return r.json()
+
+
+def reader_catalog_remote(category_id: Optional[int] = None) -> List[Dict[str, Any]]:
+    """جلب فهرس الكتب الـ 8,602 من الخادم السحابي مع حفظه في الذاكرة المحلية 30 دقيقة."""
+    global _CATALOG_CACHE
+    if not is_remote_enabled():
+        return []
+    now = time.monotonic()
+    with _LOCK:
+        ts, cached = _CATALOG_CACHE
+        if cached is not None and (now - ts) < _CACHE_TTL_SEC:
+            rows = cached
+        else:
+            rows = None
+    if rows is None:
+        data = _get("/v1/reader/catalog")
+        rows = data if isinstance(data, list) else []
+        with _LOCK:
+            _CATALOG_CACHE = (now, rows)
+    if category_id is not None:
+        return [b for b in rows if b.get("category_id") == category_id]
+    return rows
+
+
+def reader_search_books_remote(q: str = "", category_id: Optional[int] = None, limit: int = 50) -> Dict[str, Any]:
+    """البحث اللحظي في فهرس الكتب عبر الخادم السحابي لمن لا يملك قاعدة فهرس محلية."""
+    if not is_remote_enabled():
+        return {"books": [], "total": 0}
+    params: Dict[str, Any] = {"q": q or "", "limit": int(limit or 50)}
+    if category_id is not None:
+        params["category_id"] = int(category_id)
+    data = _get("/v1/reader/books-search", params=params)
+    return data if isinstance(data, dict) else {"books": [], "total": 0}
+
+
 def verify_quotes_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
     """التحقق المجمّع من عشرات الشواهد في نداء شبكة واحد."""
     if not is_remote_enabled() or not items:
