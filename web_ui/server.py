@@ -2341,6 +2341,7 @@ class ChatRequest(BaseModel):
     library_only: Optional[bool] = False # بحث مباشر في الشاملة من نص محدد، بلا وكلاء
     reading_assistant: bool = False # مساعد قراءة في وضع المحرر: بحث مباشر في النطاق المحدد بلا لجنة مراس ولا وكلاء ولا مكتب مخاطر
     selection_brief: bool = False   # «تعليق وشرح مختصر» لكل الفنون الـ 11: بحث مباشر فائق السرعة في كتب الفن بلا لجنة مراسٍ ولا وكلاء (v1.15.5)
+    selection_kind: Optional[str] = None  # معرّف الفن المختار في «تعليق وشرح مختصر» (sira/language/fiqh/...) للتوسعة الاحتياطية عند الحاجة (v1.15.6)
     free_mode: bool = False # سيناريو البحث الحر: دردشة عامة بلا كتب ولا استرجاع ولا أي توجيه خفي — النموذج يجيب من ذاكرته
     document_id: Optional[str] = None # وثيقة مرفوعة محوّلة مرتبطة بالمحادثة: مقاطعها الأقرب للسؤال تُلحق خادميًا بآخر رسالة مستخدم
     document_name: Optional[str] = None
@@ -34201,18 +34202,85 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 flush=True,
             )
             try:
-                _rd_hits = run_rag_search(
-                    query=search_query,
-                    selected_books=target_books or None,
-                    pool_size=_rd_pool,
-                    top_k=_rd_top,
-                    use_reranker=False,
-                    use_hybrid=use_hybrid_search,
-                    honor_agent_limit=bool(target_books),
-                    include_query=True,
-                    semantic_channel=(_sem_pass if not req.selection_brief else False),
-                    death_max=_parse_death_year(req.death_max),
-                )
+                _sub_queries = [search_query]
+                if req.selection_brief:
+                    # تفكيك قوائم الأعلام/المفردات المعطوفة بالواو مثل «كالقرافي والأبياري والرهوني» أو «والعبدري» (v1.15.6)
+                    _sq_raw = (search_query or "").strip()
+                    _parts_sp = [p.strip(" ،؛:.()«»\"'") for p in re.split(r"(?:\s+و(?=ال)|\s*،\s*و?|\s+ثم\s+)", _sq_raw) if p and p.strip()]
+                    _clean_subs = []
+                    for _pp in _parts_sp:
+                        if not _pp:
+                            continue
+                        for _pr in ("كال", "وال", "فال", "بال"):
+                            if _pp.startswith(_pr) and len(_pp) >= 6:
+                                _pp = "ال" + _pp[len(_pr):]
+                                break
+                        if _pp.startswith("لل") and len(_pp) >= 6:
+                            _pp = "ال" + _pp[2:]
+                        if len(_pp) >= 3 and _pp not in _clean_subs:
+                            _clean_subs.append(_pp)
+                    if len(_clean_subs) >= 2:
+                        _sub_queries = _clean_subs[:4]
+                    elif len(_clean_subs) == 1 and _clean_subs[0] != _sq_raw:
+                        _sub_queries = [_clean_subs[0]]
+
+                _rd_hits = []
+                _seen_rd = set()
+                _per_q_top = max(3, (_rd_top + len(_sub_queries) - 1) // len(_sub_queries))
+
+                def _run_one_fast(q_item, books_scope=None, cats_scope=None):
+                    return run_rag_search(
+                        query=q_item,
+                        selected_books=books_scope,
+                        pool_size=_rd_pool,
+                        top_k=_per_q_top if len(_sub_queries) > 1 else _rd_top,
+                        use_reranker=False,
+                        use_hybrid=use_hybrid_search,
+                        honor_agent_limit=bool(books_scope),
+                        include_query=True,
+                        semantic_channel=(_sem_pass if not req.selection_brief else False),
+                        death_max=_parse_death_year(req.death_max),
+                        categories=cats_scope,
+                    ) or []
+
+                if len(_sub_queries) > 1:
+                    with concurrent.futures.ThreadPoolExecutor(max_workers=min(4, len(_sub_queries))) as _ex_fb:
+                        for _chunk in _ex_fb.map(lambda qq: _run_one_fast(qq, target_books or None), _sub_queries):
+                            for _h in _chunk:
+                                _hk = (str(_h.get("book_id")), str(_h.get("part_raw") or _h.get("part") or ""), str(_h.get("page_num_raw") or _h.get("page_num") or ""))
+                                if _hk not in _seen_rd:
+                                    _seen_rd.add(_hk)
+                                    _rd_hits.append(_h)
+                else:
+                    _rd_hits = _run_one_fast(_sub_queries[0], target_books or None)
+
+                # توسعة احتياطية ذكية لتصنيف الفن إذا لم تكفِ الكتب المختصرة (مثل ترجمة عالم متأخر أو مغربي في «سيرة وتراجم»)
+                if req.selection_brief and len(_rd_hits) < 3:
+                    _SEL_KIND_CATS = {
+                        "sira": ["التراجم والطبقات", "السيرة النبوية", "التاريخ"],
+                        "tarikh": ["التاريخ", "التراجم والطبقات"],
+                        "language": ["الغريب والمعاجم", "اللغة"],
+                        "tafsir": ["التفسير"],
+                        "fiqh": ["الفقه العام", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي", "الفقه الحنفي"],
+                        "usul": ["أصول الفقه", "القواعد الفقهية"],
+                        "hadith": ["شروح الحديث", "كتب السنة"],
+                        "takhrij": ["التخريج والأطراف", "العلل والسؤالات", "علوم الحديث"],
+                        "aqeeda": ["العقيدة"],
+                        "mudun": ["البلدان والرحلات"],
+                        "fatawa": ["الفتاوى"],
+                    }
+                    _fb_cats = _SEL_KIND_CATS.get(str(req.selection_kind or "").strip().lower())
+                    if _fb_cats:
+                        for _qq in _sub_queries[:3]:
+                            for _h in _run_one_fast(_qq, None, _fb_cats):
+                                _hk = (str(_h.get("book_id")), str(_h.get("part_raw") or _h.get("part") or ""), str(_h.get("page_num_raw") or _h.get("page_num") or ""))
+                                if _hk not in _seen_rd:
+                                    _seen_rd.add(_hk)
+                                    _rd_hits.append(_h)
+                                if len(_rd_hits) >= _rd_top:
+                                    break
+                            if len(_rd_hits) >= _rd_top:
+                                break
             except Exception as _rd_err:
                 print(f"⚡ [{_fast_tag}] تعذر البحث المباشر: {_rd_err}", flush=True)
                 _rd_hits = []

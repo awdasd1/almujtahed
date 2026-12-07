@@ -1163,6 +1163,19 @@ def _remote_search_via_mcp(query, mode="phrase", death_max=None, death_min=None,
     if not q_clean:
         return {"status": "ok", "query": "", "mode": mode, "source": "remote_mcp", "count": 0, "results": []}
 
+    # تجريد حروف العطف والجر اللصيقة بالمفردة الواحدة (كـ «والعبدري» ← «العبدري»، «كالقرافي» ← «القرافي»)
+    # قبل إرسالها إلى FTS5 لتصيب المعاجم والتراجم في 10ms بدل 0 نتائج (v1.15.6)
+    if len(q_clean.split()) == 1:
+        for _cpref in ("وال", "فال", "بال", "كال"):
+            if q_clean.startswith(_cpref) and len(q_clean) >= 6:
+                q_clean = "ال" + q_clean[len(_cpref):]
+                break
+        else:
+            if q_clean.startswith("لل") and len(q_clean) >= 6:
+                q_clean = "ال" + q_clean[2:]
+            elif q_clean[0] in ("و", "ف", "ب", "ك") and len(q_clean) >= 5 and not q_clean.startswith(("وفي", "وعد", "وقف", "وضع", "وجب", "وجد", "وصل", "وصف", "فقه", "فصل", "فضل", "فتح", "باب", "بدع", "بيع", "كتاب", "كلام", "كشف")):
+                pass
+
     eff_mode = str(mode or "smart").strip().lower()
     if eff_mode not in ("phrase", "words", "smart", "root", "any", "boolean"):
         eff_mode = "smart"
@@ -1216,9 +1229,9 @@ def _remote_search_via_mcp(query, mode="phrase", death_max=None, death_min=None,
 
     hits = _norm_hits((res or {}).get("results") or [])
 
-    # إذا كان النطاق محصورًا بكتب محددة (مثل «تعليق وشرح مختصر» 4–11 كتابًا) ولم تُرجِع FTS5
-    # نتائج كافية (مثل مفردة لغوية أو كلمة بلاصق مثل «والاستصباح» ← «استصبح»)، نبحث متوازيًا داخل تلك الكتب
-    if len(hits) < 3 and norm_bids and len(norm_bids) <= 12:
+    # إذا كان النطاق محصورًا بكتب محددة (مثل «تعليق وشرح مختصر» 4–14 كتابًا) ولم تُرجِع FTS5
+    # نتائج كافية (مثل مفردة لغوية أو علم: «والاستصباح» ← «استصبح»، «والعبدري» ← «العبدري»)، نبحث متوازيًا داخل تلك الكتب
+    if len(hits) < 3 and norm_bids and len(norm_bids) <= 14:
         q_variants = []
         if len(q_clean.split()) == 1:
             w = q_clean
@@ -1231,10 +1244,10 @@ def _remote_search_via_mcp(query, mode="phrase", death_max=None, death_min=None,
             if base.startswith("است") and len(base) >= 6 and base[-2] == "ا":
                 v_verb = base[:-2] + base[-1]
                 q_variants.append(v_verb)
+            if w.startswith("ال") and w not in q_variants:
+                q_variants.append(w)
             if base not in q_variants:
                 q_variants.append(base)
-            if w not in q_variants and w != base and len(q_variants) < 2:
-                q_variants.append(w)
         else:
             q_variants.append(q_clean)
 
