@@ -44,6 +44,20 @@ import subprocess
 import shutil
 import tempfile
 import socket
+
+# تفضيل IPv4 أولاً على جميع الاتصالات الخارجية لتفادي تجمد SYN_SENT (150 ثانية لكل طلب)
+# عند تشغيل شبكات VPN ذات مسار IPv6 معطل مثل WireGuard، مع بقاء IPv6 كاحتياطي (v1.15.11)
+if os.environ.get("ALMOGHNI_PREFER_IPV6", "").strip() != "1":
+    _orig_getaddrinfo = socket.getaddrinfo
+    def _ipv4_first_getaddrinfo(host, port, family=0, type=0, proto=0, flags=0):
+        res = _orig_getaddrinfo(host, port, family, type, proto, flags)
+        if family in (0, socket.AF_UNSPEC) and len(res) > 1:
+            v4 = [r for r in res if r[0] == socket.AF_INET]
+            if v4:
+                v6 = [r for r in res if r[0] != socket.AF_INET]
+                return v4 + v6
+        return res
+    socket.getaddrinfo = _ipv4_first_getaddrinfo
 import base64
 import concurrent.futures
 import threading

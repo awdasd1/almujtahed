@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.11 (نسخة تجريبية)
+
+- **إصلاح تجمد وتأخر الأبحاث عند استخدام VPN بمسار IPv6 معطل (تفضيل IPv4 تلقائيًا)** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تقديم عناوين **IPv4 (`AF_INET`)** تلقائيًا قبل IPv6 في `socket.getaddrinfo` لجميع الاتصالات الخارجية (OpenRouter وTavily والخادم السحابي)، ما يقضي نهائيًا على تجمد مآخذ `SYN_SENT` الذي كان يؤخر كل طلب بـ 150 ثانية (دقيقتين ونصف) عند وجود مسار IPv6 معطل في VPN مثل WireGuard، مع إبقاء IPv6 كمسار احتياطي تلقائي.
+
 ## 1.15.10 (نسخة تجريبية)
 
 - **تحويل المحادثات تلقائيًا إلى نص مجرد ومفكك (متن + حواشٍ + أقسام + شواهد) وتزويد «مهندس الأدوات» ببنية أبحاث المغني الحقيقية** (`web_ui/server.py`, `web_ui/static/js/tools.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
