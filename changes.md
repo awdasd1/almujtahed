@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.0 (نسخة تجريبية)
+
+- **قارئ الكتب التراثي المباشر على `https://mcp.almoghni.ai/book/{id}/{page}` + روابط قابلة للنقر تلقائيًا في Claude Desktop** (`remote_mcp_server/book_reader.py`, `remote_mcp_server/mcp_api.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إنشاء قارئ ويب تراثي سريع (`< 50ms`، قراءة فقط، صفر تسجيل للاستعلامات) على `https://mcp.almoghni.ai/book/{book_id}/{page}?part={part}&q={highlight}` يعرض بطاقة الكتاب ومسار الأبواب وفهرسًا تفاعليًا قابلًا للبحث، وتظليلًا تلقائيًا لجملة الشاهد دون حساسية للتشكيل، وزر نسخ الإحالة القياسية والتنقل بين الصفحات والوضع الليلي.
+  - إضافة صفحة رئيسية تفاعلية على `https://mcp.almoghni.ai/` مع بحث فوري لفتح أي كتاب من الـ `8,602` كتاب ونسخ رابط `MCP` بضغطة واحدة.
+  - حقن حقل `url` المباشر وتحديث روابط Markdown تلقائيًا في كل مخرجات `POST /mcp` وتوجيه `Claude Desktop` لعرض الإحالات كروابط مباشرة تفتح الصفحة فورًا على سيرفر المغني.
+
 ## 1.14.9 (نسخة تجريبية)
 
 - **إتاحة خادم الشاملة السحابي `https://mcp.almoghni.ai/mcp` بوصول مفتوح بلا مفتاح (مثل الشاملة والخزانة) مع حماية Per-IP Rate Limit** (`remote_mcp_server/mcp_api.py`, `web_ui/shamela_remote_client.py`, `web_ui/static/js/shamela_link.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

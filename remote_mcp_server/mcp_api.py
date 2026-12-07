@@ -23,9 +23,9 @@ from collections import deque
 from pathlib import Path
 from typing import Any, Dict, List, Optional
 
-from fastapi import Depends, FastAPI, Header, HTTPException, Request, Response
+from fastapi import Depends, FastAPI, Header, HTTPException, Query, Request, Response
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi.responses import JSONResponse
+from fastapi.responses import HTMLResponse, JSONResponse
 from pydantic import BaseModel, Field
 
 # ربط وحدة أدوات الشاملة نفسها (نفس الأدوات المتفوقة التي بنيناها في المغني!)
@@ -42,6 +42,9 @@ for _cand in _WEB_UI_CANDIDATES:
         break
 
 import shamela_local_mcp as slm  # noqa: E402
+if str(_HERE) not in sys.path:
+    sys.path.insert(0, str(_HERE))
+import book_reader as _reader  # noqa: E402
 
 # توجيه مسار البيانات والفهرس على السيرفر إذا ضُبطا في البيئة
 if os.environ.get("SHAMELA_DATA_DIR"):
@@ -269,6 +272,66 @@ app.add_middleware(
 )
 
 
+@app.get("/", response_class=HTMLResponse)
+async def landing_page() -> HTMLResponse:
+    books_count = 8602
+    try:
+        conn = slm._books_conn() if hasattr(slm, "_books_conn") else slm._open_meta_db()
+        if conn is not None:
+            books_count = int(conn.execute("SELECT COUNT(*) FROM books").fetchone()[0])
+            conn.close()
+    except Exception:
+        pass
+    return HTMLResponse(
+        content=_reader.render_landing_html(books_count),
+        headers={"Cache-Control": "public, max-age=300"},
+    )
+
+
+@app.get("/api/reader/search")
+async def reader_search_books(
+    request: Request,
+    q: str = Query(default="", min_length=1, max_length=120),
+) -> Dict[str, Any]:
+    _check_rate({"token_id": f"ip:{_client_ip(request)}", "rpm": PUBLIC_RPM, "heavy_rpm": PUBLIC_HEAVY_RPM})
+    res = await asyncio.to_thread(slm.execute_mcp_tool, "list_books", {"query": q.strip(), "limit": 20})
+    books = (res.get("books") if isinstance(res, dict) else []) or []
+    return {"ok": True, "books": books}
+
+
+@app.get("/book/{book_id}", response_class=HTMLResponse)
+async def read_book_root(
+    book_id: int,
+    part: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+) -> HTMLResponse:
+    status_code, html_body = await asyncio.to_thread(
+        _reader.render_book_page_html, slm, book_id, None, part, q,
+    )
+    return HTMLResponse(
+        content=html_body,
+        status_code=status_code,
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
+
+
+@app.get("/book/{book_id}/{page_num}", response_class=HTMLResponse)
+async def read_book_page(
+    book_id: int,
+    page_num: int,
+    part: Optional[str] = Query(default=None),
+    q: Optional[str] = Query(default=None),
+) -> HTMLResponse:
+    status_code, html_body = await asyncio.to_thread(
+        _reader.render_book_page_html, slm, book_id, page_num, part, q,
+    )
+    return HTMLResponse(
+        content=html_body,
+        status_code=status_code,
+        headers={"Cache-Control": "public, max-age=1800"},
+    )
+
+
 @app.get("/health")
 def health() -> Dict[str, Any]:
     books_count = 0
@@ -435,12 +498,15 @@ async def _handle_single_mcp_rpc(payload: Dict[str, Any], tok: Dict[str, Any]) -
                 "serverInfo": {
                     "name": "almoghni-shamela-mcp",
                     "title": "المغني — المكتبة الشاملة (8,602 كتاب)",
-                    "version": "1.14.6",
+                    "version": "1.15.0",
                 },
                 "instructions": (
                     "خادم المكتبة الشاملة (المغني) للقراءة والتوثيق التراثي عبر 8,602 كتاب مفهرس. "
                     "استخدم search_library أو search_batch للبحث الشامل، وsearch_toc_across_books لمسح الفهارس، "
-                    "وread_pages_batch لقراءة الصفحات، وverify_quote للتحقق الحرفي من النصوص قبل الاستشهاد."
+                    "وread_pages_batch لقراءة الصفحات، وverify_quote للتحقق الحرفي من النصوص قبل الاستشهاد. "
+                    "كل نتيجة تحتوي حقل `url` المباشر لفتح الصفحة على خادم المغني "
+                    "(بالصيغة https://mcp.almoghni.ai/book/{book_id}/{page}?part={part} ويمكن إضافة &q=كلمات_الشاهد لتظليل الشاهد تلقائيًا)؛ "
+                    "اجعل إحالات الكتب والصفحات في إجابتك روابط Markdown قابلة للنقر باستخدام هذا الرابط المباشر."
                 ),
             },
         }
@@ -488,6 +554,7 @@ async def _handle_single_mcp_rpc(payload: Dict[str, Any], tok: Dict[str, Any]) -
 
         try:
             res = await asyncio.to_thread(_exec_tool)
+            res = _reader.enrich_mcp_result_with_urls(res)
             return {
                 "jsonrpc": "2.0",
                 "id": rpc_id,
