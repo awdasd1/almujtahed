@@ -57,6 +57,12 @@ from pydantic import BaseModel
 import astronomy_engine
 import shamela_local_mcp
 try:
+    import shamela_remote_client as _shamela_remote_client
+    _shamela_remote_client.install_remote_bridge(shamela_local_mcp)
+except Exception as _rce:
+    _shamela_remote_client = None
+    print(f"⚠️ [Remote Shamela Client] تعذر تحميل الجسر ({_rce}) — استمرار محليًا", flush=True)
+try:
     import rank_bm25
 except ImportError:
     rank_bm25 = None
@@ -13783,6 +13789,42 @@ async def get_system_resources_endpoint():
         "disk": disk,
         "gpu": _gpu_status(),
     }
+
+
+@app.get("/api/remote-shamela/config")
+async def get_remote_shamela_config():
+    """قراءة إعدادات خادم الشاملة MCP البعيد (محلية 100% على جهاز الباحث، بلا كشف للمفتاح)."""
+    if _shamela_remote_client is None:
+        return {"mode": "off", "url": "", "has_token": False, "active": False}
+    return _shamela_remote_client.public_config()
+
+
+@app.post("/api/remote-shamela/config")
+async def update_remote_shamela_config(payload: Dict[str, Any] = Body(...)):
+    """تحديث وضع الربط بخادم الشاملة البعيد (off | hybrid | remote_only) والرابط والمفتاح محليًا."""
+    if _shamela_remote_client is None:
+        raise HTTPException(status_code=503, detail="وحدة الربط البعيد غير متاحة.")
+    try:
+        return _shamela_remote_client.save_config(
+            mode=payload.get("mode"),
+            url=payload.get("url"),
+            token=payload.get("token"),
+            timeout_sec=payload.get("timeout_sec"),
+        )
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+
+
+@app.post("/api/remote-shamela/test")
+async def test_remote_shamela_connection(payload: Dict[str, Any] = Body(default={})):
+    """فحص الاتصال الحي بخادم الشاملة البعيد وقياس زمن الاستجابة وصحة المفتاح."""
+    if _shamela_remote_client is None:
+        raise HTTPException(status_code=503, detail="وحدة الربط البعيد غير متاحة.")
+    return await asyncio.to_thread(
+        _shamela_remote_client.test_connection,
+        url=payload.get("url"),
+        token=payload.get("token"),
+    )
 
 
 @app.post("/api/system/optimize")

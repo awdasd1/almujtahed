@@ -1,0 +1,377 @@
+"""
+جسر العميل الهجين لمكتبة الشاملة البعيدة — للمغني (web_ui/shamela_remote_client.py)
+
+فلسفة الثقة الكاملة (نموذج Claude Desktop):
+- تبقى الواجهة + مفاتيح OpenRouter + المحادثات + المشاريع والوكلاء 100% داخل جهاز الباحث فقط.
+- في وضع `off` (الافتراضي حاليًا): تمرير فوري 100% للمكتبة المحلية بلا أي تغيير في السلوك.
+- في وضع `hybrid` أو `remote_only`: تُوجَّه استدعاءات قراءة الشاملة فقط إلى سيرفر الشاملة البعيد عبر HTTPS
+  بمفتاح Bearer خاص، مع كاش محلي للكتب والصفحات وتجميع نداءات التحقق (`batch`) وتراجع تلقائي للمحلي عند انقطاع الشبكة في وضع `hybrid`.
+"""
+from __future__ import annotations
+
+import json
+import os
+import threading
+import time
+from collections import OrderedDict
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import requests
+from requests.adapters import HTTPAdapter
+
+_LOCK = threading.RLock()
+_CLIENT: Optional[requests.Session] = None
+_CONFIG_PATH: Optional[Path] = None
+_INSTALLED = False
+_ORIGINALS: Dict[str, Any] = {}
+
+_BOOK_CACHE: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
+_PAGE_CACHE: "OrderedDict[Tuple[str, int, str], Tuple[float, Any]]" = OrderedDict()
+_BOOK_CACHE_MAX = 4096
+_PAGE_CACHE_MAX = 1024
+_CACHE_TTL_SEC = 1800.0
+
+_STATE: Dict[str, Any] = {
+    "mode": "off",  # off | hybrid | remote_only
+    "url": "",
+    "token": "",
+    "timeout_sec": 30.0,
+}
+
+
+def _default_config_path() -> Path:
+    here = Path(__file__).resolve().parent
+    return here / "remote_shamela_config.json"
+
+
+def _load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
+    global _CONFIG_PATH
+    with _LOCK:
+        if config_path is not None:
+            _CONFIG_PATH = Path(config_path)
+        elif _CONFIG_PATH is None:
+            _CONFIG_PATH = _default_config_path()
+
+        cfg = {
+            "mode": str(os.environ.get("REMOTE_SHAMELA_MODE") or "off").strip().lower(),
+            "url": str(os.environ.get("REMOTE_SHAMELA_URL") or "").strip().rstrip("/"),
+            "token": str(os.environ.get("REMOTE_SHAMELA_TOKEN") or "").strip(),
+            "timeout_sec": float(os.environ.get("REMOTE_SHAMELA_TIMEOUT") or 30.0),
+        }
+        if _CONFIG_PATH.is_file():
+            try:
+                disk = json.loads(_CONFIG_PATH.read_text(encoding="utf-8"))
+                if isinstance(disk, dict):
+                    if disk.get("mode"):
+                        cfg["mode"] = str(disk["mode"]).strip().lower()
+                    if disk.get("url") is not None:
+                        cfg["url"] = str(disk["url"]).strip().rstrip("/")
+                    if disk.get("token") is not None:
+                        cfg["token"] = str(disk["token"]).strip()
+                    if disk.get("timeout_sec"):
+                        cfg["timeout_sec"] = float(disk["timeout_sec"])
+            except Exception:
+                pass
+        if cfg["mode"] not in ("off", "hybrid", "remote_only"):
+            cfg["mode"] = "off"
+        _STATE.update(cfg)
+        return dict(_STATE)
+
+
+def save_config(*, mode: Optional[str] = None, url: Optional[str] = None, token: Optional[str] = None, timeout_sec: Optional[float] = None) -> Dict[str, Any]:
+    global _CLIENT
+    with _LOCK:
+        cur = _load_config()
+        if mode is not None:
+            m = str(mode).strip().lower()
+            if m not in ("off", "hybrid", "remote_only"):
+                raise ValueError("الوضع يجب أن يكون: off أو hybrid أو remote_only")
+            cur["mode"] = m
+        if url is not None:
+            cur["url"] = str(url).strip().rstrip("/")
+        if token is not None:
+            # تمرير سلسلة غير فارغة يحدّث المفتاح؛ تمرير "" يمسحه؛ None يُبقي الحالي
+            cur["token"] = str(token).strip()
+        if timeout_sec is not None:
+            cur["timeout_sec"] = max(5.0, min(120.0, float(timeout_sec)))
+
+        _STATE.update(cur)
+        p = _CONFIG_PATH or _default_config_path()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cur, ensure_ascii=False, indent=2), encoding="utf-8")
+        if _CLIENT is not None:
+            try:
+                _CLIENT.close()
+            except Exception:
+                pass
+            _CLIENT = None
+        _BOOK_CACHE.clear()
+        _PAGE_CACHE.clear()
+        return public_config()
+
+
+def public_config() -> Dict[str, Any]:
+    with _LOCK:
+        cur = _load_config()
+        return {
+            "mode": cur["mode"],
+            "url": cur["url"],
+            "has_token": bool(cur["token"]),
+            "timeout_sec": cur["timeout_sec"],
+            "active": is_remote_enabled(),
+        }
+
+
+def is_remote_enabled() -> bool:
+    return _STATE["mode"] in ("hybrid", "remote_only") and bool(_STATE["url"]) and bool(_STATE["token"])
+
+
+def _get_http() -> requests.Session:
+    global _CLIENT
+    with _LOCK:
+        if _CLIENT is None:
+            sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=24)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            sess.headers.update({"Authorization": f"Bearer {_STATE['token']}"})
+            _CLIENT = sess
+        return _CLIENT
+
+
+def _post(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
+    cli = _get_http()
+    r = cli.post(f"{_STATE['url']}{path}", json=payload, timeout=(8.0, _STATE["timeout_sec"]))
+    r.raise_for_status()
+    return r.json()
+
+
+def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -> Dict[str, Any]:
+    """فحص الاتصال الحي بخادم الشاملة البعيد وقياس زمن الاستجابة وعدد الكتب."""
+    cur = _load_config()
+    u = (url if url is not None else cur["url"]).strip().rstrip("/")
+    t = (token if token is not None else cur["token"]).strip()
+    if not u:
+        return {"ok": False, "error": "يرجى إدخال رابط خادم الشاملة البعيد أولًا."}
+    t0 = time.monotonic()
+    try:
+        with requests.Session() as cli:
+            h = cli.get(f"{u}/health", timeout=(6.0, 12.0))
+            h.raise_for_status()
+            h_data = h.json()
+            auth_ok = False
+            auth_err = ""
+            if t:
+                tr = cli.post(
+                    f"{u}/v1/tool",
+                    headers={"Authorization": f"Bearer {t}"},
+                    json={"name": "list_books", "args": {"limit": 1}},
+                    timeout=(6.0, 12.0),
+                )
+                if tr.status_code == 200:
+                    auth_ok = True
+                else:
+                    auth_err = f"HTTP {tr.status_code}"
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        return {
+            "ok": True if (not t or auth_ok) else False,
+            "health": h_data,
+            "auth_ok": auth_ok,
+            "auth_error": auth_err,
+            "latency_ms": ms,
+        }
+    except Exception as exc:
+        return {"ok": False, "error": str(exc)[:240], "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
+
+
+def resolve_books_batch_remote(queries: List[str]) -> Dict[str, Any]:
+    """حل مجموعة كتب دفعة واحدة عبر السيرفر البعيد مع تخزينها في الكاش المحلي."""
+    if not is_remote_enabled() or not queries:
+        return {}
+    now = time.monotonic()
+    out: Dict[str, Any] = {}
+    missing: List[str] = []
+    with _LOCK:
+        for q in queries:
+            qs = str(q or "").strip()
+            if not qs:
+                continue
+            hit = _BOOK_CACHE.get(qs)
+            if hit and (now - hit[0]) < _CACHE_TTL_SEC:
+                out[qs] = hit[1]
+            elif qs not in missing:
+                missing.append(qs)
+    if missing:
+        data = _post("/v1/resolve-books-batch", {"queries": missing[:250]})
+        got = data.get("results") or {}
+        with _LOCK:
+            for k, v in got.items():
+                _BOOK_CACHE[k] = (now, v)
+                if len(_BOOK_CACHE) > _BOOK_CACHE_MAX:
+                    _BOOK_CACHE.popitem(last=False)
+                out[k] = v
+    return out
+
+
+def get_pages_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
+    """جلب عشرات الصفحات للتحقق وختم الحواشي في نداء شبكة واحد بدل عشرات النداءات."""
+    if not is_remote_enabled() or not items:
+        return []
+    data = _post("/v1/pages-batch", {"items": items[:120]})
+    return list(data.get("results") or [])
+
+
+def verify_quotes_batch_remote(items: List[Dict[str, Any]]) -> List[Any]:
+    """التحقق المجمّع من عشرات الشواهد في نداء شبكة واحد."""
+    if not is_remote_enabled() or not items:
+        return []
+    data = _post("/v1/verify-quotes-batch", {"items": items[:120]})
+    return list(data.get("results") or [])
+
+
+def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None) -> None:
+    """تغليف دوال القراءة في shamela_local_mcp بجسر هجين شفاف (خامل 100% عند mode=off)."""
+    global _INSTALLED
+    with _LOCK:
+        _load_config(config_path)
+        if _INSTALLED:
+            return
+        _INSTALLED = True
+
+        for fn_name in (
+            "execute_mcp_tool",
+            "resolve_book",
+            "get_page",
+            "get_page_range",
+            "verify_quote",
+            "get_book_toc",
+            "search_in_book",
+            "search_toc_across_books",
+        ):
+            if hasattr(slm_module, fn_name):
+                _ORIGINALS[fn_name] = getattr(slm_module, fn_name)
+
+        def _maybe_fallback(fn_name: str, exc: Exception, *args: Any, **kwargs: Any) -> Any:
+            if _STATE["mode"] == "hybrid" and fn_name in _ORIGINALS:
+                print(f"🌐 [Remote Shamela] تراجع تلقائي للمحلي في {fn_name}: {exc}", flush=True)
+                return _ORIGINALS[fn_name](*args, **kwargs)
+            raise exc
+
+        def _w_execute_mcp_tool(name: str, args: Dict[str, Any]) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["execute_mcp_tool"](name, args)
+            try:
+                return _post("/v1/tool", {"name": name, "args": args or {}}).get("result")
+            except Exception as exc:
+                return _maybe_fallback("execute_mcp_tool", exc, name, args)
+
+        def _w_resolve_book(query: Any, *args: Any, **kwargs: Any) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["resolve_book"](query, *args, **kwargs)
+            qs = str(query or "").strip()
+            now = time.monotonic()
+            with _LOCK:
+                hit = _BOOK_CACHE.get(qs)
+                if hit and (now - hit[0]) < _CACHE_TTL_SEC:
+                    _BOOK_CACHE.move_to_end(qs)
+                    return hit[1]
+            try:
+                res = _post("/v1/resolve-book", {"query": qs}).get("result")
+                with _LOCK:
+                    _BOOK_CACHE[qs] = (now, res)
+                    if len(_BOOK_CACHE) > _BOOK_CACHE_MAX:
+                        _BOOK_CACHE.popitem(last=False)
+                return res
+            except Exception as exc:
+                return _maybe_fallback("resolve_book", exc, query, *args, **kwargs)
+
+        def _w_get_page(book: Any, page_num: int, part: Optional[str] = None, *args: Any, **kwargs: Any) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["get_page"](book, page_num, part, *args, **kwargs)
+            ckey = (str(book), int(page_num or 0), str(part or ""))
+            now = time.monotonic()
+            with _LOCK:
+                hit = _PAGE_CACHE.get(ckey)
+                if hit and (now - hit[0]) < _CACHE_TTL_SEC:
+                    _PAGE_CACHE.move_to_end(ckey)
+                    return hit[1]
+            try:
+                res = _post("/v1/page", {"book": book, "page_num": int(page_num), "part": part}).get("result")
+                with _LOCK:
+                    _PAGE_CACHE[ckey] = (now, res)
+                    if len(_PAGE_CACHE) > _PAGE_CACHE_MAX:
+                        _PAGE_CACHE.popitem(last=False)
+                return res
+            except Exception as exc:
+                return _maybe_fallback("get_page", exc, book, page_num, part, *args, **kwargs)
+
+        def _w_get_page_range(book: Any, start_page: int, end_page: int, part: Optional[str] = None) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["get_page_range"](book, start_page, end_page, part)
+            try:
+                return _post("/v1/page-range", {"book": book, "start_page": int(start_page), "end_page": int(end_page), "part": part}).get("result")
+            except Exception as exc:
+                return _maybe_fallback("get_page_range", exc, book, start_page, end_page, part)
+
+        def _w_verify_quote(book: Any, quote_text: str, part: Optional[str] = None, page_hint: Optional[int] = None) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["verify_quote"](book, quote_text, part, page_hint)
+            try:
+                return _post("/v1/verify-quote", {"book": book, "quote_text": quote_text, "part": part, "page_hint": page_hint}).get("result")
+            except Exception as exc:
+                return _maybe_fallback("verify_quote", exc, book, quote_text, part, page_hint)
+
+        def _w_get_book_toc(book: Any) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["get_book_toc"](book)
+            try:
+                return _post("/v1/toc", {"book": book}).get("result")
+            except Exception as exc:
+                return _maybe_fallback("get_book_toc", exc, book)
+
+        def _w_search_in_book(book: Any, query: str, limit: int = 12) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["search_in_book"](book, query, limit)
+            try:
+                return _post("/v1/search-in-book", {"book": book, "query": query, "limit": int(limit)}).get("result")
+            except Exception as exc:
+                return _maybe_fallback("search_in_book", exc, book, query, limit)
+
+        def _w_search_toc_across_books(
+            query: str,
+            book_ids: Optional[List[int]] = None,
+            category: str = "",
+            death_min: Optional[int] = None,
+            death_max: Optional[int] = None,
+            max_hits: int = 48,
+            per_book_limit: int = 4,
+        ) -> Any:
+            if not is_remote_enabled():
+                return _ORIGINALS["search_toc_across_books"](
+                    query, book_ids=book_ids, category=category,
+                    death_min=death_min, death_max=death_max,
+                    max_hits=max_hits, per_book_limit=per_book_limit,
+                )
+            try:
+                return _post("/v1/search-toc", {
+                    "query": query, "book_ids": book_ids, "category": category,
+                    "death_min": death_min, "death_max": death_max,
+                    "max_hits": int(max_hits), "per_book_limit": int(per_book_limit),
+                }).get("result")
+            except Exception as exc:
+                return _maybe_fallback(
+                    "search_toc_across_books", exc,
+                    query, book_ids=book_ids, category=category,
+                    death_min=death_min, death_max=death_max,
+                    max_hits=max_hits, per_book_limit=per_book_limit,
+                )
+
+        slm_module.execute_mcp_tool = _w_execute_mcp_tool
+        slm_module.resolve_book = _w_resolve_book
+        slm_module.get_page = _w_get_page
+        slm_module.get_page_range = _w_get_page_range
+        slm_module.verify_quote = _w_verify_quote
+        slm_module.get_book_toc = _w_get_book_toc
+        slm_module.search_in_book = _w_search_in_book
+        slm_module.search_toc_across_books = _w_search_toc_across_books

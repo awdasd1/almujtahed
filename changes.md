@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.14.5 (نسخة تجريبية)
+
+- **تجهيز حزمة الانتقال الناعم إلى خادم الشاملة MCP البعيد (نموذج Claude Desktop — واجهة ومفاتيح محلية 100% + مكتبة الشاملة على سيرفر Linux مملوك)** (`remote_mcp_server/`, `web_ui/shamela_remote_client.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - **خادم الشاملة البعيد الجاهز للإنتاج (`remote_mcp_server/mcp_api.py`):** قراءة فقط (`Read-Only`)، صفر تسجيل للاستعلامات (`Zero Query Logging`)، مصادقة متعددة المفاتيح (`Bearer Token` قابلة للتخصيص لكل باحث)، عزل للأدوات الثقيلة (`scan_books_exhaustive`)، نقاط مجمّعة (`resolve-books-batch`, `pages-batch`, `verify-quotes-batch`)، ونقطة MCP قياسية (`POST /mcp`).
+  - **سكربتات النشر والرفع (`deploy_hetzner.sh` و`sync_data_to_server.sh`):** تجهيز آمن كامل على Ubuntu 24.04 (`UFW`، تحديثات أمنية تلقائية، `Caddy HTTPS`، `systemd` بـ 8 عمّال) + رفع قابل للاستئناف للمكتبة والفهرس.
+  - **جسر العميل الهجين (`web_ui/shamela_remote_client.py`):** خامل 100% افتراضيًا (`mode=off`) دون أي تغيير على العمل المحلي، ومع تفعيله يوجّه أدوات القراءة فقط عبر HTTPS مع كاش محلي للكتب والصفحات وتراجع تلقائي للمحلي عند انقطاع الشبكة (`hybrid`)، مع نقاط `/api/remote-shamela/config` و`/api/remote-shamela/test`.
+
 ## 1.14.4 (نسخة تجريبية)
 
 - **إصلاح فوري لتوقيع `_run_unified_mcp_research` عند تمرير العقد البحثي (`mcp_contract`)** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

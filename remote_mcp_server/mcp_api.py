@@ -1,0 +1,421 @@
+#!/usr/bin/env python3
+"""
+خادم الشاملة MCP البعيد — للمغني (Read-Only · Zero Query Logging · Multi-Token Auth)
+يعمل على خادم Linux (مثل Hetzner Bare-Metal) بخدمة متعددة العمّال فوق مكتبة الشاملة المستخرجة وفهرس SQLite FTS5.
+
+الخصائص الأمنية والأدائية:
+1. قراءة فقط (Read-Only): لا يكتب أي بيانات محادثات أو أبحاث، ولا يحفظ أي مفاتيح OpenRouter.
+2. صفر تسجيل للاستعلامات (Zero Query Logging): لا يطبع نصوص أسئلة الباحثين في السجلات.
+3. مصادقة متعددة المفاتيح (Bearer Token): دعم مفتاح رئيسي أو ملف مفاتيح (`TOKENS_FILE`) لكل باحث/جهة مع حد سرعة مستقل.
+4. عزل الأدوات الثقيلة (`scan_books_exhaustive`): طابور متزامن مستقل يمنع مزاحمة البحث السريع.
+5. دعم مزدوج: REST سريع ومجمّع (`/v1/*` مع `/v1/pages-batch` و`/v1/verify-quotes-batch`) + بروتوكول MCP القياسي (`POST /mcp`).
+"""
+from __future__ import annotations
+
+import asyncio
+import hmac
+import json
+import os
+import sys
+import threading
+import time
+from collections import deque
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+from fastapi import Depends, FastAPI, Header, HTTPException, Request
+from fastapi.middleware.cors import CORSMiddleware
+from pydantic import BaseModel, Field
+
+# ربط وحدة أدوات الشاملة نفسها (نفس الأدوات المتفوقة التي بنيناها في المغني!)
+_HERE = Path(__file__).resolve().parent
+_WEB_UI_CANDIDATES = [
+    Path(os.environ.get("ALMOGHNI_WEB_UI_DIR", "")).resolve() if os.environ.get("ALMOGHNI_WEB_UI_DIR") else None,
+    _HERE.parent / "web_ui",
+    _HERE / "web_ui",
+]
+for _cand in _WEB_UI_CANDIDATES:
+    if _cand and (_cand / "shamela_local_mcp.py").is_file():
+        if str(_cand) not in sys.path:
+            sys.path.insert(0, str(_cand))
+        break
+
+import shamela_local_mcp as slm  # noqa: E402
+
+# توجيه مسار البيانات والفهرس على السيرفر إذا ضُبطا في البيئة
+if os.environ.get("SHAMELA_DATA_DIR"):
+    _d = Path(os.environ["SHAMELA_DATA_DIR"]).resolve()
+    if _d.is_dir():
+        slm.SHAMELA_DATA_DIR = _d
+if os.environ.get("SHAMELA_DB_PATH"):
+    _db = Path(os.environ["SHAMELA_DB_PATH"]).resolve()
+    if _db.is_file():
+        slm.DB_PATH = _db
+
+# ── إعدادات الأمان والسرعة ────────────────────────────────────────────────────
+DEFAULT_RPM = int(os.environ.get("REMOTE_SHAMELA_RPM", "240"))
+HEAVY_RPM = int(os.environ.get("REMOTE_SHAMELA_HEAVY_RPM", "24"))
+MAX_HEAVY_CONCURRENCY = max(1, int(os.environ.get("REMOTE_SHAMELA_MAX_HEAVY", "6")))
+TOKENS_FILE = os.environ.get("REMOTE_SHAMELA_TOKENS_FILE", "").strip()
+
+_HEAVY_TOOLS = {"scan_books_exhaustive"}
+_ALLOWED_TOOLS = {
+    "list_books",
+    "search_library",
+    "search_batch",
+    "search_toc_across_books",
+    "get_book_toc",
+    "search_in_book",
+    "search_headings",
+    "read_pages_batch",
+    "locate_in_book",
+    "verify_quote",
+    "scan_books_exhaustive",
+    "usul_dossier",
+    "fiqh_dossier",
+    "hadith_dossier",
+    "aqidah_dossier",
+    "tafsir_dossier",
+    "history_dossier",
+    "qawaid_dossier",
+    "lughah_dossier",
+    "nawazil_dossier",
+}
+
+_heavy_sem = threading.BoundedSemaphore(MAX_HEAVY_CONCURRENCY)
+_rate_lock = threading.Lock()
+_rate_buckets: Dict[str, deque] = {}
+_heavy_buckets: Dict[str, deque] = {}
+_tokens_cache: Dict[str, Any] = {"mtime": -1.0, "tokens": {}}
+
+
+def _load_tokens() -> Dict[str, Dict[str, Any]]:
+    """تحميل مفاتيح الوصول المسموحة من البيئة أو ملف JSON محلي (قابلة للتحديث الفوري بلا إعادة تشغيل)."""
+    out: Dict[str, Dict[str, Any]] = {}
+    env_raw = os.environ.get("REMOTE_SHAMELA_TOKENS", "").strip()
+    if env_raw:
+        for idx, tok in enumerate(x.strip() for x in env_raw.split(",") if x.strip()):
+            out[tok] = {"label": f"env_{idx + 1}", "rpm": DEFAULT_RPM, "heavy_rpm": HEAVY_RPM, "enabled": True}
+    single = os.environ.get("REMOTE_SHAMELA_TOKEN", "").strip()
+    if single and single not in out:
+        out[single] = {"label": "primary", "rpm": DEFAULT_RPM, "heavy_rpm": HEAVY_RPM, "enabled": True}
+
+    if TOKENS_FILE and os.path.isfile(TOKENS_FILE):
+        try:
+            mt = os.path.getmtime(TOKENS_FILE)
+            if mt != _tokens_cache["mtime"]:
+                raw = json.loads(Path(TOKENS_FILE).read_text(encoding="utf-8"))
+                parsed: Dict[str, Dict[str, Any]] = {}
+                if isinstance(raw, dict):
+                    for k, v in raw.items():
+                        if not isinstance(k, str) or not k.strip():
+                            continue
+                        meta = v if isinstance(v, dict) else {"label": str(v)}
+                        if meta.get("enabled", True):
+                            parsed[k.strip()] = {
+                                "label": str(meta.get("label") or "researcher"),
+                                "rpm": int(meta.get("rpm") or DEFAULT_RPM),
+                                "heavy_rpm": int(meta.get("heavy_rpm") or HEAVY_RPM),
+                                "enabled": True,
+                            }
+                _tokens_cache["mtime"] = mt
+                _tokens_cache["tokens"] = parsed
+            out.update(_tokens_cache["tokens"])
+        except Exception:
+            pass
+    return out
+
+
+def _verify_token(authorization: Optional[str] = Header(default=None)) -> Dict[str, Any]:
+    tokens = _load_tokens()
+    if not tokens:
+        raise HTTPException(status_code=503, detail="لم يُضبط أي مفتاح وصول على خادم الشاملة البعيد.")
+    if not authorization or not authorization.lower().startswith("bearer "):
+        raise HTTPException(status_code=401, detail="مطلوب رمز وصول Bearer صالح.")
+    cand = authorization[7:].strip()
+    matched_tok = None
+    matched_meta = None
+    for tok, meta in tokens.items():
+        if hmac.compare_digest(cand, tok):
+            matched_tok = tok
+            matched_meta = meta
+            break
+    if not matched_tok or not matched_meta:
+        raise HTTPException(status_code=403, detail="رمز الوصول غير صالح أو موقوف.")
+    return {"token_id": matched_meta["label"], "rpm": matched_meta["rpm"], "heavy_rpm": matched_meta["heavy_rpm"]}
+
+
+def _check_rate(token_info: Dict[str, Any], heavy: bool = False) -> None:
+    tid = token_info["token_id"]
+    limit = int(token_info["heavy_rpm"] if heavy else token_info["rpm"])
+    now = time.monotonic()
+    cutoff = now - 60.0
+    buckets = _heavy_buckets if heavy else _rate_buckets
+    with _rate_lock:
+        dq = buckets.setdefault(tid, deque())
+        while dq and dq[0] < cutoff:
+            dq.popleft()
+        if len(dq) >= limit:
+            raise HTTPException(status_code=429, detail="تجاوزت حد الطلبات المسموح في الدقيقة؛ أعد المحاولة بعد ثوانٍ.")
+        dq.append(now)
+
+
+# ── نماذج الطلبات ─────────────────────────────────────────────────────────────
+class ToolReq(BaseModel):
+    name: str
+    args: Dict[str, Any] = Field(default_factory=dict)
+
+
+class ResolveBookReq(BaseModel):
+    query: str
+
+
+class ResolveBooksBatchReq(BaseModel):
+    queries: List[str] = Field(default_factory=list, max_length=250)
+
+
+class PageReq(BaseModel):
+    book: Any
+    page_num: int
+    part: Optional[str] = None
+
+
+class PagesBatchReq(BaseModel):
+    items: List[PageReq] = Field(default_factory=list, max_length=120)
+
+
+class PageRangeReq(BaseModel):
+    book: Any
+    start_page: int
+    end_page: int
+    part: Optional[str] = None
+
+
+class VerifyQuoteReq(BaseModel):
+    book: Any
+    quote_text: str
+    part: Optional[str] = None
+    page_hint: Optional[int] = None
+
+
+class VerifyQuotesBatchReq(BaseModel):
+    items: List[VerifyQuoteReq] = Field(default_factory=list, max_length=120)
+
+
+class TocReq(BaseModel):
+    book: Any
+
+
+class SearchInBookReq(BaseModel):
+    book: Any
+    query: str
+    limit: int = 12
+
+
+class SearchTocReq(BaseModel):
+    query: str
+    book_ids: Optional[List[int]] = None
+    category: str = ""
+    death_min: Optional[int] = None
+    death_max: Optional[int] = None
+    max_hits: int = 48
+    per_book_limit: int = 4
+
+
+# ── تطبيق FastAPI ─────────────────────────────────────────────────────────────
+app = FastAPI(
+    title="Almoghni Remote Shamela MCP",
+    version="1.0.0",
+    docs_url=None,
+    redoc_url=None,
+    openapi_url=None,
+)
+
+app.add_middleware(
+    CORSMiddleware,
+    allow_origins=["*"],
+    allow_methods=["GET", "POST", "OPTIONS"],
+    allow_headers=["Authorization", "Content-Type"],
+)
+
+
+@app.get("/health")
+def health() -> Dict[str, Any]:
+    books_count = 0
+    fts_ok = False
+    try:
+        conn = slm._books_conn() if hasattr(slm, "_books_conn") else slm._open_meta_db()
+        if conn is not None:
+            books_count = int(conn.execute("SELECT COUNT(*) FROM books").fetchone()[0])
+            fts_ok = bool(conn.execute("SELECT name FROM sqlite_master WHERE name LIKE '%fts%' LIMIT 1").fetchone())
+            conn.close()
+    except Exception:
+        pass
+    return {
+        "status": "ok",
+        "service": "almoghni-remote-shamela-mcp",
+        "mode": "read_only_zero_query_log",
+        "books_indexed": books_count,
+        "fts_ready": fts_ok,
+        "data_dir_exists": bool(getattr(slm, "SHAMELA_DATA_DIR", None) and Path(slm.SHAMELA_DATA_DIR).is_dir()),
+        "tools_count": len(_ALLOWED_TOOLS),
+    }
+
+
+@app.post("/v1/tool")
+async def run_tool(body: ToolReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    name = (body.name or "").strip()
+    if name not in _ALLOWED_TOOLS:
+        raise HTTPException(status_code=400, detail=f"الأداة غير مسموحة عبر خادم الشاملة البعيد: {name}")
+    is_heavy = name in _HEAVY_TOOLS
+    _check_rate(tok, heavy=is_heavy)
+
+    def _exec() -> Any:
+        if is_heavy:
+            if not _heavy_sem.acquire(timeout=20):
+                raise HTTPException(status_code=503, detail="خادم الجرد الشامل مشغول مؤقتًا؛ أعد المحاولة بعد ثوانٍ.")
+            try:
+                return slm.execute_mcp_tool(name, body.args or {})
+            finally:
+                _heavy_sem.release()
+        return slm.execute_mcp_tool(name, body.args or {})
+
+    t0 = time.monotonic()
+    res = await asyncio.to_thread(_exec)
+    return {"ok": True, "tool": name, "elapsed_ms": round((time.monotonic() - t0) * 1000, 1), "result": res}
+
+
+@app.post("/v1/resolve-book")
+async def api_resolve_book(body: ResolveBookReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.resolve_book, body.query)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/resolve-books-batch")
+async def api_resolve_books_batch(body: ResolveBooksBatchReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    def _run() -> Dict[str, Any]:
+        out: Dict[str, Any] = {}
+        for q in body.queries:
+            qs = str(q or "").strip()
+            if qs and qs not in out:
+                out[qs] = slm.resolve_book(qs)
+        return out
+    res = await asyncio.to_thread(_run)
+    return {"ok": True, "results": res}
+
+
+@app.post("/v1/page")
+async def api_get_page(body: PageReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.get_page, body.book, body.page_num, body.part)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/pages-batch")
+async def api_get_pages_batch(body: PagesBatchReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    def _run() -> List[Any]:
+        return [slm.get_page(it.book, it.page_num, it.part) for it in body.items]
+    res = await asyncio.to_thread(_run)
+    return {"ok": True, "results": res}
+
+
+@app.post("/v1/page-range")
+async def api_get_page_range(body: PageRangeReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.get_page_range, body.book, body.start_page, body.end_page, body.part)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/verify-quote")
+async def api_verify_quote(body: VerifyQuoteReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.verify_quote, body.book, body.quote_text, body.part, body.page_hint)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/verify-quotes-batch")
+async def api_verify_quotes_batch(body: VerifyQuotesBatchReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    def _run() -> List[Any]:
+        return [slm.verify_quote(it.book, it.quote_text, it.part, it.page_hint) for it in body.items]
+    res = await asyncio.to_thread(_run)
+    return {"ok": True, "results": res}
+
+
+@app.post("/v1/toc")
+async def api_get_toc(body: TocReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.get_book_toc, body.book)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/search-in-book")
+async def api_search_in_book(body: SearchInBookReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(slm.search_in_book, body.book, body.query, body.limit)
+    return {"ok": True, "result": res}
+
+
+@app.post("/v1/search-toc")
+async def api_search_toc(body: SearchTocReq, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    _check_rate(tok)
+    res = await asyncio.to_thread(
+        slm.search_toc_across_books,
+        body.query,
+        book_ids=body.book_ids,
+        category=body.category,
+        death_min=body.death_min,
+        death_max=body.death_max,
+        max_hits=body.max_hits,
+        per_book_limit=body.per_book_limit,
+    )
+    return {"ok": True, "result": res}
+
+
+# ── نقطة MCP القياسية (JSON-RPC 2.0) للتوافق مع Claude Desktop وسائر عملاء MCP ──
+@app.post("/mcp")
+async def mcp_jsonrpc(request: Request, tok: Dict[str, Any] = Depends(_verify_token)) -> Dict[str, Any]:
+    payload = await request.json()
+    rpc_id = payload.get("id")
+    method = str(payload.get("method") or "")
+    params = payload.get("params") or {}
+
+    if method == "initialize":
+        return {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {
+                "protocolVersion": "2024-11-05",
+                "capabilities": {"tools": {}},
+                "serverInfo": {"name": "almoghni-shamela-mcp", "version": "1.0.0"},
+            },
+        }
+    if method == "tools/list":
+        specs = []
+        for s in getattr(slm, "SHAMELA_MCP_TOOLS_SPEC", []):
+            fn = s.get("function") if isinstance(s.get("function"), dict) else s
+            tname = str(fn.get("name") or "").strip()
+            if tname in _ALLOWED_TOOLS:
+                specs.append({
+                    "name": tname,
+                    "description": fn.get("description", ""),
+                    "inputSchema": fn.get("inputSchema") or fn.get("parameters") or {"type": "object", "properties": {}},
+                })
+        return {"jsonrpc": "2.0", "id": rpc_id, "result": {"tools": specs}}
+    if method == "tools/call":
+        tname = str(params.get("name") or "").strip()
+        targs = params.get("arguments") or {}
+        if tname not in _ALLOWED_TOOLS:
+            return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unknown tool: {tname}"}}
+        is_heavy = tname in _HEAVY_TOOLS
+        _check_rate(tok, heavy=is_heavy)
+        res = await asyncio.to_thread(slm.execute_mcp_tool, tname, targs)
+        return {
+            "jsonrpc": "2.0",
+            "id": rpc_id,
+            "result": {"content": [{"type": "text", "text": json.dumps(res, ensure_ascii=False)}]},
+        }
+    return {"jsonrpc": "2.0", "id": rpc_id, "error": {"code": -32601, "message": f"Unsupported method: {method}"}}
