@@ -2952,9 +2952,9 @@ async function buildToolArchitect(forcePython = false) {
       if (!resObj || !resObj.success) {
         return resObj?.error || resObj?.message || 'فشل تنفيذ الكود';
       }
-      const readsResearch = /['"](?:research_text|text|content|answer)['"]/.test(srcCode || '');
+      const readsResearch = /['"](?:research_text|plain_text|body_text|body_text_with_markers|footnotes|footnotes_text|sections|raw_html|text|content|answer)['"]/.test(srcCode || '');
       if (!readsResearch) {
-        return 'عقد الأدوات الإلزامي: يجب أن تقرأ دالة run_tool(input_data) النص الكامل من input_data.get("research_text") (أو "text") لمعالجة ناتج البحث الحقيقي بدل الاكتفاء بمعامل مفرد أو بيانات ثابتة.';
+        return 'عقد الأدوات الإلزامي: يجب أن تقرأ دالة run_tool(input_data) النص المجرد/المفكك من input_data.get("body_text") أو "plain_text" أو "footnotes"/"sections" أو "research_text" بدل الاكتفاء بمعامل مفرد أو بيانات ثابتة.';
       }
       const out = resObj.output;
       if (out == null || (typeof out === 'string' && !out.trim())) {

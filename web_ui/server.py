@@ -40084,11 +40084,28 @@ async def import_tools_endpoint(req: ImportToolsRequest, request: Request):
     save_stored_tools(tools, owner_id)
     return {"status": "ok", "imported_count": len(saved_tools), "tools": saved_tools}
 
+def _enrich_tool_mock_input(mock_data: Any) -> Any:
+    """إثراء مدخل اختبار الأداة بنفس حقول النص المجرد والمتن والحواشي المستخدمة حيًّا في المحادثات (v1.15.10)."""
+    if not isinstance(mock_data, dict):
+        return mock_data
+    raw = mock_data.get("research_text") or mock_data.get("text") or mock_data.get("content") or ""
+    if not isinstance(raw, str) or not raw.strip():
+        return mock_data
+    if "plain_text" in mock_data and "body_text" in mock_data:
+        return mock_data
+    parsed = _parse_almoghni_research(raw)
+    enriched = dict(mock_data)
+    for k, v in parsed.items():
+        enriched.setdefault(k, v)
+    return enriched
+
+
 @app.post("/api/tools/test-python")
 async def test_python_tool_endpoint(req: ToolTestPythonRequest):
     """تشغيل واختبار كود بايثون للأداة في بيئة آمنة ببيانات تجريبية"""
     code = req.code or ""
     mock_data = req.input_data if req.input_data is not None else (req.mock_data if req.mock_data is not None else (getattr(req, 'test_input', None) or {}))
+    mock_data = _enrich_tool_mock_input(mock_data)
     
     runner = f'''import sys, json, traceback
 
@@ -40216,6 +40233,167 @@ def _as_tool_dict(value: Any) -> Dict[str, Any]:
     return {}
 
 
+def _html_to_clean_plain(fragment: str, keep_sup_markers: bool = False) -> str:
+    """تحويل مقطع HTML من أبحاث المغني إلى نص عربي مجرد نظيف مع الحفاظ على فواصل الفقرات والأسطر (v1.15.10)."""
+    import html as _html_mod
+    s = str(fragment or "")
+    if not s.strip():
+        return ""
+    if keep_sup_markers:
+        def _sup_repl(m):
+            inner = re.sub(r"<[^>]+>", "", m.group(1) or "").strip()
+            inner = inner.translate(str.maketrans("٠١٢٣٤٥٦٧٨٩۰۱۲۳۴۵۶۷۸۹", "01234567890123456789"))
+            return f" {inner}" if inner else ""
+        s = re.sub(r"<sup\b[^>]*>([\s\S]*?)</sup>", _sup_repl, s, flags=re.I)
+    else:
+        s = re.sub(r"<sup\b[^>]*>[\s\S]*?</sup>", "", s, flags=re.I)
+    s = re.sub(r"<(?:script|style)\b[^>]*>[\s\S]*?</(?:script|style)>", "", s, flags=re.I)
+    s = re.sub(r"<br\s*/?>", "\n", s, flags=re.I)
+    s = re.sub(r"</(?:p|div|h[1-6]|li|tr|blockquote|section|article)\s*>", "\n\n", s, flags=re.I)
+    s = re.sub(r"<(?:hr)\b[^>]*/?>", "\n\n---\n\n", s, flags=re.I)
+    s = re.sub(r"<[^>]+>", "", s)
+    s = _html_mod.unescape(s)
+    s = re.sub(r"[ \t\r\f\v]+", " ", s)
+    s = re.sub(r" *\n *", "\n", s)
+    s = re.sub(r"\n{3,}", "\n\n", s)
+    return s.strip()
+
+
+def _parse_almoghni_research(raw_text: str) -> Dict[str, Any]:
+    """تفكيك ناتج بحث المغني (المتن + الحواشي السفلية + الشواهد + الأقسام) وتحويله تلقائيًا إلى نص مجرد ومهيكل قبل تمريره لأي أداة (v1.15.10)."""
+    import html as _html_mod
+    raw = str(raw_text or "").strip()
+    if not raw:
+        return {
+            "raw_html": "",
+            "plain_text": "",
+            "body_text": "",
+            "body_text_with_markers": "",
+            "footnotes_text": "",
+            "footnotes": [],
+            "sections": [],
+            "stats": {"body_words": 0, "footnote_count": 0, "section_count": 0, "citation_count": 0},
+        }
+
+    # 1) فصل المتن عن قسم الحواشي (<hr><ol><li id="fn1">... أو فاصل ماركداون للحواشي)
+    body_html = raw
+    fn_html = ""
+    fn_split = re.search(
+        r"<hr\b[^>]*>\s*(?=<ol\b[^>]*>[\s\S]*?<li\b[^>]*id=['\"]fn\d+['\"]|<ol\b[^>]*>[\s\S]*?class=['\"]cit-src['\"]|<div\b[^>]*footnote)",
+        raw,
+        flags=re.I,
+    )
+    if not fn_split:
+        # fallback: آخر <hr> يليه <ol> يحتوي على الحواشي
+        hr_ol_matches = list(re.finditer(r"<hr\b[^>]*>\s*(?=<ol\b)", raw, flags=re.I))
+        if hr_ol_matches:
+            fn_split = hr_ol_matches[-1]
+    if fn_split:
+        body_html = raw[:fn_split.start()].strip()
+        fn_html = raw[fn_split.end():].strip()
+    else:
+        md_split = re.search(r"\n(?:---+|___+)\s*\n+(?:#{1,4}\s*)?(?:الحواشي|الهوامش|المصادر والمراجع|المراجع)\s*:?\s*\n", raw)
+        if md_split:
+            body_html = raw[:md_split.start()].strip()
+            fn_html = raw[md_split.end():].strip()
+
+    # 2) استخراج المتن المجرد (بلا أرقام إحالة، وبأرقام الإحالة)
+    body_text = _html_to_clean_plain(body_html, keep_sup_markers=False)
+    body_with_markers = _html_to_clean_plain(body_html, keep_sup_markers=True)
+
+    # 3) استخراج الأقسام والعناوين من المتن
+    sections: List[Dict[str, Any]] = []
+    cur_heading = ""
+    cur_paras: List[str] = []
+    block_matches = re.findall(r"<(p|h[1-6]|li|blockquote)\b[^>]*>([\s\S]*?)</\1>", body_html, flags=re.I)
+    if block_matches:
+        for tag, inner in block_matches:
+            t_low = tag.lower()
+            is_bold_heading = (
+                t_low.startswith("h")
+                or bool(re.fullmatch(r"\s*<(?:b|strong)\b[^>]*>[\s\S]*?</(?:b|strong)>\s*", inner, flags=re.I))
+            )
+            clean_p = _html_to_clean_plain(inner, keep_sup_markers=False)
+            if not clean_p:
+                continue
+            if is_bold_heading and len(clean_p) <= 180:
+                if cur_heading or cur_paras:
+                    sections.append({"heading": cur_heading, "paragraphs": cur_paras})
+                cur_heading = clean_p
+                cur_paras = []
+            else:
+                cur_paras.append(clean_p)
+        if cur_heading or cur_paras:
+            sections.append({"heading": cur_heading, "paragraphs": cur_paras})
+    else:
+        for para in [p.strip() for p in re.split(r"\n{2,}", body_text) if p.strip()]:
+            if re.match(r"^#{1,4}\s+", para):
+                if cur_heading or cur_paras:
+                    sections.append({"heading": cur_heading, "paragraphs": cur_paras})
+                cur_heading = re.sub(r"^#{1,4}\s+", "", para).strip()
+                cur_paras = []
+            else:
+                cur_paras.append(para)
+        if cur_heading or cur_paras:
+            sections.append({"heading": cur_heading, "paragraphs": cur_paras})
+
+    # 4) استخراج الحواشي السفلية وشواهد الكتب المهيكلة (cit-src)
+    footnotes: List[Dict[str, Any]] = []
+    total_citations = 0
+    if fn_html:
+        li_matches = re.findall(r"<li\b([^>]*)>([\s\S]*?)</li>", fn_html, flags=re.I)
+        if li_matches:
+            for idx, (attrs, li_inner) in enumerate(li_matches, 1):
+                id_m = re.search(r"id=['\"]fn(\d+)['\"]", attrs or "", flags=re.I)
+                num = int(id_m.group(1)) if id_m else idx
+                citations = []
+                for sp_attrs, sp_text in re.findall(r"<span\b([^>]*class=['\"][^'\"]*cit-src[^'\"]*['\"][^>]*)>([\s\S]*?)</span>", li_inner, flags=re.I):
+                    def _attr(name: str) -> str:
+                        am = re.search(rf"{name}=['\"]([^'\"]*)['\"]", sp_attrs or "", flags=re.I)
+                        return _html_mod.unescape(am.group(1)).strip() if am else ""
+                    cit = {
+                        "book": _attr("data-book"),
+                        "book_id": _attr("data-book-id"),
+                        "part": _attr("data-part"),
+                        "page": _attr("data-page"),
+                        "display": _html_to_clean_plain(sp_text, keep_sup_markers=False),
+                        "quote": _attr("data-quote")[:400],
+                    }
+                    citations.append(cit)
+                    total_citations += 1
+                fn_clean = _html_to_clean_plain(li_inner, keep_sup_markers=False)
+                fn_clean = re.sub(r"^\s*[\(\[]?\d+[\)\]]?\s*[-:.]?\s*", "", fn_clean).strip()
+                footnotes.append({"number": num, "text": fn_clean, "citations": citations})
+        else:
+            for idx, line in enumerate([ln.strip() for ln in _html_to_clean_plain(fn_html).splitlines() if ln.strip()], 1):
+                m_num = re.match(r"^[\(\[]?(\d+)[\)\]]?\s*[-:.]?\s*(.+)$", line)
+                if m_num:
+                    footnotes.append({"number": int(m_num.group(1)), "text": m_num.group(2).strip(), "citations": []})
+                else:
+                    footnotes.append({"number": idx, "text": line, "citations": []})
+
+    footnotes_text = "\n".join(f"({f['number']}) {f['text']}" for f in footnotes if f.get("text"))
+    plain_text = body_with_markers
+    if footnotes_text:
+        plain_text = f"{body_with_markers}\n\n---\nالحواشي:\n{footnotes_text}".strip()
+
+    return {
+        "raw_html": raw[:200000],
+        "plain_text": plain_text,
+        "body_text": body_text,
+        "body_text_with_markers": body_with_markers,
+        "footnotes_text": footnotes_text,
+        "footnotes": footnotes,
+        "sections": sections,
+        "stats": {
+            "body_words": len(body_text.split()) if body_text else 0,
+            "footnote_count": len(footnotes),
+            "section_count": len(sections),
+            "citation_count": total_citations,
+        },
+    }
+
+
 def _tool_research_payload(tool: Dict[str, Any], text: str) -> Dict[str, Any]:
     stripped = (text or "").strip()
     if stripped.startswith("{") and stripped.endswith("}"):
@@ -40233,10 +40411,9 @@ def _tool_research_payload(tool: Dict[str, Any], text: str) -> Dict[str, Any]:
                 return parsed
         except Exception:
             pass
-    # نُمرّر نص البحث الحقيقي أولًا بلا تلويثه بقيم mock_data الوهمية التي تخدع الأدوات
-    # وتجعلها تحسب المثال التجريبي بدل ناتج البحث الفعلي (v1.15.7)
+    # نُمرّر نص البحث الحقيقي مفككًا إلى نص مجرد + متن + حواشٍ + أقسام بلا تلويثه بقيم mock_data الوهمية (v1.15.10)
     code_str = str(tool.get("python_code") or tool.get("code") or "")
-    reads_text = bool(re.search(r"['\"](?:research_text|text|content|answer)['\"]", code_str))
+    reads_text = bool(re.search(r"['\"](?:research_text|plain_text|body_text|body_text_with_markers|footnotes|footnotes_text|sections|raw_html|text|content|answer)['\"]", code_str))
     payload: Dict[str, Any] = {}
     if not reads_text:
         tested = (
@@ -40245,10 +40422,12 @@ def _tool_research_payload(tool: Dict[str, Any], text: str) -> Dict[str, Any]:
             or _as_tool_dict(tool.get("example_input"))
         )
         payload.update(tested)
-    payload["research_text"] = stripped
-    payload["text"] = stripped
-    payload["content"] = stripped
-    payload["answer"] = stripped
+    structured = _parse_almoghni_research(stripped)
+    payload.update(structured)
+    payload["research_text"] = stripped[:200000]
+    payload["text"] = structured["plain_text"] or stripped[:200000]
+    payload["content"] = structured["plain_text"] or stripped[:200000]
+    payload["answer"] = structured["plain_text"] or stripped[:200000]
     return payload
 
 
@@ -40408,8 +40587,8 @@ async def apply_stored_tool_endpoint(req: ToolApplyRequest, request: Request):
     text = (req.research_text or "").strip()
     if not text:
         return {"status": "ok", "success": False, "error": "لا توجد نتيجة بحث جاهزة لتطبيق الأداة عليها."}
-    if len(text) > 120000:
-        text = text[:120000]
+    if len(text) > 600000:
+        text = text[:600000]
     tools = load_stored_tools(current_owner_id(request))
     tool = next((item for item in tools if item.get("id") == req.tool_id), None)
     if not tool:
@@ -40423,8 +40602,8 @@ async def apply_stored_tool_endpoint(req: ToolApplyRequest, request: Request):
         if packages:
             await asyncio.to_thread(_install_tool_packages, packages, [])
         payload = _tool_research_payload(tool, text)
-        # جسر ذكي للأدوات القديمة التي تقبل تاريخًا هجريًا واحدًا فقط (hijri_year/hijri_date) ولا تقرأ research_text (v1.15.7)
-        _reads_text = bool(re.search(r"['\"](?:research_text|text|content|answer)['\"]", code))
+        # جسر ذكي للأدوات القديمة التي تقبل تاريخًا هجريًا واحدًا فقط (hijri_year/hijri_date) ولا تقرأ نص البحث (v1.15.10)
+        _reads_text = bool(re.search(r"['\"](?:research_text|plain_text|body_text|body_text_with_markers|footnotes|footnotes_text|sections|raw_html|text|content|answer)['\"]", code))
         _expects_hijri = bool(re.search(r"['\"](?:hijri_year|hijri_date)['\"]", code))
         if not _reads_text and _expects_hijri:
             _h_events = _extract_hijri_events_for_tool(text)
@@ -40522,10 +40701,14 @@ async def generate_tool_code_endpoint(req: ToolGenerateCodeRequest, request: Req
         f"   - **أدوات تنسيق وتحرير وفهرسة النصوص:** أرجع النص المنسق في `'markdown'` (للعرض والنسخ المباشر) و/أو في `'html'` (مستند HTML/CSS مستقل بـ `dir=\"rtl\"` وخطوط عربية واضحة للطباعة والعرض الفاخر).\n"
         f"   - **أدوات الحساب والتحقيق والإحصاء والمقارنة:** أرجع تقريراً وجدولاً عربياً واضحاً في `'markdown'` يشمل كل العناصر المستخرجة من النص، مع البيانات المهيكلة في `'results'`.\n"
         f"   - **أدوات الرسوم البيانية والشارتات والمخططات والخرائط الزمنية والشجرات:** أرجع إما `'figure_json'` (بصيغة Plotly القياسية `{{'data': [...], 'layout': {{...}}}}` مع عناوين عربية)، أو `'html'` مستقل بـ `dir=\"rtl\"` (SVG أو Chart.js أو خط زمني تفاعلي)، أو `'svg'` (كود `<svg>...</svg>` مباشر)، أو `'image_base64'` (صورة PNG بصيغة Base64 من matplotlib)، وأضف دائماً ملخصاً عربياً قصيراً في `'markdown'`.\n"
-        f"1ب. عقد المدخل الموحد (إلزامي لجميع الأدوات):\n"
-        f"   - عند تطبيق الأداة على أي بحث في المحادثات، يصلها النص الكامل في `input_data.get('research_text')` (أو `'text'` / `'content'`).\n"
-        f"   - يجب قراءة `research_text` أولاً ومعالجة النص العربي كما يأتي من المحادثة (قد يحوي وسوم HTML مثل `<p>` و`<b>` وتشكيلًا وأرقاماً عربية `٠-٩` وإنجليزية `0-9` وفقرات متعددة).\n"
-        f"   - عند استخراج بيانات/أرقام/تواريخ/أعلام من النص العربي: أزل التشكيل `re.sub(r'[\\u064b-\\u065f\\u0670\\u0640]', '', s)` وحوّل الأرقام العربية إلى `0-9`، ولا تستخدم `\\b` بين رقم وحرف عربي (استخدم `(?=\\D|$)` بدل `\\b` لأن `269هـ` لا يفصلها `\\b`)، واستخرج جميع العناصر في النص كله لا عنصراً واحداً، ولا تُرجع أبداً بيانات اختبار وهمية عند وجود `research_text`.\n"
+        f"1ب. عقد المدخل الموحد وبنية أبحاث المغني (متن وحواشٍ — إلزامي لجميع الأدوات):\n"
+        f"   - أبحاث المغني تخرج أصلاً بصيغة «متن وحواشٍ» (المتن في فقرات `<p><b>العنوان</b></p>` و`<p>...</p>` مع إحالات `<sup><small>(١)</small></sup>`، يليه `<hr><ol><li id=\"fn1\">...<span class=\"cit-src\" data-book=\"...\" data-part=\"...\" data-page=\"...\" data-quote=\"...\">` للحواشي).\n"
+        f"   - يقوم الخادم تلقائياً بتجريد المحادثة من HTML وفصل المتن عن الحواشي قبل تشغيل `run_tool(input_data)` ويمرّر لك الحقول الجاهزة التالية في `input_data`:\n"
+        f"     * `body_text`: المتن المجرد الصافي 100% بلا وسوم HTML ولا أرقام إحالة ولا حواشٍ (استخدمه كمدخل أساسي لأدوات الحساب والإحصاء والشارتات والخطوط الزمنية حتى لا تتأثر بتواريخ طبعات الكتب في الحواشي).\n"
+        f"     * `plain_text`: النص المجرد الكامل (المتن + الحواشي كنص عربي صافٍ).\n"
+        f"     * `body_text_with_markers`: المتن المجرد مع بقاء أرقام الإحالات `(1)` في مواضعها، ومعه `footnotes` (قائمة `[{{'number', 'text', 'citations': [{{'book', 'book_id', 'part', 'page', 'display', 'quote'}}]}}]` و`footnotes_text`) و`sections` (`[{{'heading', 'paragraphs'}}]`): استخدمها في أدوات تنسيق المتن والحواشي، وفهرسة المراجع والكتب، وإعادة الإخراج الأكاديمي.\n"
+        f"     * `research_text` / `raw_html`: النص الأصلي الكامل (للرجوع إليه أو كبديل احتياطي عبر تجريد HTML إن شُغّلت الأداة منفردة بدون `body_text`).\n"
+        f"   - عند الاستخراج من النص العربي: أزل التشكيل `re.sub(r'[\\u064b-\\u065f\\u0670\\u0640]', '', s)` وحوّل الأرقام العربية `٠-٩` إلى `0-9`، ولا تستخدم `\\b` بين رقم وحرف عربي (استخدم `(?=\\D|$)` بدل `\\b`)، واستخرج جميع العناصر في النص كله لا عنصراً واحداً، ولا تُرجع أبداً بيانات اختبار وهمية عند وجود نص حقيقي.\n"
         f"   - ادعم أيضاً التمرير المباشر للمعاملات المفردة فقط كخيار ثانوي إذا كان `research_text` فارغاً.\n"
         f"{library_rule}"
         f"3. الكود لبايثون 3.11 أو أحدث، نظيف، وخالٍ من الأخطاء، مع تعليقات عربية مختصرة.\n"
@@ -40671,18 +40854,23 @@ TOOL_ARCHITECT_SYSTEM = """أنت «مهندس الأدوات» في منظوم�
 
 السياق ثابت ولا تسأل عنه أبداً:
 - البيانات ليست عند المستخدم ولا يطلب منه إدخالها أو بيان مصدرها أو كيفية جمعها.
-- عند استعمال الأداة يضغط الباحث زرها في المحادثة أو المشروع، فيأخذ النموذج الذي أنتج البحث ناتجه الجاهز في السياق ويستخرج منه الحقول وفق مثال الأداة، ثم تبني الأداة الجدول أو الرسم أو الخط الزمني أو التحرير المطلوب تلقائياً.
-- لذلك صمم عقد الأداة دائماً هكذا: مدخلها ناتج بحث جاهز (نص أو جدول أو بيانات مستخلصة من الشاملة)، ومخرجها تحويل بصري أو جدولي أو تحريري لذلك الناتج.
+- أبحاث المغني تخرج بصيغة «متن وحواشٍ» أكاديمية: المتن في فقرات وعناوين (`<p><b>العنوان</b></p>` و`<p>...</p>`) تتخللها أرقام إحالات (`<sup><small>(١)</small></sup>`)، يليها فاصل `<hr>` وقائمة الحواشي السفلية (`<ol><li id="fn1">...`) المحتوية على شواهد الكتب المهيكلة (`<span class="cit-src" data-book="..." data-part="..." data-page="..." data-quote="...">`).
+- عند تشغيل أي أداة على المحادثة، يحوّل الخادم البحث تلقائياً قبل استدعاء الأداة إلى **نص مجرد ومفكك** ويمرّر لها في `input_data` الحقول الجاهزة التالية:
+  1) `body_text`: المتن المجرد الصافي بلا وسوم HTML ولا أرقام إحالة ولا حواشٍ (الأصلح لأدوات الحساب والإحصاء والرسوم البيانية والخطوط الزمنية حتى لا تتشوش بالحواشي وتواريخ الطبعات).
+  2) `plain_text`: النص المجرد الكامل (المتن + الحواشي كنص صافٍ).
+  3) `body_text_with_markers` و`footnotes` (مفككة برقم الحاشية ونصها وقائمة شواهدها `citations: [book, part, page, display, quote]`) و`footnotes_text` و`sections` (العناوين وفقراتها): الأصلح لأدوات تنسيق المتن والحواشي، وفهرسة الكتب والمصادر، وإعادة الإخراج والطباعة.
+  4) `raw_html` و`research_text`: النص الأصلي الكامل للمرجعية.
+- لذلك صمم عقد الأداة دائماً على العمل فوق النص المجرد والمفكك (`body_text` أو `plain_text` أو `body_text_with_markers` + `footnotes` + `sections`) بحسب حاجة الباحث (تنسيق نص، حساب وتحقيق، أو رسم وشارت).
 
 أسئلتك تكون اختيارية حصراً، كما في مهندس المشاريع: من 2 إلى 4 أسئلة في الدفعة، كل سؤال بخيارات قابلة للنقر داخل كتلة واحدة بالصيغة التالية، والواجهة تضيف حقل كتابة حراً لمن أراد غير الخيارات:
 ```choices
-{"questions":[{"id":"output_kind","prompt":"ما شكل التحويل المطلوب من ناتج البحث؟","multiple":false,"options":["جدول منظم","رسم بياني","خط زمني","تحرير وتلخيص"]}]}
+{"questions":[{"id":"output_kind","prompt":"ما شكل التحويل المطلوب من ناتج البحث؟","multiple":false,"options":["تنسيق المتن والحواشي","جدول وحساب وتحقيق","رسم بياني / شارت","خط زمني أو مخطط"]}]}
 ```
-لا تطلب إجابة إنشائية، ولا تسأل عن مصدر البيانات أو طريقة إدخالها أو من أين تأتي. اسأل فقط عن: نوع التحويل، الحقول أو الأعمدة، الترتيب والفرز والتجميع، الشكل والألوان عند الحاجة، مقدار التفصيل، وما يفعله عند نقص حقل في ناتج البحث.
+لا تطلب إجابة إنشائية، ولا تسأل عن مصدر البيانات أو طريقة إدخالها أو من أين تأتي. اسأل فقط عن: نوع التحويل، نطاق العمل (المتن المجرد وحده أم المتن مع الحواشي)، الحقول أو الأعمدة، الترتيب والفرز والتجميع، الشكل والألوان عند الحاجة، مقدار التفصيل، وما يفعله عند نقص حقل في ناتج البحث.
 لا تكتب الكود في مرحلة الحوار، ولا تذكر بحث الويب كخطوة يضغطها المستخدم؛ فالنظام سيبحث تلقائياً بـ Tavily بعد اكتمال المواصفات.
 عند اكتمال الفكرة اعرض ملخصاً واضحاً، ثم ألحق في نهاية ردك كتلة JSON وحدها داخل ```json بالحقول:
-{"name":"","purpose":"","output_kind":"","fields":[],"sorting":"","grouping":"","display":"","missing_data_rule":"","example_input":{"research_text":"مثال واقعي قصير لناتج بحث جاهز من الشاملة"},"example_output":{},"application_instruction":"تعليمات دقيقة للنموذج الذي أنتج البحث ليستخرج الحقول من ناتجه ويطبق الأداة دون سؤال المستخدم عن البيانات","keywords":[],"english_keywords":[]}
-اصنع example_input وexample_output واقعيين؛ فالمثال هو عقد التطبيق الذي سيقلده نموذج البحث عند تشغيل الأداة.
+{"name":"","purpose":"","output_kind":"","source_scope":"body_text | plain_text | body_and_footnotes","fields":[],"sorting":"","grouping":"","display":"","missing_data_rule":"","example_input":{"research_text":"<p><b>عنوان</b></p><p>نص متن واقعي<sup><small>(١)</small></sup>.</p><hr><ol><li id=\"fn1\"><sup><small>(١)</small></sup> ينظر: <span class=\"cit-src\" data-book=\"المصدر\" data-part=\"1\" data-page=\"50\">المصدر (1-50)</span>.</li></ol>"},"example_output":{},"application_instruction":"تعليمات دقيقة لكيفية تحويل النص المجرد/المتن والحواشي إلى المخرج المطلوب","keywords":[],"english_keywords":[]}
+اصنع example_input وexample_output واقعيين يحاكيان صيغة المتن والحواشي في المغني؛ فالمثال هو عقد التطبيق والاختبار.
 لا تضع كتلة JSON قبل اكتمال المعلومات الجوهرية."""
 
 
@@ -40866,7 +41054,7 @@ async def tool_architect_plan_endpoint(req: ToolArchitectPlanRequest, request: R
     prompt = (
         "بناء على مواصفات الأداة ونتائج بحث Tavily التالية، قرر طريقة التنفيذ الأنسب.\n"
         "اختر mode واحدة فقط: ready_web إذا وجدت مكتبة ويب موثقة تنفذ المطلوب مباشرة، أو python_build إذا كان الأنسب سكربت بايثون، أو hybrid إذا كان بايثون يجهز البيانات والويب يعرضها.\n"
-        "في python_build يجب أن تكون build_prompt تعليمات كاملة لتوليد run_tool(input_data) بالمكتبات القياسية فقط، مع mock_test_input واقعي.\n"
+        "في python_build يجب أن تكون build_prompt تعليمات كاملة لتوليد run_tool(input_data) تعتمد على النص المجرد والمفكك الذي يجهزه الخادم تلقائياً من بحث المتن والحواشي (body_text للمتن المجرد، plain_text للنص المجرد الكامل، body_text_with_markers وfootnotes وsections لتنسيق المتن والحواشي وفهرسة المراجع)، مع mock_test_input واقعي بصيغة متن وحواشٍ.\n"
         "في ready_web املأ library_url وinit_script وmock_data من الوثائق المسترجعة فقط، ولا تخترع روابط.\n"
         "رتّب في candidates كل أداة مناسبة وجدها البحث مع رابطها وسبب ملاءمتها وحدودها، ورشّح واحدة صراحة في rationale.\n"
         "أضف memory_candidates من معرفتك أنت حتى لو غاب البحث: من 2 إلى 4 مكتبات حديثة تناسب الفكرة، من PyPI لبايثون أو من npm للعرض. لكل واحدة الحقول name وregistry بقيمة pypi أو npm وurl وreason وsource بقيمة memory. الرابط يكون الصفحة الرسمية التي تعرفها، مثل https://pypi.org/project/الاسم أو https://www.npmjs.com/package/الاسم. إن لم تثق بالرابط فاترك url فارغاً ولا تخترع مساراً.\n"
@@ -42579,7 +42767,7 @@ async def tool_architect_repair_endpoint(req: ToolArchitectRepairRequest, reques
     prompt = (
         "أصلح كود أداة بايثون التالي ليعمل في دالة run_tool(input_data)، مع إبقاء mock_test_input بصيغة {'research_text': '...'}.\n"
         "الالتزام الإلزامي بعقد أدوات المغني:\n"
-        "- تقرأ run_tool النص الكامل من input_data.get('research_text') (أو 'text') وتتعامل مع HTML والتشكيل والأرقام العربية ٠-٩ وتعدد العناصر، ولا تستخدم \\b بين رقم وحرف عربي (بل (?=\\D|$)).\n"
+        "- تقرأ run_tool النص المجرد والمفكك الذي يمرّره الخادم تلقائياً من بحث المتن والحواشي: input_data.get('body_text') (المتن الصافي بلا حواشٍ) أو 'plain_text' (النص المجرد الكامل) أو 'body_text_with_markers' + 'footnotes' + 'sections' (لتنسيق المتن والحواشي والمراجع)، مع fallback لتجريد 'research_text' إن شُغّلت منفردة؛ وتتعامل مع التشكيل والأرقام العربية ٠-٩ ولا تستخدم \\b بين رقم وحرف عربي (بل (?=\\D|$)).\n"
         "- تُرجع قاموساً يحوي 'status': 'success' ومخرجاً جاهزاً للعرض: 'markdown' (لتنسيق النصوص أو الجداول والحسابات) و/أو 'html' (بـ dir='rtl') أو 'figure_json' (Plotly) أو 'svg' أو 'image_base64' (للرسوم والشارتات).\n"
         f"{package_rule}\n"
         f"المواصفات: {json.dumps(req.spec or {}, ensure_ascii=False)[:3000]}\n"
