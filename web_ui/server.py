@@ -33153,6 +33153,7 @@ def _unified_mcp_hooks() -> Dict[str, Any]:
         "run_critical_comparison_sync": _run_critical_comparison_sync,
         "load_research_package": _load_research_package,
         "save_research_package": _save_research_package,
+        "extract_agent_book_ids": _extract_agent_book_ids,
     }
 
 
@@ -49631,7 +49632,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     unique_models = list(dict.fromkeys([a["model"] for a in full_agents_list if a.get("model")]))
     group_id = f"group_mcp_eng_{ts_id}"
     group_desc = (
-        f"محرك MCP الموحد الخفيف لجميع الفنون: نموذج قائد واحد ({director_agent['model']}) يقود أدوات الشاملة والفهارس والدوسيه التخصصي للفن"
+        f"محرك MCP الموحد التشاركي: {len(workers)} وكيلًا تخصصيًا ينطلقون بالتوازي داخل نطاق كتبهم لتسليم القائد ({director_agent['model']}) شواهدهم المحققة"
         + (" + خطة ومراسي قبلية" if pre_research_plan else "")
         + (" + تعقب صامت قبل العرض (Gemini 4 Neon)" if silent_pre_critic else "")
         + f" + توثيق حواشٍ حتمي ({'بترجيح' if allow_tarjih else 'بلا ترجيح'})"

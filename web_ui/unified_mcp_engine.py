@@ -12,6 +12,7 @@
 
 from __future__ import annotations
 
+import concurrent.futures
 import json
 import re
 import time
@@ -338,6 +339,357 @@ def _format_benchmark_guidance(
         + "\n".join(parts)
         + "\n- **ضابط الصمت الصارم:** هذه الخريطة مقياس للشمول وبناء الخطة فقط؛ يُمنع ذكر مرجع القدوة (كالموسوعة الكويتية أو غيرها) أو النقل منه في متن البحث أو حواشيه، وإنما تُستخرج جميع النصوص من أمهات الشاملة الأصلية داخل الحد الزمني."
     )
+
+
+_STRUCTURAL_AGENT_ROLES = {
+    "director",
+    "tools_manager",
+    "reference_benchmark_agent",
+    "reference_benchmark",
+    "critical_comparison_agent",
+    "critical_comparison",
+    "advisor",
+}
+
+
+def _select_specialist_workers(
+    active_agents: List[Dict[str, Any]],
+    grp: Dict[str, Any],
+) -> List[Dict[str, Any]]:
+    """استخلاص الوكلاء التخصصيين المفعلين (المذاهب، الحديث، العلوم المساعدة، المسألة الخاصة) دون الأدوار الهيكلية."""
+    pool = list(active_agents or [])
+    if not pool and isinstance(grp, dict):
+        pool = list(grp.get("agents") or [])
+    out: List[Dict[str, Any]] = []
+    seen: set = set()
+    for ag in pool:
+        if not isinstance(ag, dict):
+            continue
+        if ag.get("is_director"):
+            continue
+        if ag.get("enabled") is False or ag.get("active") is False:
+            continue
+        role = str(ag.get("role") or "").strip().lower()
+        kind = str(ag.get("kind") or "").strip().lower()
+        if role in _STRUCTURAL_AGENT_ROLES or kind in _STRUCTURAL_AGENT_ROLES:
+            continue
+        key = str(ag.get("id") or ag.get("name") or "").strip()
+        if not key or key in seen:
+            continue
+        seen.add(key)
+        out.append(ag)
+    return out
+
+
+def _format_grouped_shelf(workers: List[Dict[str, Any]], seed_books: List[str]) -> str:
+    """بناء رفّ انطلاق متوازن موزّع على جميع الوكلاء التخصصيين بدل بتر أول 24 كتابًا فقط."""
+    if workers:
+        lines: List[str] = []
+        per_ag_cap = 4 if len(workers) >= 6 else 6
+        for ag in workers[:14]:
+            nm = str(ag.get("name") or "وكيل").strip()
+            bks = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
+            if bks:
+                lines.append(f"  - **{nm}:** " + " ؛ ".join(bks[:per_ag_cap]))
+        if lines:
+            return "\n- **رفّ الانطلاق المتوازن الموزّع على تخصصات الفريق:**\n" + "\n".join(lines)
+    if seed_books:
+        return "\n- **رفّ الانطلاق المقترح للمشروع:**\n  " + " ؛ ".join(seed_books[:24])
+    return ""
+
+
+def _worker_tools_for_agent(ag: Dict[str, Any], depth_norm: str) -> List[str]:
+    """تحديد أدوات MCP الرشيقة المناسبة لاختصاص كل وكيل دون تضخيم السياق."""
+    ag_name = str(ag.get("name") or "")
+    ag_id = str(ag.get("id") or "").lower()
+    want = ["search_library", "search_toc_across_books", "search_in_book", "get_book_toc", "read_pages_batch"]
+    is_turuq = any(k in ag_name for k in ("طرق", "أطراف", "تخريج", "اعتبار", "متابعات", "شواهد", "حديث")) or any(k in ag_id for k in ("hadith", "turuq", "takhrij"))
+    is_ilal_rijal = any(k in ag_name for k in ("علل", "تدليس", "رجال", "الجرح", "التعديل", "مصطلح")) or any(k in ag_id for k in ("ilal", "rijal", "mustalah"))
+    is_lang = any(k in ag_name for k in ("لغة", "اللغة", "غريب", "معاجم")) or "lugha" in ag_id or "lang" in ag_id
+    is_annals = any(k in ag_name for k in ("حوليات", "الحوليات", "الوقائع")) or "tarikh_annals" in ag_id
+    if is_turuq:
+        want.extend(["hadith_loci", "trace_hadith"])
+        if depth_norm == "detailed":
+            want.append("hadith_dossier")
+    if is_ilal_rijal:
+        if "trace_hadith" not in want:
+            want.append("trace_hadith")
+        if depth_norm == "detailed":
+            want.append("hadith_sciences_dossier")
+    if is_lang:
+        want.append("lugha_search")
+        if depth_norm == "detailed":
+            want.append("word_dossier")
+    if is_annals:
+        want.append("scan_books_exhaustive")
+    return list(dict.fromkeys(want))
+
+
+def _dispatch_parallel_mcp_workers(
+    *,
+    workers: List[Dict[str, Any]],
+    question: str,
+    depth_norm: str,
+    api_key: str,
+    request: Any,
+    hooks: Dict[str, Any],
+    death_min: Optional[int],
+    death_max: Optional[int],
+    tavily_key: str,
+    benchmark_plan: Optional[Dict[str, Any]],
+    blueprint_plan_text: str,
+    tid: Optional[str],
+) -> Tuple[str, List[Dict[str, Any]], List[Dict[str, Any]], float]:
+    """تشغيل جميع الوكلاء التخصصيين المختارين بالتوازي لإعانة القائد (v1.15.26):
+    كل وكيل يعمل بنموذجه وتوجيهه ونطاق كتبه عبر أدوات الشاملة (2 مختصر / 3 متوسط / 4 مطوّل)
+    ويسلّم القائد بطاقات شواهده وتقريره التخصصي المحقق."""
+    if not workers or not question or not api_key:
+        return "", [], [], 0.0
+
+    t0 = time.monotonic()
+    normalize_model_id = hooks["normalize_model_id"]
+    inmemory_tools = hooks["inmemory_almoghni_mcp_tools"]
+    mcp_model_loop = hooks["mcp_model_loop"]
+    trace_event = hooks["trace_event"]
+    extract_book_ids = hooks.get("extract_agent_book_ids")
+
+    worker_rounds = 4 if depth_norm == "detailed" else (3 if depth_norm == "medium" else 2)
+    per_worker_char_cap = 13000 if depth_norm == "detailed" else (7000 if depth_norm == "medium" else 3500)
+    total_dossiers_cap = 95000 if depth_norm == "detailed" else (55000 if depth_norm == "medium" else 26000)
+
+    depth_worker_rule = {
+        "brief": "السعة: **مختصر** (سقف جولتين) — أخرج بطاقات شواهد مركّزة وموجزة جدًا (400–700 كلمة) مع تفعيل `brief=True` في الأدوات واستيفاء أهم النصوص فقط بلا استطراد.",
+        "medium": "السعة: **متوسط** (سقف 3 جولات) — أخرج تقريرًا تخصصيًا متوازنًا (900–1500 كلمة) يضم بطاقات الشواهد الحرفية بإحالاتها القياسية وتحريرًا منضبطًا لاختصاصك.",
+        "detailed": "السعة: **مطوّل / موسّع** (سقف 4 جولات) — أخرج استقصاءً معمّقًا (1600–2800 كلمة) ببطاقات شواهد حرفية كاملة غير مبتورة وتفصيل طبقات المصنفين والأدلة وفتح الفصول الممتدة عبر `read_pages_batch`.",
+    }.get(depth_norm, "")
+
+    # بناء قائمة القراءة المسموحة لكامل المشروع حتى لا يُحجب تقليب صفحة أشارت إليها إحالة متبادلة
+    all_project_read_ids: List[int] = []
+    if callable(extract_book_ids):
+        seen_pr: set = set()
+        for ag in workers:
+            ag_bks = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
+            for bid in (extract_book_ids(ag_bks, death_max=death_max) or []):
+                if bid not in seen_pr:
+                    seen_pr.add(bid)
+                    all_project_read_ids.append(bid)
+
+    bp = benchmark_plan if isinstance(benchmark_plan, dict) else {}
+    bp_subs = [str(x).strip() for x in (bp.get("sub_issues") or []) if str(x).strip()][:10]
+    bp_hadiths = [str(x).strip() for x in (bp.get("required_hadiths") or []) if str(x).strip()][:8]
+    bp_athars = [str(x).strip() for x in (bp.get("required_athars_salaf") or []) if str(x).strip()][:8]
+    bp_roots = [str(x).strip() for x in (bp.get("required_roots") or []) if str(x).strip()][:6]
+    bp_anchors = [str(x).strip() for x in (bp.get("classical_anchors") or []) if str(x).strip()][:8]
+
+    if tid:
+        trace_event(
+            tid, stage="workers", action="workers_dispatch_start",
+            label=f"انطلاق {len(workers)} وكلاء تخصصيين بالتوازي لإعانة القائد (سقف {worker_rounds} جولات/وكيل)",
+            detail="، ".join(str(w.get("name") or "") for w in workers[:8]),
+        )
+    print(
+        f"👥 [Unified Parallel Workers] إطلاق {len(workers)} وكلاء بالتوازي "
+        f"(سعة={depth_norm}، سقف={worker_rounds} جولات/وكيل)",
+        flush=True,
+    )
+
+    def _run_one(idx_ag: Tuple[int, Dict[str, Any]]) -> Dict[str, Any]:
+        idx, ag = idx_ag
+        wt0 = time.monotonic()
+        ag_name = str(ag.get("name") or f"وكيل {idx + 1}").strip()
+        ag_id = str(ag.get("id") or f"w_{idx}").strip()
+        ag_model = normalize_model_id(str(ag.get("model") or "google/gemini-3.8-flash").strip())
+        ag_think = str(ag.get("thinking") or "low").strip().lower() or "low"
+        if depth_norm == "brief":
+            ag_think = "low"
+        ag_books = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
+        scoped_ids = (extract_book_ids(ag_books, death_max=death_max) or []) if callable(extract_book_ids) else []
+        want_tools = _worker_tools_for_agent(ag, depth_norm)
+        w_tools, w_mapping = inmemory_tools(want_tools, include_web=bool(tavily_key))
+
+        # توجيه تخصصي لكل وكيل مستمد من عقد المشروع + القدوة + الخطة القبلية
+        base_sys = str(ag.get("system_prompt") or ag.get("systemPrompt") or "").strip()
+        if not base_sys:
+            base_sys = f"أنت {ag_name} التخصصي في مكتبة الشاملة. استخرج الشواهد الموثقة بدقة من نطاق كتبك."
+        role_hints: List[str] = []
+        ag_low = (ag_name + " " + ag_id).lower()
+        if bp_anchors:
+            role_hints.append("• ألفاظ تراثية ومفاتيح بحث مقترحة: " + " ؛ ".join(bp_anchors))
+        if bp_subs:
+            role_hints.append("• فروع المسألة الواجب فحصها في نطاقك: " + " ؛ ".join(bp_subs[:8]))
+        if bp_hadiths and any(k in ag_low for k in ("حديث", "طرق", "تخريج", "علل", "hadith", "turuq", "takhrij")):
+            role_hints.append("• أحاديث محورية يُلزم تخريجها من الأصول: " + " ؛ ".join(bp_hadiths))
+        if bp_athars and any(k in ag_low for k in ("سلف", "صحابة", "آثار", "مأثور", "salaf", "tafsir_mathur")):
+            role_hints.append("• آثار الصحابة والسلف المطلوب تتبعها: " + " ؛ ".join(bp_athars))
+        if bp_roots and any(k in ag_low for k in ("لغة", "غريب", "معاجم", "lugha")):
+            role_hints.append("• جذور لغوية مطلوب ضبطها من المعاجم: " + " ، ".join(bp_roots))
+        ext_target = int(ag.get("extract_count") or 0)
+        if ext_target > 0:
+            role_hints.append(f"• سعة الشواهد المستهدفة في نطاقك: حتى {ext_target} شاهدًا/مقطعًا بحسب ما يظهر من الأدوات.")
+
+        books_hdr = ("• نطاق كتبك المعتمدة:\n  " + " ؛ ".join(ag_books[:20])) if ag_books else ""
+        death_hdr = ""
+        if death_min or death_max:
+            death_hdr = f"• الحد الزمني الحتمي للوفاة: من {death_min or 'البداية'}هـ حتى {death_max or '∞'}هـ (مفروض على الأدوات)."
+
+        worker_sys = (
+            f"{base_sys}\n\n"
+            f"### ضوابط مهمتك التوازية لإعانة القائد:\n"
+            f"- {depth_worker_rule}\n"
+            f"{books_hdr}\n"
+            f"{death_hdr}\n"
+            + ("\n".join(role_hints) + "\n" if role_hints else "")
+            + "- استعمل أدوات الشاملة المتاحة لك داخل نطاق كتبك، وافتح الصفحات المحورية بـ `read_pages_batch`.\n"
+            "- التزم الصدق الحرفي المطلق: كل نقل يكون بصيغة «اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية» ومن مخرجات الأدوات فقط؛ وما لم تجده في نطاقك فصرّح «لم أقف عليه في النطاق».\n"
+            "- لا تكتب بحثًا كاملًا خارج تخصصك؛ قدّم للقائد بطاقات الشواهد الحرفية وخلاصة اختصاصك فقط."
+        )
+        worker_user = f"المسألة البحثية المطلوبة:\n{question[:2400]}"
+        if blueprint_plan_text:
+            worker_user += f"\n\nخطة ومراسي المشروع الإرشادية (التزم بما يخصّ تخصصك فيها):\n{blueprint_plan_text[:1800]}"
+
+        if tid:
+            trace_event(
+                tid, stage="agent", action="unified_worker_start",
+                label=f"انطلاق وكيل: {ag_name} ({len(ag_books)} كتابًا · {worker_rounds} جولات)",
+                model=ag_model,
+            )
+        try:
+            w_out = mcp_model_loop(
+                key=api_key,
+                model=ag_model,
+                request=request,
+                messages=[{"role": "user", "content": worker_user}],
+                tools=w_tools,
+                mapping=w_mapping,
+                thinking_level=ag_think,
+                guidance=worker_sys,
+                max_rounds=worker_rounds,
+                temperature=float(ag.get("temp") if ag.get("temp") is not None else 0.2),
+                enforced_death_min=death_min,
+                enforced_death_max=death_max,
+                enforced_book_ids=scoped_ids or None,
+                allowed_read_book_ids=all_project_read_ids or None,
+                research_depth=depth_norm,
+                tavily_key=tavily_key or None,
+                collect_citations=True,
+            )
+            w_text = str(w_out.get("text") or "").strip()
+            w_cits = list(w_out.get("citations") or [])
+            w_rnds = int(w_out.get("rounds") or 0)
+            w_sec = round(time.monotonic() - wt0, 1)
+            if tid:
+                trace_event(
+                    tid, stage="agent", action="unified_worker_done",
+                    label=f"اكتمل وكيل: {ag_name} في {w_sec}ث ({w_rnds} جولات · {len(w_cits)} شاهدًا)",
+                    model=ag_model,
+                    latency_ms=float(w_sec * 1000.0),
+                )
+            print(
+                f"  ✅ [Worker] «{ag_name}» ({ag_model}) في {w_sec}ث — {w_rnds} جولات، {len(w_cits)} شاهدًا، {len(w_text)} حرفًا",
+                flush=True,
+            )
+            return {
+                "idx": idx,
+                "ok": True,
+                "name": ag_name,
+                "model": ag_model,
+                "rounds": w_rnds,
+                "citations": w_cits,
+                "text": w_text,
+                "elapsed_sec": w_sec,
+                "books_count": len(ag_books),
+            }
+        except Exception as _werr:
+            w_sec = round(time.monotonic() - wt0, 1)
+            print(f"  ⚠️ [Worker] تعذر «{ag_name}» في {w_sec}ث: {_werr}", flush=True)
+            if tid:
+                trace_event(
+                    tid, stage="agent", action="unified_worker_error",
+                    label=f"تعذر وكيل: {ag_name} ({str(_werr)[:100]})",
+                    model=ag_model,
+                )
+            return {
+                "idx": idx,
+                "ok": False,
+                "name": ag_name,
+                "model": ag_model,
+                "rounds": 0,
+                "citations": [],
+                "text": "",
+                "elapsed_sec": w_sec,
+                "books_count": len(ag_books),
+                "error": str(_werr)[:200],
+            }
+
+    max_par = max(1, min(len(workers), 6))
+    results: List[Dict[str, Any]] = []
+    with concurrent.futures.ThreadPoolExecutor(max_workers=max_par) as ex:
+        futs = [ex.submit(_run_one, (i, ag)) for i, ag in enumerate(workers)]
+        for f in futs:
+            try:
+                results.append(f.result())
+            except Exception as _fe:
+                print(f"  ⚠️ [Worker Pool] خطأ غير متوقع: {_fe}", flush=True)
+
+    results.sort(key=lambda r: r.get("idx", 0))
+    merged_cits: List[Dict[str, Any]] = []
+    seen_cits: set = set()
+    subagents_meta: List[Dict[str, Any]] = []
+    dossier_sections: List[str] = []
+    used_chars = 0
+
+    for r in results:
+        cits = r.get("citations") or []
+        for c in cits:
+            if not isinstance(c, dict):
+                continue
+            ck = (
+                c.get("book_id"),
+                str(c.get("part_raw") if c.get("part_raw") not in (None, "") else (c.get("vol") or "")),
+                str(c.get("page_num_raw") if c.get("page_num_raw") is not None else (c.get("page") or "")),
+            )
+            if ck not in seen_cits:
+                seen_cits.add(ck)
+                merged_cits.append(c)
+        subagents_meta.append({
+            "name": r["name"],
+            "model": r["model"],
+            "rounds": r["rounds"],
+            "citations_count": len(cits),
+            "books_count": r["books_count"],
+            "elapsed_sec": r["elapsed_sec"],
+            "ok": r["ok"],
+            "report_preview": (r.get("text") or "")[:600],
+        })
+        body = (r.get("text") or "").strip()
+        if body and used_chars < total_dossiers_cap:
+            slice_txt = body[:per_worker_char_cap]
+            sec = f"#### 📘 تقرير «{r['name']}» ({len(cits)} شاهدًا متحققًا · {r['rounds']} جولات):\n{slice_txt}"
+            if used_chars + len(sec) <= total_dossiers_cap:
+                dossier_sections.append(sec)
+                used_chars += len(sec)
+
+    total_sec = round(time.monotonic() - t0, 1)
+    ok_cnt = sum(1 for r in results if r.get("ok") and (r.get("text") or r.get("citations")))
+    print(
+        f"👥 [Unified Parallel Workers Done] أنجز {ok_cnt}/{len(workers)} وكلاء بالتوازي في {total_sec}ث "
+        f"(إجمالي الشواهد: {len(merged_cits)}، حجم الملفات للقائد: {used_chars} حرفًا)",
+        flush=True,
+    )
+    if tid:
+        trace_event(
+            tid, stage="workers", action="workers_dispatch_done",
+            label=f"اكتمل عمل {ok_cnt}/{len(workers)} وكلاء بالتوازي في {total_sec}ث ({len(merged_cits)} شاهدًا محققًا للقائد)",
+            latency_ms=float(total_sec * 1000.0),
+        )
+
+    dossiers_block = ""
+    if dossier_sections:
+        dossiers_block = (
+            "\n\n### 📋 تقارير وشواهد الوكلاء التخصصيين (أُنجزت بالتوازي من أمهات الشاملة داخل نطاق كل وكيل):\n"
+            + "\n\n".join(dossier_sections)
+        )
+    return dossiers_block, merged_cits, subagents_meta, total_sec
 
 
 def pre_research_blueprint(
@@ -1011,6 +1363,35 @@ def run_unified_mcp_research(
         except Exception as _bpe:
             print(f"🧭 [Pre-Blueprint] تعذر رسم الخطة القبلية ({_bpe}) — متابعة مباشرة", flush=True)
 
+    # ── تشغيل الوكلاء التخصصيين المختارين بالتوازي لإعانة القائد (v1.15.26) ──
+    specialist_workers = _select_specialist_workers(active_agents, grp)
+    workers_dossiers_block = ""
+    worker_seed_cits: List[Dict[str, Any]] = []
+    subagents_meta: List[Dict[str, Any]] = []
+    workers_elapsed_sec = 0.0
+    if specialist_workers and _effective_q and not getattr(req, "is_amendment", False):
+        _w_tav = tavily_key
+        if not _w_tav and callable(load_keys_fn) and getattr(req, "web_search", False):
+            try:
+                _w_oid = owner_id_fn(request) if callable(owner_id_fn) else "admin"
+                _w_tav = str((load_keys_fn(_w_oid) or {}).get("tavily") or "").strip()
+            except Exception:
+                _w_tav = ""
+        workers_dossiers_block, worker_seed_cits, subagents_meta, workers_elapsed_sec = _dispatch_parallel_mcp_workers(
+            workers=specialist_workers,
+            question=_effective_q,
+            depth_norm=depth_norm,
+            api_key=api_key,
+            request=request,
+            hooks=hooks,
+            death_min=death_min,
+            death_max=death_max,
+            tavily_key=_w_tav,
+            benchmark_plan=benchmark_plan,
+            blueprint_plan_text=(blueprint_block[:2000] if blueprint_block else ""),
+            tid=tid,
+        )
+
     time_line = ""
     if death_min or death_max:
         time_line = (
@@ -1022,11 +1403,15 @@ def run_unified_mcp_research(
     ev_line = ""
     if ev_min or ev_max:
         ev_line = f"\n- **نطاق سنوات الحوادث المطلوب:** من سنة {ev_min or 'البداية'}هـ إلى سنة {ev_max or 'النهاية'}هـ."
-    books_line = ""
-    if seed_books:
-        books_line = (
-            "\n- **رفّ الانطلاق المقترح للمشروع:**\n  " + " ؛ ".join(seed_books[:24])
-        )
+    books_line = _format_grouped_shelf(specialist_workers, seed_books)
+    contract_scope_lines: List[str] = []
+    _dom_opts = [str(x).strip() for x in (mcp_contract.get("domain_options") or []) if str(x).strip()]
+    if _dom_opts:
+        contract_scope_lines.append("- **التصنيف الذكي/الفروع المختارة في العقد:** " + "، ".join(_dom_opts))
+    _aux_opts = [str(x).strip() for x in (mcp_contract.get("aux_sciences") or []) if str(x).strip() and str(x).strip() != "none"]
+    if _aux_opts:
+        contract_scope_lines.append("- **العلوم المساعدة الإلزامية المختارة:** " + "، ".join(_aux_opts))
+    contract_scope_txt = ("\n" + "\n".join(contract_scope_lines)) if contract_scope_lines else ""
     disc_block = ""
     if discipline_prof:
         _comp_list = [c for c in (discipline_prof.get("companion_dossier_tools") or []) if c]
@@ -1059,26 +1444,37 @@ def run_unified_mcp_research(
     if benchmark_directive:
         benchmark_block += "\n\n" + benchmark_directive[:4000]
 
+    leader_team_note = (
+        "0. **استثمار تقارير وشواهد الوكلاء التخصصيين (المرفقة أدناه):**\n"
+        "   - لقد انطلق الوكلاء التخصصيون المختارون بالتوازي داخل نطاق كتب كل وكيل وسلموك تقاريرهم وشواهدهم المحققة أدناه.\n"
+        "   - اعتمد على ما حققوه من نصوص حرفية وإحالات، واستدعِ أدوات الشاملة المتاحة لك للاستيثاق من أي نص مشكوك أو سدّ أي فجوة لم تكتمل أو مقارنة موضع متعارض.\n"
+        "   - **منع كشف البنية الداخلية:** لا تذكر أبدًا في متن البحث عبارات مثل «وكيل الحنفية» أو «تقارير الفريق» أو «البطاقات»، بل اصهر المادة العلمية كلها في تحرير بحثي أكاديمي واحد متماسك.\n"
+        if workers_dossiers_block else ""
+    )
+
     unified_guidance = (
-        f"أنت باحث محقق رفيع المستوى تقود مكتبة الشاملة مباشرة عبر {len(tools)} أدوات MCP عالية الدقة.\n\n"
-        "### منهجك البحثي المنضبط (دقة عالية في أقل عدد من الجولات):\n"
+        f"أنت باحث محقق وقائد تحرير رفيع المستوى تقود مكتبة الشاملة عبر {len(tools)} أدوات MCP عالية الدقة"
+        + (f" ويُعينك {len(subagents_meta)} وكيلًا تخصصيًا أنجزوا البحث الأولي بالتوازي." if workers_dossiers_block else ".")
+        + "\n\n### منهجك البحثي المنضبط (دقة عالية في أقل عدد من الجولات):\n"
+        f"{leader_team_note}"
         "1. **القفز المباشر عبر الدوسيه والفهارس (`usul_dossier`/`fiqh_dossier`... + `search_toc_across_books`):**\n"
-        "   - ابدأ في الجولة 1 بالأداة التخصصية للفن + قراءة أهم المظانّ الفهرسية المرفقة في الخطة بـ `read_pages_batch`.\n"
+        "   - استكمل أي محور لم يستوفِه الفريق عبر الأداة التخصصية للفن أو فتح المظانّ الفهرسية بـ `read_pages_batch`.\n"
         "2. **التثبّت المركّز (`read_pages_batch`, `search_library`, `search_in_book`):**\n"
         "   - استدعِ `read_pages_batch` لفتح الصفحات المحورية بسياقها الكامل (`prev_pages=1, next_pages=1`) واعتمد حقل `heading_chain`.\n"
         f"{scan_rule}\n"
         "3. **التحرير العلمي المحكم والانضباط الحجمي والصدق الحرفي المطلق:**\n"
-        "   - ادخل في البحث مباشرةً بلا مقدمات إجرائية أو ذكر أسماء الأدوات أو الخطة.\n"
+        "   - ادخل في البحث مباشرةً بلا مقدمات إجرائية أو ذكر أسماء الأدوات أو الخطة أو الوكلاء.\n"
         "   - اجعل البحث محكمًا وكثيفًا علميًا بلا حشو إنشائي ولا تكرار للنصوص نفسها (التزم بنطاق الكلمات المحدد في العقد).\n"
-        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات؛ وكل إحالة تكون بالصيغة القياسية الحرفية، واحرص على الاتساق التام بين صلب البحث والخلاصة.\n"
+        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات أو شواهد الفريق المحققة؛ وكل إحالة تكون بالصيغة القياسية الحرفية، واحرص على الاتساق التام بين صلب البحث والخلاصة.\n"
         f"\n### عقد هذا المشروع:\n"
         f"- **المشروع:** {group_name}"
-        f"{time_line}{ev_line}{books_line}\n"
+        f"{time_line}{ev_line}{contract_scope_txt}{books_line}\n"
         f"{tarjih_line}\n"
         f"{depth_line}"
         f"{disc_block}"
         f"{benchmark_block}"
         f"{blueprint_block}"
+        f"{workers_dossiers_block}"
     )
     if want_print and mcp_print_rule:
         unified_guidance += "\n\n" + mcp_print_rule
@@ -1103,6 +1499,7 @@ def run_unified_mcp_research(
         research_depth=depth_norm,
         tavily_key=tavily_key or None,
         collect_citations=True,
+        seed_citations=worker_seed_cits or None,
     )
 
     reply_text = strip_meta(out.get("text") or "")
@@ -1422,6 +1819,8 @@ def run_unified_mcp_research(
         except Exception as _cc_err:
             print(f"⚖️ [Unified Critical Comparison] تعذرت المقارنة النقدية التلقائية ({_cc_err})", flush=True)
 
+    if subagents_meta:
+        stages_used.insert(1 if benchmark_meta else 0, f"فريق وكلاء متوازٍ ({len(subagents_meta)})")
     if benchmark_meta:
         stages_used.insert(0, "قدوة مرجعية صامتة")
     dur_ms = int((time.monotonic() - t0) * 1000)
@@ -1434,6 +1833,26 @@ def run_unified_mcp_research(
         model=leader_model,
         stages=stages_used,
     )
+    if subagents_meta:
+        audit_obj["parallel_workers"] = {
+            "count": len(subagents_meta),
+            "succeeded": sum(1 for w in subagents_meta if w.get("ok")),
+            "citations_count": len(worker_seed_cits),
+            "elapsed_sec": workers_elapsed_sec,
+            "workers": [
+                {"name": w["name"], "model": w["model"], "rounds": w["rounds"], "citations": w["citations_count"], "sec": w["elapsed_sec"]}
+                for w in subagents_meta
+            ],
+        }
+        audit_obj.setdefault("successes", []).insert(0, {
+            "title": f"تشغيل الوكلاء التخصصيين بالتوازي ({len(subagents_meta)} وكيلًا · {len(worker_seed_cits)} شاهدًا)",
+            "detail": (
+                f"انطلق {len(subagents_meta)} وكلاء تخصصيين بالتوازي داخل نطاق كتبهم في {workers_elapsed_sec}ث "
+                f"وسلّموا القائد {len(worker_seed_cits)} شاهدًا محققًا من الشاملة: "
+                + "، ".join(f"{w['name']} ({w['citations_count']})" for w in subagents_meta[:8])
+                + "."
+            ),
+        })
     if cc_res:
         audit_obj["critical_comparison"] = cc_res
         _cc_srcs = [str(s.get("title") or s) if isinstance(s, dict) else str(s) for s in (cc_res.get("sources_compared") or [])][:4]
@@ -1506,8 +1925,8 @@ def run_unified_mcp_research(
         "agent_group": group_name,
         "witnesses": cits_collected[:80],
         "citations": cits_collected[:80],
-        "subagents": [],
-        "subagent_count": 0,
+        "subagents": subagents_meta,
+        "subagent_count": len(subagents_meta),
         "mcp_rounds": len(combined_round_log),
         "tool_trace": out.get("trace") or [],
         "round_log": combined_round_log,
