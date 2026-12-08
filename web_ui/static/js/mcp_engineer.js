@@ -349,6 +349,7 @@
 
   function closeMcpResearchEngineer() {
     if (_uploadPollTimer) { clearInterval(_uploadPollTimer); _uploadPollTimer = null; }
+    if (typeof _closeMcpeModelPicker === 'function') _closeMcpeModelPicker();
     const modal = document.getElementById('mcpEngineerModal');
     if (modal) modal.style.display = 'none';
   }
@@ -1298,80 +1299,203 @@
           <div><strong>⚖️ المقارنة النقدية (بعد البحث):</strong> ${esc(_summarizeCritComp(cs.critical_comparison || st.spec.critical_comparison))}</div>
         </div>
 
-        ${dir ? `
-          <div class="mcpe-director-box">
-            <div class="mcpe-dir-head">
-              <span class="mcpe-role-pill is-dir">👑 مدير المشروع</span>
-              <strong>${esc(dir.name)}</strong>
-            </div>
-            <div class="mcpe-dir-meta">
-              <span>🤖 <code>${esc(dir.model)}</code></span>
-              <span>🧠 التفكير: <strong>${thinkAr(dir.thinking)}</strong></span>
-              <span>📄 الشواهد: <strong>${dir.extract_count}</strong> نصًا</span>
-              <span>🔎 النمط: <strong>${modeAr(dir.search_mode)}</strong></span>
-            </div>
-          </div>` : ''}
+        ${(() => {
+          const allAgents = (st.compiled.agent_group && Array.isArray(st.compiled.agent_group.agents))
+            ? st.compiled.agent_group.agents : [];
+          const findIdx = (pred) => allAgents.findIndex(pred);
+          const dirIdx = findIdx(a => a && (a.is_director || a.role === 'director'));
+          const tmIdx = findIdx(a => a && (a.role === 'tools_manager' || a.kind === 'tools_manager'));
+          const refIdx = findIdx(a => a && (a.role === 'reference_benchmark_agent' || a.kind === 'reference_benchmark'));
+          const critIdx = findIdx(a => a && (a.role === 'critical_comparison_agent' || a.kind === 'critical_comparison'));
+          const specIdxs = allAgents
+            .map((a, i) => ({ a, i }))
+            .filter(({ a }) => a && !a.is_director && !['director', 'tools_manager', 'reference_benchmark_agent', 'reference_benchmark', 'critical_comparison_agent', 'critical_comparison'].includes(String(a.role || a.kind || '').toLowerCase()));
 
-        ${tm ? `
-          <div class="mcpe-tm-box">
-            <div class="mcpe-dir-head">
-              <span class="mcpe-role-pill is-tm">🧰 مدير الأدوات</span>
-              <strong>${esc(tm.name)}</strong>
-            </div>
-            <div class="mcpe-dir-meta">
-              <span>🤖 <code>${esc(tm.model)}</code></span>
-              <span>🧠 التفكير: <strong>${thinkAr(tm.thinking)}</strong></span>
-              <span>📄 الشواهد: <strong>${tm.extract_count}</strong> نصًا</span>
-              <span>📚 ${tm.books_count} كتابًا مركزيًا</span>
-            </div>
-          </div>` : ''}
+          const modelShort = (mid) => {
+            const clean = String(mid || '').replace(/^~/, '');
+            const rec = (window.openrouterModelsList || []).find(m => m && m.id === clean);
+            return (rec && rec.name) ? rec.name : (clean || 'اختر نموذجًا...');
+          };
+          const renderModelBtn = (agIdx, curModel) => `
+            <button type="button" class="mcpe-model-btn" onclick="mcpEngOpenAgentModelPicker(event, ${agIdx})" title="اختر النموذج من القائمة المنسدلة مع البحث والفلتر (${esc(curModel || '')})">
+              <span>🤖</span>
+              <span class="mcpe-model-btn-label">${esc(modelShort(curModel))}</span>
+              <svg width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5"><path d="m6 9 6 6 6-6"/></svg>
+            </button>`;
+          const renderThinkSel = (agIdx, curVal) => {
+            const v = String(curVal || 'medium').toLowerCase();
+            return `
+              <label class="mcpe-mini-ctrl" title="درجة التفكير الداخلي">
+                <span>🧠</span>
+                <select onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'thinking', this.value)">
+                  <option value="off" ${v === 'off' || v === 'none' ? 'selected' : ''}>بدون</option>
+                  <option value="low" ${v === 'low' ? 'selected' : ''}>منخفض</option>
+                  <option value="medium" ${v === 'medium' ? 'selected' : ''}>متوسط</option>
+                  <option value="high" ${v === 'high' ? 'selected' : ''}>عالٍ</option>
+                </select>
+              </label>`;
+          };
+          const renderModeSel = (agIdx, curVal) => {
+            const v = String(curVal || 'hybrid').toLowerCase();
+            return `
+              <label class="mcpe-mini-ctrl" title="نمط البحث">
+                <span>🔎</span>
+                <select onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'search_mode', this.value)">
+                  <option value="hybrid" ${v === 'hybrid' ? 'selected' : ''}>هجين</option>
+                  <option value="semantic" ${v === 'semantic' ? 'selected' : ''}>دلالي</option>
+                  <option value="keyword" ${v === 'keyword' ? 'selected' : ''}>نصي</option>
+                </select>
+              </label>`;
+          };
+          const renderDrawer = (agIdx, ag, allowBooks) => {
+            if (!st.expandedAgentIdxs || !st.expandedAgentIdxs[agIdx]) return '';
+            const bks = Array.isArray(ag.booksScope || ag.books) ? (ag.booksScope || ag.books) : [];
+            const bq = (st.agentBookSearchQ && st.agentBookSearchQ[agIdx]) || '';
+            return `
+              <div class="mcpe-agent-drawer">
+                <div class="mcpe-drawer-grid">
+                  <label><span>اسم الوكيل:</span>
+                    <input type="text" value="${esc(ag.name || '')}" onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'name', this.value)">
+                  </label>
+                  <label><span>وصف الدور:</span>
+                    <input type="text" value="${esc(ag.desc || '')}" onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'desc', this.value)">
+                  </label>
+                </div>
+                <label class="mcpe-drawer-prompt">
+                  <span>التوجيه المنهجي للوكيل (System Prompt):</span>
+                  <textarea rows="4" onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'system_prompt', this.value)">${esc(ag.system_prompt || ag.systemPrompt || '')}</textarea>
+                </label>
+                ${allowBooks ? `
+                  <div class="mcpe-drawer-books">
+                    <div class="mcpe-drawer-books-head">
+                      <span>📚 نطاق الكتب (${bks.length} كتابًا):</span>
+                      <input type="text" class="mcpe-drawer-book-search" value="${esc(bq)}" oninput="mcpEngSearchBookForAgent(${agIdx}, this.value)" placeholder="ابحث في فهرس الشاملة لإضافة كتاب لهذا الوكيل…">
+                    </div>
+                    <div class="mcpe-drawer-book-hits" id="mcpeAgentBookHits_${agIdx}"></div>
+                    <div class="mcpe-drawer-books-chips">
+                      ${bks.length ? bks.map((b, bi) => `
+                        <span class="mcpe-tag">${esc(b)} <button type="button" title="إزالة الكتاب" onclick="mcpEngRemoveAgentBook(${agIdx}, ${bi})">×</button></span>
+                      `).join('') : '<small style="color:var(--text-muted);">بلا كتب محددة — يبحث ضمن النطاق العام والحد الزمني.</small>'}
+                    </div>
+                  </div>` : ''}
+              </div>`;
+          };
 
-        ${refAg ? `
-          <div class="mcpe-comp-preview-box is-ref">
-            <div class="mcpe-dir-head">
-              <span class="mcpe-role-pill is-ref">📐 وكيل المقارنة المرجعية</span>
-              <strong>${esc(refAg.name)}</strong>
-            </div>
-            <div class="mcpe-dir-meta">
-              <span>🤖 <code>${esc(refAg.model)}</code></span>
-              <span>🧠 التفكير: <strong>${thinkAr(refAg.thinking)}</strong></span>
-              <span>📏 السياق: <strong>${ctxAr(refAg.context_tokens)}</strong></span>
-              <span>⚙️ الحالة: <strong>${(refAg.enabled ?? refAg.active) ? 'مُفعّل قبل البحث' : 'معطّل'}</strong></span>
-            </div>
-          </div>` : ''}
+          const dirA = dirIdx >= 0 ? allAgents[dirIdx] : null;
+          const tmA = tmIdx >= 0 ? allAgents[tmIdx] : null;
+          const refA = refIdx >= 0 ? allAgents[refIdx] : null;
+          const critA = critIdx >= 0 ? allAgents[critIdx] : null;
 
-        ${critAg ? `
-          <div class="mcpe-comp-preview-box is-crit">
-            <div class="mcpe-dir-head">
-              <span class="mcpe-role-pill is-crit">⚖️ وكيل المقارنة النقدية</span>
-              <strong>${esc(critAg.name)}</strong>
-            </div>
-            <div class="mcpe-dir-meta">
-              <span>🤖 <code>${esc(critAg.model)}</code></span>
-              <span>🧠 التفكير: <strong>${thinkAr(critAg.thinking)}</strong></span>
-              <span>📏 السياق: <strong>${ctxAr(critAg.context_tokens)}</strong></span>
-              <span>⚙️ الحالة: <strong>${(critAg.enabled ?? critAg.active) ? 'مُفعّل تلقائيًا بعد البحث' : 'جاهز عند الإضافة'}</strong></span>
-            </div>
-          </div>` : ''}
+          return `
+            ${dirA ? `
+              <div class="mcpe-director-box">
+                <div class="mcpe-dir-head">
+                  <span class="mcpe-role-pill is-dir">👑 مدير المشروع</span>
+                  <strong>${esc(dirA.name)}</strong>
+                  <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngToggleAgentDrawer(${dirIdx})">${(st.expandedAgentIdxs && st.expandedAgentIdxs[dirIdx]) ? '▲ إخفاء التوجيه' : '✏️ تحرير التوجيه'}</button>
+                </div>
+                <div class="mcpe-dir-meta mcpe-edit-controls">
+                  ${renderModelBtn(dirIdx, dirA.model)}
+                  ${renderThinkSel(dirIdx, dirA.thinking)}
+                  <label class="mcpe-mini-ctrl" title="عدد الشواهد"><span>📄</span><input type="number" min="0" max="500" value="${Number(dirA.extract_count || 0)}" onchange="mcpEngUpdateCompiledAgent(${dirIdx}, 'extract_count', Number(this.value))"><small>شاهد</small></label>
+                  ${renderModeSel(dirIdx, dirA.search_mode)}
+                </div>
+                ${renderDrawer(dirIdx, dirA, false)}
+              </div>` : ''}
 
-        <div class="mcpe-section-label" style="margin-top:14px;">👥 الوكلاء التخصصيون (تنوّع النماذج، ودرجات التفكير، والشواهد حسب التخصص):</div>
-        <div class="mcpe-agents-list">
-          ${(cs.agents_preview || []).map(a => `
-            <div class="mcpe-agent-row">
-              <div>
-                <strong>${esc(a.name)}</strong>
-                ${a.desc ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${esc(a.desc)}</div>` : ''}
-              </div>
-              <div class="mcpe-agent-pills">
-                <span>🤖 <code>${esc(a.model)}</code></span>
-                <span>🧠 ${thinkAr(a.thinking)}</span>
-                <span>📄 ${a.extract_count} شاهد</span>
-                <span>🔎 ${modeAr(a.search_mode)}</span>
-                <span>📚 ${a.books_count} كتاب · 🔁 ${a.rounds}</span>
-              </div>
+            ${tmA ? `
+              <div class="mcpe-tm-box">
+                <div class="mcpe-dir-head">
+                  <span class="mcpe-role-pill is-tm">🧰 مدير الأدوات</span>
+                  <strong>${esc(tmA.name)}</strong>
+                  <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngToggleAgentDrawer(${tmIdx})">${(st.expandedAgentIdxs && st.expandedAgentIdxs[tmIdx]) ? '▲ إخفاء' : '✏️ تحرير'}</button>
+                </div>
+                <div class="mcpe-dir-meta mcpe-edit-controls">
+                  ${renderModelBtn(tmIdx, tmA.model)}
+                  ${renderThinkSel(tmIdx, tmA.thinking)}
+                  <label class="mcpe-mini-ctrl" title="عدد الشواهد"><span>📄</span><input type="number" min="0" max="500" value="${Number(tmA.extract_count || 0)}" onchange="mcpEngUpdateCompiledAgent(${tmIdx}, 'extract_count', Number(this.value))"><small>شاهد</small></label>
+                  <span>📚 ${(tmA.books || []).length} كتابًا</span>
+                </div>
+                ${renderDrawer(tmIdx, tmA, true)}
+              </div>` : ''}
+
+            ${refA ? `
+              <div class="mcpe-comp-preview-box is-ref">
+                <div class="mcpe-dir-head">
+                  <span class="mcpe-role-pill is-ref">📐 وكيل المقارنة المرجعية</span>
+                  <strong>${esc(refA.name)}</strong>
+                  <label class="mcpe-toggle-inline"><input type="checkbox" ${(refA.enabled !== false && refA.active !== false) ? 'checked' : ''} onchange="mcpEngUpdateCompiledAgent(${refIdx}, 'enabled', this.checked)"><span>مفعّل</span></label>
+                  <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngToggleAgentDrawer(${refIdx})">${(st.expandedAgentIdxs && st.expandedAgentIdxs[refIdx]) ? '▲ إخفاء' : '✏️ التوجيه'}</button>
+                </div>
+                <div class="mcpe-dir-meta mcpe-edit-controls">
+                  ${renderModelBtn(refIdx, refA.model)}
+                  ${renderThinkSel(refIdx, refA.thinking)}
+                  <span>📏 السياق: <strong>${ctxAr(refA.context_tokens)}</strong></span>
+                </div>
+                ${renderDrawer(refIdx, refA, false)}
+              </div>` : ''}
+
+            ${critA ? `
+              <div class="mcpe-comp-preview-box is-crit">
+                <div class="mcpe-dir-head">
+                  <span class="mcpe-role-pill is-crit">⚖️ وكيل المقارنة النقدية</span>
+                  <strong>${esc(critA.name)}</strong>
+                  <label class="mcpe-toggle-inline"><input type="checkbox" ${(critA.enabled !== false && critA.active !== false) ? 'checked' : ''} onchange="mcpEngUpdateCompiledAgent(${critIdx}, 'enabled', this.checked)"><span>مفعّل</span></label>
+                  <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngToggleAgentDrawer(${critIdx})">${(st.expandedAgentIdxs && st.expandedAgentIdxs[critIdx]) ? '▲ إخفاء' : '✏️ التوجيه'}</button>
+                </div>
+                <div class="mcpe-dir-meta mcpe-edit-controls">
+                  ${renderModelBtn(critIdx, critA.model)}
+                  ${renderThinkSel(critIdx, critA.thinking)}
+                  <span>📏 السياق: <strong>${ctxAr(critA.context_tokens)}</strong></span>
+                </div>
+                ${renderDrawer(critIdx, critA, false)}
+              </div>` : ''}
+
+            <div class="mcpe-section-label" style="margin-top:14px; display:flex; align-items:center; justify-content:space-between; flex-wrap:wrap; gap:8px;">
+              <span>👥 الوكلاء التخصصيون (حرّر النموذج، التفكير، الشواهد، الجولات، التوجيه، والكتب كما تشاء):</span>
+              <button type="button" class="mcpe-mini-edit-btn is-add" onclick="mcpEngAddCustomCompiledAgent()">+ إضافة وكيل تخصصي</button>
             </div>
-          `).join('')}
-        </div>
+            <div class="mcpe-agents-list">
+              ${specIdxs.map(({ a, i }) => {
+                const isOn = (a.enabled !== false && a.active !== false);
+                const defR = cs.depth === 'detailed' ? 4 : (cs.depth === 'brief' ? 2 : 3);
+                const effR = Number(a.user_max_rounds || a.max_rounds || defR);
+                const bksCnt = (a.booksScope || a.books || []).length;
+                return `
+                  <div class="mcpe-agent-row mcpe-agent-editable ${isOn ? '' : 'is-disabled'}">
+                    <div class="mcpe-agent-top">
+                      <div class="mcpe-agent-title-wrap">
+                        <input type="checkbox" ${isOn ? 'checked' : ''} title="تفعيل أو تعطيل هذا الوكيل" onchange="mcpEngUpdateCompiledAgent(${i}, 'enabled', this.checked)">
+                        <div>
+                          <strong>${esc(a.name)}</strong>
+                          ${a.desc ? `<div style="font-size:11.5px; color:var(--text-muted); margin-top:2px;">${esc(a.desc)}</div>` : ''}
+                        </div>
+                      </div>
+                      <div class="mcpe-agent-top-actions">
+                        <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngToggleAgentDrawer(${i})">${(st.expandedAgentIdxs && st.expandedAgentIdxs[i]) ? '▲ إغلاق التحرير' : `✏️ التوجيه والكتب (${bksCnt})`}</button>
+                        <button type="button" class="mcpe-del-x" title="حذف الوكيل من الفريق" onclick="mcpEngRemoveCompiledAgent(${i})">×</button>
+                      </div>
+                    </div>
+                    <div class="mcpe-agent-pills mcpe-edit-controls">
+                      ${renderModelBtn(i, a.model)}
+                      ${renderThinkSel(i, a.thinking)}
+                      <label class="mcpe-mini-ctrl" title="عدد الشواهد المستهدفة">
+                        <span>📄</span>
+                        <input type="number" min="0" max="500" value="${Number(a.extract_count || 0)}" onchange="mcpEngUpdateCompiledAgent(${i}, 'extract_count', Number(this.value))">
+                        <small>شاهد</small>
+                      </label>
+                      ${renderModeSel(i, a.search_mode)}
+                      <label class="mcpe-mini-ctrl" title="عدد جولات MCP لهذا الوكيل (1–9)">
+                        <span>🔁</span>
+                        <input type="number" min="1" max="9" value="${effR}" onchange="mcpEngUpdateCompiledAgent(${i}, 'rounds', Number(this.value))">
+                        <small>جولات</small>
+                      </label>
+                    </div>
+                    ${renderDrawer(i, a, true)}
+                  </div>`;
+              }).join('')}
+            </div>`;
+        })()}
       </div>`;
   }
 
@@ -1968,5 +2092,427 @@
     if (!br.sub_issues.includes(val)) br.sub_issues.push(val);
     if (typeof showToast === 'function') showToast('🌿 أُضيفت الزاوية البحثية كفرع واجب الاستيفاء', 2600);
     renderMcpEngineer();
+  };
+
+  // =========================================================================
+  // ✏️ تحرير الوكلاء في شاشة المراجعة + قائمة النماذج المنسدلة بالبحث والفلتر
+  // =========================================================================
+  let _mcpeModelPickerState = { agIdx: -1, provider: 'all', query: '' };
+
+  function _syncCompiledAfterAgentEdit() {
+    if (!st.compiled || !st.compiled.agent_group) return;
+    const grp = st.compiled.agent_group;
+    const agents = Array.isArray(grp.agents) ? grp.agents : [];
+    const proj = st.compiled.project || {};
+    const cs = st.compiled.contract_summary || {};
+    const dir = agents.find(a => a && (a.is_director || a.role === 'director'));
+    const refA = agents.find(a => a && (a.role === 'reference_benchmark_agent' || a.kind === 'reference_benchmark'));
+    const critA = agents.find(a => a && (a.role === 'critical_comparison_agent' || a.kind === 'critical_comparison'));
+    if (dir && proj.director) {
+      proj.director.name = dir.name;
+      proj.director.model = dir.model;
+      proj.director.thinking = dir.thinking;
+      proj.director.search_mode = dir.search_mode;
+      proj.director.extract_count = dir.extract_count;
+      proj.director.system_prompt = dir.system_prompt || dir.systemPrompt || '';
+    }
+    if (proj.subagents_group) {
+      proj.subagents_group.agents = agents;
+    }
+    const syncCompMeta = (targetContract) => {
+      if (!targetContract || typeof targetContract !== 'object') return;
+      if (!targetContract.comparison_agents || typeof targetContract.comparison_agents !== 'object') {
+        targetContract.comparison_agents = {};
+      }
+      if (refA) {
+        targetContract.comparison_agents.reference_benchmark_agent = Object.assign(
+          {}, targetContract.comparison_agents.reference_benchmark_agent || {},
+          { name: refA.name, model: refA.model, thinking: refA.thinking, enabled: refA.enabled !== false, system_prompt: refA.system_prompt || '' }
+        );
+      }
+      if (critA) {
+        targetContract.comparison_agents.critical_comparison_agent = Object.assign(
+          {}, targetContract.comparison_agents.critical_comparison_agent || {},
+          { name: critA.name, model: critA.model, thinking: critA.thinking, enabled: critA.enabled !== false, system_prompt: critA.system_prompt || '' }
+        );
+      }
+    };
+    syncCompMeta(grp.mcp_contract);
+    syncCompMeta(proj.mcp_contract);
+    const specs = agents.filter(a => a && !a.is_director && !['director', 'tools_manager', 'reference_benchmark_agent', 'reference_benchmark', 'critical_comparison_agent', 'critical_comparison'].includes(String(a.role || a.kind || '').toLowerCase()));
+    const activeSpecs = specs.filter(a => a.enabled !== false && a.active !== false);
+    const uniqModels = [...new Set(agents.filter(a => a && a.enabled !== false && a.model).map(a => a.model))];
+    const bookSet = new Set();
+    agents.forEach(a => (a && (a.booksScope || a.books) || []).forEach(b => bookSet.add(b)));
+    cs.agents_count = activeSpecs.length;
+    cs.models_count = uniqModels.length;
+    cs.unique_models = uniqModels;
+    cs.total_books = bookSet.size;
+  }
+
+  window.mcpEngUpdateCompiledAgent = function (agIdx, field, val) {
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    if (!Array.isArray(agents) || !agents[agIdx]) return;
+    const ag = agents[agIdx];
+    if (field === 'enabled') {
+      ag.enabled = !!val;
+      ag.active = !!val;
+    } else if (field === 'extract_count') {
+      const n = Math.max(0, Math.min(500, parseInt(val, 10) || 0));
+      ag.extract_count = n; ag.top_k = n; ag.topK = n;
+    } else if (field === 'rounds') {
+      const r = Math.max(1, Math.min(9, parseInt(val, 10) || 2));
+      ag.max_rounds = r;
+      ag.user_max_rounds = r;
+    } else if (field === 'search_mode') {
+      ag.search_mode = String(val || 'hybrid');
+      ag.use_hybrid = (ag.search_mode !== 'semantic');
+    } else if (field === 'system_prompt') {
+      ag.system_prompt = String(val || '');
+      ag.systemPrompt = String(val || '');
+    } else if (field === 'model') {
+      ag.model = String(val || '').trim();
+    } else {
+      ag[field] = val;
+    }
+    _syncCompiledAfterAgentEdit();
+    renderMcpEngineer();
+  };
+
+  window.mcpEngToggleAgentDrawer = function (agIdx) {
+    if (!st.expandedAgentIdxs) st.expandedAgentIdxs = {};
+    st.expandedAgentIdxs[agIdx] = !st.expandedAgentIdxs[agIdx];
+    renderMcpEngineer();
+  };
+
+  window.mcpEngRemoveCompiledAgent = function (agIdx) {
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    if (!Array.isArray(agents) || !agents[agIdx]) return;
+    agents.splice(agIdx, 1);
+    st.expandedAgentIdxs = {};
+    _syncCompiledAfterAgentEdit();
+    renderMcpEngineer();
+  };
+
+  window.mcpEngAddCustomCompiledAgent = function () {
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    if (!Array.isArray(agents)) return;
+    const cs = st.compiled.contract_summary || {};
+    const defR = cs.depth === 'detailed' ? 4 : (cs.depth === 'brief' ? 2 : 3);
+    const newAg = {
+      id: 'ag_custom_' + Date.now(),
+      name: 'وكيل تخصصي مخصّص',
+      desc: 'وكيل أضافه الباحث يدويًا بمهمة وكتب مخصّصة',
+      model: 'google/gemini-3.8-flash',
+      role: 'specialist',
+      is_director: false,
+      kind: '',
+      use_mcp: true,
+      enabled: true,
+      active: true,
+      thinking: 'medium',
+      extract_count: 100,
+      top_k: 100,
+      topK: 100,
+      pool_size: 1200,
+      poolSize: 1200,
+      search_mode: 'hybrid',
+      use_hybrid: true,
+      temp: 0.2,
+      max_tokens: 8192,
+      maxTokens: 8192,
+      context_tokens: 1048576,
+      max_rounds: defR,
+      user_max_rounds: defR,
+      books: [],
+      booksScope: [],
+      system_prompt: 'أنت وكيل بحث تخصصي في مكتبة الشاملة. استخرج الشواهد الحرفية الموثّقة بدقة من نطاق كتبك مع الإحالة القياسية: اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية.',
+      systemPrompt: 'أنت وكيل بحث تخصصي في مكتبة الشاملة. استخرج الشواهد الحرفية الموثّقة بدقة من نطاق كتبك مع الإحالة القياسية: اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية.',
+    };
+    agents.push(newAg);
+    const idx = agents.length - 1;
+    if (!st.expandedAgentIdxs) st.expandedAgentIdxs = {};
+    st.expandedAgentIdxs[idx] = true;
+    _syncCompiledAfterAgentEdit();
+    renderMcpEngineer();
+  };
+
+  window.mcpEngRemoveAgentBook = function (agIdx, bookIdx) {
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    if (!Array.isArray(agents) || !agents[agIdx]) return;
+    const ag = agents[agIdx];
+    const arr = Array.isArray(ag.booksScope) ? [...ag.booksScope] : (Array.isArray(ag.books) ? [...ag.books] : []);
+    arr.splice(bookIdx, 1);
+    ag.books = arr;
+    ag.booksScope = arr;
+    _syncCompiledAfterAgentEdit();
+    renderMcpEngineer();
+  };
+
+  window.mcpEngSearchBookForAgent = async function (agIdx, q) {
+    if (!st.agentBookSearchQ) st.agentBookSearchQ = {};
+    st.agentBookSearchQ[agIdx] = q || '';
+    const box = document.getElementById('mcpeAgentBookHits_' + agIdx);
+    if (!box) return;
+    const term = String(q || '').trim();
+    if (term.length < 2) { box.innerHTML = ''; return; }
+    await loadCatalog();
+    const dm = (st.compiled && st.compiled.contract_summary && st.compiled.contract_summary.death_max)
+      ? Number(st.compiled.contract_summary.death_max) : null;
+    const hits = (_catalogCache || []).filter(b => {
+      if (dm && b.death && Number(b.death) > dm) return false;
+      return (b.title || '').includes(term) || (b.author || '').includes(term) || String(b.id) === term;
+    }).slice(0, 10);
+    if (!hits.length) {
+      box.innerHTML = '<small style="color:var(--text-muted);">لا توجد كتب مطابقة ضمن النطاق.</small>';
+      return;
+    }
+    box.innerHTML = hits.map(b => {
+      const lbl = `#${b.id} ${b.title}${b.author ? ' ل' + b.author : ''}`;
+      return `<button type="button" class="mcpe-book-hit" onclick="mcpEngAddBookToAgent(${agIdx}, '${esc(lbl).replace(/'/g, "\\'")}')">
+        <span>#${b.id} ${esc(b.title)}</span>
+        <small>${esc(b.author || '')}${b.death ? ` (ت ${b.death}هـ)` : ''}</small>
+      </button>`;
+    }).join('');
+  };
+
+  window.mcpEngAddBookToAgent = function (agIdx, bookLabel) {
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    if (!Array.isArray(agents) || !agents[agIdx]) return;
+    const ag = agents[agIdx];
+    const arr = Array.isArray(ag.booksScope) ? [...ag.booksScope] : (Array.isArray(ag.books) ? [...ag.books] : []);
+    if (!arr.includes(bookLabel)) arr.push(bookLabel);
+    ag.books = arr;
+    ag.booksScope = arr;
+    if (st.agentBookSearchQ) st.agentBookSearchQ[agIdx] = '';
+    _syncCompiledAfterAgentEdit();
+    renderMcpEngineer();
+  };
+
+  async function _ensureOpenRouterModelsLoaded() {
+    if (Array.isArray(window.openrouterModelsList) && window.openrouterModelsList.length > 0) {
+      return window.openrouterModelsList;
+    }
+    try {
+      const r = await fetch('/api/openrouter/models');
+      if (r.ok) {
+        const d = await r.json();
+        if (Array.isArray(d.models) && d.models.length) {
+          window.openrouterModelsList = d.models;
+          return d.models;
+        }
+      }
+    } catch (_) {}
+    // احتياطي: القراءة من قائمة نماذج المحادثة إن كانت محملة في DOM
+    const sel = document.getElementById('chatModelSelect');
+    if (sel && sel.options && sel.options.length > 1) {
+      return Array.from(sel.options).filter(o => o.value).map(o => ({
+        id: o.value,
+        name: o.textContent.trim() || o.value,
+      }));
+    }
+    return [
+      { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5' },
+      { id: 'google/gemini-4-neon', name: 'Gemini 4 Neon' },
+      { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+      { id: 'google/gemini-2.5-flash', name: 'Gemini 2.5 Flash' },
+      { id: 'openai/gpt-6.1-terra', name: 'GPT-6.1 Terra' },
+      { id: 'deepseek/deepseek-r1', name: 'DeepSeek R1' },
+    ];
+  }
+
+  function _ensureMcpeModelPickerEl() {
+    let pop = document.getElementById('mcpeModelPickerPopover');
+    if (pop) return pop;
+    pop = document.createElement('div');
+    pop.id = 'mcpeModelPickerPopover';
+    pop.className = 'custom-model-dropdown-menu mcpe-model-picker-popover';
+    pop.innerHTML = `
+      <div class="model-dropdown-search-box">
+        <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+          <circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35"/>
+        </svg>
+        <input type="text" id="mcpeModelPickerSearch" class="model-dropdown-search-input"
+          placeholder="تصفية سريعة: اكتب اسم النموذج أو المزود (claude, gemini, gpt)…"
+          autocomplete="off" spellcheck="false">
+        <button type="button" class="model-dropdown-search-clear" id="mcpeModelPickerClear" title="مسح">×</button>
+      </div>
+      <div class="mcpe-mp-chips" id="mcpeModelPickerChips">
+        <button type="button" class="mcpe-mp-chip is-active" data-prov="all">الكل</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="anthropic">Anthropic</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="google">Google</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="openai">OpenAI</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="deepseek">DeepSeek</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="qwen">Qwen</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="x-ai">xAI</button>
+        <button type="button" class="mcpe-mp-chip" data-prov="free">مجاني</button>
+      </div>
+      <div class="custom-model-options-list" id="mcpeModelPickerList"></div>
+    `;
+    document.body.appendChild(pop);
+
+    const inp = pop.querySelector('#mcpeModelPickerSearch');
+    const clr = pop.querySelector('#mcpeModelPickerClear');
+    inp.addEventListener('input', () => {
+      _mcpeModelPickerState.query = inp.value || '';
+      clr.style.display = _mcpeModelPickerState.query.trim() ? 'inline-block' : 'none';
+      _renderMcpeModelPickerList();
+    });
+    inp.addEventListener('keydown', (ev) => {
+      if (ev.key === 'Escape') {
+        ev.preventDefault();
+        _closeMcpeModelPicker();
+      } else if (ev.key === 'Enter') {
+        ev.preventDefault();
+        const first = pop.querySelector('#mcpeModelPickerList .custom-model-item');
+        if (first) first.click();
+      }
+    });
+    clr.addEventListener('click', () => {
+      inp.value = '';
+      _mcpeModelPickerState.query = '';
+      clr.style.display = 'none';
+      _renderMcpeModelPickerList();
+      inp.focus();
+    });
+    pop.querySelectorAll('.mcpe-mp-chip').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        _mcpeModelPickerState.provider = btn.dataset.prov || 'all';
+        pop.querySelectorAll('.mcpe-mp-chip').forEach(b => b.classList.toggle('is-active', b === btn));
+        _renderMcpeModelPickerList();
+      });
+    });
+    document.addEventListener('click', (ev) => {
+      if (pop.style.display === 'flex' && !pop.contains(ev.target) && !ev.target.closest('.mcpe-model-btn')) {
+        _closeMcpeModelPicker();
+      }
+    });
+    return pop;
+  }
+
+  function _closeMcpeModelPicker() {
+    const pop = document.getElementById('mcpeModelPickerPopover');
+    if (pop) pop.style.display = 'none';
+    if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
+    _mcpeModelPickerState.agIdx = -1;
+  }
+
+  async function _renderMcpeModelPickerList() {
+    const listEl = document.getElementById('mcpeModelPickerList');
+    if (!listEl) return;
+    const all = await _ensureOpenRouterModelsLoaded();
+    const agents = st.compiled && st.compiled.agent_group && st.compiled.agent_group.agents;
+    const curRaw = (Array.isArray(agents) && agents[_mcpeModelPickerState.agIdx])
+      ? String(agents[_mcpeModelPickerState.agIdx].model || '') : '';
+    const curClean = curRaw.replace(/^~/, '');
+    const q = (_mcpeModelPickerState.query || '').trim().toLowerCase();
+    const prov = _mcpeModelPickerState.provider || 'all';
+
+    // استبعاد نماذج الصور/الصوت/التضمين إن توفرت دالة الفرز
+    const textOnly = all.filter(m => {
+      if (!m || !m.id) return false;
+      if (typeof modelOutputKind === 'function' && modelOutputKind(m) !== 'text') return false;
+      return true;
+    });
+
+    const filtered = textOnly.filter(m => {
+      const idLow = String(m.id || '').toLowerCase();
+      const nameLow = String(m.name || '').toLowerCase();
+      const isFree = idLow.includes(':free') || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+      if (prov === 'free' && !isFree) return false;
+      if (prov !== 'all' && prov !== 'free' && !idLow.startsWith(prov + '/')) return false;
+      if (q && !idLow.includes(q) && !nameLow.includes(q)) return false;
+      return true;
+    });
+
+    if (!filtered.length) {
+      const rawCustom = (_mcpeModelPickerState.query || '').trim();
+      listEl.innerHTML = `
+        <div class="custom-model-empty-msg">
+          لا يوجد نموذج مطابق لـ "<strong>${esc(rawCustom)}</strong>"
+          ${rawCustom.includes('/') ? `<div style="margin-top:8px;"><button type="button" class="mcpe-mini-edit-btn is-add" onclick="mcpEngSelectPickedModel('${esc(rawCustom).replace(/'/g, "\\'")}')">استخدام المعرّف: ${esc(rawCustom)}</button></div>` : ''}
+        </div>`;
+      return;
+    }
+
+    const groups = new Map();
+    filtered.slice(0, 180).forEach(m => {
+      const p = String(m.id || '').includes('/') ? String(m.id).split('/')[0] : 'أخرى';
+      const label = ({
+        anthropic: 'Anthropic — Claude',
+        google: 'Google — Gemini',
+        openai: 'OpenAI — GPT',
+        deepseek: 'DeepSeek',
+        qwen: 'Qwen',
+        'x-ai': 'xAI — Grok',
+        'meta-llama': 'Meta — Llama',
+      })[p] || p.toUpperCase();
+      if (!groups.has(label)) groups.set(label, []);
+      groups.get(label).push(m);
+    });
+
+    let html = '';
+    groups.forEach((items, gTitle) => {
+      html += `<div class="model-group-title">${esc(gTitle)} (${items.length})</div>`;
+      items.forEach(m => {
+        const isSel = (m.id === curClean || m.id === curRaw);
+        const ctxNum = Number(m.context_length || 0);
+        const ctxLbl = ctxNum >= 900000 ? '1M' : (ctxNum >= 1000 ? `${Math.round(ctxNum / 1000)}K` : '');
+        const isFree = String(m.id).includes(':free') || (m.pricing && Number(m.pricing.prompt) === 0 && Number(m.pricing.completion) === 0);
+        const tag = isFree ? 'مجاني' : ctxLbl;
+        html += `
+          <div class="custom-model-item ${isSel ? 'active' : ''}" data-model-id="${esc(m.id)}" data-model-name="${esc(m.name || m.id)}"
+            onclick="mcpEngSelectPickedModel('${esc(m.id).replace(/'/g, "\\'")}')"
+            onmouseenter="if(typeof showModelHoverCard==='function') showModelHoverCard(this, '${esc(m.id).replace(/'/g, "\\'")}')"
+            onmouseleave="if(typeof hideModelHoverCard==='function') hideModelHoverCard()">
+            <span class="custom-model-item-name" title="${esc(m.id)}">${esc(m.name || m.id)}</span>
+            ${tag ? `<span class="custom-model-item-tag">${esc(tag)}</span>` : ''}
+          </div>`;
+      });
+    });
+    listEl.innerHTML = html;
+  }
+
+  window.mcpEngSelectPickedModel = function (modelId) {
+    const idx = _mcpeModelPickerState.agIdx;
+    _closeMcpeModelPicker();
+    if (idx >= 0 && modelId) {
+      window.mcpEngUpdateCompiledAgent(idx, 'model', modelId);
+    }
+  };
+
+  window.mcpEngOpenAgentModelPicker = async function (event, agIdx) {
+    if (event) event.stopPropagation();
+    const pop = _ensureMcpeModelPickerEl();
+    if (pop.style.display === 'flex' && _mcpeModelPickerState.agIdx === agIdx) {
+      _closeMcpeModelPicker();
+      return;
+    }
+    _mcpeModelPickerState = { agIdx, provider: 'all', query: '' };
+    const inp = pop.querySelector('#mcpeModelPickerSearch');
+    const clr = pop.querySelector('#mcpeModelPickerClear');
+    if (inp) inp.value = '';
+    if (clr) clr.style.display = 'none';
+    pop.querySelectorAll('.mcpe-mp-chip').forEach(b => b.classList.toggle('is-active', b.dataset.prov === 'all'));
+
+    const btn = event && event.currentTarget ? event.currentTarget : null;
+    pop.style.display = 'flex';
+    pop.style.flexDirection = 'column';
+    if (btn) {
+      const rect = btn.getBoundingClientRect();
+      const w = Math.min(390, window.innerWidth - 16);
+      const h = 410;
+      const spaceBelow = window.innerHeight - rect.bottom;
+      const top = (spaceBelow < h + 14 && rect.top > h) ? (rect.top - h - 6) : (rect.bottom + 6);
+      const left = Math.min(Math.max(8, rect.right - w), window.innerWidth - w - 8);
+      pop.style.width = w + 'px';
+      pop.style.top = Math.max(8, top) + 'px';
+      pop.style.left = left + 'px';
+    }
+    const listEl = pop.querySelector('#mcpeModelPickerList');
+    if (listEl) listEl.innerHTML = '<div class="custom-model-empty-msg">⏳ جارٍ تحميل قائمة النماذج…</div>';
+    await _renderMcpeModelPickerList();
+    if (inp) setTimeout(() => inp.focus(), 30);
   };
 })();

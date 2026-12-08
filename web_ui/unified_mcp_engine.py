@@ -503,6 +503,8 @@ def _dispatch_parallel_mcp_workers(
         if depth_norm == "brief":
             ag_think = "low"
         ag_books = [str(b).strip() for b in (ag.get("booksScope") or ag.get("books") or []) if str(b).strip()]
+        _ag_custom_rnd = ag.get("user_max_rounds")
+        ag_eff_rounds = max(1, min(int(_ag_custom_rnd), 9)) if (_ag_custom_rnd is not None and str(_ag_custom_rnd).strip().isdigit()) else worker_rounds
         scoped_ids = (extract_book_ids(ag_books, death_max=death_max) or []) if callable(extract_book_ids) else []
         want_tools = _worker_tools_for_agent(ag, depth_norm)
         w_tools, w_mapping = inmemory_tools(want_tools, include_web=bool(tavily_key))
@@ -550,7 +552,7 @@ def _dispatch_parallel_mcp_workers(
         if tid:
             trace_event(
                 tid, stage="agent", action="unified_worker_start",
-                label=f"انطلاق وكيل: {ag_name} ({len(ag_books)} كتابًا · {worker_rounds} جولات)",
+                label=f"انطلاق وكيل: {ag_name} ({len(ag_books)} كتابًا · {ag_eff_rounds} جولات)",
                 model=ag_model,
             )
         try:
@@ -563,7 +565,7 @@ def _dispatch_parallel_mcp_workers(
                 mapping=w_mapping,
                 thinking_level=ag_think,
                 guidance=worker_sys,
-                max_rounds=worker_rounds,
+                max_rounds=ag_eff_rounds,
                 temperature=float(ag.get("temp") if ag.get("temp") is not None else 0.2),
                 enforced_death_min=death_min,
                 enforced_death_max=death_max,
