@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.20 (نسخة تجريبية)
+
+- **نقل ومزامنة موقع المغني الرسمي (`https://almoghni.ai`) بالكامل إلى السيرفر الحالي (`188.40.107.42`) بجانب خادم الشاملة السحابي (`mcp.almoghni.ai`)** (`website/deploy/sync_site_to_server.sh`, `website/data/catalog.json`, `website/data/changelog.json`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - استعادة بيانات الموقع الكاملة من الاستضافة السابقة (`site.db` الأخبار والبنود المرفوعة، رسائل الزوار `messages.jsonl`، عدّادات الزيارات والتحميلات `counts.json`، وكلمة مرور لوحة التحكم `/admin.html`) وملفات الأقسام والمثبّتين (`almoghni.dmg` و`almoghni.exe`) إلى السيرفر الحالي.
+  - تشغيل خدمة `almoghni-site-api.service` على `127.0.0.1:8901` وتهيئة `Caddy` لاستضافة `almoghni.ai` و`www.almoghni.ai` بشهادة HTTPS تلقائية مع إلحاق ملفات الموقع وقاعدة بياناته بالنسخ الاحتياطي اليومي (`Hetzner Storage Box`).
+  - إضافة سكربت المزامنة الدائم `website/deploy/sync_site_to_server.sh` لتحديث بيانات الموقع وسجل الإصدارات تلقائيًا بأمر واحد دون المساس بقاعدة البيانات أو الملفات المرفوعة عبر لوحة التحكم.
+
 ## 1.15.19 (نسخة تجريبية)
 
 - **دقة الخرائط الجغرافية حسب السياق التاريخي لكل موضوع + شريط تحكم سفلي عرضي ممتد (انحناء `6px`) بلا تراكب** (`web_ui/hyperframes_studio.py`, `web_ui/motion_graphics_engine.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

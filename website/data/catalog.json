@@ -4,18 +4,18 @@
       "key": "win",
       "name": "المغني لويندوز",
       "file": "files/downloads/almoghni.exe",
-      "version": "1.10.915",
-      "size": "459 MB",
-      "date": "2026-11-25",
+      "version": "1.15.20",
+      "size": "185 MB",
+      "date": "2026-12-01",
       "downloads": 0
     },
     {
       "key": "mac",
       "name": "المغني لماك",
       "file": "files/downloads/almoghni.dmg",
-      "version": "1.10.915",
-      "size": "40 MB",
-      "date": "2026-11-25",
+      "version": "1.15.20",
+      "size": "43 MB",
+      "date": "2026-12-01",
       "downloads": 0
     }
   ],
