@@ -685,8 +685,8 @@ def run_unified_mcp_research(
     api_key: str,
     hooks: Dict[str, Any],
 ) -> Dict[str, Any]:
-    """منفّذ محرك MCP الموحد المعزول (v1.14.3):
-    سقف جولات منضبط (4/6/7) + ضغط مخرجات الأدوات القديمة + خطة ومراسي قبلية
+    """منفّذ محرك MCP الموحد المعزول (v1.15.23):
+    سقف جولات منضبط (3 مختصر / 6 متوسط / 9 مطوّل) + ضغط مخرجات الأدوات القديمة + خطة ومراسي قبلية
     + تحميل ديناميكي لـ 8 أدوات حادة + تعقب صامت قبل العرض مع دمج موضعي سريع."""
     t0 = time.monotonic()
     normalize_model_id = hooks["normalize_model_id"]
@@ -866,7 +866,7 @@ def run_unified_mcp_research(
     depth_line = {
         "brief": "- **العمق:** مختصر مركز ومحكم (1000–2000 كلمة) مباشر في صلب المطلوب.",
         "medium": "- **العمق:** متوسط متوازن ومستوعب (2500–4500 كلمة) يجمع الشمول والإحكام دون إطناب.",
-        "detailed": "- **العمق:** استقصائي معمّق محكم (4500–8000 كلمة) مستوعب للأصول والفروع والشواهد بلا حشو ولا تطويل مفرط.",
+        "detailed": "- **العمق:** استقصائي معمّق محكم (6000–9000 كلمة) مستوعب للأصول والفروع والشواهد بلا حشو ولا تطويل مفرط.",
     }.get(depth_norm, "")
 
     is_exhaustive_discipline = bool(discipline_prof and discipline_prof.get("key") == "tarikh")
@@ -901,8 +901,8 @@ def run_unified_mcp_research(
     if getattr(req, "is_amendment", False) and amendment_rule:
         unified_guidance += "\n\n" + amendment_rule
 
-    # سقف جولات منضبط يمنع تضخم السياق إلى ملايين التوكنات (4 مختصر / 6 متوسط / 7 عميق)
-    max_rnds = 7 if depth_norm == "detailed" else (6 if depth_norm == "medium" else 4)
+    # سقف جولات منضبط يمنع تضخم السياق إلى ملايين التوكنات (3 مختصر / 6 متوسط / 9 مطوّل)
+    max_rnds = 9 if depth_norm == "detailed" else (6 if depth_norm == "medium" else 3)
     out = mcp_model_loop(
         key=api_key,
         model=leader_model,

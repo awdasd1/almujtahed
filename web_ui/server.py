@@ -28041,7 +28041,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     # لا تُخفض max_tokens إلى 4096/6144 أبدًا كي لا تبتلع نماذج التفكير الميزانية وتبتر الأبحاث والحواشي؛
     # يُعطى كل نموذج أعلى سقف رسمي يتيحه (64K–128K مع التراجع التلقائي عند 400).
     if depth_norm == "brief":
-        eff_max_rounds = min(eff_max_rounds, 5)
+        eff_max_rounds = min(eff_max_rounds, 3)
     elif depth_norm == "medium":
         eff_max_rounds = min(eff_max_rounds, 12)
 
@@ -48887,7 +48887,7 @@ def _mcp_engineer_role_profile(role_tier: str, pace: str, depth: str) -> Dict[st
         "madhhab_collector": {
             "model": "google/gemini-3.8-flash",
             "thinking": tmap["madhhab_collector"],
-            "extract_count": int(round(160 * depth_scale)),
+            "extract_count": {"brief": 66, "medium": 140, "detailed": 200}.get(depth, 140),
             "pool_size": 1400,
             "search_mode": "hybrid",
             "rounds": 2,
