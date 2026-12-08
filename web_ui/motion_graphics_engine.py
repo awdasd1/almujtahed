@@ -8,10 +8,15 @@
 
 import html as _html
 import json
+import math
 import os
+import random
 import re
 import shutil
+import struct
 import subprocess
+import tempfile
+import wave
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -296,18 +301,187 @@ def _esc(val: Any) -> str:
     return _html.escape(str(val or ""), quote=True)
 
 
+def compute_sfx_cues(script: Dict[str, Any]) -> List[Tuple[float, str]]:
+    """استخراج جدول زمني حتمي للمؤثرات الصوتية الإنفوجرافية المتزامنة مع المشاهد والفقاعات والأسهم."""
+    cues: List[Tuple[float, str]] = []
+    scenes = script.get("scenes") or []
+    for idx, sc in enumerate(scenes):
+        st = float(sc.get("start_sec") or 0.0)
+        sc_type = str(sc.get("type") or "")
+        # صوت انتقال هوائي ناعم عند بداية كل مشهد
+        cues.append((round(st + 0.04, 3), "whoosh"))
+        if sc_type == "title":
+            cues.append((round(st + 0.16, 3), "pop"))
+            cues.append((round(st + 0.55, 3), "arrow"))
+            cues.append((round(st + 0.92, 3), "sparkle"))
+        elif sc_type == "pillars":
+            items = sc.get("items") or []
+            for i in range(len(items)):
+                cues.append((round(st + 0.30 + i * 0.45, 3), "pop"))
+                if i > 0:
+                    cues.append((round(st + 0.18 + i * 0.45, 3), "arrow"))
+        elif sc_type == "decision_tree":
+            cues.append((round(st + 0.25, 3), "pop"))
+            cues.append((round(st + 0.62, 3), "arrow"))
+            cues.append((round(st + 0.84, 3), "arrow"))
+            cues.append((round(st + 1.00, 3), "stamp"))
+            cues.append((round(st + 1.24, 3), "stamp"))
+            pts_a = (sc.get("branch_a") or {}).get("points") or []
+            pts_b = (sc.get("branch_b") or {}).get("points") or []
+            for i in range(len(pts_a)):
+                cues.append((round(st + 1.45 + i * 0.45, 3), "pop"))
+            for i in range(len(pts_b)):
+                cues.append((round(st + 2.30 + i * 0.45, 3), "pop"))
+        elif sc_type == "examples":
+            cases = sc.get("cases") or []
+            for i in range(len(cases)):
+                base = st + 0.32 + i * 0.58
+                cues.append((round(base, 3), "pop"))
+                cues.append((round(base + 0.20, 3), "arrow"))
+                cues.append((round(base + 0.38, 3), "stamp"))
+        elif sc_type == "steps":
+            steps = sc.get("steps") or []
+            cues.append((round(st + 0.22, 3), "arrow"))
+            for i in range(len(steps)):
+                cues.append((round(st + 0.35 + i * 0.52, 3), "pop"))
+                if i > 0:
+                    cues.append((round(st + 0.26 + i * 0.52, 3), "arrow"))
+        else:
+            cues.append((round(st + 0.26, 3), "sparkle"))
+            srcs = sc.get("sources") or []
+            for i in range(len(srcs)):
+                cues.append((round(st + 1.00 + i * 0.22, 3), "pop"))
+    cues.sort(key=lambda x: x[0])
+    return cues
+
+
+def synthesize_sfx_wav(cues: List[Tuple[float, str]], total_duration: float, out_wav_path: str, sr: int = 44100) -> bool:
+    """توليد مسار مؤثرات صوتية إنفوجرافية نقي (WAV 44.1kHz) ببايثون خالص متزامن بدقة مع حركة المشاهد."""
+    dur = max(1.0, float(total_duration or 10.0))
+    n_samples = int(round(dur * sr)) + sr // 2
+    buf = [0.0] * n_samples
+    rng = random.Random(2026)
+
+    def _add_whoosh(t0: float):
+        length = int(0.30 * sr)
+        start = int(t0 * sr)
+        lp = 0.0
+        for i in range(length):
+            idx = start + i
+            if idx >= n_samples:
+                break
+            u = i / float(length)
+            env = math.sin(math.pi * u) ** 1.6
+            # ضوضاء ناعمة مفلترة + موجة هوائية خفيفة
+            alpha = 0.04 + 0.14 * math.sin(math.pi * u)
+            raw = rng.uniform(-1.0, 1.0)
+            lp = lp + alpha * (raw - lp)
+            tone = math.sin(2.0 * math.pi * (240.0 + 380.0 * u) * (i / sr)) * 0.16
+            buf[idx] += (lp * 0.45 + tone) * env * 0.52
+
+    def _add_pop(t0: float):
+        length = int(0.11 * sr)
+        start = int(t0 * sr)
+        phase = 0.0
+        for i in range(length):
+            idx = start + i
+            if idx >= n_samples:
+                break
+            u = i / float(length)
+            env = (1.0 - u) ** 2.1 * min(1.0, u * 18.0)
+            freq = 360.0 + 340.0 * math.exp(-u * 6.0)
+            phase += 2.0 * math.pi * freq / sr
+            buf[idx] += math.sin(phase) * env * 0.34
+
+    def _add_arrow(t0: float):
+        length = int(0.17 * sr)
+        start = int(t0 * sr)
+        phase = 0.0
+        for i in range(length):
+            idx = start + i
+            if idx >= n_samples:
+                break
+            u = i / float(length)
+            env = math.sin(math.pi * u) ** 1.2 * (1.0 - 0.35 * u)
+            freq = 500.0 + 460.0 * (u ** 0.85)
+            phase += 2.0 * math.pi * freq / sr
+            buf[idx] += (math.sin(phase) * 0.7 + math.sin(phase * 2.0) * 0.18) * env * 0.22
+
+    def _add_stamp(t0: float):
+        # رنين تعليمي ثنائي النغمة (C5 + G5) لطيف وغير مزعج
+        notes = [(523.25, 0.0), (783.99, 0.055)]
+        for freq, off in notes:
+            length = int(0.24 * sr)
+            start = int((t0 + off) * sr)
+            for i in range(length):
+                idx = start + i
+                if idx >= n_samples:
+                    break
+                u = i / float(length)
+                env = math.exp(-u * 6.2) * min(1.0, u * 35.0)
+                t = i / float(sr)
+                s = math.sin(2.0 * math.pi * freq * t) + 0.25 * math.sin(4.0 * math.pi * freq * t)
+                buf[idx] += s * env * 0.24
+
+    def _add_sparkle(t0: float):
+        notes = [(523.25, 0.0), (659.25, 0.07), (783.99, 0.14), (1046.50, 0.21)]
+        for freq, off in notes:
+            length = int(0.42 * sr)
+            start = int((t0 + off) * sr)
+            for i in range(length):
+                idx = start + i
+                if idx >= n_samples:
+                    break
+                u = i / float(length)
+                env = math.exp(-u * 4.5) * min(1.0, u * 30.0)
+                t = i / float(sr)
+                s = math.sin(2.0 * math.pi * freq * t) + 0.22 * math.sin(4.0 * math.pi * freq * t)
+                buf[idx] += s * env * 0.22
+
+    for t_sec, kind in cues:
+        if t_sec < 0 or t_sec > dur:
+            continue
+        if kind == "whoosh":
+            _add_whoosh(t_sec)
+        elif kind == "pop":
+            _add_pop(t_sec)
+        elif kind == "arrow":
+            _add_arrow(t_sec)
+        elif kind == "stamp":
+            _add_stamp(t_sec)
+        elif kind == "sparkle":
+            _add_sparkle(t_sec)
+
+    # تطبيع ناعم (soft clip) وحفظ WAV أحادي 16-bit
+    pcm_bytes = bytearray(n_samples * 2)
+    for i, v in enumerate(buf):
+        v = math.tanh(v) * 0.88
+        iv = max(-32767, min(32767, int(v * 32767.0)))
+        struct.pack_into("<h", pcm_bytes, i * 2, iv)
+
+    with wave.open(str(out_wav_path), "wb") as wf:
+        wf.setnchannels(1)
+        wf.setsampwidth(2)
+        wf.setframerate(sr)
+        wf.writeframes(pcm_bytes)
+    return os.path.exists(out_wav_path)
+
+
 def render_motion_html(
     script: Dict[str, Any],
     aspect: str = "16:9",
     theme: str = "emerald_gold",
     audio_url: str = "",
     headless_export: bool = False,
+    with_sfx: bool = True,
 ) -> str:
-    """توليد صفحة HTML5/SVG مستقلة بمحرّك زمني حتمي للمعاينة الحية وتصدير MP4."""
+    """توليد صفحة موشن جرافيك إنفوجرافي تفاعلي (فقاعات + مسارات + أسهم متحركة + مؤثرات صوتية WebAudio) جاهز للمعاينة وتصدير MP4."""
     th = THEMES.get(theme) or THEMES["emerald_gold"]
     is_vertical = str(aspect or "16:9").strip() == "9:16"
     w, h = (720, 1280) if is_vertical else (1280, 720)
     script_json = json.dumps(script, ensure_ascii=False).replace("</", "<\\/")
+    sfx_cues = compute_sfx_cues(script)
+    sfx_cues_json = json.dumps([{"t": t, "k": k} for t, k in sfx_cues], ensure_ascii=False)
     title_esc = _esc(script.get("title") or "موشن جرافيك تعليمي")
     controls_display = "none" if headless_export else "flex"
 
@@ -344,48 +518,50 @@ def render_motion_html(
     user-select: none;
   }}
   .stage-shell {{
-    position: relative;
-    width: 100%;
-    height: 100%;
-    display: flex;
-    align-items: center;
-    justify-content: center;
-    overflow: hidden;
+    position: relative; width: 100%; height: 100%;
+    display: flex; align-items: center; justify-content: center; overflow: hidden;
   }}
   #stage {{
-    position: relative;
-    width: {w}px;
-    height: {h}px;
-    background: radial-gradient(120% 100% at 80% 15%, var(--bg2) 0%, var(--bg1) 70%);
-    overflow: hidden;
-    transform-origin: center center;
+    position: relative; width: {w}px; height: {h}px;
+    background: radial-gradient(125% 105% at 82% 14%, var(--bg2) 0%, var(--bg1) 72%);
+    overflow: hidden; transform-origin: center center;
     box-shadow: 0 24px 70px rgba(0,0,0,0.55);
   }}
-  /* خلفية هندسية إسلامية خفيفة */
-  .geo-bg {{
-    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; opacity: 0.9;
+  .geo-bg, .ambient-svg {{
+    position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none;
   }}
+  .geo-bg {{ opacity: 0.85; }}
+  .ambient-svg {{ z-index: 3; }}
   .orb {{
-    position: absolute; border-radius: 50%; filter: blur(90px); pointer-events: none; opacity: 0.28;
+    position: absolute; border-radius: 50%; filter: blur(95px); pointer-events: none; opacity: 0.32;
   }}
-  .orb-1 {{ width: 460px; height: 460px; background: var(--accent); top: -140px; right: -100px; }}
-  .orb-2 {{ width: 420px; height: 420px; background: var(--accent2); bottom: -160px; left: -110px; }}
+  .orb-1 {{ width: 480px; height: 480px; background: var(--accent); top: -150px; right: -110px; }}
+  .orb-2 {{ width: 440px; height: 440px; background: var(--accent2); bottom: -170px; left: -110px; }}
+  #transPulse {{
+    position: absolute; left: 50%; top: 50%; width: 180px; height: 180px;
+    margin-left: -90px; margin-top: -90px; border-radius: 50%;
+    border: 3px solid var(--accent); pointer-events: none; z-index: 5; opacity: 0;
+  }}
 
-  /* شريط علوي دائم بالهوية والتقدم */
+  /* شريط علوي دائم */
   .top-bar {{
     position: absolute; top: 0; left: 0; right: 0; z-index: 20;
     display: flex; align-items: center; justify-content: space-between;
-    padding: {"26px 34px 12px" if is_vertical else "20px 44px 10px"};
+    padding: {"24px 30px 10px" if is_vertical else "18px 42px 8px"};
   }}
   .brand-pill {{
     display: inline-flex; align-items: center; gap: 10px;
-    padding: 7px 16px; border-radius: 999px;
-    background: var(--surface); border: 1px solid var(--border);
-    font-size: {"17px" if is_vertical else "15px"}; font-weight: 700; color: var(--accent);
-    backdrop-filter: blur(8px);
+    padding: 7px 18px; border-radius: 999px;
+    background: var(--surface); border: 1.5px solid var(--border);
+    font-size: {"17px" if is_vertical else "15px"}; font-weight: 800; color: var(--accent);
+    backdrop-filter: blur(8px); box-shadow: 0 8px 24px rgba(0,0,0,0.2);
+  }}
+  .brand-dot {{
+    width: 10px; height: 10px; border-radius: 50%; background: var(--accent2);
+    box-shadow: 0 0 12px var(--accent2);
   }}
   .scene-counter {{
-    font-size: {"16px" if is_vertical else "14px"}; font-weight: 700;
+    font-size: {"16px" if is_vertical else "14px"}; font-weight: 800;
     color: var(--muted); background: var(--surface); border: 1px solid var(--border);
     padding: 6px 14px; border-radius: 999px;
   }}
@@ -394,213 +570,284 @@ def render_motion_html(
   }}
   .top-progress-fill {{
     height: 100%; width: 0%; background: linear-gradient(90deg, var(--accent2), var(--accent));
-    border-radius: 0 0 0 4px;
+    box-shadow: 0 0 14px var(--accent);
   }}
 
   /* حاوية المشاهد */
   #sceneRoot {{
     position: absolute;
-    inset: {"92px 34px 90px" if is_vertical else "78px 52px 72px"};
+    inset: {"86px 30px 88px" if is_vertical else "72px 46px 70px"};
     display: flex; flex-direction: column; justify-content: center;
-    z-index: 10;
+    z-index: 10; transform-origin: center center;
   }}
   .scene-heading {{
-    font-size: {"40px" if is_vertical else "38px"};
-    font-weight: 900; line-height: 1.3; text-align: center;
-    color: var(--text);
-    margin-bottom: {"28px" if is_vertical else "22px"};
-    text-shadow: 0 4px 24px rgba(0,0,0,0.22);
+    font-size: {"38px" if is_vertical else "36px"};
+    font-weight: 900; line-height: 1.28; text-align: center;
+    color: var(--text); margin-bottom: {"22px" if is_vertical else "16px"};
+    text-shadow: 0 4px 24px rgba(0,0,0,0.25);
   }}
-  .scene-heading .accent-line {{
-    display: block; width: 110px; height: 4px; margin: 12px auto 0;
-    border-radius: 4px; background: linear-gradient(90deg, transparent, var(--accent), transparent);
+  .heading-underline {{
+    display: block; width: 220px; height: 14px; margin: 6px auto 0; overflow: visible;
   }}
 
-  /* 1) Title Scene */
+  /* تأثير اللمعة العابرة على البطاقات الإنفوجرافية */
+  .sheen-card {{ position: relative; overflow: hidden; }}
+  .sheen-card::after {{
+    content: ""; position: absolute; top: -30%; bottom: -30%; width: 42%;
+    right: calc(-55% + var(--sheen, 0) * 210%);
+    background: linear-gradient(110deg, transparent, rgba(255,255,255,0.16), transparent);
+    transform: skewX(-22deg); pointer-events: none;
+  }}
+  .active-glow {{
+    box-shadow: 0 0 0 2.5px var(--accent), 0 18px 42px rgba(0,0,0,0.34) !important;
+  }}
+
+  /* فقاعة تنبيه / كلام إنفوجرافية بذيل */
+  .speech-bubble {{
+    position: relative; display: inline-flex; align-items: center; gap: 7px;
+    padding: 6px 16px; border-radius: 999px;
+    background: var(--surface2); border: 1.5px solid var(--accent);
+    color: var(--accent); font-size: 15px; font-weight: 800;
+    box-shadow: 0 8px 22px rgba(0,0,0,0.28);
+  }}
+  .speech-bubble::after {{
+    content: ""; position: absolute; bottom: -8px; left: 50%; transform: translateX(-50%) rotate(45deg);
+    width: 12px; height: 12px; background: var(--surface2);
+    border-right: 1.5px solid var(--accent); border-bottom: 1.5px solid var(--accent);
+  }}
+
+  /* 1) Title Infographic Scene */
   .sc-title {{
-    text-align: center; display: flex; flex-direction: column; align-items: center; gap: {"24px" if is_vertical else "20px"};
+    position: relative; text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: {"20px" if is_vertical else "16px"};
     padding: 0 24px;
   }}
+  .title-emblem {{
+    position: relative; width: 112px; height: 112px;
+    display: flex; align-items: center; justify-content: center;
+  }}
+  .title-emblem svg {{ position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }}
+  .title-emblem-core {{
+    width: 58px; height: 58px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #041f1a; display: flex; align-items: center; justify-content: center;
+    font-size: 28px; font-weight: 900; box-shadow: 0 0 28px rgba(229,190,92,0.45);
+  }}
+  .title-float-bubbles {{
+    display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; margin-top: 2px;
+  }}
   .sc-title .badge {{
-    display: inline-block; padding: 10px 26px; border-radius: 999px;
+    display: inline-block; padding: 9px 24px; border-radius: 999px;
     background: var(--surface); border: 1.5px solid var(--accent);
-    color: var(--accent); font-size: {"22px" if is_vertical else "20px"}; font-weight: 800;
+    color: var(--accent); font-size: {"20px" if is_vertical else "19px"}; font-weight: 800;
   }}
   .sc-title h1 {{
-    font-size: {"56px" if is_vertical else "60px"}; font-weight: 900; line-height: 1.25;
+    font-size: {"52px" if is_vertical else "56px"}; font-weight: 900; line-height: 1.24;
     max-width: 960px; color: var(--text);
   }}
   .sc-title p.sub {{
-    font-size: {"26px" if is_vertical else "25px"}; line-height: 1.6;
-    color: var(--muted); max-width: 840px; font-weight: 600;
+    font-size: {"24px" if is_vertical else "23px"}; line-height: 1.55;
+    color: var(--muted); max-width: 820px; font-weight: 600;
   }}
   .sc-title .tag-pill {{
-    margin-top: 8px; padding: 10px 24px; border-radius: 12px;
-    background: var(--surface2); border: 1px solid var(--border);
-    font-size: {"19px" if is_vertical else "18px"}; color: var(--accent2); font-weight: 700;
+    padding: 9px 22px; border-radius: 999px;
+    background: var(--surface2); border: 1.5px solid var(--accent2);
+    font-size: {"18px" if is_vertical else "17px"}; color: var(--accent2); font-weight: 800;
   }}
 
-  /* 2) Pillars / Causes Scene */
+  /* 2) Pillars Infographic with Connected Path & Speech Bubbles */
+  .pillars-wrap {{ display: flex; flex-direction: column; width: 100%; gap: 12px; }}
+  .pillars-track-svg {{ width: 100%; height: {"10px" if is_vertical else "52px"}; overflow: visible; display: {"none" if is_vertical else "block"}; }}
   .pillars-grid {{
     display: grid;
     grid-template-columns: {"1fr" if is_vertical else "repeat(auto-fit, minmax(260px, 1fr))"};
-    gap: {"20px" if is_vertical else "24px"};
-    width: 100%;
+    gap: {"18px" if is_vertical else "24px"}; width: 100%;
   }}
+  .pillar-col {{ display: flex; flex-direction: column; align-items: center; gap: 12px; }}
   .pillar-card {{
+    width: 100%; flex: 1;
     background: var(--surface); border: 1.5px solid var(--border);
-    border-radius: 22px; padding: {"24px 24px" if is_vertical else "28px 24px"};
+    border-radius: 24px; padding: {"20px 22px" if is_vertical else "24px 22px"};
     display: flex; flex-direction: {"row" if is_vertical else "column"};
-    align-items: {"center" if is_vertical else "flex-start"}; gap: 16px;
-    box-shadow: 0 14px 36px rgba(0,0,0,0.22);
-    position: relative; overflow: hidden;
+    align-items: {"center" if is_vertical else "flex-start"}; gap: 14px;
+    box-shadow: 0 14px 36px rgba(0,0,0,0.24);
   }}
-  .pillar-card::before {{
-    content: ""; position: absolute; top: 0; right: 0; left: 0; height: 4px;
-    background: linear-gradient(90deg, var(--accent2), var(--accent));
-  }}
-  .pillar-icon {{
-    flex: 0 0 auto; width: 60px; height: 60px; border-radius: 18px;
-    background: linear-gradient(135deg, var(--accent), var(--accent2));
-    color: #041f1a; font-size: 28px; font-weight: 900;
+  .pillar-ring-wrap {{
+    position: relative; flex: 0 0 auto; width: 72px; height: 72px;
     display: flex; align-items: center; justify-content: center;
-    box-shadow: 0 8px 20px rgba(0,0,0,0.25);
   }}
-  .pillar-card h3 {{ font-size: {"25px" if is_vertical else "24px"}; font-weight: 900; color: var(--accent); margin-bottom: 6px; }}
-  .pillar-card p {{ font-size: {"20px" if is_vertical else "19px"}; line-height: 1.55; color: var(--text); opacity: 0.94; }}
+  .pillar-ring-wrap svg {{ position: absolute; inset: 0; width: 100%; height: 100%; transform: rotate(-90deg); }}
+  .pillar-icon-core {{
+    width: 52px; height: 52px; border-radius: 50%;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #041f1a; font-size: 26px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 6px 18px rgba(0,0,0,0.28);
+  }}
+  .pillar-card h3 {{ font-size: {"24px" if is_vertical else "23px"}; font-weight: 900; color: var(--accent); margin-bottom: 6px; }}
+  .pillar-card p {{ font-size: {"19px" if is_vertical else "18.5px"}; line-height: 1.55; color: var(--text); opacity: 0.95; }}
 
-  /* 3) Decision Tree Scene (قبل السلام / بعد السلام) */
-  .dt-wrap {{ display: flex; flex-direction: column; align-items: center; width: 100%; gap: {"14px" if is_vertical else "10px"}; }}
+  /* 3) Decision Tree Infographic (مسارات منحنية متوهجة وفقاعات قرار) */
+  .dt-wrap {{ display: flex; flex-direction: column; align-items: center; width: 100%; gap: 6px; }}
+  .dt-root-wrap {{ position: relative; display: flex; align-items: center; justify-content: center; }}
   .dt-root {{
-    padding: 13px 30px; border-radius: 16px;
+    position: relative; z-index: 2; padding: 12px 30px; border-radius: 999px;
     background: var(--surface2); border: 2px solid var(--accent);
-    font-size: {"22px" if is_vertical else "22px"}; font-weight: 800; color: var(--accent);
-    text-align: center; box-shadow: 0 10px 28px rgba(0,0,0,0.24);
+    font-size: {"21px" if is_vertical else "21px"}; font-weight: 900; color: var(--accent);
+    text-align: center; box-shadow: 0 0 28px rgba(229,190,92,0.24), 0 10px 28px rgba(0,0,0,0.28);
   }}
-  .dt-svg {{ width: 100%; height: {"58px" if is_vertical else "56px"}; overflow: visible; }}
+  .dt-svg {{ width: 100%; height: {"88px" if is_vertical else "94px"}; overflow: visible; }}
   .dt-branches {{
-    display: grid;
-    grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"};
-    gap: {"18px" if is_vertical else "28px"};
-    width: 100%;
+    display: grid; grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"};
+    gap: {"16px" if is_vertical else "26px"}; width: 100%;
   }}
   .dt-branch {{
-    border-radius: 22px; padding: {"20px 22px" if is_vertical else "22px 26px"};
+    border-radius: 24px; padding: {"18px 20px" if is_vertical else "20px 24px"};
     border: 2px solid var(--border); background: var(--surface);
-    box-shadow: 0 16px 36px rgba(0,0,0,0.24);
+    box-shadow: 0 16px 36px rgba(0,0,0,0.26);
   }}
   .dt-branch.branch-a {{ border-color: var(--branch-a); background: linear-gradient(180deg, var(--branch-a-bg), var(--surface)); }}
   .dt-branch.branch-b {{ border-color: var(--branch-b); background: linear-gradient(180deg, var(--branch-b-bg), var(--surface)); }}
   .dt-branch-head {{
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
-    margin-bottom: 14px; padding-bottom: 12px; border-bottom: 1px dashed var(--border);
+    margin-bottom: 12px; padding-bottom: 10px; border-bottom: 1px dashed var(--border);
   }}
-  .dt-branch-title {{ font-size: {"28px" if is_vertical else "28px"}; font-weight: 900; }}
+  .dt-branch-title {{ font-size: {"26px" if is_vertical else "26px"}; font-weight: 900; display: flex; align-items: center; gap: 8px; }}
   .branch-a .dt-branch-title {{ color: var(--branch-a); }}
   .branch-b .dt-branch-title {{ color: var(--branch-b); }}
   .dt-branch-badge {{
-    padding: 5px 14px; border-radius: 999px; font-size: 16px; font-weight: 800;
-    background: rgba(0,0,0,0.22); color: var(--text); border: 1px solid var(--border);
+    padding: 5px 14px; border-radius: 999px; font-size: 15px; font-weight: 800;
+    background: rgba(0,0,0,0.26); color: var(--text); border: 1px solid var(--border);
   }}
   .dt-point {{
-    display: flex; align-items: flex-start; gap: 12px;
-    font-size: {"20px" if is_vertical else "19px"}; line-height: 1.5; margin-bottom: 11px;
+    display: flex; align-items: flex-start; gap: 11px;
+    font-size: {"19px" if is_vertical else "18.5px"}; line-height: 1.48; margin-bottom: 9px;
     color: var(--text); font-weight: 600;
+    padding: 6px 10px; border-radius: 12px; transition: background 0.2s;
   }}
   .dt-dot {{
-    flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; margin-top: 3px;
+    flex: 0 0 auto; width: 26px; height: 26px; border-radius: 50%; margin-top: 2px;
     display: flex; align-items: center; justify-content: center;
-    font-size: 14px; font-weight: 900; color: #041f1a;
   }}
   .branch-a .dt-dot {{ background: var(--branch-a); }}
   .branch-b .dt-dot {{ background: var(--branch-b); }}
 
-  /* 4) Examples / Cases Scene */
-  .cases-list {{ display: flex; flex-direction: column; gap: {"16px" if is_vertical else "14px"}; width: 100%; }}
+  /* 4) Examples Infographic (فقاعة سؤال -> سهم SVG حي -> ختم حكم متوهج) */
+  .cases-list {{ display: flex; flex-direction: column; gap: {"14px" if is_vertical else "13px"}; width: 100%; }}
   .case-row {{
-    display: flex; align-items: center; justify-content: space-between; gap: 18px;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
     flex-direction: {"column" if is_vertical else "row"};
     align-items: {"stretch" if is_vertical else "center"};
+  }}
+  .case-bubble {{
+    position: relative; flex: 1;
     background: var(--surface); border: 1.5px solid var(--border);
-    border-radius: 18px; padding: {"18px 22px" if is_vertical else "18px 26px"};
-    box-shadow: 0 10px 26px rgba(0,0,0,0.2);
+    border-radius: 20px; padding: {"15px 20px" if is_vertical else "15px 24px"};
+    box-shadow: 0 10px 26px rgba(0,0,0,0.22);
+    display: flex; align-items: center; gap: 12px;
   }}
-  .case-q {{ font-size: {"22px" if is_vertical else "21px"}; font-weight: 700; color: var(--text); line-height: 1.45; }}
-  .case-arrow {{ color: var(--accent); font-size: 24px; font-weight: 900; flex: 0 0 auto; display: {"none" if is_vertical else "inline"}; }}
+  .case-bubble::before {{
+    content: ""; position: absolute; left: -9px; top: 50%; transform: translateY(-50%) rotate(45deg);
+    width: 14px; height: 14px; background: var(--surface);
+    border-left: 1.5px solid var(--border); border-bottom: 1.5px solid var(--border);
+    display: {"none" if is_vertical else "block"};
+  }}
+  .case-idx {{
+    flex: 0 0 auto; width: 32px; height: 32px; border-radius: 50%;
+    background: var(--surface2); border: 1.5px solid var(--accent);
+    color: var(--accent); font-size: 16px; font-weight: 900;
+    display: flex; align-items: center; justify-content: center;
+  }}
+  .case-q {{ font-size: {"21px" if is_vertical else "20px"}; font-weight: 700; color: var(--text); line-height: 1.42; }}
+  .case-arrow-svg {{ flex: 0 0 110px; width: 110px; height: 42px; overflow: visible; display: {"none" if is_vertical else "block"}; }}
+  .case-ruling-wrap {{ position: relative; flex: 0 0 auto; }}
   .case-ruling {{
-    flex: 0 0 auto; padding: 9px 20px; border-radius: 12px; font-size: {"20px" if is_vertical else "19px"};
+    padding: 11px 22px; border-radius: 999px; font-size: {"19px" if is_vertical else "18.5px"};
     font-weight: 900; text-align: center; white-space: nowrap;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.26);
   }}
-  .case-ruling.tag-a {{ background: var(--branch-a-bg); color: var(--branch-a); border: 1.5px solid var(--branch-a); }}
-  .case-ruling.tag-b {{ background: var(--branch-b-bg); color: var(--branch-b); border: 1.5px solid var(--branch-b); }}
-  .case-ruling.tag-neutral {{ background: var(--surface2); color: var(--accent); border: 1.5px solid var(--accent); }}
+  .case-ruling.tag-a {{ background: var(--branch-a-bg); color: var(--branch-a); border: 2px solid var(--branch-a); }}
+  .case-ruling.tag-b {{ background: var(--branch-b-bg); color: var(--branch-b); border: 2px solid var(--branch-b); }}
+  .case-ruling.tag-neutral {{ background: var(--surface2); color: var(--accent); border: 2px solid var(--accent); }}
 
-  /* 5) Steps Scene */
+  /* 5) Steps Infographic Roadmap (مسار متعرج متصل بفقاعات خطوات) */
+  .roadmap-wrap {{ position: relative; width: 100%; display: flex; flex-direction: column; gap: 14px; }}
+  .roadmap-svg {{ width: 100%; height: {"16px" if is_vertical else "86px"}; overflow: visible; display: {"none" if is_vertical else "block"}; }}
   .steps-grid {{
     display: grid;
     grid-template-columns: {"1fr" if is_vertical else "repeat(4, 1fr)"};
-    gap: {"18px" if is_vertical else "20px"};
-    width: 100%;
+    gap: {"16px" if is_vertical else "18px"}; width: 100%;
   }}
   .step-card {{
+    position: relative;
     background: var(--surface); border: 1.5px solid var(--border);
-    border-radius: 20px; padding: {"20px 22px" if is_vertical else "24px 20px"};
+    border-radius: 22px; padding: {"18px 20px" if is_vertical else "22px 18px"};
     display: flex; flex-direction: {"row" if is_vertical else "column"};
-    align-items: {"center" if is_vertical else "flex-start"}; gap: 14px;
-    box-shadow: 0 12px 28px rgba(0,0,0,0.22);
+    align-items: {"center" if is_vertical else "center"}; text-align: {"right" if is_vertical else "center"}; gap: 12px;
+    box-shadow: 0 12px 28px rgba(0,0,0,0.24);
+  }}
+  .step-card::before {{
+    content: ""; position: absolute; top: -10px; left: 50%; transform: translateX(-50%) rotate(45deg);
+    width: 16px; height: 16px; background: var(--surface);
+    border-top: 1.5px solid var(--border); border-left: 1.5px solid var(--border);
+    display: {"none" if is_vertical else "block"};
   }}
   .step-num {{
     flex: 0 0 auto; width: 52px; height: 52px; border-radius: 50%;
-    background: var(--accent); color: #041f1a; font-size: 24px; font-weight: 900;
+    background: linear-gradient(135deg, var(--accent), var(--accent2));
+    color: #041f1a; font-size: 24px; font-weight: 900;
     display: flex; align-items: center; justify-content: center;
+    box-shadow: 0 0 22px rgba(229,190,92,0.35);
   }}
-  .step-card h3 {{ font-size: {"22px" if is_vertical else "21px"}; font-weight: 900; color: var(--accent2); margin-bottom: 6px; }}
-  .step-card p {{ font-size: {"19px" if is_vertical else "18px"}; line-height: 1.5; color: var(--text); }}
+  .step-card h3 {{ font-size: {"21px" if is_vertical else "20px"}; font-weight: 900; color: var(--accent2); margin-bottom: 5px; }}
+  .step-card p {{ font-size: {"18px" if is_vertical else "17px"}; line-height: 1.5; color: var(--text); }}
 
-  /* 6) Quote & Outro Scene */
+  /* 6) Quote & Outro Infographic */
   .outro-box {{
+    position: relative;
     background: var(--surface); border: 2px solid var(--accent);
-    border-radius: 28px; padding: {"34px 28px" if is_vertical else "38px 46px"};
-    text-align: center; box-shadow: 0 20px 50px rgba(0,0,0,0.3);
-    display: flex; flex-direction: column; align-items: center; gap: 20px;
+    border-radius: 30px; padding: {"32px 26px" if is_vertical else "34px 44px"};
+    text-align: center; box-shadow: 0 0 42px rgba(229,190,92,0.18), 0 20px 50px rgba(0,0,0,0.34);
+    display: flex; flex-direction: column; align-items: center; gap: 18px;
+  }}
+  .outro-badge {{
+    padding: 7px 22px; border-radius: 999px;
+    background: linear-gradient(90deg, var(--accent), var(--accent2));
+    color: #041f1a; font-size: 17px; font-weight: 900;
   }}
   .outro-quote {{
-    font-size: {"32px" if is_vertical else "34px"}; font-weight: 900; line-height: 1.55;
+    font-size: {"30px" if is_vertical else "32px"}; font-weight: 900; line-height: 1.55;
     color: var(--accent); max-width: 920px;
   }}
   .outro-summary {{
-    font-size: {"22px" if is_vertical else "21px"}; line-height: 1.6;
+    font-size: {"21px" if is_vertical else "20px"}; line-height: 1.6;
     color: var(--text); max-width: 860px; font-weight: 600;
   }}
-  .outro-sources {{
-    display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 6px;
-  }}
+  .outro-sources {{ display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin-top: 4px; }}
   .source-chip {{
-    padding: 7px 16px; border-radius: 999px; font-size: 16px; font-weight: 700;
-    background: var(--surface2); border: 1px solid var(--border); color: var(--muted);
+    padding: 7px 16px; border-radius: 999px; font-size: 15.5px; font-weight: 800;
+    background: var(--surface2); border: 1.5px solid var(--border); color: var(--muted);
   }}
 
-  /* شريط الترجمة السفلية (Subtitle Bar) */
+  /* شريط الترجمة السفلية */
   .caption-bar {{
-    position: absolute; bottom: {"26px" if is_vertical else "18px"}; left: 40px; right: 40px; z-index: 15;
+    position: absolute; bottom: {"24px" if is_vertical else "16px"}; left: 40px; right: 40px; z-index: 15;
     text-align: center; pointer-events: none;
   }}
   .caption-pill {{
-    display: inline-block; max-width: 96%;
-    padding: 8px 20px; border-radius: 12px;
-    background: rgba(2, 12, 10, 0.72); border: 1px solid var(--border);
-    color: #f8fafc; font-size: {"18px" if is_vertical else "17px"}; line-height: 1.5; font-weight: 600;
-    backdrop-filter: blur(6px);
+    display: inline-block; max-width: 96%; padding: 8px 22px; border-radius: 999px;
+    background: rgba(2, 12, 10, 0.78); border: 1px solid var(--border);
+    color: #f8fafc; font-size: {"18px" if is_vertical else "17px"}; line-height: 1.48; font-weight: 700;
+    backdrop-filter: blur(8px);
   }}
 
-  /* شريط التحكم التفاعلي (يختفي في التصدير) */
+  /* شريط التحكم التفاعلي */
   #playerControls {{
     position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-    z-index: 99; display: {controls_display}; align-items: center; gap: 10px; flex-wrap: wrap;
-    background: rgba(5, 18, 15, 0.88); border: 1px solid rgba(229, 190, 92, 0.4);
+    z-index: 99; display: {controls_display}; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: rgba(5, 18, 15, 0.90); border: 1px solid rgba(229, 190, 92, 0.45);
     border-radius: 999px; padding: 7px 16px; backdrop-filter: blur(10px);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.45);
-    max-width: 96vw;
+    box-shadow: 0 10px 30px rgba(0,0,0,0.45); max-width: 96vw;
   }}
   #playerControls button {{
     border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.08);
@@ -609,8 +856,8 @@ def render_motion_html(
   }}
   #playerControls button:hover {{ background: rgba(229, 190, 92, 0.25); border-color: var(--accent); }}
   #playerControls button.active-pill {{ background: var(--accent); color: #041f1a; border-color: var(--accent); }}
-  #timeLabel {{ font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; min-width: 78px; text-align: center; }}
-  #scrubber {{ width: 150px; accent-color: var(--accent); cursor: pointer; }}
+  #timeLabel {{ font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; min-width: 76px; text-align: center; }}
+  #scrubber {{ width: 136px; accent-color: var(--accent); cursor: pointer; }}
 </style>
 </head>
 <body>
@@ -619,17 +866,20 @@ def render_motion_html(
     <svg class="geo-bg" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid slice">
       <defs>
         <pattern id="islamicStar" width="120" height="120" patternUnits="userSpaceOnUse">
-          <path d="M60 8 L74 46 L112 60 L74 74 L60 112 L46 74 L8 60 L46 46 Z" fill="none" stroke="var(--pattern)" stroke-width="1.4"/>
+          <path d="M60 8 L74 46 L112 60 L74 74 L60 112 L46 74 L8 60 L46 46 Z" fill="none" stroke="var(--pattern)" stroke-width="1.3"/>
           <circle cx="60" cy="60" r="18" fill="none" stroke="var(--pattern)" stroke-width="1"/>
         </pattern>
       </defs>
       <rect width="100%" height="100%" fill="url(#islamicStar)" />
     </svg>
+    <!-- طبقة الفقاعات والجسيمات الإنفوجرافية الطافية (محركة حتميًا بالزمن) -->
+    <svg class="ambient-svg" id="ambientSvg" viewBox="0 0 {w} {h}"></svg>
     <div class="orb orb-1" id="orb1"></div>
     <div class="orb orb-2" id="orb2"></div>
+    <div id="transPulse"></div>
     <div class="top-progress"><div class="top-progress-fill" id="topProgressFill"></div></div>
     <div class="top-bar">
-      <div class="brand-pill">✦ المغني التعليمي · <span id="discLabel"></span></div>
+      <div class="brand-pill"><span class="brand-dot"></span> المغني الإنفوجرافي · <span id="discLabel"></span></div>
       <div class="scene-counter" id="sceneCounter">1 / 1</div>
     </div>
     <div id="sceneRoot"></div>
@@ -642,6 +892,7 @@ def render_motion_html(
 <div id="playerControls">
   <button id="btnPlay" type="button">⏸ إيقاف</button>
   <button id="btnRestart" type="button">↺ إعادة</button>
+  <button id="btnSfx" type="button" class="active-pill" title="تفعيل أو كتم المؤثرات الصوتية الإنفوجرافية">🔔 مؤثرات</button>
   <input id="scrubber" type="range" min="0" max="100" step="0.1" value="0" />
   <span id="timeLabel">0:00 / 0:00</span>
   <span id="sceneJumpPills" style="display:inline-flex;gap:4px;"></span>
@@ -649,9 +900,12 @@ def render_motion_html(
 
 <script>
 const MOTION_SCRIPT = {script_json};
+const SFX_CUES = {sfx_cues_json};
 const HEADLESS = {"true" if headless_export else "false"};
+const DEFAULT_SFX = {"true" if with_sfx else "false"};
 const STAGE_W = {w};
 const STAGE_H = {h};
+const IS_VERT = {"true" if is_vertical else "false"};
 const TOTAL_DUR = Math.max(1, Number(MOTION_SCRIPT.total_duration || 30));
 const SCENES = Array.isArray(MOTION_SCRIPT.scenes) ? MOTION_SCRIPT.scenes : [];
 
@@ -664,25 +918,148 @@ const captionBar = document.getElementById('captionBar');
 const captionText = document.getElementById('captionText');
 const orb1 = document.getElementById('orb1');
 const orb2 = document.getElementById('orb2');
+const transPulse = document.getElementById('transPulse');
+const ambientSvg = document.getElementById('ambientSvg');
 const audioEl = document.getElementById('narrationAudio');
 const scrubber = document.getElementById('scrubber');
 const timeLabel = document.getElementById('timeLabel');
 const btnPlay = document.getElementById('btnPlay');
 const btnRestart = document.getElementById('btnRestart');
+const btnSfx = document.getElementById('btnSfx');
 const jumpBox = document.getElementById('sceneJumpPills');
 
-if (discEl) discEl.textContent = MOTION_SCRIPT.discipline || 'عرض علمي مرئي';
+if (discEl) discEl.textContent = MOTION_SCRIPT.discipline || 'شرح إنفوجرافي مرئي';
 if (scrubber) scrubber.max = String(TOTAL_DUR);
 
-function fitStage() {{
-  if (HEADLESS) {{
-    stageEl.style.transform = 'none';
-    return;
+// ===== 1. طبقة الفقاعات والنجوم الطافية الحتمية (SVG Ambient Bubbles) =====
+const BUBBLES = [];
+for (let i = 0; i < 18; i++) {{
+  const seed = (i + 1) * 9301 + 49297;
+  const rx = ((seed * 37) % 1000) / 1000;
+  const ry = ((seed * 73) % 1000) / 1000;
+  const r = 8 + (i % 5) * 9;
+  const speed = 14 + (i % 4) * 9;
+  const isRing = i % 3 === 0;
+  const isStar = i % 5 === 0;
+  const el = document.createElementNS('http://www.w3.org/2000/svg', isStar ? 'path' : 'circle');
+  if (isStar) {{
+    el.setAttribute('d', 'M0,-10 L2.6,-2.6 L10,0 L2.6,2.6 L0,10 L-2.6,2.6 L-10,0 L-2.6,-2.6 Z');
+    el.setAttribute('fill', i % 2 === 0 ? 'var(--accent)' : 'var(--accent2)');
+    el.setAttribute('opacity', '0.28');
+  }} else {{
+    el.setAttribute('r', String(r));
+    if (isRing) {{
+      el.setAttribute('fill', 'none');
+      el.setAttribute('stroke', i % 2 === 0 ? 'var(--accent)' : 'var(--accent2)');
+      el.setAttribute('stroke-width', '1.8');
+      el.setAttribute('opacity', '0.20');
+    }} else {{
+      el.setAttribute('fill', i % 2 === 0 ? 'var(--accent)' : 'var(--accent2)');
+      el.setAttribute('opacity', '0.10');
+    }}
   }}
+  ambientSvg.appendChild(el);
+  BUBBLES.push({{ el, bx: rx * STAGE_W, by: ry * STAGE_H, r, speed, phase: i * 1.1, isStar }});
+}}
+
+// ===== 2. محرك المؤثرات الصوتية الإنفوجرافية الحي (Web Audio API) =====
+let sfxEnabled = DEFAULT_SFX && !HEADLESS;
+let audioCtx = null;
+function ensureAudioCtx() {{
+  if (HEADLESS || !sfxEnabled) return null;
+  try {{
+    if (!audioCtx) {{
+      const Ctx = window.AudioContext || window.webkitAudioContext;
+      if (Ctx) audioCtx = new Ctx();
+    }}
+    if (audioCtx && audioCtx.state === 'suspended') audioCtx.resume().catch(() => {{}});
+    return audioCtx;
+  }} catch (e) {{ return null; }}
+}}
+function playSfx(kind) {{
+  const ctx = ensureAudioCtx();
+  if (!ctx || ctx.state !== 'running') return;
+  const now = ctx.currentTime;
+  const gainMaster = audioEl && !audioEl.paused ? 0.24 : 0.45;
+  try {{
+    if (kind === 'whoosh') {{
+      const dur = 0.28;
+      const buf = ctx.createBuffer(1, Math.floor(ctx.sampleRate * dur), ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1;
+      const src = ctx.createBufferSource(); src.buffer = buf;
+      const flt = ctx.createBiquadFilter(); flt.type = 'bandpass'; flt.Q.value = 1.6;
+      flt.frequency.setValueAtTime(280, now);
+      flt.frequency.exponentialRampToValueAtTime(1150, now + dur * 0.5);
+      flt.frequency.exponentialRampToValueAtTime(340, now + dur);
+      const g = ctx.createGain();
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.28 * gainMaster, now + dur * 0.45);
+      g.gain.exponentialRampToValueAtTime(0.001, now + dur);
+      src.connect(flt); flt.connect(g); g.connect(ctx.destination);
+      src.start(now); src.stop(now + dur);
+    }} else if (kind === 'pop') {{
+      const osc = ctx.createOscillator(); const g = ctx.createGain();
+      osc.type = 'sine';
+      osc.frequency.setValueAtTime(340, now);
+      osc.frequency.exponentialRampToValueAtTime(680, now + 0.045);
+      osc.frequency.exponentialRampToValueAtTime(420, now + 0.095);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.32 * gainMaster, now + 0.015);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.10);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.11);
+    }} else if (kind === 'arrow') {{
+      const osc = ctx.createOscillator(); const g = ctx.createGain();
+      osc.type = 'triangle';
+      osc.frequency.setValueAtTime(480, now);
+      osc.frequency.exponentialRampToValueAtTime(920, now + 0.14);
+      g.gain.setValueAtTime(0.001, now);
+      g.gain.linearRampToValueAtTime(0.20 * gainMaster, now + 0.04);
+      g.gain.exponentialRampToValueAtTime(0.001, now + 0.16);
+      osc.connect(g); g.connect(ctx.destination);
+      osc.start(now); osc.stop(now + 0.17);
+    }} else if (kind === 'stamp') {{
+      [523.25, 783.99].forEach((f, i) => {{
+        const osc = ctx.createOscillator(); const g = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(f, now + i * 0.055);
+        g.gain.setValueAtTime(0.001, now + i * 0.055);
+        g.gain.linearRampToValueAtTime(0.26 * gainMaster, now + i * 0.055 + 0.015);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.055 + 0.22);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(now + i * 0.055); osc.stop(now + i * 0.055 + 0.24);
+      }});
+    }} else if (kind === 'sparkle') {{
+      [523.25, 659.25, 783.99, 1046.5].forEach((f, i) => {{
+        const osc = ctx.createOscillator(); const g = ctx.createGain();
+        osc.type = 'sine'; osc.frequency.setValueAtTime(f, now + i * 0.065);
+        g.gain.setValueAtTime(0.001, now + i * 0.065);
+        g.gain.linearRampToValueAtTime(0.22 * gainMaster, now + i * 0.065 + 0.02);
+        g.gain.exponentialRampToValueAtTime(0.001, now + i * 0.065 + 0.36);
+        osc.connect(g); g.connect(ctx.destination);
+        osc.start(now + i * 0.065); osc.stop(now + i * 0.065 + 0.38);
+      }});
+    }}
+  }} catch (e) {{}}
+}}
+if (btnSfx) {{
+  const syncSfxBtn = () => {{
+    btnSfx.classList.toggle('active-pill', sfxEnabled);
+    btnSfx.textContent = sfxEnabled ? '🔔 مؤثرات' : '🔕 صامت';
+  }};
+  syncSfxBtn();
+  btnSfx.addEventListener('click', () => {{
+    sfxEnabled = !sfxEnabled;
+    syncSfxBtn();
+    if (sfxEnabled) {{ ensureAudioCtx(); playSfx('pop'); }}
+  }});
+}}
+document.addEventListener('pointerdown', () => {{ ensureAudioCtx(); }}, {{ passive: true }});
+
+function fitStage() {{
+  if (HEADLESS) {{ stageEl.style.transform = 'none'; return; }}
   const pad = 8;
-  const availW = Math.max(200, window.innerWidth - pad);
-  const availH = Math.max(200, window.innerHeight - pad);
-  const s = Math.min(availW / STAGE_W, availH / STAGE_H);
+  const s = Math.min(Math.max(200, window.innerWidth - pad) / STAGE_W, Math.max(200, window.innerHeight - pad) / STAGE_H);
   stageEl.style.transform = `scale(${{s}})`;
 }}
 window.addEventListener('resize', fitStage);
@@ -704,102 +1081,268 @@ function fmtTime(sec) {{
   return `${{m}}:${{s < 10 ? '0' : ''}}${{s}}`;
 }}
 
+// تقييم نقطة على منحنى بيزيه ثلاثي لتحريك نقاط الضوء المتوهجة على المسارات والأسهم!
+function cubicBezierPt(p0, p1, p2, p3, u) {{
+  const m = 1 - u;
+  return {{
+    x: m*m*m*p0.x + 3*m*m*u*p1.x + 3*m*u*u*p2.x + u*u*u*p3.x,
+    y: m*m*m*p0.y + 3*m*m*u*p1.y + 3*m*u*u*p2.y + u*u*u*p3.y,
+  }};
+}}
+
 let currentSceneIdx = -1;
 let animItems = [];
+let flowParticles = [];
+let seqHighlights = [];
+let rotators = [];
 
 function buildSceneDOM(sc) {{
   let html = '';
-  const hd = `<div class="scene-heading" data-anim="0" data-delay="0.05">${{escHtml(sc.heading)}}<span class="accent-line"></span></div>`;
+  const hd = `
+    <div class="scene-heading" data-anim="up" data-delay="0.04">
+      ${{escHtml(sc.heading)}}
+      <svg class="heading-underline" viewBox="0 0 220 14">
+        <path data-draw="230" data-delay="0.14" d="M12 7 Q110 15 208 7" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-dasharray="230" stroke-dashoffset="230"/>
+        <circle data-anim="pop" data-delay="0.34" cx="110" cy="10" r="4.5" fill="var(--accent2)"/>
+      </svg>
+    </div>`;
+
   if (sc.type === 'title') {{
     html = `
       <div class="sc-title">
-        ${{sc.badge ? `<div class="badge" data-anim="pop" data-delay="0.1">${{escHtml(sc.badge)}}</div>` : ''}}
-        <h1 data-anim="up" data-delay="0.3">${{escHtml(sc.heading)}}</h1>
-        ${{sc.subtitle ? `<p class="sub" data-anim="up" data-delay="0.58">${{escHtml(sc.subtitle)}}</p>` : ''}}
-        ${{sc.tag ? `<div class="tag-pill" data-anim="pop" data-delay="0.9">${{escHtml(sc.tag)}}</div>` : ''}}
+        <div class="title-emblem" data-anim="pop" data-delay="0.06">
+          <svg viewBox="0 0 112 112">
+            <circle data-rot="22" cx="56" cy="56" r="50" fill="none" stroke="var(--accent)" stroke-width="2" stroke-dasharray="8 7" opacity="0.72"/>
+            <circle data-rot="-30" cx="56" cy="56" r="39" fill="none" stroke="var(--accent2)" stroke-width="2" stroke-dasharray="16 8" opacity="0.65"/>
+          </svg>
+          <div class="title-emblem-core">✦</div>
+        </div>
+        ${{sc.badge ? `<div class="badge" data-anim="pop" data-delay="0.18">${{escHtml(sc.badge)}}</div>` : ''}}
+        <h1 data-anim="up" data-delay="0.32">${{escHtml(sc.heading)}}</h1>
+        <svg style="width:280px;height:16px;overflow:visible;" viewBox="0 0 280 16">
+          <path data-draw="270" data-delay="0.50" d="M10 8 Q140 16 270 8" fill="none" stroke="var(--accent)" stroke-width="4" stroke-linecap="round" stroke-dasharray="270" stroke-dashoffset="270"/>
+        </svg>
+        ${{sc.subtitle ? `<p class="sub" data-anim="up" data-delay="0.62">${{escHtml(sc.subtitle)}}</p>` : ''}}
+        <div class="title-float-bubbles">
+          ${{sc.tag ? `<div class="tag-pill" data-anim="pop" data-delay="0.88">💡 ${{escHtml(sc.tag)}}</div>` : ''}}
+          <div class="speech-bubble" data-anim="pop" data-delay="1.08" style="border-color:var(--accent2);color:var(--accent2);">🧭 مسار إنفوجرافي تفاعلي</div>
+        </div>
       </div>`;
+
   }} else if (sc.type === 'pillars') {{
-    const items = (sc.items || []).map((it, i) => `
-      <div class="pillar-card" data-anim="pop" data-delay="${{(0.3 + i * 0.45).toFixed(2)}}">
-        <div class="pillar-icon">${{escHtml(it.icon || (i + 1))}}</div>
-        <div>
-          <h3>${{escHtml(it.title)}}</h3>
-          <p>${{escHtml(it.desc)}}</p>
+    const items = sc.items || [];
+    const n = Math.max(1, items.length);
+    const cols = items.map((it, i) => `
+      <div class="pillar-col">
+        <div class="speech-bubble" data-anim="pop" data-delay="${{(0.22 + i * 0.45).toFixed(2)}}">المسار ${{i + 1}}</div>
+        <div class="pillar-card sheen-card" data-anim="pop" data-sheen="1" data-seq="${{i}}" data-delay="${{(0.30 + i * 0.45).toFixed(2)}}">
+          <div class="pillar-ring-wrap">
+            <svg viewBox="0 0 72 72">
+              <circle cx="36" cy="36" r="32" fill="none" stroke="var(--border)" stroke-width="3"/>
+              <circle data-draw="202" data-delay="${{(0.42 + i * 0.45).toFixed(2)}}" cx="36" cy="36" r="32" fill="none" stroke="var(--accent)" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="202" stroke-dashoffset="202"/>
+            </svg>
+            <div class="pillar-icon-core">${{escHtml(it.icon || (i + 1))}}</div>
+          </div>
+          <div>
+            <h3>${{escHtml(it.title)}}</h3>
+            <p>${{escHtml(it.desc)}}</p>
+          </div>
         </div>
       </div>`).join('');
-    html = `${{hd}}<div class="pillars-grid">${{items}}</div>`;
+
+    // أسهم ومسارات منحنية علوية تصل بين المحاور من اليمين لليسار
+    let connSvg = '';
+    if (!IS_VERT && n >= 2) {{
+      const segs = [];
+      for (let i = 0; i < n - 1; i++) {{
+        const x1 = 1000 - ((i + 0.5) / n) * 1000;
+        const x2 = 1000 - ((i + 1.5) / n) * 1000;
+        const xm = (x1 + x2) / 2;
+        const dly = (0.58 + i * 0.45).toFixed(2);
+        segs.push(`
+          <path data-draw="420" data-delay="${{dly}}" d="M${{x1}} 42 Q${{xm}} 4 ${{x2 + 12}} 42" fill="none" stroke="var(--accent2)" stroke-width="3.2" stroke-dasharray="420" stroke-dashoffset="420" stroke-linecap="round"/>
+          <polygon data-anim="pop" data-delay="${{(parseFloat(dly) + 0.32).toFixed(2)}}" points="${{x2}},42 ${{x2+16}},34 ${{x2+13}},49" fill="var(--accent)"/>
+          <circle data-flow="q" data-p0="${{x1}},42" data-p1="${{xm}},4" data-p2="${{x2+12}},42" data-delay="${{dly}}" r="5.5" fill="var(--accent)" opacity="0"/>
+        `);
+      }}
+      connSvg = `<svg class="pillars-track-svg" viewBox="0 0 1000 52" preserveAspectRatio="none">${{segs.join('')}}</svg>`;
+    }}
+    html = `${{hd}}<div class="pillars-wrap">${{connSvg}}<div class="pillars-grid">${{cols}}</div></div>`;
+
   }} else if (sc.type === 'decision_tree') {{
     const ba = sc.branch_a || {{}};
     const bb = sc.branch_b || {{}};
     const ptsA = (ba.points || []).map((p, i) => `
-      <div class="dt-point" data-anim="slideR" data-delay="${{(1.35 + i * 0.45).toFixed(2)}}">
-        <span class="dt-dot">✓</span><span>${{escHtml(p)}}</span>
+      <div class="dt-point" data-anim="slideR" data-seq="${{i}}" data-delay="${{(1.45 + i * 0.45).toFixed(2)}}">
+        <span class="dt-dot">
+          <svg width="16" height="16" viewBox="0 0 20 20"><path data-draw="26" data-delay="${{(1.55 + i * 0.45).toFixed(2)}}" d="M4 10 L8.5 14.5 L16 6" fill="none" stroke="#041f1a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="26" stroke-dashoffset="26"/></svg>
+        </span>
+        <span>${{escHtml(p)}}</span>
       </div>`).join('');
     const ptsB = (bb.points || []).map((p, i) => `
-      <div class="dt-point" data-anim="slideL" data-delay="${{(2.2 + i * 0.45).toFixed(2)}}">
-        <span class="dt-dot">✓</span><span>${{escHtml(p)}}</span>
+      <div class="dt-point" data-anim="slideL" data-seq="${{i + (ba.points || []).length}}" data-delay="${{(2.30 + i * 0.45).toFixed(2)}}">
+        <span class="dt-dot">
+          <svg width="16" height="16" viewBox="0 0 20 20"><path data-draw="26" data-delay="${{(2.40 + i * 0.45).toFixed(2)}}" d="M4 10 L8.5 14.5 L16 6" fill="none" stroke="#041f1a" stroke-width="3" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="26" stroke-dashoffset="26"/></svg>
+        </span>
+        <span>${{escHtml(p)}}</span>
       </div>`).join('');
+    const pillA = escHtml(ba.badge || ba.label || 'المسار الأول');
+    const pillB = escHtml(bb.badge || bb.label || 'المسار الثاني');
     html = `${{hd}}
       <div class="dt-wrap">
-        <div class="dt-root" data-anim="pop" data-delay="0.25">${{escHtml(sc.root_label || sc.heading)}}</div>
-        <svg class="dt-svg" viewBox="0 0 1000 58" preserveAspectRatio="none">
-          <path data-draw="1" data-delay="0.65" d="M500 2 L500 28 L750 28 L750 56" fill="none" stroke="var(--branch-a)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="360" stroke-dashoffset="360"/>
-          <path data-draw="1" data-delay="0.80" d="M500 2 L500 28 L250 28 L250 56" fill="none" stroke="var(--branch-b)" stroke-width="4" stroke-linecap="round" stroke-linejoin="round" stroke-dasharray="360" stroke-dashoffset="360"/>
+        <div class="dt-root-wrap">
+          <div class="dt-root sheen-card" data-anim="pop" data-sheen="1" data-delay="0.22">⚖️ ${{escHtml(sc.root_label || sc.heading)}}</div>
+        </div>
+        <svg class="dt-svg" viewBox="0 0 1000 94" preserveAspectRatio="none">
+          <!-- مسار الفرع الأول (يمين - منحنى بيزيه متوهج) -->
+          <path data-draw="420" data-delay="0.60" d="M500 2 C500 54, 755 24, 755 82" fill="none" stroke="var(--branch-a)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="420" stroke-dashoffset="420"/>
+          <polygon data-anim="pop" data-delay="0.92" points="755,92 745,76 765,76" fill="var(--branch-a)"/>
+          <circle data-flow="c" data-p0="500,2" data-p1="500,54" data-p2="755,24" data-p3="755,82" data-delay="0.62" r="6.5" fill="var(--branch-a)" opacity="0"/>
+          <!-- فقاعة مسار الفرع الأول -->
+          <g data-anim="pop" data-delay="0.88">
+            <rect x="610" y="18" width="166" height="32" rx="16" fill="var(--surface2)" stroke="var(--branch-a)" stroke-width="1.8"/>
+            <text x="693" y="39" text-anchor="middle" fill="var(--branch-a)" font-size="14" font-weight="800">${{pillA}}</text>
+          </g>
+          <!-- مسار الفرع الثاني (يسار - منحنى بيزيه متوهج) -->
+          <path data-draw="420" data-delay="0.80" d="M500 2 C500 54, 245 24, 245 82" fill="none" stroke="var(--branch-b)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="420" stroke-dashoffset="420"/>
+          <polygon data-anim="pop" data-delay="1.12" points="245,92 235,76 255,76" fill="var(--branch-b)"/>
+          <circle data-flow="c" data-p0="500,2" data-p1="500,54" data-p2="245,24" data-p3="245,82" data-delay="0.82" r="6.5" fill="var(--branch-b)" opacity="0"/>
+          <!-- فقاعة مسار الفرع الثاني -->
+          <g data-anim="pop" data-delay="1.08">
+            <rect x="224" y="18" width="166" height="32" rx="16" fill="var(--surface2)" stroke="var(--branch-b)" stroke-width="1.8"/>
+            <text x="307" y="39" text-anchor="middle" fill="var(--branch-b)" font-size="14" font-weight="800">${{pillB}}</text>
+          </g>
         </svg>
         <div class="dt-branches">
-          <div class="dt-branch branch-a" data-anim="pop" data-delay="0.95">
+          <div class="dt-branch branch-a sheen-card" data-anim="pop" data-sheen="1" data-delay="0.98">
             <div class="dt-branch-head">
-              <div class="dt-branch-title">${{escHtml(ba.label)}}</div>
+              <div class="dt-branch-title">✦ ${{escHtml(ba.label)}}</div>
               ${{ba.badge ? `<span class="dt-branch-badge">${{escHtml(ba.badge)}}</span>` : ''}}
             </div>
             ${{ptsA}}
           </div>
-          <div class="dt-branch branch-b" data-anim="pop" data-delay="1.20">
+          <div class="dt-branch branch-b sheen-card" data-anim="pop" data-sheen="1" data-delay="1.22">
             <div class="dt-branch-head">
-              <div class="dt-branch-title">${{escHtml(bb.label)}}</div>
+              <div class="dt-branch-title">✦ ${{escHtml(bb.label)}}</div>
               ${{bb.badge ? `<span class="dt-branch-badge">${{escHtml(bb.badge)}}</span>` : ''}}
             </div>
             ${{ptsB}}
           </div>
         </div>
       </div>`;
+
   }} else if (sc.type === 'examples') {{
-    const rows = (sc.cases || []).map((c, i) => `
-      <div class="case-row" data-anim="up" data-delay="${{(0.35 + i * 0.55).toFixed(2)}}">
-        <div class="case-q">• ${{escHtml(c.case)}}</div>
-        <span class="case-arrow">←</span>
-        <div class="case-ruling tag-${{escHtml(c.tag || 'neutral')}}">${{escHtml(c.ruling)}}</div>
-      </div>`).join('');
+    const rows = (sc.cases || []).map((c, i) => {{
+      const d = 0.30 + i * 0.58;
+      const strokeCol = c.tag === 'a' ? 'var(--branch-a)' : (c.tag === 'b' ? 'var(--branch-b)' : 'var(--accent)');
+      return `
+      <div class="case-row">
+        <div class="case-bubble sheen-card" data-anim="slideR" data-sheen="1" data-seq="${{i}}" data-delay="${{d.toFixed(2)}}">
+          <span class="case-idx">${{i + 1}}</span>
+          <div class="case-q">${{escHtml(c.case)}}</div>
+        </div>
+        <svg class="case-arrow-svg" viewBox="0 0 110 42">
+          <path data-draw="100" data-delay="${{(d + 0.16).toFixed(2)}}" d="M104 21 L14 21" fill="none" stroke="${{strokeCol}}" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="100" stroke-dashoffset="100"/>
+          <polygon data-anim="pop" data-delay="${{(d + 0.34).toFixed(2)}}" points="4,21 20,12 20,30" fill="${{strokeCol}}"/>
+          <circle data-flow="q" data-p0="104,21" data-p1="59,21" data-p2="14,21" data-delay="${{(d + 0.18).toFixed(2)}}" r="5" fill="var(--accent)" opacity="0"/>
+        </svg>
+        <div class="case-ruling-wrap" data-anim="pop" data-delay="${{(d + 0.36).toFixed(2)}}">
+          <div class="case-ruling tag-${{escHtml(c.tag || 'neutral')}}">${{escHtml(c.ruling)}}</div>
+        </div>
+      </div>`;
+    }}).join('');
     html = `${{hd}}<div class="cases-list">${{rows}}</div>`;
+
   }} else if (sc.type === 'steps') {{
-    const cards = (sc.steps || []).map((st, i) => `
-      <div class="step-card" data-anim="pop" data-delay="${{(0.3 + i * 0.48).toFixed(2)}}">
+    const steps = sc.steps || [];
+    const n = Math.max(1, steps.length);
+    let trackSvg = '';
+    if (!IS_VERT) {{
+      const pts = [];
+      const nodes = [];
+      for (let i = 0; i < n; i++) {{
+        const cx = 1000 - ((i + 0.5) / n) * 1000;
+        const cy = i % 2 === 0 ? 54 : 30;
+        pts.push({{ cx, cy }});
+        nodes.push(`
+          <circle data-anim="pop" data-delay="${{(0.26 + i * 0.50).toFixed(2)}}" cx="${{cx}}" cy="${{cy}}" r="16" fill="var(--surface2)" stroke="var(--accent)" stroke-width="3.5"/>
+          <circle data-anim="pop" data-delay="${{(0.30 + i * 0.50).toFixed(2)}}" cx="${{cx}}" cy="${{cy}}" r="7" fill="var(--accent2)"/>
+        `);
+      }}
+      let pathD = `M${{pts[0].cx}} ${{pts[0].cy}}`;
+      for (let i = 1; i < pts.length; i++) {{
+        const prev = pts[i - 1], cur = pts[i];
+        const xm = (prev.cx + cur.cx) / 2;
+        pathD += ` C${{xm}} ${{prev.cy}}, ${{xm}} ${{cur.cy}}, ${{cur.cx}} ${{cur.cy}}`;
+      }}
+      trackSvg = `
+        <svg class="roadmap-svg" viewBox="0 0 1000 86" preserveAspectRatio="none">
+          <path d="${{pathD}}" fill="none" stroke="var(--border)" stroke-width="6" stroke-dasharray="10 8" stroke-linecap="round"/>
+          <path data-draw="1100" data-delay="0.18" d="${{pathD}}" fill="none" stroke="var(--accent)" stroke-width="4.5" stroke-linecap="round" stroke-dasharray="1100" stroke-dashoffset="1100"/>
+          ${{nodes.join('')}}
+        </svg>`;
+    }}
+    const cards = steps.map((st, i) => `
+      <div class="step-card sheen-card" data-anim="pop" data-sheen="1" data-seq="${{i}}" data-delay="${{(0.34 + i * 0.52).toFixed(2)}}">
         <div class="step-num">${{escHtml(st.step || (i + 1))}}</div>
         <div>
           <h3>${{escHtml(st.title)}}</h3>
           <p>${{escHtml(st.desc)}}</p>
         </div>
       </div>`).join('');
-    html = `${{hd}}<div class="steps-grid">${{cards}}</div>`;
+    html = `${{hd}}<div class="roadmap-wrap">${{trackSvg}}<div class="steps-grid">${{cards}}</div></div>`;
+
   }} else {{
-    const srcs = (sc.sources || []).map((s, i) => `<span class="source-chip" data-anim="pop" data-delay="${{(1.0 + i * 0.2).toFixed(2)}}">📚 ${{escHtml(s)}}</span>`).join('');
+    const srcs = (sc.sources || []).map((s, i) => `<span class="source-chip" data-anim="pop" data-delay="${{(0.98 + i * 0.22).toFixed(2)}}">📚 ${{escHtml(s)}}</span>`).join('');
     html = `${{hd}}
-      <div class="outro-box" data-anim="pop" data-delay="0.2">
-        ${{sc.quote ? `<div class="outro-quote" data-anim="up" data-delay="0.45">${{escHtml(sc.quote)}}</div>` : ''}}
-        ${{sc.rule_summary ? `<div class="outro-summary" data-anim="up" data-delay="0.75">${{escHtml(sc.rule_summary)}}</div>` : ''}}
+      <div class="outro-box sheen-card" data-anim="pop" data-sheen="1" data-delay="0.18">
+        <div class="outro-badge" data-anim="pop" data-delay="0.32">✦ الخلاصة الحافظة ✦</div>
+        ${{sc.quote ? `<div class="outro-quote" data-anim="up" data-delay="0.46">${{escHtml(sc.quote)}}</div>` : ''}}
+        ${{sc.rule_summary ? `<div class="outro-summary" data-anim="up" data-delay="0.72">${{escHtml(sc.rule_summary)}}</div>` : ''}}
         ${{srcs ? `<div class="outro-sources">${{srcs}}</div>` : ''}}
       </div>`;
   }}
+
   rootEl.innerHTML = html;
   animItems = [...rootEl.querySelectorAll('[data-anim], [data-draw]')];
+  flowParticles = [...rootEl.querySelectorAll('[data-flow]')];
+  seqHighlights = [...rootEl.querySelectorAll('[data-seq]')];
+  rotators = [...rootEl.querySelectorAll('[data-rot]')];
 }}
 
-function applyTime(globalSec) {{
+let lastCueCursorT = -1;
+
+function triggerSfxBetween(prevT, curT) {{
+  if (HEADLESS || !sfxEnabled || curT <= prevT || curT - prevT > 0.6) return;
+  for (const c of SFX_CUES) {{
+    if (c.t > prevT && c.t <= curT) playSfx(c.k);
+  }}
+}}
+
+function applyTime(globalSec, isLivePlayback = false) {{
   const t = clamp(Number(globalSec) || 0, 0, TOTAL_DUR);
+  if (isLivePlayback && lastCueCursorT >= 0) {{
+    triggerSfxBetween(lastCueCursorT, t);
+  }}
+  lastCueCursorT = t;
+
   fillEl.style.width = `${{(t / TOTAL_DUR) * 100}}%`;
-  // حركة خفيفة هادئة للضوء الخلفي
-  orb1.style.transform = `translate(${{Math.sin(t * 0.5) * 28}}px, ${{Math.cos(t * 0.4) * 22}}px)`;
-  orb2.style.transform = `translate(${{Math.cos(t * 0.45) * 26}}px, ${{Math.sin(t * 0.35) * 24}}px)`;
+  orb1.style.transform = `translate(${{Math.sin(t * 0.55) * 34}}px, ${{Math.cos(t * 0.42) * 26}}px)`;
+  orb2.style.transform = `translate(${{Math.cos(t * 0.48) * 32}}px, ${{Math.sin(t * 0.38) * 28}}px)`;
+
+  // تحريك الفقاعات والنجوم الطافية حتميًا بالزمن
+  for (const b of BUBBLES) {{
+    const y = ((b.by - t * b.speed) % (STAGE_H + 80) + (STAGE_H + 80)) % (STAGE_H + 80) - 40;
+    const x = b.bx + Math.sin(t * 0.9 + b.phase) * 22;
+    if (b.isStar) {{
+      const rot = (t * 24 + b.phase * 40) % 360;
+      const sc = 0.8 + 0.35 * Math.sin(t * 2.2 + b.phase);
+      b.el.setAttribute('transform', `translate(${{x.toFixed(1)}},${{y.toFixed(1)}}) rotate(${{rot.toFixed(1)}}) scale(${{sc.toFixed(2)}})`);
+    }} else {{
+      b.el.setAttribute('cx', x.toFixed(1));
+      b.el.setAttribute('cy', y.toFixed(1));
+    }}
+  }}
 
   let idx = SCENES.length - 1;
   for (let i = 0; i < SCENES.length; i++) {{
@@ -819,31 +1362,82 @@ function applyTime(globalSec) {{
 
   const localT = Math.max(0, t - sc.start_sec);
   const remT = Math.max(0, sc.end_sec - t);
-  const fadeOut = remT < 0.35 && idx < SCENES.length - 1 ? clamp(remT / 0.35, 0, 1) : 1;
+  const fadeOut = remT < 0.32 && idx < SCENES.length - 1 ? clamp(remT / 0.32, 0, 1) : 1;
+  const enterZoom = 1 + (1 - easeOutCubic(clamp(localT / 0.42, 0, 1))) * 0.035;
   rootEl.style.opacity = String(fadeOut);
+  rootEl.style.transform = `scale(${{enterZoom.toFixed(4)}})`;
+
+  // حلقة نبض انتقال سينمائي في بداية كل مشهد
+  const pulseP = clamp(localT / 0.55, 0, 1);
+  if (pulseP < 1) {{
+    transPulse.style.opacity = String(((1 - pulseP) * 0.42).toFixed(3));
+    transPulse.style.transform = `scale(${{(0.4 + pulseP * 4.8).toFixed(3)}})`;
+  }} else {{
+    transPulse.style.opacity = '0';
+  }}
+
+  // تدوير الحلقات الزخرفية
+  for (const rEl of rotators) {{
+    const spd = parseFloat(rEl.dataset.rot || '20');
+    rEl.setAttribute('transform', `rotate(${{(t * spd).toFixed(1)}} 56 56)`);
+  }}
 
   for (const el of animItems) {{
     const delay = parseFloat(el.dataset.delay || '0');
-    const p = clamp((localT - delay) / 0.52, 0, 1);
+    const p = clamp((localT - delay) / 0.48, 0, 1);
     if (el.dataset.draw) {{
-      el.setAttribute('stroke-dashoffset', String(360 * (1 - easeOutCubic(p))));
+      const totalLen = parseFloat(el.dataset.draw || '360');
+      el.setAttribute('stroke-dashoffset', String((totalLen * (1 - easeOutCubic(p))).toFixed(2)));
       continue;
     }}
     const kind = el.dataset.anim;
     el.style.opacity = String(easeOutCubic(p));
     if (kind === 'pop') {{
-      const s = 0.86 + 0.14 * easeOutBack(p);
-      el.style.transform = `translateY(${{(1 - easeOutCubic(p)) * 18}}px) scale(${{s}})`;
+      const s = 0.80 + 0.20 * easeOutBack(p);
+      el.style.transform = `translateY(${{((1 - easeOutCubic(p)) * 18).toFixed(2)}}px) scale(${{s.toFixed(4)}})`;
     }} else if (kind === 'slideR') {{
-      el.style.transform = `translateX(${{(1 - easeOutCubic(p)) * 28}}px)`;
+      el.style.transform = `translateX(${{((1 - easeOutCubic(p)) * 34).toFixed(2)}}px)`;
     }} else if (kind === 'slideL') {{
-      el.style.transform = `translateX(${{-(1 - easeOutCubic(p)) * 28}}px)`;
+      el.style.transform = `translateX(${{(-(1 - easeOutCubic(p)) * 34).toFixed(2)}}px)`;
     }} else {{
-      el.style.transform = `translateY(${{(1 - easeOutCubic(p)) * 22}}px)`;
+      el.style.transform = `translateY(${{((1 - easeOutCubic(p)) * 22).toFixed(2)}}px)`;
+    }}
+    if (el.dataset.sheen) {{
+      const sp = clamp((localT - delay - 0.30) / 0.70, 0, 1);
+      el.style.setProperty('--sheen', sp.toFixed(3));
     }}
   }}
 
-  // عرض شريحة مناسبة من النص الصوتي في شريط الترجمة السفلي
+  // تحريك نقاط الضوء المتوهجة المستمرة على المسارات والأسهم
+  for (const dot of flowParticles) {{
+    const delay = parseFloat(dot.dataset.delay || '0');
+    if (localT < delay + 0.25) {{
+      dot.setAttribute('opacity', '0');
+      continue;
+    }}
+    const u = ((localT - delay - 0.25) * 0.72) % 1.0;
+    const parsePt = (s) => {{ const a = (s || '0,0').split(','); return {{ x: parseFloat(a[0]), y: parseFloat(a[1]) }}; }};
+    let pt;
+    if (dot.dataset.flow === 'c') {{
+      pt = cubicBezierPt(parsePt(dot.dataset.p0), parsePt(dot.dataset.p1), parsePt(dot.dataset.p2), parsePt(dot.dataset.p3), u);
+    }} else {{
+      const p0 = parsePt(dot.dataset.p0), p1 = parsePt(dot.dataset.p1), p2 = parsePt(dot.dataset.p2);
+      const m = 1 - u;
+      pt = {{ x: m*m*p0.x + 2*m*u*p1.x + u*u*p2.x, y: m*m*p0.y + 2*m*u*p1.y + u*u*p2.y }};
+    }}
+    dot.setAttribute('cx', pt.x.toFixed(1));
+    dot.setAttribute('cy', pt.y.toFixed(1));
+    dot.setAttribute('opacity', String((Math.sin(Math.PI * u) * 0.95).toFixed(2)));
+  }}
+
+  // إبراز تسلسلي ناعم للعنصر المشروح حاليًا
+  if (seqHighlights.length > 0 && localT > 1.2) {{
+    const activeWindow = Math.max(0.5, sc.duration - 1.4);
+    const activeIdx = Math.min(seqHighlights.length - 1, Math.floor(((localT - 1.2) / activeWindow) * seqHighlights.length));
+    seqHighlights.forEach((el, i) => el.classList.toggle('active-glow', i === activeIdx));
+  }}
+
+  // شريط الترجمة السفلية المتزامن
   const narr = String(sc.narration || '').trim();
   if (narr) {{
     captionBar.style.display = 'block';
@@ -858,19 +1452,17 @@ function applyTime(globalSec) {{
   if (timeLabel) timeLabel.textContent = `${{fmtTime(t)}} / ${{fmtTime(TOTAL_DUR)}}`;
 }}
 
-// واجهة حتمية لالتقاط الإطارات في التصدير إلى MP4
 window.__setMotionTime = function(sec) {{
-  applyTime(sec);
+  applyTime(sec, false);
 }};
 
-// أزرار التنقل بين المشاهد
 if (jumpBox && !HEADLESS) {{
   SCENES.forEach((sc, i) => {{
     const b = document.createElement('button');
     b.type = 'button';
     b.textContent = String(i + 1);
     b.title = sc.heading || `مشهد ${{i + 1}}`;
-    b.addEventListener('click', () => seekTo(sc.start_sec + 0.01));
+    b.addEventListener('click', () => {{ ensureAudioCtx(); seekTo(sc.start_sec + 0.01); }});
     jumpBox.appendChild(b);
   }});
 }}
@@ -881,14 +1473,16 @@ let lastFrameTs = null;
 
 function seekTo(sec) {{
   playTime = clamp(sec, 0, TOTAL_DUR);
+  lastCueCursorT = playTime;
   if (audioEl && !isNaN(audioEl.duration)) {{
     try {{ audioEl.currentTime = Math.min(playTime, Math.max(0, audioEl.duration - 0.05)); }} catch(e) {{}}
   }}
-  applyTime(playTime);
+  applyTime(playTime, false);
 }}
 
 if (btnPlay) {{
   btnPlay.addEventListener('click', () => {{
+    ensureAudioCtx();
     playing = !playing;
     if (playing && playTime >= TOTAL_DUR - 0.05) seekTo(0);
     btnPlay.textContent = playing ? '⏸ إيقاف' : '▶ تشغيل';
@@ -901,6 +1495,7 @@ if (btnPlay) {{
 }}
 if (btnRestart) {{
   btnRestart.addEventListener('click', () => {{
+    ensureAudioCtx();
     seekTo(0);
     playing = true;
     if (btnPlay) btnPlay.textContent = '⏸ إيقاف';
@@ -926,14 +1521,14 @@ function tick(ts) {{
       if (btnPlay) btnPlay.textContent = '▶ إعادة';
       if (audioEl) audioEl.pause();
     }}
-    applyTime(playTime);
+    applyTime(playTime, true);
   }} else {{
     lastFrameTs = null;
   }}
   if (!HEADLESS) requestAnimationFrame(tick);
 }}
 
-applyTime(0);
+applyTime(0, false);
 if (!HEADLESS) {{
   if (audioEl) audioEl.play().catch(() => {{}});
   requestAnimationFrame(tick);
@@ -990,8 +1585,10 @@ def export_motion_to_mp4(
     aspect: str = "16:9",
     audio_path: Optional[str] = None,
     fps: int = 24,
+    script: Optional[Dict[str, Any]] = None,
+    with_sfx: bool = True,
 ) -> Dict[str, Any]:
-    """تصدير موشن جرافيك حتمي الإطارات إلى فيديو MP4 (H.264 + AAC) عبر Playwright + FFmpeg."""
+    """تصدير موشن جرافيك حتمي الإطارات إلى فيديو MP4 (H.264 + AAC) مع دمج التعليق الصوتي والمؤثرات الإنفوجرافية."""
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     if not ffmpeg:
         raise RuntimeError("أداة ffmpeg غير مثبّتة على النظام لتصدير الفيديو")
@@ -1004,13 +1601,41 @@ def export_motion_to_mp4(
     dur = max(2.0, min(180.0, float(total_duration or 20.0)))
     total_frames = int(round(dur * fps))
 
+    has_narration = bool(audio_path and os.path.exists(audio_path))
+    tmp_sfx_wav = ""
+    has_sfx = False
+    if with_sfx and isinstance(script, dict) and script.get("scenes"):
+        try:
+            fd, tmp_sfx_wav = tempfile.mkstemp(prefix="mg_sfx_", suffix=".wav")
+            os.close(fd)
+            cues = compute_sfx_cues(script)
+            has_sfx = synthesize_sfx_wav(cues, dur, tmp_sfx_wav)
+        except Exception:
+            has_sfx = False
+
     ff_cmd = [
         ffmpeg, "-y",
         "-f", "image2pipe", "-vcodec", "png", "-r", str(fps), "-i", "-",
     ]
-    has_audio = bool(audio_path and os.path.exists(audio_path))
-    if has_audio:
+    if has_narration and has_sfx:
+        # مزج التعليق الصوتي (100%) مع المؤثرات الإنفوجرافية الخفيفة (28%)
+        ff_cmd += [
+            "-i", str(audio_path),
+            "-i", str(tmp_sfx_wav),
+            "-filter_complex", "[1:a]volume=1.0[narr];[2:a]volume=0.28[sfx];[narr][sfx]amix=inputs=2:duration=first:dropout_transition=0:normalize=0[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+            "-c:a", "aac", "-b:a", "192k", "-shortest",
+        ]
+    elif has_narration:
         ff_cmd += ["-i", str(audio_path), "-c:a", "aac", "-b:a", "192k", "-shortest"]
+    elif has_sfx:
+        ff_cmd += [
+            "-i", str(tmp_sfx_wav),
+            "-filter_complex", "[1:a]volume=0.80[aout]",
+            "-map", "0:v:0", "-map", "[aout]",
+            "-c:a", "aac", "-b:a", "192k", "-shortest",
+        ]
+
     ff_cmd += [
         "-c:v", "libx264", "-preset", "veryfast", "-crf", "20",
         "-pix_fmt", "yuv420p", "-movflags", "+faststart",
@@ -1047,8 +1672,13 @@ def export_motion_to_mp4(
                 ff_proc.stdin.close()
             except Exception:
                 pass
+        _, stderr_data = ff_proc.communicate(timeout=180)
+        if tmp_sfx_wav and os.path.exists(tmp_sfx_wav):
+            try:
+                os.remove(tmp_sfx_wav)
+            except Exception:
+                pass
 
-    _, stderr_data = ff_proc.communicate(timeout=180)
     if ff_proc.returncode != 0 or not os.path.exists(out_mp4_path):
         err_msg = (stderr_data or b"").decode("utf-8", "ignore")[-500:]
         raise RuntimeError(f"فشل ترميز الفيديو عبر FFmpeg: {err_msg}")
@@ -1061,4 +1691,6 @@ def export_motion_to_mp4(
         "width": w,
         "height": h,
         "frames": total_frames,
+        "with_sfx": has_sfx,
+        "with_narration": has_narration,
     }

@@ -10122,6 +10122,7 @@ class MotionGraphicsRequest(BaseModel):
     aspect: str = "16:9"
     theme: str = "emerald_gold"
     with_audio: bool = True
+    with_sfx: bool = True
     api_key: Optional[str] = None
     tts_model: Optional[str] = None
     demo_sujud: bool = False
@@ -10130,6 +10131,7 @@ class MotionGraphicsRequest(BaseModel):
 class MotionGraphicsVideoRequest(BaseModel):
     motion_id: str
     fps: int = 24
+    with_sfx: bool = True
 
 
 @app.post("/api/chat/motion-graphics")
@@ -10236,8 +10238,8 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False)
-    html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True)
+    html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False, with_sfx=bool(req.with_sfx))
+    html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True, with_sfx=False)
 
     html_path = motion_dir / f"{motion_id}.html"
     export_html_path = motion_dir / f"{motion_id}_export.html"
@@ -10249,6 +10251,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         "motion_id": motion_id,
         "aspect": aspect,
         "theme": theme,
+        "with_sfx": bool(req.with_sfx),
         "audio_path": audio_file_path,
         "audio_url": audio_url,
         "html_url": f"/uploads/{owner_id}/motion/{motion_id}.html",
@@ -10291,6 +10294,7 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     total_dur = float(script.get("total_duration") or 20.0)
     out_mp4 = motion_dir / f"{mid}.mp4"
 
+    use_sfx = bool(req.with_sfx) and bool(meta.get("with_sfx", True))
     try:
         info = await asyncio.to_thread(
             mge.export_motion_to_mp4,
@@ -10300,6 +10304,8 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
             aspect,
             audio_path if audio_path and os.path.exists(audio_path) else None,
             int(req.fps or 24),
+            script,
+            use_sfx,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"تعذر تصدير فيديو MP4: {exc}")

@@ -15432,6 +15432,10 @@ function openMotionGraphicsModal(idx, btn) {
           <input type="checkbox" id="mgAudioChk" checked />
           <span>توليد تعليق صوتي عربي متزامن مع المشاهد (Algieba)</span>
         </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="mgSfxChk" checked />
+          <span>🔔 تفعيل المؤثرات الصوتية الإنفوجرافية (انتقالات وفقاعات وأسهم — تُدمج في MP4)</span>
+        </label>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
         <button type="button" id="mgCancelBtn" class="btn-msg-export">إلغاء</button>
@@ -15448,8 +15452,9 @@ function openMotionGraphicsModal(idx, btn) {
     const aspect = overlay.querySelector('#mgAspectSel').value || '16:9';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
+    const withSfx = !!overlay.querySelector('#mgSfxChk').checked;
     close();
-    runGenerateMotionGraphics(idx, btn, { aspect, theme, withAudio });
+    runGenerateMotionGraphics(idx, btn, { aspect, theme, withAudio, withSfx });
   };
 }
 
@@ -15474,6 +15479,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         aspect: opts.aspect || '16:9',
         theme: opts.theme || 'emerald_gold',
         with_audio: opts.withAudio !== false,
+        with_sfx: opts.withSfx !== false,
         api_key: apiKey,
       }),
     });
