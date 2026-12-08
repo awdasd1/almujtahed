@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.21 (نسخة تجريبية)
+
+- **إصلاح خطأ إنشاء الشرائح (`No module named 'pptx'`) في «تشجير ووسائط» وعروض PowerPoint** (`web_ui/server.py`, `requirements.txt`, `start_local.sh`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تثبيت مكتبة `python-pptx>=1.0.2` داخل بيئة تشغيل تطبيق الماك (`runtime/.venv`) وإضافتها إلى `requirements.txt` وفحص بدء التشغيل في `start_local.sh` حتى تُثبَّت تلقائيًا عند أي تحديث.
+  - إضافة فحص استباقي `_ensure_pptx_module()` في `web_ui/server.py` قبل بدء توليد صور الشرائح للتأكد من جاهزية `python-pptx` وتثبيتها تلقائيًا إن غابت بدل الفشل في مرحلة التجميع النهائي بعد توليد الصور.
+
 ## 1.15.20 (نسخة تجريبية)
 
 - **نقل ومزامنة موقع المغني الرسمي (`https://almoghni.ai`) بالكامل إلى السيرفر الحالي (`188.40.107.42`) بجانب خادم الشاملة السحابي (`mcp.almoghni.ai`)** (`website/deploy/sync_site_to_server.sh`, `website/data/catalog.json`, `website/data/changelog.json`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

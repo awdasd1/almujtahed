@@ -11288,10 +11288,30 @@ def _build_presentation_pptx(deck: dict, assets: list, folder: Path, out_path: P
     prs.save(str(out_path))
 
 
+def _ensure_pptx_module() -> None:
+    """التحقق من توفر مكتبة python-pptx قبل صرف أي رصيد صور، وتثبيتها تلقائيًا إن غابت."""
+    try:
+        import pptx  # noqa: F401
+        return
+    except ImportError:
+        pass
+    try:
+        subprocess.run(
+            [sys.executable, "-m", "pip", "install", "-q", "python-pptx>=1.0.2"],
+            check=True, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=180,
+        )
+        import importlib
+        importlib.invalidate_caches()
+        import pptx  # noqa: F401
+    except Exception as exc:
+        raise RuntimeError(f"مكتبة إنشاء عروض PowerPoint (python-pptx) غير مثبّتة وتعذر تثبيتها تلقائيًا: {exc}")
+
+
 async def _run_presentation_job(job_id: str, owner_id: str, key: str, text: str, options: Optional[dict] = None, proposals: Optional[list] = None) -> None:
     job = PRESENTATION_JOBS[job_id]
     options = options or _normalize_presentation_options(PresentationRequest(text=text))
     try:
+        await asyncio.to_thread(_ensure_pptx_module)
         job.update(stage="structuring", message="جارٍ هيكلة الشرائح من الإجابة...")
         slide_count = options.get("slide_count") or _presentation_slide_count(len(text))
         deck = await asyncio.to_thread(_structure_presentation, key, text, slide_count, options["design_mode"], options.get("explained_style", "photos"), proposals)
