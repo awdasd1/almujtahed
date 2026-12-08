@@ -2301,6 +2301,39 @@ def tarikh_dossier(topic: str, per_school: int = 3, death_max: int = None, brief
     return _school_dossier_with_texts("tarikh", "dossier_tarikh", topic, steps, per_school, death_max, brief)
 
 
+def qiraat_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه القراءات والتجويد ورسم المصحف والوقف والابتداء وعد الآي (1.15.13)."""
+    steps = (
+        "ADVANCED QIRAAT & TAJWEED DOSSIER READY (أمهات القراءات والتوجيه، التجويد والأداء والشروح، الرسم والضبط والوقف والعد). "
+        "Before writing your final answer: "
+        "(1) Distinguish precisely between القراءات المتواترة السبع والعشر والشواذ (المحتسب)، واضبط العزو لأصحاب القراءات ورواتهم وطرقهم من النشر والتيسير والسبعة والحجة والكشف؛ "
+        "(2) Pair with ayah_dossier(surah, ayah) when discussing a specific verse, and cite via citation_markdown."
+    )
+    return _school_dossier_with_texts("qiraat", "dossier_qiraat", topic, steps, per_school, death_max, brief)
+
+
+def buldan_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه البلدان والأماكن والخطط والرحلات والجغرافية التاريخية (1.15.13)."""
+    steps = (
+        "ADVANCED BULDAN & HISTORICAL GEOGRAPHY DOSSIER READY (معاجم البلدان والمواضع، الجغرافية والمسالك والممالك، خطط الأمصار والحرمين والرحلات). "
+        "Before writing your final answer: "
+        "(1) Verify exact spelling, diacritics (ضبط الاسم), geographical coordinates/region, and historical shifts across ياقوت والبكري والمقدسي والحميري والمقريزي والسمهودي والأزرقي؛ "
+        "(2) Cite exact volumes/pages via citation_markdown."
+    )
+    return _school_dossier_with_texts("buldan", "dossier_buldan", topic, steps, per_school, death_max, brief)
+
+
+def raqaiq_dossier(topic: str, per_school: int = 3, death_max: int = None, brief: bool = False) -> Dict[str, Any]:
+    """دوسيه الرقائق والزهد وأعمال القلوب والآداب الشرعية والأخلاق والأذكار (1.15.13)."""
+    steps = (
+        "ADVANCED RAQAIQ, TAZKIYAH & ADAB DOSSIER READY (الزهد والرقائق المسندة، التزكية وأعمال القلوب، الآداب الشرعية والأخلاق والأذكار). "
+        "Before writing your final answer: "
+        "(1) Verify ANY proof hadith via hadith_dossier(texts=[...]) in ONE batch call — never present weak/fabricated reports from رقائق or إحياء without grading verification; "
+        "(2) Cite exact volumes/pages via citation_markdown."
+    )
+    return _school_dossier_with_texts("raqaiq", "dossier_raqaiq", topic, steps, per_school, death_max, brief)
+
+
 def nawazil_dossier(
     topic: str,
     per_school: int = 3,
@@ -2477,6 +2510,15 @@ def fiqh_dossier(topic: str, per_cell: int = None, death_max: int = None, brief:
         return nawazil_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
                                death_max=death_max, brief=brief,
                                focus=disc if disc in ("economic", "finance", "medical", "majami", "اقتصادية", "مالية", "طبية", "مجامع") else None)
+    if disc in ("qiraat", "tajweed", "قراءات", "القراءات", "تجويد", "التجويد", "رسم المصحف"):
+        return qiraat_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
+    if disc in ("buldan", "geography", "places", "بلدان", "البلدان", "أماكن", "الأماكن", "رحلات", "الرحلات", "مدن"):
+        return buldan_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
+    if disc in ("raqaiq", "tazkiyah", "adab", "zuhd", "رقائق", "الرقائق", "زهد", "الزهد", "تزكية", "التزكية", "آداب", "الآداب", "أخلاق"):
+        return raqaiq_dossier(topic=topic, per_school=max(2, int(per_cell or 3)),
+                              death_max=death_max, brief=brief)
     per_cell = int(per_cell or 2)
     _cache_key = (clean_arabic_text(topic or ""), per_cell, death_max, bool(brief))
     with _DOSSIER_CACHE_LOCK:
@@ -3363,6 +3405,57 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
+            "name": "qiraat_dossier",
+            "description": "DOSSIER OF QIRAAT, TAJWEED, RASM AL-MUSHAF, WAQF & AYY COUNTING (دوسيه القراءات والتجويد ورسم المصحف) — START HERE for Quranic readings (القراءات السبع والعشر والشاذة), توجيه القراءات, tajweed rules, rasm/dabt, waqf/ibtida, or verse-counting. Returns verbatim texts across 3 axes: أمهات القراءات والتوجيه (النشر، السبعة، التيسير، الحجة للفارسي وابن خالويه وأبي زرعة، الكشف لمكي، إبراز المعاني، سراج القارئ، لطائف الإشارات، إتحاف فضلاء البشر، المحتسب للشواذ)، التجويد والأداء (التمهيد لابن الجزري، جمال القراء، غيث النفع، الوافي، غاية المريد)، والرسم والضبط والوقف والعد (المقنع، المحكم، البيان، المكتفى، إيضاح ابن الأنباري، القطع والائتناف، منار الهدى).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "مسألة القراءة أو الفرش أو الأصول أو التجويد أو الوقف أو الرسم"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "buldan_dossier",
+            "description": "DOSSIER OF HISTORICAL GEOGRAPHY, PLACES, KHITAT & TRAVELOGUES (دوسيه البلدان والأماكن والخطط والرحلات) — START HERE for identifying classical Islamic cities, regions, landmarks, Haramayn history, or medieval travelogues. Returns verbatim texts across 3 axes: معاجم البلدان والمواضع (معجم البلدان لياقوت، معجم ما استعجم للبكري، الروض المعطار، مراصد الاطلاع، الأماكن للحازمي، آثار البلاد، فتوح البلدان)، الجغرافية والمسالك والممالك (أحسن التقاسيم للمقدسي، المسالك والممالك للبكري وابن خرداذبة، صورة الأرض، نزهة المشتاق للإدريسي)، وخطط الأمصار والحرمين والرحلات (أخبار مكة للأزرقي والفاكهي، تاريخ المدينة لابن شبة، وفاء الوفاء للسمهودي، شفاء الغرام، خطط المقريزي، فضائل القدس والأنس الجليل، رحلتا ابن بطوطة وابن جبير، الإفادة والاعتبار).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "اسم البلد أو الموضع أو المعلم الجغرافي أو الرحلة"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "raqaiq_dossier",
+            "description": "DOSSIER OF RAQAIQ, ZUHD, TAZKIYAH, HEART ACTIONS & ISLAMIC ADAB (دوسيه الرقائق والزهد وأعمال القلوب والآداب الشرعية) — START HERE for spiritual purification (التزكية وأعمال القلوب), zuhd, Islamic ethics, scholarly manners, or remembrance (الأذكار). Returns verbatim texts across 3 axes: الزهد والرقائق المسندة (الزهد لابن المبارك ووكيع وأحمد وهناد وأبي داود، مصنفات ابن أبي الدنيا، حلية الأولياء، صفة الصفوة، الرقة والبكاء لابن قدامة، شعب الإيمان)، التزكية وأعمال القلوب (مدارج السالكين، الداء والدواء، عدة الصابرين، طريق الهجرتين، الفوائد، الوابل الصيب، الاستقامة والتحفة العراقية والعبودية لابن تيمية، لطائف المعارف وجامع العلوم والحكم، إحياء علوم الدين ومختصر منهاج القاصدين، قوت القلوب، الرسالة القشيرية)، والآداب الشرعية والأخلاق والأذكار (الأدب المفرد، الآداب الشرعية لابن مفلح، أدب الدنيا والدين، جامع بيان العلم، تذكرة السامع والمتكلم، التبيان للنووي، رياض الصالحين، الأذكار، غذاء الألباب).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "topic": {"type": "string", "description": "المسألة السلوكية أو الخُلق أو الأدب الشرعي أو مقام التزكية"},
+                    "per_school": {"type": "integer"},
+                    "death_max": {"type": "integer"},
+                    "brief": {"type": "boolean"}
+                },
+                "required": ["topic"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "hadith_dossier",
             "description": "DOSSIER OF ONE OR MULTIPLE HADITHS (ملف الحديث والتخريج المفرد والدفعي) — START HERE before citing, grading, or attributing ANY hadith, whether asked directly OR used as evidence inside a fiqh/creed answer. Pass `text` for one hadith OR `texts: [\"...\", \"...\"]` (up to 6 hadiths) to verify ALL proof hadiths IN PARALLEL in ONE call! NEVER quote a hadith from memory or secondhand from fiqh books: searches الصحيحان والسنن first and returns identity + verbatim primary_sources texts, numbers, citation_markdown links, and gradings.",
             "parameters": {
@@ -3623,6 +3716,7 @@ INTERNAL_SEARCH_TOOL_NAMES = frozenset({
     "survey_topic", "dossier_topic", "ayah_dossier", "word_dossier",
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
+    "qiraat_dossier", "buldan_dossier", "raqaiq_dossier",
     "hadith_dossier", "ayah_loci", "attestations",
     "hadith_loci", "qawaid_search", "creed_search", "fiqh_topics",
     "fiqh_topic_locations", "creed_issue", "lugha_search", "tarikh_search",
@@ -5184,8 +5278,10 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
     result = _execute_mcp_tool_impl(name, args or {})
     if name in ("ayah_dossier", "word_dossier", "fiqh_dossier", "usul_dossier",
-                "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
-                "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier", "hadith_dossier") \
+                "aqeedah_dossier", "aqidah_dossier", "qawaid_dossier", "tafsir_dossier",
+                "hadith_sciences_dossier", "lugha_dossier", "lughah_dossier",
+                "tarikh_dossier", "history_dossier", "nawazil_dossier",
+                "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -5305,7 +5401,7 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return usul_dossier(topic=args.get("topic", ""),
                             per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                             death_max=args.get("death_max"), brief=bool(args.get("brief")))
-    elif name == "aqeedah_dossier":
+    elif name in ("aqeedah_dossier", "aqidah_dossier"):
         return aqeedah_dossier(topic=args.get("topic", ""),
                                per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                                death_max=args.get("death_max"), brief=bool(args.get("brief")))
@@ -5321,11 +5417,11 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
         return hadith_sciences_dossier(topic=args.get("topic", ""),
                                        per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                                        death_max=args.get("death_max"), brief=bool(args.get("brief")))
-    elif name == "lugha_dossier":
+    elif name in ("lugha_dossier", "lughah_dossier"):
         return lugha_dossier(topic=args.get("topic", ""),
                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
-    elif name == "tarikh_dossier":
+    elif name in ("tarikh_dossier", "history_dossier"):
         return tarikh_dossier(topic=args.get("topic", ""),
                               per_school=int(args.get("per_school") or args.get("per_cell") or 3),
                               death_max=args.get("death_max"), brief=bool(args.get("brief")))
@@ -5335,6 +5431,18 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                                death_max=args.get("death_max"), brief=bool(args.get("brief")),
                                classical_query=args.get("classical_query"),
                                focus=args.get("focus"))
+    elif name == "qiraat_dossier":
+        return qiraat_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "buldan_dossier":
+        return buldan_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
+    elif name == "raqaiq_dossier":
+        return raqaiq_dossier(topic=args.get("topic", ""),
+                              per_school=int(args.get("per_school") or args.get("per_cell") or 3),
+                              death_max=args.get("death_max"), brief=bool(args.get("brief")))
     elif name == "hadith_dossier":
         return hadith_dossier(
             text=args.get("text") or args.get("query") or args.get("hadith") or "",

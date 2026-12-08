@@ -82,6 +82,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "الحديث وعلله",
         "shamela_category": "الحديث",
         "dossier_tool": "hadith_dossier",
+        "companion_dossier_tools": ["hadith_sciences_dossier"],
         "keywords": (
             "حديث", "الحديث", "علل الحديث", "إسناد", "الإسناد", "تخريج",
             "روايات", "شواهد", "متابعات", "الجرح والتعديل", "الدارقطني",
@@ -124,6 +125,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "التفسير وعلوم القرآن",
         "shamela_category": "التفسير",
         "dossier_tool": "tafsir_dossier",
+        "companion_dossier_tools": ["ayah_dossier"],
         "keywords": (
             "تفسير", "التفسير", "الآية", "قوله تعالى", "سورة",
             "أسباب النزول", "القراءات", "إعراب القرآن", "أحكام القرآن",
@@ -178,6 +180,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "اللغة والمعاجم والنحو والبلاغة",
         "shamela_category": "اللغة",
         "dossier_tool": "lugha_dossier",
+        "companion_dossier_tools": ["word_dossier"],
         "keywords": ("لغة", "معجم", "الجذر", "النحو", "الصرف", "البلاغة", "الاشتقاق", "دلالة لفظ", "لسان العرب"),
         "baskets": (
             "المعاجم والأصول: العين، تهذيب اللغة، مقاييس اللغة لابن فارس، الصحاح، لسان العرب، تاج العروس، المفردات للراغب، كتاب سيبويه، شرح ابن عقيل، مغني اللبيب، دلائل الإعجاز."
@@ -201,6 +204,56 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
             "3. استعراض الأدلة والمآلات والمقاصد ثم الحكم المحرر."
         ),
     },
+    "qiraat": {
+        "key": "qiraat",
+        "label": "القراءات والتجويد ورسم المصحف",
+        "shamela_category": "التجويد والقراءات",
+        "dossier_tool": "qiraat_dossier",
+        "companion_dossier_tools": ["ayah_dossier"],
+        "keywords": ("قراءات", "القراءات", "القراءة", "الشاطبية", "الطيبة", "النشر", "التجويد", "الوقف والابتداء", "رسم المصحف", "القراءات الشاذة", "السبعة", "العشر"),
+        "baskets": (
+            "أمهات القراءات والتوجيه: النشر لابن الجزري، السبعة لابن مجاهد، التيسير للداني، الحجة للفارسي وابن خالويه وأبي زرعة، الكشف لمكي، إبراز المعاني، لطائف الإشارات، إتحاف فضلاء البشر، المحتسب لابن جني.\n"
+            "التجويد والرسم والوقف: التمهيد لابن الجزري، المقنع والمحكم والبيان والمكتفى للداني، إيضاح ابن الأنباري، القطع والائتناف، منار الهدى."
+        ),
+        "methodology": (
+            "1. تحرير أوجه القراءة وعزوها بدقة للأئمة والرواة والطرق (متواترة السبع والعشر مقابل الشواذ).\n"
+            "2. توجيه القراءات لغويًا ونحويًا وتفسيريًا وفقهيًا من كتب الحجة والتوجيه.\n"
+            "3. ضبط الرسم العثماني والوقف والابتداء والأثر المعنوي في الآية."
+        ),
+    },
+    "buldan": {
+        "key": "buldan",
+        "label": "البلدان والأماكن والرحلات والخطط",
+        "shamela_category": "البلدان والرحلات",
+        "dossier_tool": "buldan_dossier",
+        "keywords": ("بلدان", "البلدان", "معجم البلدان", "موضع", "المواضع", "الأماكن", "الخطط", "رحلة", "الرحلات", "جغرافية", "أخبار مكة", "تاريخ المدينة"),
+        "baskets": (
+            "معاجم البلدان والمسالك: معجم البلدان لياقوت، معجم ما استعجم للبكري، الروض المعطار، مراصد الاطلاع، الأماكن للحازمي، أحسن التقاسيم للمقدسي، نزهة المشتاق للإدريسي، المسالك والممالك.\n"
+            "الخطط والرحلات: أخبار مكة للأزرقي والفاكهي، تاريخ المدينة لابن شبة، وفاء الوفاء للسمهودي، خطط المقريزي، الأنس الجليل، رحلتا ابن بطوطة وابن جبير."
+        ),
+        "methodology": (
+            "1. ضبط اسم الموضع أو البلد لغةً وإعرابًا وتعيين موقعه الجغرافي التاريخي والمعاصر.\n"
+            "2. تتبع أخباره وخططه ومعالمه في المصادر الجغرافية والتاريخية بالترتيب الزمني.\n"
+            "3. مقارنة روايات الجغرافيين والرحالة وتمييز المشاهدة العيانية عن النقل."
+        ),
+    },
+    "raqaiq": {
+        "key": "raqaiq",
+        "label": "الرقائق والزهد وأعمال القلوب والآداب",
+        "shamela_category": "الرقائق والآداب والأذكار",
+        "dossier_tool": "raqaiq_dossier",
+        "companion_dossier_tools": ["hadith_dossier"],
+        "keywords": ("رقائق", "الرقائق", "الزهد", "التزكية", "أعمال القلوب", "الآداب الشرعية", "الأخلاق", "الخشوع", "الإخلاص", "التوكل", "الصبر", "الشكر", "التوبة", "الذكر"),
+        "baskets": (
+            "الزهد والرقائق المسندة: الزهد لابن المبارك ووكيع وأحمد وهناد وأبي داود، مصنفات ابن أبي الدنيا، حلية الأولياء، صفة الصفوة، شعب الإيمان.\n"
+            "التزكية والآداب: مدارج السالكين والداء والدواء لابن القيم، الاستقامة والتحفة العراقية لابن تيمية، لطائف المعارف وجامع العلوم والحكم لابن رجب، إحياء علوم الدين ومختصر منهاج القاصدين، الأدب المفرد، الآداب الشرعية لابن مفلح، أدب الدنيا والدين، الأذكار."
+        ),
+        "methodology": (
+            "1. تأصيل المقام أو الخُلق من الكتاب والسنة الثابتة مع تخريج الأحاديث عبر hadith_dossier وتنقية الضعيف والموضوع.\n"
+            "2. استعراض آثار السلف الصالح وتحريرات أئمة التزكية والآداب الشرعية.\n"
+            "3. بيان الأسباب والآفات والمراتب والثمرات العملية والسلوكية."
+        ),
+    },
 }
 
 
@@ -221,6 +274,9 @@ def detect_discipline_profile(
         "qawaid": "qawaid", "maqasid": "qawaid", "قواعد": "qawaid",
         "lugha": "lugha", "arabic": "lugha", "لغة": "lugha",
         "nawazil": "nawazil", "نوازل": "nawazil",
+        "qiraat": "qiraat", "tajweed": "qiraat", "قراءات": "qiraat", "تجويد": "qiraat",
+        "buldan": "buldan", "geography": "buldan", "بلدان": "buldan", "أماكن": "buldan", "رحلات": "buldan",
+        "raqaiq": "raqaiq", "tazkiyah": "raqaiq", "adab": "raqaiq", "رقائق": "raqaiq", "زهد": "raqaiq", "آداب": "raqaiq",
     }
     if rt in _rt_map:
         return UNIFIED_DISCIPLINE_PROFILES[_rt_map[rt]]
@@ -695,6 +751,9 @@ def run_unified_mcp_research(
         _dt_name = discipline_prof["dossier_tool"]
         if _dt_name not in active_tool_names:
             active_tool_names.append(_dt_name)
+        for _comp in (discipline_prof.get("companion_dossier_tools") or []):
+            if _comp and _comp not in active_tool_names:
+                active_tool_names.append(_comp)
 
     seed_books: List[str] = []
     seen_sb = set()
@@ -791,9 +850,11 @@ def run_unified_mcp_research(
         )
     disc_block = ""
     if discipline_prof:
+        _comp_list = [c for c in (discipline_prof.get("companion_dossier_tools") or []) if c]
+        _comp_hint = (f" + الأداة المرافقة: {', '.join(f'`{c}`' for c in _comp_list)}") if _comp_list else ""
         disc_block = (
             f"\n\n### قالب الفن التخصصي ({discipline_prof['label']}):\n"
-            f"- **الأداة التخصصية المتاحة لك:** `{discipline_prof['dossier_tool']}` (تجلب أمهات المدارس الأربع ومظانّ الفن في ضربة واحدة) + `search_toc_across_books` (مسح فهارس الأمهات في أقل من ثانية).\n"
+            f"- **الأداة التخصصية المتاحة لك:** `{discipline_prof['dossier_tool']}`{_comp_hint} (تجلب أمهات المدارس والمحاور في ضربة واحدة) + `search_toc_across_books` (مسح فهارس الأمهات في أقل من ثانية).\n"
             f"- **سلال أمهات الفن المعتمدة:**\n{discipline_prof['baskets']}\n"
             f"- **منهجية التحرير والصياغة المطلوبة:**\n{discipline_prof['methodology']}"
         )

@@ -71,9 +71,20 @@ TOOLS = [
     _tool("hadith_loci", "يعرّف الحديث من سلّم الأصول ثم مواضعه في الشروح والتخريج. ابدأ به أو بـhadith_dossier لا ببحث مفتوح.", {"text": {"type": "string"}, "limit": {"type": "integer"}}, ["text"]),
     _tool("qawaid_search", "قاعدة فقهية/أصولية: عناوين كتب القواعد والأشباه والفروق الحاملة لها وأقدم شاهد على صياغتها.", {"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"]),
     _tool("ayah_dossier", "ملف آية طبقي: مواضعها في التفاسير مطوية بحسب الكتاب على أربع طبقات عصر، بمقتطف من كل مصدر وقائلي السلف آليًا. brief لمقتطفات أقصر.", {"surah": {"type": "integer"}, "ayah": {"type": "integer"}, "per_era": {"type": "integer"}, "brief": {"type": "boolean"}}, ["surah", "ayah"]),
-    _tool("hadith_dossier", "ملف حديث: يعرّف الحديث (identity) ثم يرفق نصوص أصوله. ابدأ به لكل حديث مسمّى.", {"text": {"type": "string"}, "limit": {"type": "integer"}, "brief": {"type": "boolean"}}, ["text"]),
+    _tool("hadith_dossier", "ملف حديث: يعرّف الحديث (identity) ثم يرفق نصوص أصوله. ابدأ به لكل حديث مسمّى.", {"text": {"type": "string"}, "texts": {"type": "array", "items": {"type": "string"}}, "limit": {"type": "integer"}, "brief": {"type": "boolean"}}, []),
     _tool("word_dossier", "ملف لفظ بالنصوص: مواد المعاجم والغريب بالوفيات مع نص مادة كل مصدر. brief لنصوص أقل.", {"word": {"type": "string"}, "limit": {"type": "integer"}, "brief": {"type": "boolean"}}, ["word"]),
     _tool("fiqh_dossier", "ملف موضوع فقهي بالنصوص: طبقات × مذاهب مع نصوص الموسوعات وأوائل الخلايا. brief لمخرجات نحيفة سريعة.", {"topic": {"type": "string"}, "per_cell": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("usul_dossier", "دوسيه أصول الفقه بالنصوص: المدارس الأربع (الشافعية والمتكلمون، الحنفية، الحنابلة، المالكية والمقاصد).", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("aqeedah_dossier", "دوسيه العقيدة والفرق والردود بالنصوص: 5 محاور (السلف، الأسماء والصفات، الردود، الملل والنحل، شروح أحاديث العقائد).", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("qawaid_dossier", "دوسيه القواعد الفقهية والفروق وتخريج الفروع والمقاصد بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("tafsir_dossier", "دوسيه التفسير الموضوعي وعلوم القرآن بالنصوص: المأثور، اللغوي والبلاغي، التحليلي، وآيات الأحكام.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("hadith_sciences_dossier", "دوسيه علوم الحديث المتقدم بالنصوص: الشروح، التخريج والعلل والزوائد، أحاديث الأحكام، الأطراف، المصطلح والجرح والتعديل.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("lugha_dossier", "دوسيه اللغة والأدب والنحو والبلاغة والمعاجم والشواهد بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("tarikh_dossier", "دوسيه التاريخ والحوليات والسيرة والتراجم والطبقات ونقد المرويات بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("nawazil_dossier", "دوسيه النوازل والأبحاث المعاصرة والمجامع الفقهية + جسر التخريج الفقهي الكلاسيكي.", {"topic": {"type": "string"}, "classical_query": {"type": "string"}, "focus": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("qiraat_dossier", "دوسيه القراءات والتجويد ورسم المصحف والوقف والابتداء وعد الآي بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("buldan_dossier", "دوسيه البلدان والأماكن والخطط والرحلات والجغرافية التاريخية بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
+    _tool("raqaiq_dossier", "دوسيه الرقائق والزهد والتزكية وأعمال القلوب والآداب الشرعية والأذكار بالنصوص.", {"topic": {"type": "string"}, "per_school": {"type": "integer"}, "death_max": {"type": "integer"}, "brief": {"type": "boolean"}}, ["topic"]),
     _tool("verify_batch", "سجل مطابقة: حتى ٤٠ نقلًا تُطابق دفعة على صفحاتها بالتوازي مع تسريع بالفهرس، مع إعادة تحديد في طبعات أخرى عند الفشل.", {"citations": {"type": "array", "items": {"type": "object"}}}, ["citations"]),
     _tool("get_book_coverage", "بطاقة تغطية كتاب: أجزاؤه وصفحاته وتحذير بتر إن نقص النص عن مجلدات الطبعة.", {"book": {"type": "string"}}, ["book"]),
     _tool("creed_search", "مسألة عقدية: عناوين ومواضع في كتب العقيدة والفرق والردود بنصوص أصحابها.", {"query": {"type": "string"}, "limit": {"type": "integer"}}, ["query"]),
@@ -142,7 +153,13 @@ def _evidence(query: str, book_ids: List[Any], anchors: List[str], limit: int) -
 def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     args = args or {}
     # الخادم المستقل للوكلاء الخارجيين: الملفات بحجمها النحيف افتراضيًا ما لم يُطلب الكامل صراحة
-    if name in ("ayah_dossier", "hadith_dossier", "word_dossier", "fiqh_dossier") and "brief" not in args:
+    _ALL_DOSSIERS = (
+        "ayah_dossier", "hadith_dossier", "word_dossier", "fiqh_dossier",
+        "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+        "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
+        "nawazil_dossier", "qiraat_dossier", "buldan_dossier", "raqaiq_dossier",
+    )
+    if name in _ALL_DOSSIERS and "brief" not in args:
         args = {**args, "brief": True}
     if name == "almoghni_guide":
         return {"status": "ok", "guide": GUIDE, "tools": TOOL_NAMES}
@@ -172,6 +189,9 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "ayah_loci", "attestations", "hadith_loci", "qawaid_search",
                 "verify_batch", "get_book_coverage", "creed_search", "tarikh_search", "lugha_search",
                 "ayah_dossier", "hadith_dossier", "creed_issue", "word_dossier", "fiqh_dossier",
+                "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
+                "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
+                "nawazil_dossier", "qiraat_dossier", "buldan_dossier", "raqaiq_dossier",
                 "get_pack_slice", "fiqh_topics", "fiqh_topic_locations", "madhhab_authorities", "authority_books"):
         return shamela.execute_mcp_tool(name, args)
     return shamela._error("UNKNOWN_TOOL", f"أداة غير معروفة: {name}")

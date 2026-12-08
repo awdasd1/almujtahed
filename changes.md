@@ -1,5 +1,15 @@
 # سجل الإصدارات
 
+## 1.15.13 (نسخة تجريبية)
+
+- **استكمال وتوحيد جميع الدوسيهات الـ 15 محليًا وسحابيًا وخارجيًا وإضافة 3 دوسيهات جديدة (القراءات، البلدان، الرقائق والآداب)** (`web_ui/library_search.py`, `web_ui/shamela_local_mcp.py`, `web_ui/unified_mcp_engine.py`, `web_ui/almoghni_mcp_server.py`, `remote_mcp_server/mcp_api.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إضافة 3 دوسيهات تخصصية جديدة بأرقام كتب موثّقة من فهرس الشاملة:
+    - **`qiraat_dossier`** (القراءات والتجويد ورسم المصحف والوقف والعد — 3 محاور · 28 كتابًا أمًّا).
+    - **`buldan_dossier`** (البلدان والأماكن والمسالك والخطط والحرمين والرحلات — 3 محاور · 25 كتابًا أمًّا).
+    - **`raqaiq_dossier`** (الرقائق والزهد والتزكية وأعمال القلوب والآداب الشرعية والأذكار — 3 محاور · 40 كتابًا أمًّا).
+  - إصلاح تعارض أسماء الدوسيهات على الخادم السحابي `mcp.almoghni.ai` (`aqeedah_dossier`, `tarikh_dossier`, `lugha_dossier` مع إبقاء الأسماء القديمة كـ aliases) وتفعيل جميع الدوسيهات الـ 15 + `dossier_topic` في `_ALLOWED_TOOLS` وعلى خادم MCP الخارجي (`almoghni_mcp_server.py`).
+  - إقران الدوسيهات الثنائية تلقائيًا في `unified_mcp_engine.py`: الحديث (`hadith_dossier` + `hadith_sciences_dossier`)، التفسير (`tafsir_dossier` + `ayah_dossier`)، اللغة (`lugha_dossier` + `word_dossier`)، القراءات (`qiraat_dossier` + `ayah_dossier`)، والرقائق (`raqaiq_dossier` + `hadith_dossier`).
+
 ## 1.15.12 (نسخة تجريبية)
 
 - **منع اقتطاع أكواد الأدوات المولّدة (`max_tokens=16000` + فحص نحوي فوري) وتحويل القوائم المهيكلة تلقائيًا إلى جداول ماركداون + مزامنة حزمة تطبيق ماك** (`web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
