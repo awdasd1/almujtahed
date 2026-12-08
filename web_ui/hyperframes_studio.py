@@ -28,8 +28,8 @@ STUDIO_MOTION_PROMPT = """أنت مخرج استوديو موشن جرافيك �
 2. اجعل نصوص الشاشة مختصرة جدًا وقوية (3 إلى 11 كلمة لكل بطاقة)، واجعل الشرح الصوتي المفصّل في حقل `narration` بعربية فصحى سلسة قابلة للنطق المباشر بلا رموز أو أقواس.
 3. استخدم من **5 إلى 6 مشاهد** متتابعة من الأنواع التالية:
    - `"title"`: الافتتاح السينمائي (`badge`, `heading`, `subtitle`, `tag`, `pill_a`, `pill_b`, `hero_image_prompt`, `narration`, `duration`). اجعل `hero_image_prompt` وصفًا فنيًا قصيرًا بالإنجليزية لخلفية تراثية/علمية بلا أي نص.
-   - `"journey_map"`: **خريطة رحلات ومعالم تاريخية حية** (مثالية لرحلات العلماء كالإمام البخاري والشافعي وابن بطوطة والهجرة النبوية والفتوحات وانتشار المذاهب والأمصار) تسقط فيها الدبابيس بفيزياء ارتدادية وتظهر معالم المدن وترسم خطوط الرحلة:
-     `{"type":"journey_map","heading":"...","subtitle":"...","stops":[{"city":"بخارى","year":"١٩٤هـ","role":"النشأة وبداية السماع","icon":"city|kaaba|mosque|book|scroll|compass","landmark_prompt":"English art prompt for this city historic landmark, no text"}],"stats":["١٦ عامًا","١٠٨٠ شيخًا","٦ أقاليم"],"narration":"...","duration":11}`
+   - `"journey_map"`: **خريطة عالم جغرافية حقيقية للرحلات والفتوحات والمعارك والمعالم التاريخية** — يجب أن تكون المدن ومسار الخريطة وإحداثيات `lon` و`lat` **مطابقة تمامًا للسياق التاريخي أو الجغرافي للنص المُعطى فقط** (مثلًا في فتح عمورية: سامراء `43.88, 34.20` ➔ زبطرة `37.90, 38.08` ➔ طرسوس `34.90, 36.92` ➔ أنقرة `32.86, 39.93` ➔ عمورية `31.29, 39.02`؛ وفي الهجرة: مكة ➔ غار ثور ➔ قباء ➔ المدينة؛ وفي رحلة عالم: مدنه الحقيقية بترتيب رحلته)؛ **لا تنسخ أبدًا مسار مثالٍ آخر**:
+     `{"type":"journey_map","heading":"...","subtitle":"...","stops":[{"city":"اسم المدينة أو الموضع الحقيقي","lon":31.29,"lat":39.02,"year":"٢٢٣هـ","role":"الحدث أو الدور التاريخي","icon":"city|kaaba|mosque|book|scroll|compass|shield","landmark_prompt":"English art prompt for this specific historic site, no text"}],"stats":["إحصاء ١","إحصاء ٢"],"narration":"...","duration":11}`
    - `"visual_timeline"`: مخطط مسار بصري تفاعلي من 3 إلى 5 محطات متسلسلة مع فقاعات تنبيه فوق المحطات المفتاحية وبطاقات أسباب/عناصر أسفل المسار:
      `{"type":"visual_timeline","heading":"...","subtitle":"...","nodes":[{"label":"١","caption":"...","alert":"","kind":"normal|warn|danger"}],"cards":[{"badge":"+","title":"...","desc":"...","tone":"coral|emerald|gold"}],"narration":"...","duration":8.5}`
    - `"pillars"`: بطاقات الأركان والأسباب بمسارات منحنية وأيقونات ساقطة احترافية (`items: [{"icon":"book|mosque|scale|compass|star|lightbulb|scroll|shield|city","title":"...","desc":"..."}]`).
@@ -89,29 +89,109 @@ def pick_studio_icon(text: str = "", hint: str = "") -> str:
     return STUDIO_ICONS["star"]
 
 
-# أطلس إحداثيات حقيقية لأشهر 32 مدينة تاريخية في العالم الإسلامي (lon, lat)
+# أطلس إحداثيات جغرافية حقيقية لأكثر من 160 مدينة وثغرًا ومعركة تاريخية وعالمية (lon, lat)
 ISLAMIC_WORLD_CITIES: Dict[str, Tuple[float, float]] = {
+    # العراق والجزيرة الفراتية
+    "بغداد": (44.36, 33.31), "سامراء": (43.88, 34.20), "سر من رأى": (43.88, 34.20),
+    "الكوفة": (44.40, 32.03), "البصرة": (47.78, 30.50), "واسط": (46.30, 32.19),
+    "الموصل": (43.13, 36.34), "تكريت": (43.68, 34.61), "أربيل": (44.01, 36.19),
+    "القادسية": (44.13, 31.58), "المدائن": (44.58, 33.10), "الحيرة": (44.46, 31.89),
+    "الأنبار": (43.78, 33.36), "كربلاء": (44.02, 32.61), "النجف": (44.33, 32.00),
+    "سنجار": (41.88, 36.32), "نصيبين": (41.21, 37.07), "آمد": (40.23, 37.91),
+    "ديار بكر": (40.23, 37.91), "حران": (39.03, 36.86), "الرها": (38.79, 37.16),
+    "الرقة": (39.01, 35.95), "منبج": (37.96, 36.53), "قرقيسيا": (40.42, 35.15),
+    # الثغور الشامية والجزرية والأناضول (فتح عمورية، ملاذكرد، القسطنطينية...)
+    "عمورية": (31.29, 39.02), "أنقرة": (32.86, 39.93), "أنقره": (32.86, 39.93),
+    "زبطرة": (37.90, 38.08), "زبطره": (37.90, 38.08), "ملطية": (38.31, 38.35),
+    "طرسوس": (34.90, 36.92), "المصيصة": (35.63, 36.96), "أذنة": (35.32, 37.00),
+    "عين زربة": (35.90, 37.25), "مرعش": (36.93, 37.58), "الحدث": (37.45, 37.82),
+    "سميساط": (38.52, 37.58), "أنطاكية": (36.16, 36.20), "قونية": (32.49, 37.87),
+    "قيصرية": (35.48, 38.73), "سيواس": (37.02, 39.75), "ملاذكرد": (42.54, 39.14),
+    "نيقية": (29.72, 40.43), "بورصة": (29.06, 40.19), "أدرنة": (26.56, 41.68),
+    "إسطنبول": (28.98, 41.01), "القسطنطينية": (28.98, 41.01), "الأناضول": (34.00, 39.00),
+    "بلاد الروم": (32.50, 39.50), "الثغور": (36.20, 37.20), "دربند": (48.29, 42.06),
+    "طرابزون": (39.72, 41.00), "أرضروم": (41.27, 39.90), "أزمير": (27.14, 38.42),
+    # بلاد الشام وفلسطين
+    "دمشق": (36.29, 33.51), "الشام": (36.29, 33.51), "حلب": (37.16, 36.20),
+    "حمص": (36.71, 34.73), "حماة": (36.75, 35.13), "اللاذقية": (35.79, 35.52),
+    "طرابلس الشام": (35.84, 34.44), "بيروت": (35.50, 33.89), "صيدا": (35.37, 33.56),
+    "صور": (35.20, 33.27), "بعلبك": (36.21, 34.01), "تدمر": (38.28, 34.56),
+    "بصرى": (36.48, 32.52), "اليرموك": (35.95, 32.81), "أجنادين": (34.93, 31.68),
+    "القدس": (35.21, 31.77), "بيت المقدس": (35.21, 31.77), "الخليل": (35.10, 31.53),
+    "نابلس": (35.25, 32.22), "عكا": (35.07, 32.92), "حيفا": (34.99, 32.80),
+    "يافا": (34.75, 32.05), "الرملة": (34.87, 31.93), "عسقلان": (34.57, 31.66),
+    "غزة": (34.47, 31.50), "قيسارية": (34.89, 32.50), "طبريا": (35.53, 32.79),
+    "حطين": (35.46, 32.80), "عين جالوت": (35.36, 32.56), "مؤتة": (35.70, 31.06),
+    "الكرك": (35.70, 31.18), "عمان": (35.93, 31.95), "العقبة": (35.00, 29.53),
+    "أيلة": (35.00, 29.53),
+    # الجزيرة العربية والحجاز والسيرة النبوية
+    "مكة": (39.82, 21.42), "مكة المكرمة": (39.82, 21.42), "الحرم المكي": (39.82, 21.42),
+    "المدينة": (39.61, 24.47), "المدينة المنورة": (39.61, 24.47), "يثرب": (39.61, 24.47),
+    "الحجاز": (39.70, 23.00), "بدر": (38.79, 23.78), "أحد": (39.61, 24.50),
+    "الخندق": (39.60, 24.48), "الحديبية": (39.63, 21.44), "خيبر": (39.29, 25.70),
+    "تبوك": (36.57, 28.38), "حنين": (40.15, 21.52), "الطائف": (40.41, 21.27),
+    "جدة": (39.19, 21.49), "ينبع": (38.06, 24.09), "العلا": (37.92, 26.61),
+    "تيماء": (38.54, 27.63), "دومة الجندل": (39.87, 29.81), "الرياض": (46.68, 24.71),
+    "اليمامة": (47.34, 24.16), "نجد": (45.00, 24.80), "الأحساء": (49.59, 25.38),
+    "هجر": (49.59, 25.38), "البحرين": (50.55, 26.22), "عمان مسقط": (58.54, 23.61),
+    "مسقط": (58.54, 23.61), "صحار": (56.74, 24.36), "صنعاء": (44.21, 15.37),
+    "اليمن": (44.21, 15.37), "عدن": (45.03, 12.78), "زبيد": (43.31, 14.20),
+    "تعز": (44.02, 13.58), "مأرب": (45.33, 15.46), "حضرموت": (48.80, 15.93),
+    "نجران": (44.13, 17.49),
+    # فارس وخراسان وما وراء النهر والسند والهند
     "بخارى": (64.42, 39.77), "سمرقند": (66.97, 39.65), "خرتنك": (66.90, 39.78),
     "بلخ": (66.89, 36.75), "مرو": (62.18, 37.66), "هراة": (62.20, 34.35),
-    "نيسابور": (58.79, 36.21), "الري": (51.43, 35.59), "همذان": (48.51, 34.79),
-    "أصبهان": (51.67, 32.65), "أصفهان": (51.67, 32.65), "شيراز": (52.53, 29.59),
-    "بغداد": (44.36, 33.31), "الكوفة": (44.40, 32.03), "البصرة": (47.78, 30.50),
-    "واسط": (46.30, 32.19), "الموصل": (43.13, 36.34), "حلب": (37.16, 36.20),
-    "حمص": (36.71, 34.73), "دمشق": (36.29, 33.51), "الشام": (36.29, 33.51),
-    "القدس": (35.21, 31.77), "عسقلان": (34.57, 31.66), "قيسارية": (34.89, 32.50),
-    "المدينة": (39.61, 24.47), "المدينة المنورة": (39.61, 24.47),
-    "مكة": (39.82, 21.42), "مكة المكرمة": (39.82, 21.42), "الحجاز": (39.70, 23.00),
-    "الطائف": (40.41, 21.27), "صنعاء": (44.21, 15.37), "اليمن": (44.21, 15.37),
+    "نيسابور": (58.79, 36.21), "طوس": (59.51, 36.49), "خراسان": (59.60, 36.30),
+    "الري": (51.43, 35.59), "طهران": (51.39, 35.69), "قزوين": (50.00, 36.27),
+    "همذان": (48.51, 34.79), "نهاوند": (48.37, 34.19), "أصبهان": (51.67, 32.65),
+    "أصفهان": (51.67, 32.65), "شيراز": (52.53, 29.59), "كرمان": (57.08, 30.28),
+    "تبريز": (46.29, 38.08), "أذربيجان": (46.29, 38.08), "مراغة": (46.24, 37.39),
+    "أرمينية": (44.51, 40.18), "تفليس": (44.83, 41.72), "خوارزم": (60.36, 41.38),
+    "طشقند": (69.24, 41.30), "فرغانة": (71.78, 40.38), "ترمذ": (67.28, 37.22),
+    "غزنة": (68.42, 33.55), "كابل": (69.17, 34.53), "قندهار": (65.71, 31.63),
+    "كاشغر": (75.99, 39.47), "السند": (68.37, 25.39), "ملتان": (71.52, 30.16),
+    "لاهور": (74.35, 31.55), "دهلي": (77.21, 28.61), "دلهي": (77.21, 28.61),
+    "أكرا": (78.01, 27.18), "الهند": (78.00, 22.00),
+    # مصر وشمال أفريقيا والأندلس وأوروبا والعالم
     "مصر": (31.23, 30.04), "الفسطاط": (31.23, 30.04), "القاهرة": (31.23, 30.04),
-    "الإسكندرية": (29.92, 31.20), "القيروان": (10.10, 35.67), "فاس": (-5.00, 34.03),
-    "قرطبة": (-4.78, 37.88), "الأندلس": (-4.78, 37.88), "إسطنبول": (28.98, 41.01),
-    "القسطنطينية": (28.98, 41.01), "طنجة": (-5.80, 35.76), "خراسان": (59.60, 36.30),
-    "تونس": (10.18, 36.80), "الجزائر": (3.06, 36.75), "الرياض": (46.68, 24.71),
-    "عمان": (35.93, 31.95), "بيروت": (35.50, 33.89), "الخرطوم": (32.56, 15.50),
-    "دهلي": (77.21, 28.61), "لاهور": (74.35, 31.55), "كابل": (69.17, 34.53),
-    "جاكرتا": (106.85, -6.21), "بكين": (116.40, 39.90), "لندن": (-0.12, 51.51),
-    "باريس": (2.35, 48.86), "روما": (12.50, 41.90), "أثينا": (23.73, 37.98),
+    "الإسكندرية": (29.92, 31.20), "دمياط": (31.81, 31.42), "المنصورة": (31.38, 31.04),
+    "رشيد": (30.42, 31.40), "العريش": (33.80, 31.13), "أسوان": (32.90, 24.09),
+    "الخرطوم": (32.56, 15.50), "الحبشة": (38.75, 9.03), "برقة": (20.89, 32.50),
+    "طرابلس الغرب": (13.19, 32.89), "القيروان": (10.10, 35.67), "المهدية": (11.06, 35.50),
+    "تونس": (10.18, 36.80), "إفريقية": (10.10, 35.67), "قرطاج": (10.32, 36.85),
+    "بجاية": (5.08, 36.75), "الجزائر": (3.06, 36.75), "تلمسان": (-1.32, 34.88),
+    "فاس": (-5.00, 34.03), "مراكش": (-7.98, 31.63), "سجلماسة": (-4.28, 31.28),
+    "طنجة": (-5.80, 35.76), "سبتة": (-5.31, 35.89), "جبل طارق": (-5.35, 36.14),
+    "قرطبة": (-4.78, 37.88), "الأندلس": (-4.78, 37.88), "إشبيلية": (-5.98, 37.39),
+    "غرناطة": (-3.60, 37.18), "طليطلة": (-4.02, 39.86), "سرقسطة": (-0.88, 41.65),
+    "بلنسية": (-0.38, 39.47), "مالقة": (-4.42, 36.72), "الزلاقة": (-6.97, 38.88),
+    "بلاط الشهداء": (0.34, 46.58), "بواتييه": (0.34, 46.58),
+    "صقلية": (14.01, 37.59), "بلرم": (13.36, 38.12), "قبرص": (33.43, 35.13),
+    "رودس": (28.22, 36.43), "إقريطش": (24.81, 35.24), "كريت": (24.81, 35.24),
+    "روما": (12.50, 41.90), "أثينا": (23.73, 37.98), "البندقية": (12.32, 45.44),
+    "فيينا": (16.37, 48.21), "باريس": (2.35, 48.86), "لندن": (-0.12, 51.51),
+    "مدريد": (-3.70, 40.42), "لشبونة": (-9.14, 38.72), "موسكو": (37.62, 55.76),
+    "بكين": (116.40, 39.90), "جاكرتا": (106.85, -6.21), "ملقا": (102.25, 2.19),
+    "تمبكتو": (-3.01, 16.77), "زنجبار": (39.19, -6.16),
 }
+
+_AR_DIAC_RE = __import__("re").compile(r"[\u064B-\u065F\u0670\u0640]")
+
+
+def _norm_place_name(s: str) -> str:
+    """تطبيع اسم المدينة/الموضع العربي لإزالة التشكيل وتوحيد الهمزات والهاء/التاء المربوطة."""
+    t = _AR_DIAC_RE.sub("", str(s or "").strip())
+    t = t.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ة", "ه").replace("ى", "ي")
+    t = __import__("re").sub(r"[^\w\s\u0600-\u06FF]", " ", t)
+    return " ".join(t.split()).lower()
+
+
+_NORM_CITY_INDEX: Dict[str, Tuple[float, float]] = {}
+for _k, _v in ISLAMIC_WORLD_CITIES.items():
+    _nk = _norm_place_name(_k)
+    _NORM_CITY_INDEX[_nk] = _v
+    if _nk.startswith("ال") and len(_nk) > 4:
+        _NORM_CITY_INDEX.setdefault(_nk[2:], _v)
 
 # مسطحات مائية بارزة للعرض الخرائطي الحقيقي بالعربية
 WORLD_WATER_LABELS: List[Tuple[str, float, float]] = [
@@ -250,22 +330,54 @@ def build_real_world_map_svg_layers(
     return "\n        ".join(parts)
 
 
-def resolve_city_coords(city_name: str, lon: Optional[float] = None, lat: Optional[float] = None, fallback_idx: int = 0) -> Tuple[float, float]:
-    """إرجاع (lon, lat) دقيقة للمدينة التاريخية من الأطلس."""
+def resolve_city_coords(city_name: str, lon: Optional[float] = None, lat: Optional[float] = None, fallback_idx: int = 0) -> Tuple[Optional[float], Optional[float]]:
+    """إرجاع (lon, lat) الجغرافية الحقيقية للمدينة/الموضع التاريخي من الأطلس الشامل أو من النموذج، بلا مسار ثابت."""
+    # 1) فحص الإحداثيات القادمة من النموذج إن كانت صالحة
+    model_coords: Optional[Tuple[float, float]] = None
     if lon is not None and lat is not None:
         try:
-            return float(lon), float(lat)
+            lo_f, la_f = float(lon), float(lat)
+            if -180.0 <= lo_f <= 180.0 and -60.0 <= la_f <= 78.0 and not (abs(lo_f) < 0.01 and abs(la_f) < 0.01):
+                model_coords = (round(lo_f, 3), round(la_f, 3))
         except Exception:
-            pass
-    name = str(city_name or "").strip()
-    if name in ISLAMIC_WORLD_CITIES:
-        return ISLAMIC_WORLD_CITIES[name]
-    for k, v in ISLAMIC_WORLD_CITIES.items():
-        if k in name or name in k:
-            return v
-    # توزيع احتياطي جميل من الشرق للغرب داخل العالم الإسلامي
-    defaults = [(64.4, 39.7), (58.8, 36.2), (44.4, 33.3), (39.8, 21.4), (36.3, 33.5), (31.2, 30.0)]
-    return defaults[fallback_idx % len(defaults)]
+            model_coords = None
+
+    # 2) مطابقة ذكية ضد الأطلس التاريخي الموسّع (أولوية عالية لضمان دقة المواقع التاريخية)
+    raw_name = str(city_name or "").strip()
+    norm = _norm_place_name(raw_name)
+    if norm:
+        # أ) تطابق مباشر كامل
+        if norm in _NORM_CITY_INDEX:
+            return _NORM_CITY_INDEX[norm]
+        # ب) إزالة البادئات التاريخية الشائعة (فتح، معركة، غزوة، حصن، مدينة، ثغر، قلعة، إقليم...)
+        prefixes = ("فتح ", "معركه ", "غزوه ", "حصن ", "مدينه ", "ثغر ", "قلعه ", "اقليم ", "بلاد ", "جبل ", "موقعه ", "وقعه ")
+        stripped = norm
+        for pf in prefixes:
+            if stripped.startswith(pf):
+                stripped = stripped[len(pf):].strip()
+        if stripped in _NORM_CITY_INDEX:
+            return _NORM_CITY_INDEX[stripped]
+        if stripped.startswith("ال") and stripped[2:] in _NORM_CITY_INDEX:
+            return _NORM_CITY_INDEX[stripped[2:]]
+        # ج) مطابقة كلمات كاملة داخل الاسم (بأطول مفتاح مطابق لمنع التباس الكلمات القصيرة)
+        tokens = set(stripped.split())
+        best_match: Optional[Tuple[int, Tuple[float, float]]] = None
+        for k_norm, coords in _NORM_CITY_INDEX.items():
+            if len(k_norm) < 3:
+                continue
+            if k_norm in tokens or (f" {k_norm} " in f" {stripped} "):
+                score = len(k_norm)
+                if best_match is None or score > best_match[0]:
+                    best_match = (score, coords)
+        if best_match is not None:
+            return best_match[1]
+
+    # 3) إن لم يكن في الأطلس نعتمد إحداثيات النموذج الحقيقية إن وجدت
+    if model_coords is not None:
+        return model_coords
+
+    # 4) لا نُعيد أبدًا مسارًا ثابتًا (كالبخاري أو مكة)! نعيد (None, None) لتُعالج سياقيًا
+    return (None, None)
 
 
 def _esc(s: Any) -> str:
@@ -361,12 +473,37 @@ def validate_studio_script(data: Any, fallback_title: str = "عرض تعليمي
                     "lon": lon,
                     "lat": lat,
                 })
-            clean["stops"] = stops or [
-                {"city": "بخارى", "year": "١٩٤هـ", "role": "النشأة والانطلاق", "icon": "city", "landmark_prompt": "", "lon": 64.42, "lat": 39.77},
-                {"city": "مكة المكرمة", "year": "٢١٠هـ", "role": "الحج وبداية الرحلة", "icon": "kaaba", "landmark_prompt": "", "lon": 39.82, "lat": 21.42},
-                {"city": "بغداد", "year": "٢١٨هـ", "role": "مناظرة الإمام أحمد", "icon": "book", "landmark_prompt": "", "lon": 44.36, "lat": 33.31},
-            ]
-            clean["stats"] = [str(s).strip()[:40] for s in (sc.get("stats") or [])[:4] if str(s).strip()]
+            known = [(s["lon"], s["lat"]) for s in stops if s.get("lon") is not None and s.get("lat") is not None]
+            if stops and known:
+                # أي محطة نادرة بلا إحداثيات تُستقطب سياقيًا بجوار أقرب محطة معروفة في نفس الرحلة لا في مدينة أخرى!
+                for si, s in enumerate(stops):
+                    if s.get("lon") is None or s.get("lat") is None:
+                        prev_k = next(((stops[j]["lon"], stops[j]["lat"]) for j in range(si - 1, -1, -1) if stops[j].get("lon") is not None), None)
+                        next_k = next(((stops[j]["lon"], stops[j]["lat"]) for j in range(si + 1, len(stops)) if stops[j].get("lon") is not None), None)
+                        if prev_k and next_k:
+                            s["lon"] = round((prev_k[0] + next_k[0]) / 2.0, 2)
+                            s["lat"] = round((prev_k[1] + next_k[1]) / 2.0, 2)
+                        else:
+                            ref = prev_k or next_k or known[0]
+                            s["lon"] = round(ref[0] + 1.2 * (1 if si % 2 == 0 else -1), 2)
+                            s["lat"] = round(ref[1] + 0.8, 2)
+                clean["stops"] = stops
+                clean["stats"] = [str(s).strip()[:40] for s in (sc.get("stats") or [])[:4] if str(s).strip()]
+            else:
+                # إن لم تتوفر محطات جغرافية حقيقية للموضوع، نحول المشهد لمسار زمني بدل مسار خاطئ!
+                clean["type"] = "visual_timeline"
+                clean["nodes"] = [
+                    {"label": str(i + 1), "caption": (stp.get("city") or f"محطة {i + 1}")[:36], "alert": (stp.get("year") or "")[:36], "kind": "gold" if i == len(stops) - 1 else "normal"}
+                    for i, stp in enumerate(stops[:5])
+                ] or [
+                    {"label": "١", "caption": "البداية", "alert": "", "kind": "normal"},
+                    {"label": "٢", "caption": "المحور الرئيس", "alert": "", "kind": "gold"},
+                    {"label": "٣", "caption": "النتيجة", "alert": "", "kind": "normal"},
+                ]
+                clean["cards"] = [
+                    {"badge": str(i + 1), "title": (stp.get("city") or "")[:44], "desc": (stp.get("role") or "")[:110], "tone": ("emerald", "gold", "coral")[i % 3]}
+                    for i, stp in enumerate(stops[:3])
+                ]
         elif sc_type == "visual_timeline":
             clean["subtitle"] = str(sc.get("subtitle") or "").strip()[:120]
             nodes = []
@@ -789,15 +926,23 @@ def _render_scene_html_and_gsap(
         pts = [project_geo_to_svg(float(s.get("lon", 45.0)), float(s.get("lat", 30.0)), lon_min, lon_max, lat_min, lat_max, mw, mh) for s in stops]
         world_map_layers = build_real_world_map_svg_layers(lon_min, lon_max, lat_min, lat_max, mw, mh)
 
-        # مسارات الرحلة المنحنية بين المدن + الدبابيس الساقطة + حلقات الصدمة
+        # مسارات الرحلة المنحنية بين المدن + الدبابيس الساقطة + حلقات الصدمة + منع تداخل أسماء المدن المتقاربة
         route_paths_svg: List[str] = []
         pins_svg: List[str] = []
         cards_html: List[str] = []
+        placed_labels: List[Tuple[float, float]] = []
         step_t = min(1.38, max(0.85, (dur - 1.65) / n))
 
         for si, stp in enumerate(stops):
             px, py = pts[si]
             t_drop = st + 0.65 + si * step_t
+            # اختيار موضع ذكي لبطاقة اسم المدينة (تحت الدبوس افتراضيًا، أو فوقه/أبعد إذا اقتربت من مدينة سابقة)
+            lbl_dy = 26.0
+            for lx, ly in placed_labels:
+                if abs(px - lx) < 152.0 and abs((py + lbl_dy) - ly) < 38.0:
+                    lbl_dy = -84.0 if (py - 84.0) > 26.0 else 58.0
+            placed_labels.append((px, py + lbl_dy))
+
             if si > 0:
                 px0, py0 = pts[si - 1]
                 mx, my = (px0 + px) / 2.0, min(py0, py) - 44.0
@@ -820,7 +965,7 @@ def _render_scene_html_and_gsap(
             <circle cx="0" cy="-38" r="9.5" fill="#031512" stroke="#f0c969" stroke-width="2.5"/>
             <text y="-33" text-anchor="middle" fill="#f8faf8" font-size="14" font-weight="900">{si + 1}</text>
           </g>
-          <g id="{cid}_lbl_{si}" opacity="0" transform="translate(0, 26)">
+          <g id="{cid}_lbl_{si}" opacity="0" transform="translate(0, {lbl_dy:.1f})">
             <rect x="-74" y="-16" width="148" height="32" rx="16" fill="rgba(3,21,18,0.92)" stroke="{pin_col}" stroke-width="2"/>
             <text y="6" text-anchor="middle" fill="#f8faf8" font-size="18" font-weight="900">{_esc(stp.get("city"))}</text>
           </g>
@@ -832,7 +977,7 @@ def _render_scene_html_and_gsap(
                 f'tl.to("#{cid}_sh_{si}", {{ opacity: 0.85, duration: 0.25 }}, {t_drop + 0.16:.2f});',
                 f'tl.fromTo("#{cid}_rip1_{si}", {{ scale: 0.3, opacity: 0.95, svgOrigin: "0 0" }}, {{ scale: 3.1, opacity: 0, duration: 0.75, ease: "power2.out" }}, {t_drop + 0.18:.2f});',
                 f'tl.fromTo("#{cid}_rip2_{si}", {{ scale: 0.3, opacity: 0.85, svgOrigin: "0 0" }}, {{ scale: 4.0, opacity: 0, duration: 0.90, ease: "power2.out" }}, {t_drop + 0.30:.2f});',
-                f'tl.fromTo("#{cid}_lbl_{si}", {{ y: 38, opacity: 0 }}, {{ y: 26, opacity: 1, duration: 0.35, ease: "back.out(1.6)" }}, {t_drop + 0.22:.2f});',
+                f'tl.fromTo("#{cid}_lbl_{si}", {{ y: {lbl_dy + 12.0:.1f}, opacity: 0 }}, {{ y: {lbl_dy:.1f}, opacity: 1, duration: 0.35, ease: "back.out(1.6)" }}, {t_drop + 0.22:.2f});',
             ])
 
             # بطاقة معلم المدينة (بصورة OpenRouter AI إن وُجدت أو أيقونة معمارية متجهة احترافية)
@@ -1420,22 +1565,37 @@ window.__timelines["root"] = tl;
 {gsap_tag}
 <style>
 {shared_css}
-  html, body {{ width: 100%; height: 100%; background: #020a08; display: flex; align-items: center; justify-content: center; }}
-  #stageWrap {{ position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }}
-  #root {{ transform-origin: center center; box-shadow: 0 24px 70px rgba(0,0,0,0.55); }}
+  html, body {{
+    width: 100%; height: 100%; margin: 0; padding: 6px;
+    background: #020a08; display: flex; flex-direction: column; gap: 6px; overflow: hidden;
+  }}
+  #stageWrap {{
+    position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; border-radius: 6px; background: #03110e;
+  }}
+  #root {{ transform-origin: center center; box-shadow: 0 18px 48px rgba(0,0,0,0.55); flex-shrink: 0; }}
   #playerBar {{
-    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 99;
-    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-    background: rgba(4, 18, 15, 0.92); border: 1px solid rgba(240, 201, 105, 0.45);
-    border-radius: 999px; padding: 6px 14px; backdrop-filter: blur(10px); max-width: 96vw;
+    flex: 0 0 auto; width: 100%; z-index: 99;
+    display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px;
+    background: rgba(5, 22, 18, 0.96); border: 1px solid rgba(240, 201, 105, 0.42);
+    border-radius: 6px; padding: 6px 10px; box-shadow: 0 4px 16px rgba(0,0,0,0.35);
+    overflow-x: auto; scrollbar-width: none;
   }}
+  #playerBar::-webkit-scrollbar {{ display: none; }}
+  .pb-group {{ display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }}
   #playerBar button {{
-    border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.08);
-    color: #f8fafc; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+    flex: 0 0 auto; white-space: nowrap;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+    color: #f8fafc; border-radius: 6px; padding: 5px 12px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; font-family: inherit; line-height: 1.25; transition: background .15s, border-color .15s;
   }}
+  #playerBar button:hover {{ background: rgba(240, 201, 105, 0.22); border-color: var(--gold); }}
   #playerBar button.on {{ background: var(--gold); color: #031512; border-color: var(--gold); }}
-  #pScrub {{ width: 130px; accent-color: var(--gold); cursor: pointer; }}
-  #pTime {{ font-size: 12px; color: #cbd5e1; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }}
+  #pScrub {{ flex: 1 1 auto; min-width: 90px; accent-color: var(--gold); cursor: pointer; height: 5px; }}
+  #pTime {{ flex: 0 0 auto; white-space: nowrap; font-size: 12px; color: #cbd5e1; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }}
+  #pJumps {{ display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }}
+  #pJumps button {{ padding: 4px 9px; min-width: 28px; text-align: center; }}
 </style>
 </head>
 <body>
@@ -1443,17 +1603,20 @@ window.__timelines["root"] = tl;
 {composition_body}
 </div>
 <div id="playerBar">
-  <button id="pPlay" type="button">⏸ إيقاف</button>
-  <button id="pRestart" type="button">↺ إعادة</button>
-  <button id="pSfx" type="button" class="on">🔔 مؤثرات</button>
+  <div class="pb-group">
+    <button id="pPlay" type="button">⏸ إيقاف</button>
+    <button id="pRestart" type="button" style="display:inline-flex;align-items:center;gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>إعادة</span></button>
+    <button id="pSfx" type="button" class="on">🔔 مؤثرات</button>
+  </div>
   <input id="pScrub" type="range" min="0" max="{total_dur:.2f}" step="0.05" value="0" />
   <span id="pTime">0:00 / 0:00</span>
-  <span id="pJumps" style="display:inline-flex;gap:4px;"></span>
+  <span id="pJumps"></span>
 </div>
 <script>
 const TOTAL = {total_dur:.2f};
 const W = {w}, H = {h};
 const JUMPS = {scene_starts_json};
+const stageWrapEl = document.getElementById("stageWrap");
 const rootEl = document.getElementById("root");
 const narrEl = document.getElementById("narrationTrack");
 const sfxEl = document.getElementById("sfxTrack");
@@ -1465,10 +1628,12 @@ const pTime = document.getElementById("pTime");
 const pJumps = document.getElementById("pJumps");
 
 function fit() {{
-  const s = Math.min((window.innerWidth - 8) / W, (window.innerHeight - 8) / H);
+  const cw = Math.max(100, (stageWrapEl ? stageWrapEl.clientWidth : window.innerWidth) - 4);
+  const ch = Math.max(80, (stageWrapEl ? stageWrapEl.clientHeight : window.innerHeight - 54) - 4);
+  const s = Math.min(cw / W, ch / H);
   rootEl.style.transform = `scale(${{s}})`;
 }}
-window.addEventListener("resize", fit); fit();
+window.addEventListener("resize", fit); fit(); setTimeout(fit, 60);
 
 let sfxOn = true;
 if (sfxEl) sfxEl.volume = narrEl ? 0.28 : 0.86;

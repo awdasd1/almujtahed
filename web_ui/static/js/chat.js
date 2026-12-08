@@ -2381,8 +2381,8 @@ function renderSessionMessages(sessionId, options) {
           <span>${msg.motion_graphics.engine === 'hyperframes_studio' ? '✨ استوديو HyperFrames' : '🎬 موشن جرافيك تعليمي'}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
           <span class="chat-audio-voice">${msg.motion_graphics.engine === 'hyperframes_studio' ? 'Full HD 1080p · GSAP · ' : ''}${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث · ${escapeHtml(msg.motion_graphics.aspect || '16:9')}${msg.motion_graphics.audio_url ? ' · بصوت عربي' : ' · مؤثرات'}</span>
         </div>
-        <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
-          <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '560px' : '430px'};border:0;display:block;" allowfullscreen></iframe>
+        <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
+          <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>
         </div>
         <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>

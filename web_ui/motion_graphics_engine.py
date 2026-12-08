@@ -514,12 +514,14 @@ def render_motion_html(
     background: #020a08;
     font-family: "Cairo", "Tajawal", "Geeza Pro", "SF Arabic", -apple-system, BlinkMacSystemFont, Tahoma, Arial, sans-serif;
     color: var(--text);
-    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    display: flex; flex-direction: column; align-items: stretch; justify-content: flex-start;
+    padding: {"0" if headless_export else "6px"}; gap: {"0" if headless_export else "6px"};
     user-select: none;
   }}
   .stage-shell {{
-    position: relative; width: 100%; height: 100%;
+    position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
     display: flex; align-items: center; justify-content: center; overflow: hidden;
+    border-radius: {"0" if headless_export else "6px"}; background: #03110e;
   }}
   #stage {{
     position: relative; width: {w}px; height: {h}px;
@@ -841,23 +843,27 @@ def render_motion_html(
     backdrop-filter: blur(8px);
   }}
 
-  /* شريط التحكم التفاعلي */
+  /* شريط التحكم التفاعلي (عرضي أسفل الفيديو بدون تراكب — انحناء 6px) */
   #playerControls {{
-    position: fixed; bottom: 12px; left: 50%; transform: translateX(-50%);
-    z-index: 99; display: {controls_display}; align-items: center; gap: 8px; flex-wrap: wrap;
-    background: rgba(5, 18, 15, 0.90); border: 1px solid rgba(229, 190, 92, 0.45);
-    border-radius: 999px; padding: 7px 16px; backdrop-filter: blur(10px);
-    box-shadow: 0 10px 30px rgba(0,0,0,0.45); max-width: 96vw;
+    flex: 0 0 auto; width: 100%;
+    z-index: 99; display: {controls_display}; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px;
+    background: rgba(5, 22, 18, 0.96); border: 1px solid rgba(229, 190, 92, 0.42);
+    border-radius: 6px; padding: 6px 10px;
+    box-shadow: 0 4px 16px rgba(0,0,0,0.35); overflow-x: auto; scrollbar-width: none;
   }}
+  #playerControls::-webkit-scrollbar {{ display: none; }}
   #playerControls button {{
-    border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.08);
-    color: #f8fafc; border-radius: 999px; padding: 5px 12px; font-size: 13px; font-weight: 700;
-    cursor: pointer; font-family: inherit;
+    flex: 0 0 auto; white-space: nowrap;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+    color: #f8fafc; border-radius: 6px; padding: 5px 12px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; font-family: inherit; line-height: 1.25;
   }}
   #playerControls button:hover {{ background: rgba(229, 190, 92, 0.25); border-color: var(--accent); }}
   #playerControls button.active-pill {{ background: var(--accent); color: #041f1a; border-color: var(--accent); }}
-  #timeLabel {{ font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; min-width: 76px; text-align: center; }}
-  #scrubber {{ width: 136px; accent-color: var(--accent); cursor: pointer; }}
+  #timeLabel {{ flex: 0 0 auto; white-space: nowrap; font-size: 12px; color: #cbd5e1; font-variant-numeric: tabular-nums; min-width: 72px; text-align: center; }}
+  #scrubber {{ flex: 1 1 auto; min-width: 90px; accent-color: var(--accent); cursor: pointer; height: 5px; }}
+  #sceneJumpPills {{ display: inline-flex; align-items: center; gap: 4px; flex: 0 0 auto; }}
+  #sceneJumpPills button {{ padding: 4px 9px; min-width: 28px; text-align: center; }}
 </style>
 </head>
 <body>
@@ -891,7 +897,7 @@ def render_motion_html(
 
 <div id="playerControls">
   <button id="btnPlay" type="button">⏸ إيقاف</button>
-  <button id="btnRestart" type="button">↺ إعادة</button>
+  <button id="btnRestart" type="button" style="display:inline-flex;align-items:center;gap:5px;"><svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M3 12a9 9 0 1 0 3-6.7L3 8"/><path d="M3 3v5h5"/></svg><span>إعادة</span></button>
   <button id="btnSfx" type="button" class="active-pill" title="تفعيل أو كتم المؤثرات الصوتية الإنفوجرافية">🔔 مؤثرات</button>
   <input id="scrubber" type="range" min="0" max="100" step="0.1" value="0" />
   <span id="timeLabel">0:00 / 0:00</span>
@@ -1058,12 +1064,14 @@ document.addEventListener('pointerdown', () => {{ ensureAudioCtx(); }}, {{ passi
 
 function fitStage() {{
   if (HEADLESS) {{ stageEl.style.transform = 'none'; return; }}
-  const pad = 8;
-  const s = Math.min(Math.max(200, window.innerWidth - pad) / STAGE_W, Math.max(200, window.innerHeight - pad) / STAGE_H);
+  const shell = document.querySelector('.stage-shell');
+  const cw = Math.max(120, (shell ? shell.clientWidth : window.innerWidth) - 4);
+  const ch = Math.max(90, (shell ? shell.clientHeight : window.innerHeight - 54) - 4);
+  const s = Math.min(cw / STAGE_W, ch / STAGE_H);
   stageEl.style.transform = `scale(${{s}})`;
 }}
 window.addEventListener('resize', fitStage);
-fitStage();
+fitStage(); setTimeout(fitStage, 60);
 
 function clamp(v, lo, hi) {{ return Math.max(lo, Math.min(hi, v)); }}
 function easeOutCubic(x) {{ x = clamp(x, 0, 1); return 1 - Math.pow(1 - x, 3); }}
