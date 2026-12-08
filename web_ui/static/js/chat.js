@@ -2374,12 +2374,12 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
-    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.15.14)
+    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.15.16: يدعم HyperFrames Studio 1080p والوضع السريع)
     const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
-      <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.45);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
+      <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
         <div class="chat-audio-summary-head" style="margin-bottom:8px;">
-          <span>🎬 موشن جرافيك تعليمي${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
-          <span class="chat-audio-voice">${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث · ${escapeHtml(msg.motion_graphics.aspect || '16:9')}${msg.motion_graphics.audio_url ? ' · بصوت عربي' : ' · صامت'}</span>
+          <span>${msg.motion_graphics.engine === 'hyperframes_studio' ? '✨ استوديو HyperFrames' : '🎬 موشن جرافيك تعليمي'}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.engine === 'hyperframes_studio' ? 'Full HD 1080p · GSAP · ' : ''}${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث · ${escapeHtml(msg.motion_graphics.aspect || '16:9')}${msg.motion_graphics.audio_url ? ' · بصوت عربي' : ' · مؤثرات'}</span>
         </div>
         <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
           <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '560px' : '430px'};border:0;display:block;" allowfullscreen></iframe>
@@ -2387,7 +2387,7 @@ function renderSessionMessages(sessionId, options) {
         <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>
-          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى ملف فيديو MP4 بدقة عالية (H.264) جاهز للنشر">🎥 تصدير فيديو MP4</button>
+          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${msg.motion_graphics.engine === 'hyperframes_studio' ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
           ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="موشن-جرافيك-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
         </div>
       </div>
@@ -15414,6 +15414,13 @@ function openMotionGraphicsModal(idx, btn) {
       </div>
       <div style="display:flex;flex-direction:column;gap:12px;font-size:13.5px;">
         <label style="display:flex;flex-direction:column;gap:5px;">
+          <strong>محرك الإخراج:</strong>
+          <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;">
+            <option value="hyperframes_studio">✨ استوديو احترافي (HyperFrames + GSAP · Full HD 1080p)</option>
+            <option value="instant">⚡ الوضع السريع (إنفوجرافيك فوري · 720p)</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;">
           <strong>مقاس العرض:</strong>
           <select id="mgAspectSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
             <option value="16:9">16:9 أفقي (يوتيوب / عرض تعليمي)</option>
@@ -15449,12 +15456,13 @@ function openMotionGraphicsModal(idx, btn) {
   overlay.querySelector('#mgCancelBtn').onclick = close;
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
   overlay.querySelector('#mgStartBtn').onclick = () => {
+    const engine = overlay.querySelector('#mgEngineSel').value || 'hyperframes_studio';
     const aspect = overlay.querySelector('#mgAspectSel').value || '16:9';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!overlay.querySelector('#mgSfxChk').checked;
     close();
-    runGenerateMotionGraphics(idx, btn, { aspect, theme, withAudio, withSfx });
+    runGenerateMotionGraphics(idx, btn, { engine, aspect, theme, withAudio, withSfx });
   };
 }
 
@@ -15476,6 +15484,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       body: JSON.stringify({
         text: msg.content,
         title: session.title || '',
+        engine: opts.engine || 'hyperframes_studio',
         aspect: opts.aspect || '16:9',
         theme: opts.theme || 'emerald_gold',
         with_audio: opts.withAudio !== false,
@@ -15489,6 +15498,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
     }
     msg.motion_graphics = {
       motion_id: data.motion_id,
+      engine: data.engine || opts.engine || 'hyperframes_studio',
       title: data.title,
       discipline: data.discipline,
       aspect: data.aspect,
@@ -15520,7 +15530,7 @@ async function exportMotionGraphicsVideo(idx, btn) {
     const res = await fetch('/api/chat/motion-graphics/video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ motion_id: mg.motion_id, fps: 24 }),
+      body: JSON.stringify({ motion_id: mg.motion_id, fps: mg.engine === 'hyperframes_studio' ? 30 : 24 }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.status !== 'ok' || !data.video_url) {

@@ -1,5 +1,13 @@
 # سجل الإصدارات
 
+## 1.15.16 (نسخة تجريبية)
+
+- **دمج محرك الاستوديو الاحترافي `HyperFrames + GSAP` (Full HD 1080p · 30fps · GPU) داخل «المغني» بجانب الوضع السريع** (`web_ui/hyperframes_studio.py`, `web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/static/vendor/gsap.min.js`, `web_ui/hyperframes_runtime/package.json`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تثبيت بيئة `HyperFrames` مفتوحة المصدر (Apache 2.0) + مكتبة `GSAP 3` محليًا، وبناء وحدة **`hyperframes_studio.py`** التي تنشئ مشروع HyperFrames كاملًا متوافقًا مع `hyperframes lint` بلا أخطاء.
+  - دعم مشاهد استوديوية مخصّصة بحركات **GSAP 3**: مخطط المسار البصري للعُقد والتنبيهات (`visual_timeline` مثل مسار الركعات الأربع وانبثاق الركعة الخامسة ونسيان التشهد الأول)، **الميزان الفقهي المتحرّك** مع مساري بيزيه المنحنيين (`decision_tree`)، التطبيقات العملية بأسهم SVG وأختام أحكام (`examples`)، وخاتمة القاعدة الحافظة (`quote_outro`).
+  - دمج التعليق الصوتي العربي (`Algieba`) والمؤثرات الصوتية الإنفوجرافية (`sfx.wav`) كمسارين أصليين داخل HyperFrames للمزج الاحترافي في فيديو `MP4` بدقة `1920×1080` (أو `1080×1920` للريلز) وبسرعة تصيير متوازية بـ GPU (4 عمال).
+  - إضافة خيار **«محرك الإخراج»** في نافذة **«🎬 موشن جرافيك»** للاختيار بين **`✨ استوديو احترافي (HyperFrames + GSAP · Full HD 1080p)`** (افتراضي) و**`⚡ الوضع السريع (إنفوجرافيك فوري · 720p)`**، مع مشغّل معاينة حيّة مدمج في المحادثة وزر **`🎥 تصدير MP4 (1080p GPU)`**.
+
 ## 1.15.15 (نسخة تجريبية)
 
 - **ترقية محرك الموشن جرافيك إلى «إنفوجرافيك حركي حيّ» بالفقاعات والأسهم والمسارات المنحنية والمؤثرات الصوتية المدمجة** (`web_ui/motion_graphics_engine.py`, `web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

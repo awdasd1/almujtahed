@@ -10121,6 +10121,7 @@ class MotionGraphicsRequest(BaseModel):
     title: Optional[str] = None
     aspect: str = "16:9"
     theme: str = "emerald_gold"
+    engine: str = "hyperframes_studio"
     with_audio: bool = True
     with_sfx: bool = True
     api_key: Optional[str] = None
@@ -10130,21 +10131,23 @@ class MotionGraphicsRequest(BaseModel):
 
 class MotionGraphicsVideoRequest(BaseModel):
     motion_id: str
-    fps: int = 24
+    fps: int = 30
     with_sfx: bool = True
 
 
 @app.post("/api/chat/motion-graphics")
 async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
-    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية (HTML5/SVG + صوت عربي متزامن) من ناتج البحث (v1.15.14)."""
+    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية (وضع استوديو HyperFrames+GSAP 1080p أو وضع إنفوجرافيك فوري) (v1.15.16)."""
     import motion_graphics_engine as mge
+    import hyperframes_studio as hfs
 
     aspect = "9:16" if str(req.aspect or "").strip() == "9:16" else "16:9"
     theme = req.theme if req.theme in mge.THEMES else "emerald_gold"
+    engine = "instant" if str(req.engine or "").strip().lower() == "instant" else "hyperframes_studio"
     key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
 
     if req.demo_sujud:
-        script = mge.build_sujud_alsahw_demo_script()
+        script = hfs.build_sujud_studio_script() if engine == "hyperframes_studio" else mge.build_sujud_alsahw_demo_script()
     else:
         raw_text = (req.text or "").strip()
         if len(raw_text) < 60:
@@ -10156,6 +10159,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         clean_src = parsed.get("body_text") or parsed.get("plain_text") or raw_text
         fn_tail = (parsed.get("footnotes_text") or "")[:3000]
         planner_input = clean_src[:38000] + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
+        sys_prompt = hfs.STUDIO_MOTION_PROMPT if engine == "hyperframes_studio" else mge.MOTION_SCRIPT_SYSTEM_PROMPT
 
         raw_reply = ""
         last_err: Optional[Exception] = None
@@ -10163,7 +10167,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             try:
                 raw_reply = await asyncio.to_thread(
                     _openrouter_chat_text,
-                    key, model, mge.MOTION_SCRIPT_SYSTEM_PROMPT, planner_input, 180, 6000,
+                    key, model, sys_prompt, planner_input, 180, 6500,
                 )
                 if raw_reply and "{" in raw_reply:
                     break
@@ -10175,7 +10179,10 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             parsed_json = mge.extract_json_object(raw_reply)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"تعذر قراءة سيناريو الموشن جرافيك (JSON): {exc}")
-        script = mge.validate_motion_script(parsed_json, fallback_title=req.title or "شرح تعليمي مرئي")
+        if engine == "hyperframes_studio":
+            script = hfs.validate_studio_script(parsed_json, fallback_title=req.title or "شرح تعليمي استوديوي")
+        else:
+            script = mge.validate_motion_script(parsed_json, fallback_title=req.title or "شرح تعليمي مرئي")
 
     owner_id = current_owner_id(request)
     motion_dir = UPLOADS_BUCKET_DIR / owner_id / "motion"
@@ -10227,7 +10234,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                 if ok_cat and len(exact_durs) == len(scenes):
                     cursor = 0.0
                     for sc, d_sec in zip(scenes, exact_durs):
-                        d_clean = max(3.5, round(float(d_sec), 2))
+                        d_clean = max(3.8, round(float(d_sec), 2))
                         sc["duration"] = d_clean
                         sc["start_sec"] = round(cursor, 2)
                         cursor += d_clean
@@ -10238,34 +10245,61 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         finally:
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
-    html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False, with_sfx=bool(req.with_sfx))
-    html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True, with_sfx=False)
-
-    html_path = motion_dir / f"{motion_id}.html"
-    export_html_path = motion_dir / f"{motion_id}_export.html"
     meta_path = motion_dir / f"{motion_id}.json"
 
-    html_path.write_text(html_interactive, encoding="utf-8")
-    export_html_path.write_text(html_export, encoding="utf-8")
-    meta_path.write_text(json.dumps({
-        "motion_id": motion_id,
-        "aspect": aspect,
-        "theme": theme,
-        "with_sfx": bool(req.with_sfx),
-        "audio_path": audio_file_path,
-        "audio_url": audio_url,
-        "html_url": f"/uploads/{owner_id}/motion/{motion_id}.html",
-        "script": script,
-    }, ensure_ascii=False, indent=2), encoding="utf-8")
+    if engine == "hyperframes_studio":
+        proj_dir = motion_dir / motion_id
+        proj_info = await asyncio.to_thread(
+            hfs.build_hyperframes_project,
+            script,
+            proj_dir,
+            aspect,
+            theme,
+            audio_file_path,
+            bool(req.with_sfx),
+        )
+        html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
+        meta_path.write_text(json.dumps({
+            "motion_id": motion_id,
+            "engine": "hyperframes_studio",
+            "project_dir": proj_info["project_dir"],
+            "aspect": aspect,
+            "theme": theme,
+            "with_sfx": bool(req.with_sfx),
+            "audio_path": audio_file_path,
+            "audio_url": audio_url,
+            "html_url": html_url,
+            "script": script,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
+    else:
+        html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False, with_sfx=bool(req.with_sfx))
+        html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True, with_sfx=False)
+        html_path = motion_dir / f"{motion_id}.html"
+        export_html_path = motion_dir / f"{motion_id}_export.html"
+        html_path.write_text(html_interactive, encoding="utf-8")
+        export_html_path.write_text(html_export, encoding="utf-8")
+        html_url = f"/uploads/{owner_id}/motion/{motion_id}.html"
+        meta_path.write_text(json.dumps({
+            "motion_id": motion_id,
+            "engine": "instant",
+            "aspect": aspect,
+            "theme": theme,
+            "with_sfx": bool(req.with_sfx),
+            "audio_path": audio_file_path,
+            "audio_url": audio_url,
+            "html_url": html_url,
+            "script": script,
+        }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return {
         "status": "ok",
         "motion_id": motion_id,
+        "engine": engine,
         "title": script.get("title") or "",
         "discipline": script.get("discipline") or "",
         "aspect": aspect,
         "theme": theme,
-        "html_url": f"/uploads/{owner_id}/motion/{motion_id}.html",
+        "html_url": html_url,
         "audio_url": audio_url,
         "total_duration": script.get("total_duration") or 0,
         "scenes_count": len(script.get("scenes") or []),
@@ -10274,8 +10308,9 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
 
 @app.post("/api/chat/motion-graphics/video")
 async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: Request):
-    """تصدير عرض الموشن جرافيك التفاعلي إلى ملف فيديو MP4 احترافي عبر Playwright + FFmpeg (v1.15.14)."""
+    """تصدير عرض الموشن جرافيك إلى MP4 عبر HyperFrames CLI (1080p 30fps GPU) أو Playwright + FFmpeg (v1.15.16)."""
     import motion_graphics_engine as mge
+    import hyperframes_studio as hfs
 
     mid = re.sub(r"[^a-zA-Z0-9_-]", "", str(req.motion_id or "").strip())
     if not mid:
@@ -10283,17 +10318,39 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     owner_id = current_owner_id(request)
     motion_dir = (UPLOADS_BUCKET_DIR / owner_id / "motion").resolve()
     meta_path = (motion_dir / f"{mid}.json").resolve()
-    export_html_path = (motion_dir / f"{mid}_export.html").resolve()
-    if not meta_path.is_file() or not export_html_path.is_file() or not str(meta_path).startswith(str(motion_dir)):
+    if not meta_path.is_file() or not str(meta_path).startswith(str(motion_dir)):
         raise HTTPException(status_code=404, detail="ملف الموشن جرافيك غير موجود")
 
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    engine = str(meta.get("engine") or "instant")
+    out_mp4 = motion_dir / f"{mid}.mp4"
+
+    if engine == "hyperframes_studio" and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
+        try:
+            info = await asyncio.to_thread(
+                hfs.render_hyperframes_project_to_mp4,
+                str(meta["project_dir"]),
+                str(out_mp4),
+                int(req.fps or 30),
+                "looks",
+                4,
+            )
+        except Exception as exc:
+            raise HTTPException(status_code=500, detail=f"تعذر تصدير فيديو HyperFrames MP4: {exc}")
+        return {
+            "status": "ok",
+            "video_url": f"/uploads/{owner_id}/motion/{mid}.mp4",
+            **info,
+        }
+
+    export_html_path = (motion_dir / f"{mid}_export.html").resolve()
+    if not export_html_path.is_file() or not str(export_html_path).startswith(str(motion_dir)):
+        raise HTTPException(status_code=404, detail="ملف تصدير الموشن جرافيك غير موجود")
+
     script = meta.get("script") or {}
     aspect = meta.get("aspect") or "16:9"
     audio_path = meta.get("audio_path") or ""
     total_dur = float(script.get("total_duration") or 20.0)
-    out_mp4 = motion_dir / f"{mid}.mp4"
-
     use_sfx = bool(req.with_sfx) and bool(meta.get("with_sfx", True))
     try:
         info = await asyncio.to_thread(

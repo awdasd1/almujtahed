@@ -1,0 +1,1047 @@
+#!/usr/bin/env python3
+"""
+استوديو الموشن جرافيك الاحترافي المدمج في المغني (hyperframes_studio.py) — v1.15.16
+يجمع بين:
+1) محرك HyperFrames مفتوح المصدر (Apache 2.0) للتصيير المتوازي بـ GPU بدقة Full HD 1080p @ 30fps.
+2) خط زمني سينمائي بـ GSAP 3 (ميزان فقهي مائل حركيًا، مخطط زمني بصري للعُقد والتنبيهات، مسارات بيزيه، تطبيقات بأسهم، وخاتمة).
+3) مزج صوتي أصلي داخل HyperFrames: التعليق الصوتي العربي (Algieba) + المؤثرات الإنفوجرافية المتزامنة (sfx.wav).
+4) مشغّل معاينة فوري تفاعلي داخل نافذة المحادثة بنفس خط GSAP تمامًا قبل تصدير MP4.
+"""
+
+import html as _html
+import json
+import os
+import shutil
+import subprocess
+import time
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import motion_graphics_engine as mge
+
+
+STUDIO_MOTION_PROMPT = """أنت مخرج استوديو موشن جرافيك تعليمي (HyperFrames + GSAP Motions Lab) في «منظومة المغني».
+مهمتك: تحويل نص الإجابة العلمية الموثّقة إلى سيناريو استوديوي بصري حركي غنيّ بالرسوم التوضيحية والمسارات والفقاعات بصيغة JSON صالحة فقط.
+
+القواعد الصارمة:
+1. التزم التزامًا تامًا بالأحكام والأدلة والمعلومات الواردة في النص المُعطى فقط، ولا تخترع حكمًا أو دليلًا أو مرجعًا من خارج النص.
+2. اجعل نصوص الشاشة مختصرة جدًا وقوية (3 إلى 11 كلمة لكل بطاقة)، واجعل الشرح الصوتي المفصّل في حقل `narration` بعربية فصحى سلسة قابلة للنطق المباشر بلا رموز أو أقواس.
+3. استخدم من **5 إلى 6 مشاهد** متتابعة من الأنواع التالية:
+   - `"title"`: الافتتاح السينمائي (`badge`, `heading`, `subtitle`, `tag`, `pill_a`, `pill_b`, `narration`, `duration`).
+   - `"visual_timeline"`: مخطط مسار بصري تفاعلي من 3 إلى 5 محطات متسلسلة مع فقاعات تنبيه فوق المحطات المفتاحية وبطاقات أسباب/عناصر أسفل المسار (مثالي لمراحل العبادة كركعات الصلاة أو خطوات الحكم أو التسلسل التاريخي):
+     `{"type":"visual_timeline","heading":"...","subtitle":"...","nodes":[{"label":"١","caption":"...","alert":"","kind":"normal|warn|danger"}],"cards":[{"badge":"+","title":"...","desc":"...","tone":"coral|emerald|gold"}],"narration":"...","duration":8.5}`
+   - `"pillars"`: بطاقات الأركان والأسباب بمسارات منحنية علوية (`items: [{"icon":"١","title":"...","desc":"..."}]`).
+   - `"decision_tree"`: **الميزان الفقهي المتحرّك** مع مسارَي بيزيه منحنيين وفرعين متقابلين (مثالي لـ قبل السلام / بعد السلام، الجمهور / الحنفية، الراجح / المرجوح):
+     `{"type":"decision_tree","heading":"...","root_label":"...","branch_a":{"label":"...","badge":"...","points":["...","..."]},"branch_b":{"label":"...","badge":"...","points":["...","..."]},"narration":"...","duration":10}`
+   - `"examples"`: تطبيقات عملية فورية بفقاعات حالات وأسهم وأختام أحكام (`cases: [{"case":"...","ruling":"...","tag":"a|b|neutral"}]`).
+   - `"steps"`: خارطة طريق متموجة للخطوات العملية (`steps: [{"step":"١","title":"...","desc":"..."}]`).
+   - `"quote_outro"`: القاعدة الحافظة الختامية (`heading`, `quote`, `rule_a`, `rule_b`, `rule_summary`, `sources: ["..."]`, `narration`, `duration`).
+4. يجب أن يبدأ بـ `"title"` ويُختم بـ `"quote_outro"`. استخدم `"visual_timeline"` متى أمكن تمثيل المسألة بمسار بصري، و`"decision_tree"` متى وجد تفريع أو مقارنة.
+5. أرجع **JSON صالحًا فقط** دون أي نص خارج JSON:
+{"title":"...","discipline":"...","scenes":[...]}
+"""
+
+
+def _esc(s: Any) -> str:
+    return _html.escape(str(s or ""), quote=True)
+
+
+def find_hyperframes_cli() -> Optional[str]:
+    """العثور على أداة hyperframes CLI المثبّتة محليًا أو عالميًا."""
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "hyperframes_runtime" / "node_modules" / ".bin" / "hyperframes",
+        Path("/Users/maa/almujtahed-v2/web_ui/hyperframes_runtime/node_modules/.bin/hyperframes"),
+        Path("/Users/maa/Library/Application Support/Almoghni/runtime/web_ui/hyperframes_runtime/node_modules/.bin/hyperframes"),
+        Path("/Applications/almoghni.app/Contents/Resources/source/web_ui/hyperframes_runtime/node_modules/.bin/hyperframes"),
+    ]
+    for p in candidates:
+        if p.is_file() and os.access(str(p), os.X_OK):
+            return str(p)
+    found = shutil.which("hyperframes")
+    return found
+
+
+def find_gsap_js() -> Optional[str]:
+    """العثور على ملف gsap.min.js المحلي."""
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "static" / "vendor" / "gsap.min.js",
+        here / "hyperframes_runtime" / "node_modules" / "gsap" / "dist" / "gsap.min.js",
+        Path("/Users/maa/almujtahed-v2/web_ui/static/vendor/gsap.min.js"),
+        Path("/Users/maa/Library/Application Support/Almoghni/runtime/web_ui/static/vendor/gsap.min.js"),
+    ]
+    for p in candidates:
+        if p.is_file():
+            return str(p)
+    return None
+
+
+def validate_studio_script(data: Any, fallback_title: str = "عرض تعليمي استوديوي") -> Dict[str, Any]:
+    """التحقق من سيناريو الاستوديو مع دعم نوع visual_timeline الإضافي وضبط التوقيت التراكمي."""
+    if not isinstance(data, dict):
+        data = {}
+    title = str(data.get("title") or fallback_title).strip()[:110]
+    discipline = str(data.get("discipline") or "المغني الإنفوجرافي").strip()[:55]
+    raw_scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
+    valid_types = {"title", "visual_timeline", "pillars", "decision_tree", "examples", "steps", "quote_outro"}
+    scenes: List[Dict[str, Any]] = []
+
+    for idx, sc in enumerate(raw_scenes[:8]):
+        if not isinstance(sc, dict):
+            continue
+        sc_type = str(sc.get("type") or "").strip().lower()
+        if sc_type not in valid_types:
+            sc_type = "title" if idx == 0 else "pillars"
+        narration = str(sc.get("narration") or "").strip()[:520]
+        est_dur = max(4.2, min(14.0, round(len(narration) / 13.0 + 1.4, 1))) if narration else 5.5
+        try:
+            dur = float(sc.get("duration") or est_dur)
+        except Exception:
+            dur = est_dur
+        dur = max(3.8, min(16.0, round(dur, 2)))
+
+        clean: Dict[str, Any] = {
+            "type": sc_type,
+            "heading": str(sc.get("heading") or title).strip()[:100],
+            "narration": narration,
+            "duration": dur,
+        }
+
+        if sc_type == "title":
+            clean["badge"] = str(sc.get("badge") or "برنامج تعليمي مرئي · استوديو المغني").strip()[:60]
+            clean["subtitle"] = str(sc.get("subtitle") or "").strip()[:150]
+            clean["tag"] = str(sc.get("tag") or "خلاصة محرّرة وموثّقة").strip()[:70]
+            clean["pill_a"] = str(sc.get("pill_a") or "").strip()[:48]
+            clean["pill_b"] = str(sc.get("pill_b") or "").strip()[:48]
+        elif sc_type == "visual_timeline":
+            clean["subtitle"] = str(sc.get("subtitle") or "").strip()[:120]
+            nodes = []
+            for ni, nd in enumerate((sc.get("nodes") or [])[:6]):
+                if not isinstance(nd, dict):
+                    continue
+                kind = str(nd.get("kind") or "normal").strip().lower()
+                if kind not in ("normal", "warn", "danger", "gold"):
+                    kind = "normal"
+                nodes.append({
+                    "label": str(nd.get("label") or (ni + 1)).strip()[:10],
+                    "caption": str(nd.get("caption") or "").strip()[:40],
+                    "alert": str(nd.get("alert") or "").strip()[:42],
+                    "kind": kind,
+                })
+            cards = []
+            for ci, cd in enumerate((sc.get("cards") or [])[:4]):
+                if not isinstance(cd, dict):
+                    continue
+                tone = str(cd.get("tone") or ("coral" if ci == 0 else ("emerald" if ci == 1 else "gold"))).strip().lower()
+                if tone not in ("coral", "emerald", "gold", "sky"):
+                    tone = "gold"
+                cards.append({
+                    "badge": str(cd.get("badge") or (ci + 1)).strip()[:4],
+                    "title": str(cd.get("title") or "").strip()[:48],
+                    "desc": str(cd.get("desc") or "").strip()[:115],
+                    "tone": tone,
+                })
+            clean["nodes"] = nodes or [
+                {"label": "١", "caption": "المحطة الأولى", "alert": "", "kind": "normal"},
+                {"label": "٢", "caption": "المحطة الثانية", "alert": "نقطة الانتباه", "kind": "warn"},
+                {"label": "٣", "caption": "النتيجة", "alert": "", "kind": "gold"},
+            ]
+            clean["cards"] = cards
+        elif sc_type == "pillars":
+            items = []
+            for ii, it in enumerate((sc.get("items") or [])[:4]):
+                if not isinstance(it, dict):
+                    continue
+                items.append({
+                    "icon": str(it.get("icon") or (ii + 1)).strip()[:6],
+                    "title": str(it.get("title") or "").strip()[:55],
+                    "desc": str(it.get("desc") or "").strip()[:125],
+                })
+            clean["items"] = items or [{"icon": "١", "title": clean["heading"], "desc": narration[:110]}]
+        elif sc_type == "decision_tree":
+            clean["root_label"] = str(sc.get("root_label") or clean["heading"]).strip()[:85]
+            for key, def_lbl in (("branch_a", "المسار الأول"), ("branch_b", "المسار الثاني")):
+                br = sc.get(key) if isinstance(sc.get(key), dict) else {}
+                pts = [str(p).strip()[:125] for p in (br.get("points") or [])[:4] if str(p).strip()]
+                clean[key] = {
+                    "label": str(br.get("label") or def_lbl).strip()[:50],
+                    "badge": str(br.get("badge") or "").strip()[:38],
+                    "points": pts or ["تفصيل المسار"],
+                }
+        elif sc_type == "examples":
+            cases = []
+            for cs in (sc.get("cases") or [])[:4]:
+                if not isinstance(cs, dict):
+                    continue
+                tag = str(cs.get("tag") or "neutral").strip().lower()
+                if tag not in ("a", "b", "neutral"):
+                    tag = "neutral"
+                cases.append({
+                    "case": str(cs.get("case") or "").strip()[:115],
+                    "ruling": str(cs.get("ruling") or "").strip()[:55],
+                    "tag": tag,
+                })
+            clean["cases"] = cases or [{"case": clean["heading"], "ruling": "الحكم المقرر", "tag": "a"}]
+        elif sc_type == "steps":
+            steps = []
+            for si, st in enumerate((sc.get("steps") or [])[:4]):
+                if not isinstance(st, dict):
+                    continue
+                steps.append({
+                    "step": str(st.get("step") or (si + 1)).strip()[:6],
+                    "title": str(st.get("title") or "").strip()[:52],
+                    "desc": str(st.get("desc") or "").strip()[:115],
+                })
+            clean["steps"] = steps or [{"step": "١", "title": clean["heading"], "desc": narration[:100]}]
+        elif sc_type == "quote_outro":
+            clean["quote"] = str(sc.get("quote") or "").strip()[:180]
+            clean["rule_a"] = str(sc.get("rule_a") or "").strip()[:95]
+            clean["rule_b"] = str(sc.get("rule_b") or "").strip()[:95]
+            clean["rule_summary"] = str(sc.get("rule_summary") or "").strip()[:200]
+            clean["sources"] = [str(s).strip()[:75] for s in (sc.get("sources") or [])[:4] if str(s).strip()]
+
+        scenes.append(clean)
+
+    if not scenes:
+        return build_sujud_studio_script()
+
+    cursor = 0.0
+    for sc in scenes:
+        sc["start_sec"] = round(cursor, 2)
+        cursor += float(sc["duration"])
+        sc["end_sec"] = round(cursor, 2)
+
+    return {
+        "title": title,
+        "discipline": discipline,
+        "total_duration": round(cursor, 2),
+        "scenes": scenes,
+    }
+
+
+def build_sujud_studio_script() -> Dict[str, Any]:
+    """نموذج استوديوي مدمج لبرنامج «سجود السهو: قبل السلام وبعده» بمخطط الركعات والميزان الفقهي."""
+    raw = {
+        "title": "سجود السهو في الصلاة: قبل السلام وبعده",
+        "discipline": "الفقه المقارن · العبادات",
+        "scenes": [
+            {
+                "type": "title",
+                "badge": "برنامج تعليمي فقهي مرئي · Motions Lab",
+                "heading": "سجود السهو في الصلاة",
+                "subtitle": "خريطة بصرية حركية لضابط الحالات الموجبة للسجود قبل السلام أو بعده",
+                "tag": "خلاصة محرّرة من أمهات الفقه والحديث",
+                "pill_a": "✓ قبل السلام · جبرٌ للنقص",
+                "pill_b": "✓ بعد السلام · ترغيمٌ للزيادة",
+                "narration": "في هذا العرض المرئي نضبط حالات سجود السهو في الصلاة بأيسر خريطة: متى يكون قبل السلام ومتى يكون بعده.",
+                "duration": 4.8,
+            },
+            {
+                "type": "visual_timeline",
+                "heading": "كيف يقع السهو داخل ركعات الصلاة؟",
+                "subtitle": "رسم حركي حيّ للأسباب الثلاثة الموجبة لسجود السهو",
+                "nodes": [
+                    {"label": "١", "caption": "الركعة الأولى", "alert": "", "kind": "normal"},
+                    {"label": "٢", "caption": "الركعة الثانية", "alert": "نسيان التشهد الأول (−)", "kind": "warn"},
+                    {"label": "٣", "caption": "الركعة الثالثة", "alert": "شك: ٣ أم ٤ ؟", "kind": "gold"},
+                    {"label": "٤", "caption": "الركعة الرابعة", "alert": "", "kind": "normal"},
+                    {"label": "٥!", "caption": "ركعة زائدة (+)", "alert": "زيادة ركعة سهوًا (+)", "kind": "danger"},
+                ],
+                "cards": [
+                    {"badge": "+", "title": "١. الزيادة", "desc": "زيادة ركعة أو ركوع أو سجود أو سلام قبل التمام سهوًا", "tone": "coral"},
+                    {"badge": "−", "title": "٢. النقص", "desc": "ترك واجب من واجبات الصلاة كالتشهد الأول نسيانًا", "tone": "emerald"},
+                    {"badge": "؟", "title": "٣. الشك", "desc": "التردد بين الأقل والأكثر: هل صلى ثلاثًا أم أربعًا؟", "tone": "gold"},
+                ],
+                "narration": "تأمل مسار الصلاة: يقع السهو لأحد ثلاثة أسباب: زيادة ركعة أو فعل سهوًا، أو نقص بترك واجب كالتشهد الأول، أو الشك في عدد الركعات.",
+                "duration": 6.8,
+            },
+            {
+                "type": "decision_tree",
+                "heading": "الميزان الجامع: قبل السلام أم بعد السلام؟",
+                "root_label": "تحديد موضع سجدتي السهو على الراجح التفصيلي",
+                "branch_a": {
+                    "label": "قبل السلام",
+                    "badge": "جبرٌ للنقص",
+                    "points": [
+                        "النقص: كنسيان التشهد الأول (حديث ابن بحينة)",
+                        "الشك بلا ترجيح: يبني على الأقل ثم يسجد قبل السلام",
+                        "اجتماع زيادة ونقص في صلاة واحدة (تغليبًا للنقص)",
+                    ],
+                },
+                "branch_b": {
+                    "label": "بعد السلام",
+                    "badge": "ترغيمٌ للزيادة",
+                    "points": [
+                        "الزيادة المحضة: كصلاة الظهر خمسًا (حديث ابن مسعود)",
+                        "السلام قبل إتمام الصلاة ثم البناء عليها (حديث ذي اليدين)",
+                        "الشك مع غلبة الظن (التحري): يعمل بالأغلب ويسجد بعد السلام",
+                    ],
+                },
+                "narration": "الميزان الجامع واضح جدًا: يكون قبل السلام عند النقص والشك بلا ترجيح جبرًا للنقص، ويكون بعد السلام عند الزيادة المحضة والشك مع غلبة الظن ترغيمًا للشيطان.",
+                "duration": 8.2,
+            },
+            {
+                "type": "examples",
+                "heading": "تطبيقات عملية فورية",
+                "cases": [
+                    {"case": "قام للركعة الثالثة ونسي التشهد الأول", "ruling": "✓ قبل السلام", "tag": "a"},
+                    {"case": "صلى الظهر خمس ركعات سهوًا وتذكّر بعد السلام", "ruling": "✓ بعد السلام", "tag": "b"},
+                    {"case": "شك هل صلى ثلاثًا أم أربعًا ولم يغلب على ظنه شيء", "ruling": "✓ يبني على ٣ · قبل السلام", "tag": "a"},
+                    {"case": "شك ثم غلب على ظنه أنها أربع فأتمّ صلاته", "ruling": "✓ يعمل بالأغلب · بعد السلام", "tag": "b"},
+                ],
+                "narration": "وهذه أربع حالات يومية: نسيان التشهد الأول قبل السلام، وزيادة ركعة بعد السلام، والشك بلا ترجيح يبني على الأقل قبل السلام، والشك مع غلبة الظن يعمل بالأغلب بعد السلام.",
+                "duration": 6.4,
+            },
+            {
+                "type": "quote_outro",
+                "heading": "القاعدة الحافظة لسجود السهو",
+                "quote": "«ما كان عن نقص أو بناء على اليقين فقبل السلام؛ وما كان عن زيادة أو تحرٍّ فبعد السلام»",
+                "rule_a": "النقصُ والبناءُ على اليقين ⬅ قبل السلام",
+                "rule_b": "والزيادةُ والتحرّي (غلبة الظن) ⬅ بعد السلام",
+                "rule_summary": "وفي الأمر سعة عند أكثر العلماء، والأكمل اتباع السنة النبوية في موضع كل سبب.",
+                "sources": ["صحيح البخاري · كتاب السهو", "صحيح مسلم · باب السهو", "المغني لابن قدامة"],
+                "narration": "احفظ القاعدة بجملتين: النقص والبناء على اليقين قبل السلام، والزيادة والتحري بعد السلام.",
+                "duration": 4.8,
+            },
+        ],
+    }
+    return validate_studio_script(raw)
+
+
+def _compute_studio_sfx_cues(script: Dict[str, Any]) -> List[Tuple[float, str]]:
+    """استخراج جدول زمني دقيق للمؤثرات الصوتية متزامن مع كل حركة GSAP في الاستوديو."""
+    cues: List[Tuple[float, str]] = []
+    for sc in script.get("scenes") or []:
+        st = float(sc.get("start_sec") or 0.0)
+        sc_type = str(sc.get("type") or "")
+        cues.append((round(st + 0.05, 3), "whoosh"))
+        if sc_type == "title":
+            cues.extend([(round(st + 0.42, 3), "pop"), (round(st + 0.72, 3), "sparkle"), (round(st + 1.15, 3), "arrow")])
+        elif sc_type == "visual_timeline":
+            cues.append((round(st + 0.55, 3), "arrow"))
+            for i in range(len(sc.get("nodes") or [])):
+                cues.append((round(st + 0.90 + i * 0.45, 3), "pop"))
+            for i in range(len(sc.get("cards") or [])):
+                cues.append((round(st + 1.80 + i * 0.55, 3), "stamp"))
+        elif sc_type == "decision_tree":
+            cues.extend([
+                (round(st + 0.55, 3), "arrow"), (round(st + 1.10, 3), "stamp"),
+                (round(st + 2.40, 3), "arrow"), (round(st + 2.95, 3), "stamp"),
+            ])
+        elif sc_type == "examples":
+            for i in range(len(sc.get("cases") or [])):
+                b = st + 0.35 + i * 0.78
+                cues.extend([(round(b, 3), "pop"), (round(b + 0.20, 3), "arrow"), (round(b + 0.38, 3), "stamp")])
+        elif sc_type == "steps":
+            cues.append((round(st + 0.35, 3), "arrow"))
+            for i in range(len(sc.get("steps") or [])):
+                cues.append((round(st + 0.50 + i * 0.52, 3), "pop"))
+        elif sc_type == "pillars":
+            for i in range(len(sc.get("items") or [])):
+                cues.append((round(st + 0.45 + i * 0.48, 3), "pop"))
+        else:
+            cues.extend([(round(st + 0.30, 3), "sparkle"), (round(st + 0.75, 3), "stamp"), (round(st + 1.15, 3), "stamp")])
+    cues.sort(key=lambda x: x[0])
+    return cues
+
+
+def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int, is_vertical: bool) -> Tuple[str, str]:
+    """توليد HTML وخط GSAP حتمي كامل لكل فصل داخل تركيبة HyperFrames."""
+    cid = f"ch{idx + 1}"
+    st = float(sc.get("start_sec") or 0.0)
+    dur = float(sc.get("duration") or 5.0)
+    sc_type = sc.get("type") or "pillars"
+    is_last = (idx == total_scenes - 1)
+    exit_t = round(st + max(0.8, dur - 0.38), 3)
+
+    js: List[str] = []
+    if idx > 0:
+        js.append(f'pulseTransition({st:.2f}, {"true" if idx == 1 else "false"});')
+        js.append(f'switchHud({idx}, {idx + 1}, {st:.2f});')
+        js.append(f'tl.fromTo("#{cid}", {{ opacity: 0, scale: 0.94 }}, {{ opacity: 1, scale: 1, duration: 0.46, ease: "power3.out" }}, {st:.2f});')
+    else:
+        js.append(f'tl.set("#{cid}", {{ opacity: 1 }}, 0);')
+
+    html = ""
+    if sc_type == "title":
+        pill_a = sc.get("pill_a") or ""
+        pill_b = sc.get("pill_b") or ""
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="c1-wrap">
+      <div class="seal-wrap" id="{cid}_seal">
+        <svg class="seal-svg" viewBox="0 0 220 220">
+          <circle id="{cid}_so" cx="110" cy="110" r="100" fill="none" stroke="var(--gold)" stroke-width="3.5" stroke-dasharray="14 10" opacity="0.85"/>
+          <circle id="{cid}_si" cx="110" cy="110" r="78" fill="none" stroke="var(--emerald)" stroke-width="3" stroke-dasharray="28 12" opacity="0.8"/>
+        </svg>
+        <div class="seal-core">✦</div>
+      </div>
+      <div class="c1-kicker" id="{cid}_k">{_esc(sc.get("badge") or "برنامج تعليمي مرئي")}</div>
+      <div class="mask-line"><h1 class="c1-title" id="{cid}_t">{_esc(sc.get("heading"))}</h1></div>
+      <svg width="460" height="22" viewBox="0 0 460 22" style="overflow:visible;">
+        <path id="{cid}_rib" d="M20 11 Q230 24 440 11" fill="none" stroke="var(--gold)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="440" stroke-dashoffset="440"/>
+      </svg>
+      {f'<p class="c1-sub" id="{cid}_sub">{_esc(sc.get("subtitle"))}</p>' if sc.get("subtitle") else ''}
+      <div class="c1-pills" id="{cid}_pills">
+        {f'<div class="c1-pill">{_esc(pill_a)}</div>' if pill_a else f'<div class="c1-pill">✦ {_esc(sc.get("tag") or "عرض علمي موثّق")}</div>'}
+        {f'<div class="c1-pill sky">{_esc(pill_b)}</div>' if pill_b else ''}
+      </div>
+    </div>
+  </section>"""
+        js.extend([
+            f'tl.from("#{cid}_seal", {{ scale: 0.3, opacity: 0, duration: 0.72, ease: "back.out(1.8)" }}, {st + 0.08:.2f});',
+            f'tl.to("#{cid}_so", {{ rotation: 160, svgOrigin: "110 110", duration: {dur:.2f}, ease: "none" }}, {st:.2f});',
+            f'tl.to("#{cid}_si", {{ rotation: -210, svgOrigin: "110 110", duration: {dur:.2f}, ease: "none" }}, {st:.2f});',
+            f'tl.from("#{cid}_k", {{ y: 24, opacity: 0, duration: 0.45, ease: "power3.out" }}, {st + 0.40:.2f});',
+            f'tl.from("#{cid}_t", {{ y: 110, opacity: 0, duration: 0.68, ease: "expo.out" }}, {st + 0.66:.2f});',
+            f'tl.to("#{cid}_rib", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.65, ease: "power2.out" }}, {st + 1.05:.2f});',
+            f'if (document.getElementById("{cid}_sub")) tl.from("#{cid}_sub", {{ y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }}, {st + 1.32:.2f});',
+            f'tl.from("#{cid}_pills .c1-pill", {{ scale: 0.75, opacity: 0, y: 18, duration: 0.48, stagger: 0.22, ease: "back.out(1.7)" }}, {st + 1.72:.2f});',
+        ])
+
+    elif sc_type == "visual_timeline":
+        nodes = sc.get("nodes") or []
+        cards = sc.get("cards") or []
+        n = max(1, len(nodes))
+        svg_nodes = []
+        x_start, x_end = (1420, 140) if not is_vertical else (820, 140)
+        xs = [x_start - (i * (x_start - x_end) / max(1, n - 1)) for i in range(n)]
+        rail_len = abs(x_start - x_end)
+        for ni, nd in enumerate(nodes):
+            cx = round(xs[ni], 1)
+            kind = nd.get("kind") or "normal"
+            col = "#fb7185" if kind == "danger" else ("#f0c969" if kind == "gold" else "#10b981")
+            fill_c = "rgba(251,113,133,0.24)" if kind == "danger" else ("rgba(240,201,105,0.20)" if kind == "gold" else "#082923")
+            dash = ' stroke-dasharray="8 6"' if kind == "warn" else ""
+            svg_nodes.append(f"""
+        <g id="{cid}_nd{ni}" transform="translate({cx},148)" opacity="0">
+          <circle r="36" fill="{fill_c}" stroke="{col}" stroke-width="4.5"{dash}/>
+          <text y="11" text-anchor="middle" fill="#f8faf8" font-size="27" font-weight="900">{_esc(nd.get("label"))}</text>
+          <text y="72" text-anchor="middle" fill="#b5d1c8" font-size="22" font-weight="800">{_esc(nd.get("caption"))}</text>
+        </g>""")
+            if nd.get("alert"):
+                bx = max(12, min(1290, cx - 132))
+                svg_nodes.append(f"""
+        <g id="{cid}_al{ni}" opacity="0">
+          <rect x="{bx:.1f}" y="18" width="264" height="54" rx="27" fill="rgba(4,24,20,0.92)" stroke="{col}" stroke-width="3"/>
+          <text x="{bx + 132:.1f}" y="53" text-anchor="middle" fill="{col}" font-size="22" font-weight="900">{_esc(nd.get("alert"))}</text>
+          <line x1="{cx}" y1="72" x2="{cx}" y2="108" stroke="{col}" stroke-width="3.5" stroke-dasharray="6 5"/>
+        </g>""")
+
+        cards_html = "".join(f"""
+      <div class="cause-card c-{_esc(cd.get("tone") or "gold")}" id="{cid}_cd{ci}">
+        <div class="cause-badge">{_esc(cd.get("badge") or (ci + 1))}</div>
+        <div><h3>{_esc(cd.get("title"))}</h3><p>{_esc(cd.get("desc"))}</p></div>
+      </div>""" for ci, cd in enumerate(cards))
+
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="sec-hd" id="{cid}_hd">
+      <h2>{_esc(sc.get("heading"))}</h2>
+      {f'<p>{_esc(sc.get("subtitle"))}</p>' if sc.get("subtitle") else ''}
+    </div>
+    <div class="prayer-stage" id="{cid}_stg">
+      <svg class="prayer-track-svg" viewBox="0 0 1560 250">
+        <line x1="{x_start}" y1="148" x2="{x_end}" y2="148" stroke="rgba(240,201,105,0.22)" stroke-width="10" stroke-linecap="round"/>
+        <path id="{cid}_rail" d="M{x_start} 148 L{x_end} 148" fill="none" stroke="var(--emerald)" stroke-width="8" stroke-linecap="round" stroke-dasharray="{rail_len:.0f}" stroke-dashoffset="{rail_len:.0f}"/>
+        {"".join(svg_nodes)}
+      </svg>
+    </div>
+    {f'<div class="causes-cards">{cards_html}</div>' if cards_html else ''}
+  </section>"""
+        js.extend([
+            f'tl.from("#{cid}_hd", {{ y: -22, opacity: 0, duration: 0.42 }}, {st + 0.12:.2f});',
+            f'tl.from("#{cid}_stg", {{ y: 26, opacity: 0, duration: 0.48, ease: "power3.out" }}, {st + 0.28:.2f});',
+            f'tl.to("#{cid}_rail", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 1.45, ease: "power2.inOut" }}, {st + 0.55:.2f});',
+        ])
+        for ni, nd in enumerate(nodes):
+            t_n = st + 0.65 + ni * 0.36
+            js.append(f'tl.to("#{cid}_nd{ni}", {{ opacity: 1, duration: 0.35, ease: "back.out(1.8)" }}, {t_n:.2f});')
+            if nd.get("alert"):
+                js.append(f'tl.to("#{cid}_al{ni}", {{ opacity: 1, duration: 0.40, ease: "back.out(1.6)" }}, {t_n + 0.22:.2f});')
+        for ci in range(len(cards)):
+            js.append(f'tl.from("#{cid}_cd{ci}", {{ y: 34, opacity: 0, scale: 0.92, duration: 0.46, ease: "back.out(1.5)" }}, {st + 1.65 + ci * 0.52:.2f});')
+
+    elif sc_type == "decision_tree":
+        ba = sc.get("branch_a") or {}
+        bb = sc.get("branch_b") or {}
+        pts_a = "".join(f'<div class="dt-item" id="{cid}_pa{i}"><span class="dt-check">✓</span><span>{_esc(p)}</span></div>' for i, p in enumerate(ba.get("points") or []))
+        pts_b = "".join(f'<div class="dt-item" id="{cid}_pb{i}"><span class="dt-check">✓</span><span>{_esc(p)}</span></div>' for i, p in enumerate(bb.get("points") or []))
+        pill_a = _esc(ba.get("badge") or ba.get("label") or "المسار الأول")
+        pill_b = _esc(bb.get("badge") or bb.get("label") or "المسار الثاني")
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="sec-hd" id="{cid}_hd" style="margin-bottom:14px;"><h2>{_esc(sc.get("heading"))}</h2></div>
+    <div class="balance-wrap">
+      <svg class="balance-svg" viewBox="0 0 1700 220">
+        <g transform="translate(850, 40)">
+          <line x1="0" y1="0" x2="0" y2="54" stroke="var(--gold)" stroke-width="5" stroke-linecap="round"/>
+          <circle cx="0" cy="0" r="11" fill="var(--gold)"/>
+          <g id="{cid}_beam">
+            <line x1="-150" y1="12" x2="150" y2="12" stroke="var(--gold)" stroke-width="6" stroke-linecap="round"/>
+            <circle cx="150" cy="12" r="13" fill="var(--emerald)"/>
+            <circle cx="-150" cy="12" r="13" fill="var(--sky)"/>
+          </g>
+        </g>
+        <path id="{cid}_pA" d="M850 94 C850 168, 1275 116, 1275 202" fill="none" stroke="var(--emerald)" stroke-width="7" stroke-linecap="round" stroke-dasharray="560" stroke-dashoffset="560"/>
+        <polygon id="{cid}_aA" points="1275,218 1258,192 1292,192" fill="var(--emerald)" opacity="0"/>
+        <path id="{cid}_pB" d="M850 94 C850 168, 425 116, 425 202" fill="none" stroke="var(--sky)" stroke-width="7" stroke-linecap="round" stroke-dasharray="560" stroke-dashoffset="560"/>
+        <polygon id="{cid}_aB" points="425,218 408,192 442,192" fill="var(--sky)" opacity="0"/>
+        <g id="{cid}_plA" opacity="0">
+          <rect x="1025" y="112" width="260" height="50" rx="25" fill="var(--card-dark)" stroke="var(--emerald)" stroke-width="3"/>
+          <text x="1155" y="145" text-anchor="middle" fill="#34d399" font-size="24" font-weight="900">✦ {pill_a} ✦</text>
+        </g>
+        <g id="{cid}_plB" opacity="0">
+          <rect x="415" y="112" width="260" height="50" rx="25" fill="var(--card-dark)" stroke="var(--sky)" stroke-width="3"/>
+          <text x="545" y="145" text-anchor="middle" fill="#7dd3fc" font-size="24" font-weight="900">✦ {pill_b} ✦</text>
+        </g>
+      </svg>
+      <div class="dt-grid">
+        <div class="dt-panel p-before" id="{cid}_brA">
+          <div class="dt-head"><div class="dt-title">✦ {_esc(ba.get("label"))}</div><span class="dt-tag">{len(ba.get("points") or [])} نقاط</span></div>
+          {pts_a}
+        </div>
+        <div class="dt-panel p-after" id="{cid}_brB">
+          <div class="dt-head"><div class="dt-title">✦ {_esc(bb.get("label"))}</div><span class="dt-tag">{len(bb.get("points") or [])} نقاط</span></div>
+          {pts_b}
+        </div>
+      </div>
+    </div>
+  </section>"""
+        js.extend([
+            f'tl.from("#{cid}_hd", {{ y: -22, opacity: 0, duration: 0.42 }}, {st + 0.12:.2f});',
+            f'tl.to("#{cid}_beam", {{ rotation: 8, svgOrigin: "0 12", duration: 0.65, ease: "power2.inOut" }}, {st + 0.45:.2f});',
+            f'tl.to("#{cid}_pA", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.72, ease: "power2.out" }}, {st + 0.55:.2f});',
+            f'tl.to("#{cid}_aA", {{ opacity: 1, duration: 0.22 }}, {st + 1.15:.2f});',
+            f'tl.to("#{cid}_plA", {{ opacity: 1, duration: 0.38, ease: "back.out(1.7)" }}, {st + 1.00:.2f});',
+            f'tl.from("#{cid}_brA", {{ y: 36, scale: 0.93, opacity: 0, duration: 0.52, ease: "back.out(1.5)" }}, {st + 1.20:.2f});',
+            f'tl.from("#{cid}_brA .dt-item", {{ x: 34, opacity: 0, duration: 0.40, stagger: 0.26, ease: "power3.out" }}, {st + 1.48:.2f});',
+            f'tl.to("#{cid}_beam", {{ rotation: -8, svgOrigin: "0 12", duration: 0.70, ease: "power2.inOut" }}, {st + 2.35:.2f});',
+            f'tl.to("#{cid}_pB", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.72, ease: "power2.out" }}, {st + 2.48:.2f});',
+            f'tl.to("#{cid}_aB", {{ opacity: 1, duration: 0.22 }}, {st + 3.08:.2f});',
+            f'tl.to("#{cid}_plB", {{ opacity: 1, duration: 0.38, ease: "back.out(1.7)" }}, {st + 2.95:.2f});',
+            f'tl.from("#{cid}_brB", {{ y: 36, scale: 0.93, opacity: 0, duration: 0.52, ease: "back.out(1.5)" }}, {st + 3.15:.2f});',
+            f'tl.from("#{cid}_brB .dt-item", {{ x: -34, opacity: 0, duration: 0.40, stagger: 0.26, ease: "power3.out" }}, {st + 3.42:.2f});',
+            f'tl.to("#{cid}_beam", {{ rotation: 0, svgOrigin: "0 12", duration: 0.55, ease: "elastic.out(1, 0.5)" }}, {st + 4.55:.2f});',
+        ])
+
+    elif sc_type == "examples":
+        rows_html = []
+        for ci, c in enumerate(sc.get("cases") or []):
+            tag = c.get("tag") or "neutral"
+            col = "var(--emerald)" if tag == "a" else ("var(--sky)" if tag == "b" else "var(--gold)")
+            st_cls = "st-a" if tag == "a" else ("st-b" if tag == "b" else "st-n")
+            rows_html.append(f"""
+      <div class="quiz-row" id="{cid}_r{ci}">
+        <div class="quiz-bubble"><span class="quiz-num">{ci + 1}</span><div class="quiz-text">{_esc(c.get("case"))}</div></div>
+        <svg class="quiz-arrow" viewBox="0 0 160 54">
+          <path id="{cid}_ap{ci}" d="M152 27 L22 27" stroke="{col}" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="140" stroke-dashoffset="140"/>
+          <polygon id="{cid}_ah{ci}" points="6,27 30,14 30,40" fill="{col}" opacity="0"/>
+        </svg>
+        <div class="quiz-stamp {st_cls}" id="{cid}_st{ci}">{_esc(c.get("ruling"))}</div>
+      </div>""")
+            base = st + 0.35 + ci * 0.78
+            js.extend([
+                f'tl.from("#{cid}_r{ci} .quiz-bubble", {{ x: 56, opacity: 0, duration: 0.36, ease: "power3.out" }}, {base:.2f});',
+                f'tl.to("#{cid}_ap{ci}", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.32, ease: "power2.out" }}, {base + 0.18:.2f});',
+                f'tl.to("#{cid}_ah{ci}", {{ opacity: 1, duration: 0.18 }}, {base + 0.38:.2f});',
+                f'tl.from("#{cid}_st{ci}", {{ scale: 0.68, opacity: 0, duration: 0.40, ease: "back.out(2)" }}, {base + 0.36:.2f});',
+            ])
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="sec-hd" id="{cid}_hd"><h2>{_esc(sc.get("heading"))}</h2></div>
+    <div class="quiz-list">{"".join(rows_html)}</div>
+  </section>"""
+        js.insert(1, f'tl.from("#{cid}_hd", {{ y: -22, opacity: 0, duration: 0.4 }}, {st + 0.1:.2f});')
+
+    elif sc_type in ("pillars", "steps"):
+        items = sc.get("items") if sc_type == "pillars" else sc.get("steps")
+        items = items or []
+        cards_html = "".join(f"""
+      <div class="pillar-st-card" id="{cid}_it{i}">
+        <div class="pillar-st-num">{_esc(it.get("icon") or it.get("step") or (i + 1))}</div>
+        <h3>{_esc(it.get("title"))}</h3>
+        <p>{_esc(it.get("desc"))}</p>
+      </div>""" for i, it in enumerate(items))
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="sec-hd" id="{cid}_hd"><h2>{_esc(sc.get("heading"))}</h2></div>
+    <svg class="studio-wave-svg" viewBox="0 0 1600 90">
+      <path id="{cid}_wv" d="M1480 56 C1200 10, 1000 84, 800 44 C600 6, 400 84, 120 44" fill="none" stroke="var(--gold)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="1550" stroke-dashoffset="1550"/>
+    </svg>
+    <div class="pillar-st-grid" style="grid-template-columns:repeat({max(1, min(4, len(items)))}, 1fr);">{cards_html}</div>
+  </section>"""
+        js.extend([
+            f'tl.from("#{cid}_hd", {{ y: -22, opacity: 0, duration: 0.42 }}, {st + 0.12:.2f});',
+            f'tl.to("#{cid}_wv", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 1.2, ease: "power2.out" }}, {st + 0.25:.2f});',
+            f'tl.from("#{cid} .pillar-st-card", {{ y: 40, scale: 0.9, opacity: 0, duration: 0.48, stagger: 0.42, ease: "back.out(1.6)" }}, {st + 0.42:.2f});',
+        ])
+
+    else:  # quote_outro
+        srcs = "".join(f'<span class="src-chip">📚 {_esc(s)}</span>' for s in (sc.get("sources") or []))
+        rule_a = sc.get("rule_a") or ""
+        rule_b = sc.get("rule_b") or ""
+        rules_block = ""
+        if rule_a or rule_b:
+            rules_block = f"""
+      <div class="outro-rules">
+        {f'<div class="rule-line r-a" id="{cid}_ra">{_esc(rule_a)}</div>' if rule_a else ''}
+        {f'<div class="rule-line r-b" id="{cid}_rb">{_esc(rule_b)}</div>' if rule_b else ''}
+      </div>"""
+        elif sc.get("quote"):
+            rules_block = f'<div class="outro-quote" id="{cid}_ra">{_esc(sc.get("quote"))}</div>'
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="outro-card" id="{cid}_box">
+      <div class="outro-pill" id="{cid}_pl">✦ {_esc(sc.get("heading") or "الخلاصة الحافظة")} ✦</div>
+      {rules_block}
+      {f'<div class="outro-sum" id="{cid}_sm">{_esc(sc.get("rule_summary"))}</div>' if sc.get("rule_summary") else ''}
+      {f'<div class="outro-srcs" id="{cid}_sr">{srcs}</div>' if srcs else ''}
+    </div>
+  </section>"""
+        js.extend([
+            f'tl.from("#{cid}_pl", {{ y: -22, opacity: 0, duration: 0.42 }}, {st + 0.20:.2f});',
+            f'if (document.getElementById("{cid}_ra")) tl.from("#{cid}_ra", {{ x: 60, opacity: 0, duration: 0.5, ease: "back.out(1.4)" }}, {st + 0.45:.2f});',
+            f'if (document.getElementById("{cid}_rb")) tl.from("#{cid}_rb", {{ x: -60, opacity: 0, duration: 0.5, ease: "back.out(1.4)" }}, {st + 0.80:.2f});',
+            f'if (document.getElementById("{cid}_sm")) tl.from("#{cid}_sm", {{ y: 20, opacity: 0, duration: 0.45 }}, {st + 1.05:.2f});',
+            f'tl.from("#{cid}_sr .src-chip", {{ scale: 0.75, opacity: 0, duration: 0.38, stagger: 0.16, ease: "back.out(1.7)" }}, {st + 1.25:.2f});',
+        ])
+
+    if not is_last:
+        js.append(f'tl.to("#{cid}", {{ scale: 1.06, opacity: 0, duration: 0.36, ease: "power2.in" }}, {exit_t:.2f});')
+
+    return html, "\n".join(js)
+
+
+def build_hyperframes_project(
+    script: Dict[str, Any],
+    project_dir: Path,
+    aspect: str = "16:9",
+    theme: str = "emerald_gold",
+    narration_audio_path: str = "",
+    with_sfx: bool = True,
+) -> Dict[str, Any]:
+    """إنشاء مجلد مشروع HyperFrames كامل (index.html + preview.html + gsap.min.js + sfx.wav + audio)."""
+    project_dir.mkdir(parents=True, exist_ok=True)
+    th = mge.THEMES.get(theme) or mge.THEMES["emerald_gold"]
+    is_vertical = str(aspect or "16:9").strip() == "9:16"
+    w, h = (1080, 1920) if is_vertical else (1920, 1080)
+    scenes = script.get("scenes") or []
+    total_dur = max(3.0, float(script.get("total_duration") or 20.0))
+
+    # 1) نسخ gsap.min.js المحلي
+    gsap_src = find_gsap_js()
+    if gsap_src:
+        shutil.copy2(gsap_src, project_dir / "gsap.min.js")
+
+    # 2) توليد مسار المؤثرات الصوتية الاستوديوية sfx.wav
+    sfx_cues = _compute_studio_sfx_cues(script)
+    has_sfx = False
+    if with_sfx:
+        has_sfx = mge.synthesize_sfx_wav(sfx_cues, total_dur, str(project_dir / "sfx.wav"))
+
+    # 3) نسخ مسار التعليق الصوتي العربي (إن وُجد)
+    has_narration = False
+    narr_filename = ""
+    if narration_audio_path and os.path.exists(narration_audio_path):
+        ext = Path(narration_audio_path).suffix or ".mp3"
+        narr_filename = f"narration{ext}"
+        shutil.copy2(narration_audio_path, project_dir / narr_filename)
+        has_narration = True
+
+    # 4) بناء المشاهد وخط GSAP الموحّد
+    sections_html: List[str] = []
+    scenes_js: List[str] = []
+    hud_chapters: List[str] = []
+    sub_pills: List[str] = []
+    for idx, sc in enumerate(scenes):
+        sh, sj = _render_scene_html_and_gsap(idx, sc, len(scenes), is_vertical)
+        sections_html.append(sh)
+        scenes_js.append(sj)
+        op = "" if idx == 0 else "opacity:0;"
+        short_hd = (sc.get("heading") or f"مشهد {idx + 1}")[:26]
+        hud_chapters.append(f'<div class="hud-chapter" id="hc{idx + 1}" style="position:absolute;left:0;top:0;white-space:nowrap;{op}">{idx + 1} / {len(scenes)} · {_esc(short_hd)}</div>')
+        narr_txt = (sc.get("narration") or sc.get("heading") or "").strip()[:145]
+        sub_pills.append(f'<span class="sub-pill" id="sub{idx + 1}" style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:92%;{op}">{_esc(narr_txt)}</span>')
+
+    audio_tags = []
+    if has_narration:
+        audio_tags.append(f'<audio id="narrationTrack" src="./{narr_filename}" data-start="0" data-duration="{total_dur:.2f}" data-volume="1.0"></audio>')
+    if has_sfx:
+        sfx_vol = "0.26" if has_narration else "0.86"
+        audio_tags.append(f'<audio id="sfxTrack" src="./sfx.wav" data-start="0" data-duration="{total_dur:.2f}" data-volume="{sfx_vol}"></audio>')
+
+    title_esc = _esc(script.get("title") or "موشن جرافيك استوديوي")
+    disc_esc = _esc(script.get("discipline") or "المغني الإنفوجرافي")
+    gsap_tag = '<script src="./gsap.min.js"></script>' if gsap_src else '<script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>'
+
+    shared_css = f"""
+  :root {{
+    --bg-deep: {th['bg1']};
+    --bg-mid: {th['bg2']};
+    --card: {th['surface']};
+    --card-dark: {th['surface2']};
+    --gold: {th['accent']};
+    --gold-dim: {th['border']};
+    --emerald: {th['branch_a']};
+    --emerald-soft: {th['branch_a_bg']};
+    --sky: {th['branch_b']};
+    --sky-soft: {th['branch_b_bg']};
+    --coral: #fb7185;
+    --coral-soft: rgba(251, 113, 133, 0.18);
+    --text: {th['text']};
+    --muted: {th['muted']};
+  }}
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{
+    width: {w}px; height: {h}px; overflow: hidden;
+    background: var(--bg-deep);
+    font-family: "Cairo", sans-serif;
+    color: var(--text);
+  }}
+  #root {{
+    position: relative; width: {w}px; height: {h}px; overflow: hidden;
+    background: radial-gradient(120% 105% at 80% 14%, var(--bg-mid) 0%, var(--bg-deep) 74%);
+  }}
+  .bg-layer {{ position: absolute; inset: 0; pointer-events: none; }}
+  .bg-grid {{
+    opacity: 0.26;
+    background-image: linear-gradient(var(--gold-dim) 1px, transparent 1px), linear-gradient(90deg, var(--gold-dim) 1px, transparent 1px);
+    background-size: 80px 80px;
+  }}
+  .orb {{ position: absolute; border-radius: 50%; filter: blur(130px); opacity: 0.30; pointer-events: none; }}
+  .orb-gold {{ width: 700px; height: 700px; background: var(--gold); top: -210px; right: -160px; }}
+  .orb-teal {{ width: 660px; height: 660px; background: var(--emerald); bottom: -240px; left: -170px; }}
+  .hud-top {{ position: absolute; top: 32px; left: 56px; right: 56px; z-index: 40; display: flex; align-items: center; justify-content: space-between; }}
+  .hud-brand {{ display: inline-flex; align-items: center; gap: 12px; padding: 10px 24px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 21px; font-weight: 800; color: var(--gold); }}
+  .hud-dot {{ width: 11px; height: 11px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 14px var(--emerald); }}
+  .hud-chapter {{ padding: 9px 22px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 19px; font-weight: 800; color: var(--muted); }}
+  .progress-rail {{ position: absolute; top: 0; right: 0; left: 0; height: 7px; background: rgba(255,255,255,0.08); z-index: 50; }}
+  .progress-fill {{ height: 100%; width: 0%; background: linear-gradient(90deg, var(--sky), var(--emerald), var(--gold)); }}
+  .clip {{ position: absolute; inset: 0; width: {w}px; height: {h}px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: {"120px 44px 110px" if is_vertical else "104px 86px 90px"}; opacity: 0; pointer-events: none; }}
+  .c1-wrap {{ display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px; }}
+  .seal-wrap {{ position: relative; width: 210px; height: 210px; display: flex; align-items: center; justify-content: center; }}
+  .seal-svg {{ position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }}
+  .seal-core {{ width: 92px; height: 92px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 44px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
+  .c1-kicker {{ padding: 11px 32px; border-radius: 999px; background: var(--card); border: 2px solid var(--gold); color: var(--gold); font-size: 26px; font-weight: 800; }}
+  .mask-line {{ overflow: hidden; padding: 6px 12px; }}
+  .c1-title {{ font-size: {"74px" if is_vertical else "92px"}; font-weight: 900; line-height: 1.18; max-width: 1500px; }}
+  .c1-sub {{ font-size: {"30px" if is_vertical else "35px"}; font-weight: 700; color: var(--muted); max-width: 1220px; line-height: 1.5; }}
+  .c1-pills {{ display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }}
+  .c1-pill {{ padding: 13px 30px; border-radius: 999px; font-size: 24px; font-weight: 800; background: var(--card-dark); border: 2px solid var(--emerald); color: var(--emerald); }}
+  .c1-pill.sky {{ border-color: var(--sky); color: var(--sky); }}
+  .sec-hd {{ text-align: center; margin-bottom: 28px; }}
+  .sec-hd h2 {{ font-size: {"46px" if is_vertical else "54px"}; font-weight: 900; }}
+  .sec-hd p {{ font-size: 26px; font-weight: 700; color: var(--muted); margin-top: 8px; }}
+  .prayer-stage {{ width: {"980px" if is_vertical else "1660px"}; background: var(--card-dark); border: 2px solid var(--gold-dim); border-radius: 34px; padding: 44px 42px 38px; }}
+  .prayer-track-svg {{ width: 100%; height: 245px; overflow: visible; display: block; }}
+  .causes-cards {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "repeat(3, 1fr)"}; gap: 26px; margin-top: 24px; width: {"980px" if is_vertical else "1660px"}; }}
+  .cause-card {{ border-radius: 26px; padding: 24px 28px; background: var(--card); border: 2px solid var(--gold-dim); display: flex; align-items: center; gap: 20px; }}
+  .cause-card.c-coral {{ border-color: var(--coral); background: linear-gradient(135deg, var(--coral-soft), var(--card)); }}
+  .cause-card.c-emerald {{ border-color: var(--emerald); background: linear-gradient(135deg, var(--emerald-soft), var(--card)); }}
+  .cause-card.c-gold {{ border-color: var(--gold); }}
+  .cause-badge {{ flex: 0 0 76px; height: 76px; border-radius: 22px; display: flex; align-items: center; justify-content: center; font-size: 38px; font-weight: 900; color: #031512; background: var(--gold); }}
+  .c-coral .cause-badge {{ background: var(--coral); }}
+  .c-emerald .cause-badge {{ background: var(--emerald); }}
+  .cause-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); margin-bottom: 5px; }}
+  .c-coral h3 {{ color: var(--coral); }}
+  .c-emerald h3 {{ color: var(--emerald); }}
+  .cause-card p {{ font-size: 22px; line-height: 1.46; font-weight: 600; }}
+  .balance-wrap {{ width: {"980px" if is_vertical else "1680px"}; display: flex; flex-direction: column; align-items: center; }}
+  .balance-svg {{ width: 100%; height: {"160px" if is_vertical else "215px"}; overflow: visible; display: block; }}
+  .dt-grid {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"}; gap: {"22px" if is_vertical else "40px"}; width: 100%; }}
+  .dt-panel {{ border-radius: 32px; padding: 30px 34px; background: var(--card); border: 2.5px solid var(--gold-dim); }}
+  .dt-panel.p-before {{ border-color: var(--emerald); background: linear-gradient(180deg, var(--emerald-soft), var(--card)); }}
+  .dt-panel.p-after {{ border-color: var(--sky); background: linear-gradient(180deg, var(--sky-soft), var(--card)); }}
+  .dt-head {{ display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1.5px dashed rgba(255,255,255,0.18); }}
+  .dt-title {{ font-size: 40px; font-weight: 900; }}
+  .p-before .dt-title {{ color: var(--emerald); }}
+  .p-after .dt-title {{ color: var(--sky); }}
+  .dt-tag {{ padding: 8px 20px; border-radius: 999px; font-size: 21px; font-weight: 800; background: rgba(0,0,0,0.3); }}
+  .dt-item {{ display: flex; align-items: flex-start; gap: 16px; padding: 13px 16px; border-radius: 16px; margin-bottom: 12px; background: rgba(2,16,13,0.4); font-size: 26px; font-weight: 700; line-height: 1.45; }}
+  .dt-check {{ flex: 0 0 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 900; color: #031512; }}
+  .p-before .dt-check {{ background: var(--emerald); }}
+  .p-after .dt-check {{ background: var(--sky); }}
+  .quiz-list {{ width: {"980px" if is_vertical else "1660px"}; display: flex; flex-direction: column; gap: 20px; }}
+  .quiz-row {{ display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-direction: {"column" if is_vertical else "row"}; align-items: {"stretch" if is_vertical else "center"}; }}
+  .quiz-bubble {{ position: relative; flex: 1; background: var(--card); border: 2px solid var(--gold-dim); border-radius: 26px; padding: 22px 30px; display: flex; align-items: center; gap: 20px; }}
+  .quiz-num {{ flex: 0 0 50px; height: 50px; border-radius: 50%; background: var(--card-dark); border: 2px solid var(--gold); color: var(--gold); font-size: 25px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
+  .quiz-text {{ font-size: 30px; font-weight: 800; }}
+  .quiz-arrow {{ flex: 0 0 150px; width: 150px; height: 50px; overflow: visible; display: {"none" if is_vertical else "block"}; }}
+  .quiz-stamp {{ flex: 0 0 {"auto" if is_vertical else "370px"}; padding: 20px 26px; border-radius: 999px; font-size: 27px; font-weight: 900; text-align: center; }}
+  .quiz-stamp.st-a {{ background: var(--emerald-soft); color: var(--emerald); border: 2.5px solid var(--emerald); }}
+  .quiz-stamp.st-b {{ background: var(--sky-soft); color: var(--sky); border: 2.5px solid var(--sky); }}
+  .quiz-stamp.st-n {{ background: var(--card-dark); color: var(--gold); border: 2.5px solid var(--gold); }}
+  .studio-wave-svg {{ width: {"980px" if is_vertical else "1600px"}; height: 84px; overflow: visible; margin-bottom: 14px; display: {"none" if is_vertical else "block"}; }}
+  .pillar-st-grid {{ display: grid; gap: 26px; width: {"980px" if is_vertical else "1660px"}; }}
+  .pillar-st-card {{ background: var(--card); border: 2px solid var(--gold-dim); border-radius: 28px; padding: 30px 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
+  .pillar-st-num {{ width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 34px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
+  .pillar-st-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); }}
+  .pillar-st-card p {{ font-size: 23px; line-height: 1.5; font-weight: 600; }}
+  .outro-card {{ width: {"980px" if is_vertical else "1560px"}; border-radius: 40px; padding: 54px 66px; background: var(--card); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 28px; }}
+  .outro-pill {{ padding: 11px 34px; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--emerald)); color: #031512; font-size: 26px; font-weight: 900; }}
+  .outro-rules {{ display: flex; flex-direction: column; gap: 18px; width: 100%; }}
+  .rule-line {{ padding: 22px 34px; border-radius: 24px; font-size: {"34px" if is_vertical else "42px"}; font-weight: 900; }}
+  .rule-line.r-a {{ background: var(--emerald-soft); border: 2px solid var(--emerald); }}
+  .rule-line.r-b {{ background: var(--sky-soft); border: 2px solid var(--sky); }}
+  .outro-quote {{ font-size: 40px; font-weight: 900; color: var(--gold); line-height: 1.5; }}
+  .outro-sum {{ font-size: 27px; color: var(--muted); font-weight: 700; max-width: 1180px; }}
+  .outro-srcs {{ display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }}
+  .src-chip {{ padding: 10px 24px; border-radius: 999px; font-size: 22px; font-weight: 800; background: var(--card-dark); border: 1.5px solid var(--gold-dim); color: var(--muted); }}
+  .sub-bar {{ position: absolute; bottom: 26px; left: 70px; right: 70px; z-index: 45; height: 64px; text-align: center; pointer-events: none; }}
+  .sub-pill {{ display: inline-block; padding: 11px 30px; border-radius: 999px; background: rgba(2, 12, 10, 0.84); border: 1.5px solid var(--gold-dim); font-size: {"22px" if is_vertical else "25px"}; font-weight: 800; color: #f8fafc; }}
+  #wipeRing {{ position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; border: 4px solid var(--gold); opacity: 0; pointer-events: none; z-index: 35; }}
+"""
+
+    composition_body = f"""
+<div id="root" data-composition-id="root" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
+  {"".join(audio_tags)}
+  <div class="bg-layer bg-grid"></div>
+  <svg class="bg-layer" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid slice">
+    <defs>
+      <pattern id="starPat" width="160" height="160" patternUnits="userSpaceOnUse">
+        <path d="M80 12 L98 62 L148 80 L98 98 L80 148 L62 98 L12 80 L62 62 Z" fill="none" stroke="rgba(240,201,105,0.06)" stroke-width="1.5"/>
+      </pattern>
+    </defs>
+    <rect width="{w}" height="{h}" fill="url(#starPat)" />
+    <g id="floatBubbles">
+      <circle class="fb" cx="220" cy="920" r="34" fill="rgba(240,201,105,0.10)" />
+      <circle class="fb" cx="540" cy="240" r="22" fill="none" stroke="rgba(16,185,129,0.22)" stroke-width="2.5" />
+      <circle class="fb" cx="1640" cy="840" r="42" fill="rgba(56,189,248,0.10)" />
+      <circle class="fb" cx="1420" cy="190" r="28" fill="none" stroke="rgba(240,201,105,0.20)" stroke-width="2.5" />
+    </g>
+  </svg>
+  <div class="orb orb-gold" id="orbGold"></div>
+  <div class="orb orb-teal" id="orbTeal"></div>
+  <div id="wipeRing"></div>
+  <div class="progress-rail"><div class="progress-fill" id="progFill"></div></div>
+  <div class="hud-top">
+    <div class="hud-brand"><span class="hud-dot"></span> {disc_esc} · HyperFrames Studio</div>
+    <div style="position:relative;min-width:300px;height:48px;">{"".join(hud_chapters)}</div>
+  </div>
+  {"".join(sections_html)}
+  <div class="sub-bar">{"".join(sub_pills)}</div>
+</div>
+<script>
+const tl = gsap.timeline({{ paused: true }});
+tl.to("#progFill", {{ width: "100%", duration: {total_dur:.2f}, ease: "none" }}, 0);
+tl.to("#orbGold", {{ x: -70, y: 42, duration: {total_dur:.2f}, ease: "sine.inOut" }}, 0);
+tl.to("#orbTeal", {{ x: 80, y: -50, duration: {total_dur:.2f}, ease: "sine.inOut" }}, 0);
+tl.to(".fb", {{ y: -140, duration: {total_dur:.2f}, stagger: 0.35, ease: "none" }}, 0);
+function pulseTransition(t, isFirst) {{
+  tl.fromTo("#wipeRing", {{ scale: 0.35, opacity: 0.55 }}, {{ scale: 6.2, opacity: 0, duration: 0.65, ease: "power2.out", immediateRender: !!isFirst }}, t);
+}}
+function switchHud(prevN, nextN, t) {{
+  tl.to(`#hc${{prevN}}`, {{ opacity: 0, duration: 0.2 }}, Math.max(0, t - 0.1));
+  tl.to(`#hc${{nextN}}`, {{ opacity: 1, duration: 0.25 }}, t);
+  tl.to(`#sub${{prevN}}`, {{ opacity: 0, duration: 0.2 }}, Math.max(0, t - 0.1));
+  tl.to(`#sub${{nextN}}`, {{ opacity: 1, duration: 0.25 }}, t);
+}}
+{chr(10).join(scenes_js)}
+window.__timelines = window.__timelines || {{}};
+window.__timelines["root"] = tl;
+</script>"""
+
+    # ملف index.html الخالص لمحرك HyperFrames CLI (0 lint errors)
+    index_html = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title_esc}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet" />
+{gsap_tag}
+<style>{shared_css}</style>
+</head>
+<body>
+{composition_body}
+</body>
+</html>"""
+
+    # ملف preview.html التفاعلي داخل نافذة المحادثة (نفس الخط الزمني GSAP + شريط تشغيل + مزامنة الصوت والمؤثرات!)
+    scene_starts_json = json.dumps([{"t": sc["start_sec"], "h": sc.get("heading", "")} for sc in scenes], ensure_ascii=False)
+    preview_html = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title_esc}</title>
+<link rel="preconnect" href="https://fonts.googleapis.com" />
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet" />
+{gsap_tag}
+<style>
+{shared_css}
+  html, body {{ width: 100%; height: 100%; background: #020a08; display: flex; align-items: center; justify-content: center; }}
+  #stageWrap {{ position: relative; width: 100%; height: 100%; display: flex; align-items: center; justify-content: center; overflow: hidden; }}
+  #root {{ transform-origin: center center; box-shadow: 0 24px 70px rgba(0,0,0,0.55); }}
+  #playerBar {{
+    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 99;
+    display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
+    background: rgba(4, 18, 15, 0.92); border: 1px solid rgba(240, 201, 105, 0.45);
+    border-radius: 999px; padding: 6px 14px; backdrop-filter: blur(10px); max-width: 96vw;
+  }}
+  #playerBar button {{
+    border: 1px solid rgba(255,255,255,0.18); background: rgba(255,255,255,0.08);
+    color: #f8fafc; border-radius: 999px; padding: 4px 11px; font-size: 12.5px; font-weight: 700; cursor: pointer; font-family: inherit;
+  }}
+  #playerBar button.on {{ background: var(--gold); color: #031512; border-color: var(--gold); }}
+  #pScrub {{ width: 130px; accent-color: var(--gold); cursor: pointer; }}
+  #pTime {{ font-size: 12px; color: #cbd5e1; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; }}
+</style>
+</head>
+<body>
+<div id="stageWrap">
+{composition_body}
+</div>
+<div id="playerBar">
+  <button id="pPlay" type="button">⏸ إيقاف</button>
+  <button id="pRestart" type="button">↺ إعادة</button>
+  <button id="pSfx" type="button" class="on">🔔 مؤثرات</button>
+  <input id="pScrub" type="range" min="0" max="{total_dur:.2f}" step="0.05" value="0" />
+  <span id="pTime">0:00 / 0:00</span>
+  <span id="pJumps" style="display:inline-flex;gap:4px;"></span>
+</div>
+<script>
+const TOTAL = {total_dur:.2f};
+const W = {w}, H = {h};
+const JUMPS = {scene_starts_json};
+const rootEl = document.getElementById("root");
+const narrEl = document.getElementById("narrationTrack");
+const sfxEl = document.getElementById("sfxTrack");
+const pPlay = document.getElementById("pPlay");
+const pRestart = document.getElementById("pRestart");
+const pSfx = document.getElementById("pSfx");
+const pScrub = document.getElementById("pScrub");
+const pTime = document.getElementById("pTime");
+const pJumps = document.getElementById("pJumps");
+
+function fit() {{
+  const s = Math.min((window.innerWidth - 8) / W, (window.innerHeight - 8) / H);
+  rootEl.style.transform = `scale(${{s}})`;
+}}
+window.addEventListener("resize", fit); fit();
+
+let sfxOn = true;
+if (sfxEl) sfxEl.volume = narrEl ? 0.28 : 0.86;
+function fmt(s) {{ s = Math.max(0, Math.floor(s)); return `${{Math.floor(s/60)}}:${{(s%60)<10?'0':''}}${{s%60}}`; }}
+
+JUMPS.forEach((j, i) => {{
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = String(i + 1); b.title = j.h;
+  b.onclick = () => seek(j.t + 0.02);
+  pJumps.appendChild(b);
+}});
+
+let playing = true, curT = 0, lastTs = null;
+function syncMedia(playNow) {{
+  if (narrEl) {{
+    try {{ narrEl.currentTime = Math.min(curT, narrEl.duration || curT); }} catch (e) {{}}
+    if (playNow) narrEl.play().catch(() => {{}}); else narrEl.pause();
+  }}
+  if (sfxEl) {{
+    sfxEl.muted = !sfxOn;
+    try {{ sfxEl.currentTime = Math.min(curT, sfxEl.duration || curT); }} catch (e) {{}}
+    if (playNow && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause();
+  }}
+}}
+function seek(t) {{
+  curT = Math.max(0, Math.min(TOTAL, t));
+  tl.time(curT);
+  syncMedia(playing);
+  pScrub.value = String(curT);
+  pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
+}}
+pPlay.onclick = () => {{
+  playing = !playing;
+  if (playing && curT >= TOTAL - 0.05) curT = 0;
+  pPlay.textContent = playing ? "⏸ إيقاف" : "▶ تشغيل";
+  syncMedia(playing);
+  lastTs = null;
+}};
+pRestart.onclick = () => {{ playing = true; pPlay.textContent = "⏸ إيقاف"; seek(0); lastTs = null; }};
+pSfx.onclick = () => {{
+  sfxOn = !sfxOn;
+  pSfx.classList.toggle("on", sfxOn);
+  pSfx.textContent = sfxOn ? "🔔 مؤثرات" : "🔕 صامت";
+  if (sfxEl) {{ sfxEl.muted = !sfxOn; if (playing && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause(); }}
+}};
+pScrub.oninput = () => seek(parseFloat(pScrub.value || "0"));
+
+function tick(ts) {{
+  if (playing) {{
+    if (narrEl && !narrEl.paused && !narrEl.ended && narrEl.currentTime > 0) curT = narrEl.currentTime;
+    else if (lastTs !== null) curT += (ts - lastTs) / 1000;
+    lastTs = ts;
+    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false); }}
+    tl.time(curT);
+    if (document.activeElement !== pScrub) pScrub.value = String(curT);
+    pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
+  }} else {{ lastTs = null; }}
+  requestAnimationFrame(tick);
+}}
+tl.time(0);
+syncMedia(true);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>"""
+
+    (project_dir / "index.html").write_text(index_html, encoding="utf-8")
+    (project_dir / "preview.html").write_text(preview_html, encoding="utf-8")
+
+    return {
+        "project_dir": str(project_dir),
+        "index_html": str(project_dir / "index.html"),
+        "preview_html": str(project_dir / "preview.html"),
+        "width": w,
+        "height": h,
+        "duration": total_dur,
+        "has_sfx": has_sfx,
+        "has_narration": has_narration,
+    }
+
+
+def render_hyperframes_project_to_mp4(
+    project_dir: str,
+    out_mp4_path: str,
+    fps: int = 30,
+    quality: str = "looks",
+    workers: int = 4,
+) -> Dict[str, Any]:
+    """تصيير مشروع HyperFrames إلى فيديو MP4 (Full HD 1080p) بالتوازي عبر GPU + FFmpeg."""
+    cli = find_hyperframes_cli()
+    if not cli:
+        raise RuntimeError("محرك HyperFrames CLI غير مثبّت في web_ui/hyperframes_runtime")
+
+    fps = max(24, min(60, int(fps or 30)))
+    workers = max(1, min(8, int(workers or 4)))
+    q = quality if quality in ("draft", "looks", "delivery", "standard", "high") else "looks"
+    env = os.environ.copy()
+    env["PATH"] = f"/opt/homebrew/bin:/usr/local/bin:{env.get('PATH', '')}"
+
+    t0 = time.time()
+    cmd = [
+        cli, "render",
+        "--quality", q,
+        "--fps", str(fps),
+        "-w", str(workers),
+        "-o", str(out_mp4_path),
+    ]
+    proc = subprocess.run(cmd, cwd=str(project_dir), env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE, timeout=300)
+    elapsed = round(time.time() - t0, 2)
+    if proc.returncode != 0 or not os.path.exists(out_mp4_path):
+        tail = ((proc.stderr or b"") + b"\n" + (proc.stdout or b"")).decode("utf-8", "ignore")[-600:]
+        raise RuntimeError(f"فشل تصيير HyperFrames: {tail}")
+
+    return {
+        "mp4_path": str(out_mp4_path),
+        "size_bytes": os.path.getsize(out_mp4_path),
+        "fps": fps,
+        "quality": q,
+        "render_sec": elapsed,
+        "engine": "hyperframes",
+    }

@@ -53,6 +53,8 @@ models/local/
 Thumbs.db
 tmp/
 .tempmediaStorage/
+node_modules/
+web_ui/hyperframes_runtime/node_modules/
 
 # ملفات النسخ الاحتياطي ومرفوعات المستخدم والبيانات المؤقتة
 web_ui/backups/
