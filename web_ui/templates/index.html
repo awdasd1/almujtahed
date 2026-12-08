@@ -28,7 +28,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.21 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.22 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3473,6 +3473,7 @@
                             <label class="design-kind-item"><input type="radio" name="designPublishProvider" value="ayrshare"><span>Ayrshare (خيار بديل)</span></label>
                         </div>
                         <img class="design-publish-thumb" id="designPublishImg" alt="التصميم المراد نشره">
+                        <video id="designPublishVideo" controls playsinline hidden style="width:100%;max-height:240px;border-radius:8px;background:#000;margin:6px 0;"></video>
                         <div class="design-publish-keyrow" id="designPublishKeyRow" hidden>
                             <span>⚠️ مفتاح منصة النشر غير مُدخل بعد — المفاتيح تُدخل وتُختبر وتُحفظ من مكانها الموحّد:</span>
                             <button type="button" class="design-mini-btn" id="designPublishGoServices">🔑 تبويب الخدمات ← مفاتيح النشر</button>
@@ -3499,7 +3500,8 @@
                             <div class="design-schedule-sync" id="designPublishSync"></div>
                         </div>
                         <div class="design-publish-result" id="designPublishResult" hidden></div>
-                        <div class="design-restore-actions">
+                        <div class="design-restore-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:flex-end;">
+                            <a class="design-send-btn" id="designPublishDownloadBtn" href="#" download="فيديو-المغني.mp4" hidden style="text-decoration:none;background:rgba(16,185,129,0.16);border:1.5px solid #10b981;color:#059669;">⬇️ تحميل الفيديو (MP4)</a>
                             <button type="button" class="design-send-btn" id="designPublishSubmit">📤 نشر التصميم</button>
                         </div>
                     </div>
@@ -8151,9 +8153,9 @@
     <script src="/static/js/reader.js?v=1.10.983"></script>
     <script src="/static/js/force3d.js?v=1.10.983"></script>
     <script src="/static/js/share.js?v=1.10.983"></script>
-    <script src="/static/js/chat.js?v=1.15.21"></script>
+    <script src="/static/js/chat.js?v=1.15.22"></script>
     <script src="/static/js/documents.js?v=1.10.983"></script>
-    <script src="/static/js/designs.js?v=1.10.983"></script>
+    <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
     <script src="/static/js/agents.js?v=1.10.996"></script>
     <script src="/static/js/providers.js?v=1.10.983"></script>

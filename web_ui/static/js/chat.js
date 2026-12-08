@@ -2403,7 +2403,8 @@ function renderSessionMessages(sessionId, options) {
         <div class="chat-audio-summary-actions">
           <a class="btn-msg-export" href="${escapeHtml(msg.presentation.url)}" download="عرض-تقديمي-المغني.pptx" title="تنزيل ملف العرض التقديمي">⬇️ تنزيل العرض</a>
           <button type="button" class="btn-msg-export" onclick="sharePresentation(${idx})" title="مشاركة ملف العرض التقديمي">🔗 مشاركة</button>
-          <button type="button" class="btn-msg-export" onclick="publishPresentationVideo(${idx}, this)" title="تحويل العرض إلى فيديو MP4 بشرائحه وأصواتها (٣٠ إطارًا/ثانية) ونشره في تيك توك وإكس وسائر المنصات">🎬 نشر كفيديو</button>
+          <button type="button" class="btn-msg-export" onclick="publishPresentationVideo(${idx}, this)" title="تحويل العرض إلى فيديو MP4 بشرائحه وأصواتها (٣٠ إطارًا/ثانية) ونشره في تيك توك وإكس وسائر المنصات">🎬 ${msg.presentation.video_url ? 'نشر الفيديو' : 'نشر كفيديو'}</button>
+          ${msg.presentation.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.presentation.video_url)}" download="${escapeHtml((msg.presentation.title || 'عرض-تقديمي-المغني').replace(/[\\/:*?"<>|]+/g, '-'))}.mp4" title="تحميل فيديو العرض التقديمي بصيغة MP4">⬇️ تحميل الفيديو (MP4)</a>` : ''}
         </div>
       </div>
     ` : '';
@@ -3677,6 +3678,7 @@ async function publishPresentationVideo(idx, btn) {
       if (!res.ok || !data.video_url) throw new Error(data.detail || 'تعذر تحويل العرض إلى فيديو');
       info.video_url = data.video_url;
       saveChatSessions();
+      renderChatMessages();
     }
     const caption = [
       `📊 ${info.title || 'عرض تقديمي'}`,

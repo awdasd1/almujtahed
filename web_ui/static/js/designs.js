@@ -1082,7 +1082,40 @@ async function refreshDesignPublishTargets() {
   }
 }
 
-async function openDesignPublish(idx) {
+async function _setDesignPublishVideo(videoUrl, captionText) {
+  const vidEl = document.getElementById('designPublishVideo');
+  const dlBtn = document.getElementById('designPublishDownloadBtn');
+  if (videoUrl) {
+    if (vidEl) {
+      vidEl.src = String(videoUrl);
+      vidEl.hidden = false;
+    }
+    if (dlBtn) {
+      const firstLine = String(captionText || '').split('\n')[0].trim().slice(0, 60);
+      const safeName = (firstLine || 'فيديو-المغني').replace(/[\\/:*?"<>|]+/g, '-').replace(/\s+/g, ' ').trim();
+      dlBtn.href = String(videoUrl);
+      dlBtn.setAttribute('download', `${safeName || 'فيديو-المغني'}.mp4`);
+      dlBtn.hidden = false;
+      dlBtn.style.display = 'inline-flex';
+      dlBtn.style.alignItems = 'center';
+      dlBtn.style.justifyContent = 'center';
+      dlBtn.style.gap = '6px';
+    }
+  } else {
+    if (vidEl) {
+      try { vidEl.pause(); } catch (e) {}
+      vidEl.removeAttribute('src');
+      vidEl.hidden = true;
+    }
+    if (dlBtn) {
+      dlBtn.href = '#';
+      dlBtn.hidden = true;
+      dlBtn.style.display = 'none';
+    }
+  }
+}
+
+function openDesignPublish(idx) {
   const msg = designMessages[idx];
   if (!msg || !msg.image_url) return;
   ensureDesignPublishWired();
@@ -1091,6 +1124,7 @@ async function openDesignPublish(idx) {
   designPublishIdx = idx;
   const overlay = document.getElementById('designPublishOverlay');
   if (!overlay) return;
+  _setDesignPublishVideo(null);
   const imgEl = document.getElementById('designPublishImg');
   imgEl.style.display = '';
   imgEl.src = msg.image_url;
@@ -1118,6 +1152,7 @@ function openDesignTextPublish(text, cb) {
   designPublishIdx = -1;
   const overlay = document.getElementById('designPublishOverlay');
   if (!overlay) return;
+  _setDesignPublishVideo(null);
   const imgEl = document.getElementById('designPublishImg');
   imgEl.style.display = 'none';
   imgEl.removeAttribute('src');
@@ -1146,6 +1181,7 @@ function openDesignImagePublish(imageUrl, captionText, cb) {
   designPublishIdx = -1;
   const overlay = document.getElementById('designPublishOverlay');
   if (!overlay) return;
+  _setDesignPublishVideo(null);
   const imgEl = document.getElementById('designPublishImg');
   imgEl.style.display = '';
   imgEl.src = designPublishImageJob.image_url;
@@ -1177,6 +1213,7 @@ function openDesignVideoPublish(videoUrl, captionText, cb) {
   const imgEl = document.getElementById('designPublishImg');
   imgEl.style.display = 'none';
   imgEl.removeAttribute('src');
+  _setDesignPublishVideo(videoUrl, captionText);
   document.getElementById('designPublishCaption').value = String(captionText || '');
   document.getElementById('designPublishSubmit').textContent = '📤 نشر الفيديو';
   const savedProvider = localStorage.getItem(DESIGN_PUBLISH_PROVIDER_KEY) || 'zernio';
@@ -1448,7 +1485,7 @@ function ensureDesignPublishWired() {
   if (!overlay || overlay.dataset.wired) return;
   overlay.dataset.wired = '1';
   const publishClose = document.getElementById('designPublishClose');
-  const hidePublish = () => { overlay.hidden = true; overlay.style.removeProperty('display'); };
+  const hidePublish = () => { _setDesignPublishVideo(null); overlay.hidden = true; overlay.style.removeProperty('display'); };
   if (publishClose) publishClose.addEventListener('click', hidePublish);
   overlay.addEventListener('click', (event) => { if (event.target === overlay) hidePublish(); });
   document.addEventListener('keydown', (event) => { if (event.key === 'Escape' && !overlay.hidden) hidePublish(); });
