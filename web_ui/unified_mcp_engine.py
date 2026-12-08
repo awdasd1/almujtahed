@@ -1317,6 +1317,111 @@ def run_unified_mcp_research(
         except Exception as exc:
             print(f"🖨 [Unified MCP Print] تعذرت الطباعة ({exc}) — أُبقي الأصل", flush=True)
 
+    # ── المقارنة النقدية التلقائية بعد اكتمال البحث (v1.15.25) ──
+    cc_res: Optional[Dict[str, Any]] = None
+    run_crit_comp_fn = hooks.get("run_critical_comparison_sync")
+    if (
+        callable(run_crit_comp_fn)
+        and reply_text
+        and not getattr(req, "is_amendment", False)
+    ):
+        try:
+            crit_comp_spec: Dict[str, Any] = {}
+            if callable(split_comps_fn) and isinstance(mcp_contract, dict):
+                _, crit_comp_spec = split_comps_fn(mcp_contract)
+            elif isinstance(mcp_contract.get("critical_comparison"), dict):
+                crit_comp_spec = mcp_contract.get("critical_comparison") or {}
+            elif isinstance(grp.get("critical_comparison"), dict):
+                crit_comp_spec = grp.get("critical_comparison") or {}
+            has_crit_sources = bool(
+                (crit_comp_spec.get("internal_shamela") or [])
+                or (crit_comp_spec.get("external_tavily") or [])
+                or (crit_comp_spec.get("user_docs") or [])
+            )
+            if has_crit_sources and not crit_comp_spec.get("none"):
+                _cc_owner = owner_id_fn(request) if callable(owner_id_fn) else "admin"
+                _cc_tav = tavily_key
+                if not _cc_tav and callable(load_keys_fn):
+                    try:
+                        _cc_tav = str((load_keys_fn(_cc_owner) or {}).get("tavily") or "").strip()
+                    except Exception:
+                        _cc_tav = ""
+                _cc_agent_cfg = (
+                    (mcp_contract.get("comparison_agents") or {}).get("critical_comparison_agent")
+                    if isinstance(mcp_contract.get("comparison_agents"), dict) else None
+                )
+                if not isinstance(_cc_agent_cfg, dict):
+                    _cc_agent_cfg = next(
+                        (
+                            a for a in (list(active_agents or []) + list(grp.get("agents") or []))
+                            if isinstance(a, dict) and str(a.get("role") or a.get("kind") or "").strip().lower() in ("critical_comparison_agent", "critical_comparison")
+                        ),
+                        None,
+                    )
+                _cc_brief = mcp_contract.get("issue_briefing") if isinstance(mcp_contract.get("issue_briefing"), dict) else {}
+                _cc_anchors = list(dict.fromkeys(
+                    [str(x).strip() for x in (_cc_brief.get("classical_anchors") or []) if str(x).strip()]
+                    + [str(x).strip() for x in ((benchmark_plan or {}).get("classical_anchors") or []) if str(x).strip()]
+                ))
+                _cc_q = str(mcp_contract.get("issue_title") or mcp_contract.get("title") or _effective_q or "").strip()
+                _cc_model_lbl = normalize_model_id(
+                    str((_cc_agent_cfg or {}).get("model") or "google/gemini-4-neon").strip()
+                )
+                _cc_src_cnt = (
+                    len(crit_comp_spec.get("internal_shamela") or [])
+                    + len(crit_comp_spec.get("external_tavily") or [])
+                    + len(crit_comp_spec.get("user_docs") or [])
+                )
+                if tid:
+                    trace_event(
+                        tid, stage="critical_comparison", action="critical_compare_start",
+                        label=f"بدء المقارنة النقدية التلقائية بعد البحث ({_cc_src_cnt} مصدرًا · {_cc_model_lbl})",
+                        model=_cc_model_lbl,
+                    )
+                print(
+                    f"⚖️ [Unified Critical Comparison] بدء المقارنة النقدية التلقائية "
+                    f"(شاملة={len(crit_comp_spec.get('internal_shamela') or [])}، "
+                    f"تافيلي={len(crit_comp_spec.get('external_tavily') or [])}، "
+                    f"مرفوع={len(crit_comp_spec.get('user_docs') or [])})",
+                    flush=True,
+                )
+                _raw_cc = run_crit_comp_fn(
+                    question=_cc_q,
+                    research_html=reply_text,
+                    critical_spec=crit_comp_spec,
+                    api_key=api_key,
+                    owner_id=_cc_owner,
+                    tavily_key=_cc_tav,
+                    anchors=_cc_anchors,
+                    critic_agent=_cc_agent_cfg if isinstance(_cc_agent_cfg, dict) else None,
+                )
+                if isinstance(_raw_cc, dict) and _raw_cc.get("status") == "ok":
+                    cc_res = _raw_cc
+                    stages_used.append("مقارنة نقدية تلقائية")
+                    _load_pkg_fn = hooks.get("load_research_package")
+                    _save_pkg_fn = hooks.get("save_research_package")
+                    if getattr(req, "chat_id", None) and callable(_load_pkg_fn) and callable(_save_pkg_fn):
+                        try:
+                            _pkg_cc = _load_pkg_fn(_cc_owner, req.chat_id)
+                            if isinstance(_pkg_cc, dict):
+                                _pkg_cc["critical_comparison"] = cc_res
+                                _save_pkg_fn(_cc_owner, req.chat_id, _pkg_cc)
+                        except Exception:
+                            pass
+                    print(
+                        f"⚖️ [Unified Critical Comparison] اكتملت المقارنة النقدية في {cc_res.get('elapsed_sec')}ث "
+                        f"({len(cc_res.get('sources_compared') or [])} مصدرًا)",
+                        flush=True,
+                    )
+                    if tid:
+                        trace_event(
+                            tid, stage="critical_comparison", action="critical_compare_done",
+                            label=f"اكتملت المقارنة النقدية في {cc_res.get('elapsed_sec')}ث ({len(cc_res.get('sources_compared') or [])} مصدرًا)",
+                            model=str(cc_res.get("model") or _cc_model_lbl),
+                        )
+        except Exception as _cc_err:
+            print(f"⚖️ [Unified Critical Comparison] تعذرت المقارنة النقدية التلقائية ({_cc_err})", flush=True)
+
     if benchmark_meta:
         stages_used.insert(0, "قدوة مرجعية صامتة")
     dur_ms = int((time.monotonic() - t0) * 1000)
@@ -1329,6 +1434,16 @@ def run_unified_mcp_research(
         model=leader_model,
         stages=stages_used,
     )
+    if cc_res:
+        audit_obj["critical_comparison"] = cc_res
+        _cc_srcs = [str(s.get("title") or s) if isinstance(s, dict) else str(s) for s in (cc_res.get("sources_compared") or [])][:4]
+        audit_obj.setdefault("successes", []).insert(0, {
+            "title": f"مقارنة نقدية تلقائية بعد البحث ({len(cc_res.get('sources_compared') or [])} مصدرًا · {cc_res.get('model') or 'Gemini 4 Neon'})",
+            "detail": (
+                f"أُنجزت المقارنة النقدية التلقائية بعد اكتمال البحث في {cc_res.get('elapsed_sec') or 0}ث"
+                + (f" مع: {'، '.join(_cc_srcs)}." if _cc_srcs else ".")
+            ),
+        })
     if benchmark_meta:
         audit_obj["reference_benchmark"] = benchmark_meta
         _src_txt = (" — المصادر: " + "، ".join(benchmark_meta["sources"][:4])) if benchmark_meta.get("sources") else ""
@@ -1383,7 +1498,7 @@ def run_unified_mcp_research(
         flush=True,
     )
     _trace_snap_fn = hooks.get("trace_snapshot")
-    return {
+    _ret_obj: Dict[str, Any] = {
         "reply": reply_text,
         "model": leader_model,
         "provider": req.provider or "openrouter",
@@ -1401,3 +1516,6 @@ def run_unified_mcp_research(
         "unified_mcp": True,
         "request_trace": _trace_snap_fn(tid) if (tid and callable(_trace_snap_fn)) else None,
     }
+    if cc_res:
+        _ret_obj["critical_comparison"] = cc_res
+    return _ret_obj

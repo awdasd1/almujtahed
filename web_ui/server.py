@@ -33150,6 +33150,9 @@ def _unified_mcp_hooks() -> Dict[str, Any]:
         "enrich_benchmark_with_mcp_contract": _enrich_benchmark_with_mcp_contract,
         "current_owner_id": current_owner_id,
         "load_provider_keys": load_provider_keys,
+        "run_critical_comparison_sync": _run_critical_comparison_sync,
+        "load_research_package": _load_research_package,
+        "save_research_package": _save_research_package,
     }
 
 
