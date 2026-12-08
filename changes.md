@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.29 (نسخة تجريبية)
+
+- **إصلاح جذري لخلل حجب الكتب التراثية بالسقف الزمني في تطبيق الماك السحابي وتمرير قيد الوفاة للتعقب العلمي** (`web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - **إصلاح `_mcp_book_death_hijri` و`_prune_mcp_result_by_death_max`:** كان فحص سنة الوفاة يعتمد على شظايا FTS المحلية غير الموجودة في التطبيق السحابي ولا يقرأ حقل `death_year` من `resolve_book` ولا جدول `books` في `shamela_index.db`، ما أدّى إلى إرجاع `None` وحجب **جميع الكتب التراثية المتقدمة** (كصحيح البخاري 256هـ وسنن أبي داود 275هـ وأحكام القرآن للجصاص 370هـ والآداب الشرعية 763هـ وفتح الباري 852هـ) خطأً برسالة `حُجب بالسقف الزمني (1000هـ)` داخل `search_in_book` و`read_pages_batch` و`list_books` وإجبار النموذج على الاعتذار!
+  - بناء خريطة ذاكرية فورية (`_get_shamela_death_map`) من `shamela_index.db` مع قراءة كل مفاتيح سنة الوفاة (`death_year` / `author_death_hijri` / `main_author_death_hijri` / `death`)، فتُتاح جميع كتب السقف فورًا ولا يُحجب إلا ما تجاوز الحدّ فعلًا.
+  - **تقييد «تحليل ونقد» (`/api/chat/audit/critique`) بالسقف الزمني للمشروع:** تمرير `death_max` و`death_min` و`agent_group` من الواجهة والخادم إلى نموذج التحكيم حتى لا يوصي بمؤلفين خارج النطاق (كابن عابدين 1252هـ والبهوتي 1051هـ في مشروع سقفه 1000هـ).
+
 ## 1.15.28 (نسخة تجريبية)
 
 - **تشديد معايير البحث الأكاديمي المحكّم وإصلاح دقة الإحالات والتخريج والتقييم في محرك MCP الموحد** (`web_ui/unified_mcp_engine.py`, `web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

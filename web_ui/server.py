@@ -27296,35 +27296,103 @@ _MCP_SINGLE_BOOK_TOOLS = frozenset({
 })
 
 
+_SHAMELA_DEATH_MAP_CACHE: Optional[Dict[int, Optional[int]]] = None
+_SHAMELA_DEATH_MAP_LOCK = threading.Lock()
+
+
+def _get_shamela_death_map() -> Dict[int, Optional[int]]:
+    """خريطة ذاكرية سريعة (book_id -> سنة الوفاة الهجرية) محمّلة من shamela_index.db (v1.15.29):
+    تعمل حتميًا في تطبيق الماك السحابي (بدون شظايا FTS محلية) وتمنع حجب الكتب التراثية خطأً."""
+    global _SHAMELA_DEATH_MAP_CACHE
+    if _SHAMELA_DEATH_MAP_CACHE is not None:
+        return _SHAMELA_DEATH_MAP_CACHE
+    with _SHAMELA_DEATH_MAP_LOCK:
+        if _SHAMELA_DEATH_MAP_CACHE is not None:
+            return _SHAMELA_DEATH_MAP_CACHE
+        dmap: Dict[int, Optional[int]] = {}
+        try:
+            _db_candidates = [DB_INDEX_PATH, BASE_DIR / "shamela_index.db", PACKAGE_ROOT / "shamela_index.db"]
+            _db_path = next((p for p in _db_candidates if p and Path(p).exists()), None)
+            if _db_path is not None:
+                _conn = sqlite3.connect(str(_db_path))
+                try:
+                    for _row in _conn.execute("SELECT book_id, main_author_death_hijri FROM books"):
+                        _b = int(_row[0])
+                        dmap[_b] = _parse_death_year(_row[1])
+                finally:
+                    _conn.close()
+        except Exception:
+            pass
+        _SHAMELA_DEATH_MAP_CACHE = dmap
+        return dmap
+
+
 def _mcp_book_death_hijri(book_ref: Any) -> Optional[int]:
-    """استخراج سنة وفاة مؤلف الكتاب الهجرية من فهرس المكتبة (بالمعرف أو الاسم)."""
+    """استخراج سنة وفاة مؤلف الكتاب الهجرية من فهرس المكتبة أو الخادم السحابي (بالمعرف أو الاسم) — v1.15.29."""
     if book_ref is None:
         return None
     bid: Optional[int] = None
     s = str(book_ref).strip().lstrip("#")
+    dmap = _get_shamela_death_map()
     if s.isdigit():
         bid = int(s)
+        if bid in dmap and dmap[bid] is not None:
+            return dmap[bid]
     else:
         try:
             r = shamela_local_mcp.resolve_book(s)
-            if isinstance(r, dict) and r.get("book_id") is not None and str(r.get("book_id")).isdigit():
-                bid = int(r["book_id"])
-            elif isinstance(r, dict) and r.get("author_death_hijri") is not None:
-                return _parse_death_year(r.get("author_death_hijri"))
+            if isinstance(r, dict):
+                _d_from_r = _parse_death_year(
+                    r.get("death_year")
+                    or r.get("author_death_hijri")
+                    or r.get("main_author_death_hijri")
+                    or r.get("death")
+                )
+                if r.get("book_id") is not None and str(r.get("book_id")).isdigit():
+                    bid = int(r["book_id"])
+                    if _d_from_r is not None:
+                        dmap[bid] = _d_from_r
+                        return _d_from_r
+                    if bid in dmap and dmap[bid] is not None:
+                        return dmap[bid]
+                elif _d_from_r is not None:
+                    return _d_from_r
         except Exception:
             pass
     if bid is not None:
+        if bid in dmap and dmap[bid] is not None:
+            return dmap[bid]
+        try:
+            r_id = shamela_local_mcp.resolve_book(f"#{bid}")
+            if isinstance(r_id, dict):
+                _d_id = _parse_death_year(
+                    r_id.get("death_year")
+                    or r_id.get("author_death_hijri")
+                    or r_id.get("main_author_death_hijri")
+                    or r_id.get("death")
+                )
+                if _d_id is not None:
+                    dmap[bid] = _d_id
+                    return _d_id
+        except Exception:
+            pass
         try:
             import library_search as _ls
             m = (_ls.get_index().meta or {}).get(bid)
             if isinstance(m, dict):
-                return _parse_death_year(m.get("death"))
+                _d_ls = _parse_death_year(m.get("death") or m.get("death_year") or m.get("author_death_hijri"))
+                if _d_ls is not None:
+                    dmap[bid] = _d_ls
+                    return _d_ls
         except Exception:
             pass
         try:
             bmeta = shamela_local_mcp._book_meta_by_id(bid) if hasattr(shamela_local_mcp, "_book_meta_by_id") else None
             if isinstance(bmeta, dict):
-                return _parse_death_year(bmeta.get("death") or bmeta.get("author_death_hijri"))
+                _d_bm = _parse_death_year(bmeta.get("death") or bmeta.get("death_year") or bmeta.get("author_death_hijri"))
+                if _d_bm is not None:
+                    dmap[bid] = _d_bm
+                    return _d_bm
         except Exception:
             pass
     return None
@@ -27451,13 +27519,18 @@ def _prune_mcp_result_by_death_max(obj: Any, enforced_death_max: Optional[int]) 
     dropped = [0]
 
     def _item_violates(d: dict) -> bool:
-        has_book_marker = ("book_id" in d) or ("author_death_hijri" in d)
+        has_book_marker = ("book_id" in d) or ("author_death_hijri" in d) or ("death_year" in d)
         if not has_book_marker:
             return False
         # لا تحجب الكائن الجذري الذي يصف النتيجة كلها بل العناصر التي تمثل مصدرًا/كتابًا
         if "status" in d and any(k in d for k in ("results", "loci_groups", "layers", "groups", "items", "passages_by_death", "by_school")):
             return False
-        death_val = _parse_death_year(d.get("author_death_hijri") or d.get("death"))
+        death_val = _parse_death_year(
+            d.get("author_death_hijri")
+            or d.get("death_year")
+            or d.get("main_author_death_hijri")
+            or d.get("death")
+        )
         if death_val is None and d.get("book_id") is not None:
             death_val = _mcp_book_death_hijri(d.get("book_id"))
         if death_val is None or death_val <= 0 or death_val >= 9999:
@@ -31652,6 +31725,31 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
     plain_answer = re.sub(r"\s+", " ", plain_answer).strip()[:160000]
     model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
     audit_hint = str(p.get("audit_summary") or "").strip()[:1200]
+    _crit_dmin = _parse_death_year(p.get("death_min"))
+    _crit_dmax = _parse_death_year(p.get("death_max"))
+    _ag_name_hint = str(p.get("agent_group") or "").strip()
+    if not _crit_dmax and _ag_name_hint:
+        try:
+            _own_c = current_owner_id(request)
+            _groups_c = load_stored_agent_groups(_own_c) if callable(globals().get("load_stored_agent_groups")) else []
+            for _gc in (_groups_c or []):
+                if isinstance(_gc, dict) and str(_gc.get("name") or "").strip() == _ag_name_hint:
+                    _mc_c = _gc.get("mcp_contract") if isinstance(_gc.get("mcp_contract"), dict) else {}
+                    _crit_dmax = _parse_death_year(_mc_c.get("death_max") or _gc.get("death_max"))
+                    _crit_dmin = _crit_dmin or _parse_death_year(_mc_c.get("death_min") or _gc.get("death_min"))
+                    if _crit_dmax:
+                        break
+        except Exception:
+            pass
+    _time_constraint_txt = ""
+    if _crit_dmin or _crit_dmax:
+        _time_constraint_txt = (
+            f"\n\nقيود النطاق الزمني للمشروع (ملزمة للناقد والتوصيات): "
+            f"يُسمح فقط بمؤلفين توفوا بين ({_crit_dmin or 'البداية'}هـ) و({_crit_dmax or '∞'}هـ). "
+            f"يُمنع منعًا باتًا اقتراح أو طلب مؤلفين توفوا بعد عام {_crit_dmax}هـ "
+            f"(مثل ابن عابدين ت 1252هـ أو البهوتي ت 1051هـ إن كان السقف 1000هـ)؛ "
+            f"وعند طلب استكمال مذهبٍ ما، اقترح مصادره المعتمدة ضمن السقف الزمني المسموح فقط."
+        )
 
     sys_prompt = (
         "أنت ناقد علمي شرعي ومحكّم بحوث في الفقه وأصوله والحديث والعقيدة. "
@@ -31664,9 +31762,10 @@ async def api_chat_audit_critique(request: Request, payload: Dict[str, Any] = Bo
         '  "gaps": ["فجوة علمية محددة: قول غائب أو مذهب أو دليل أو شق من السؤال لم يُستوفَ", ...],\n'
         '  "attribution_notes": ["ملاحظة دقيقة حول نسبة قول أو تحرير محل نزاع أو ثمرة خلاف", ...],\n'
         '  "strengths": ["نقطة قوة علمية أو منهجية بارزة في البحث", ...],\n'
-        '  "actionable_steps": ["صيغة طلب/استدراك مباشر يمكن للباحث إرساله لسد فجوة محددة", ...]\n'
+        '  "actionable_steps": ["صيغة طلب/استدراك مباشر يمكن للباحث إرساله لسد فجوة محددة (ملتزمة بالنطاق الزمني للمشروع)", ...]\n'
         "}\n"
         "كن صادقًا ومحددًا: لا تختلق فجوة غير حقيقية، وإذا كانت المسألة مستوفاة اذكر ذلك بوضوح."
+        + _time_constraint_txt
     )
     user_prompt = (
         f"سؤال الباحث:\n{question or '(غير متوفر)'}\n\n"

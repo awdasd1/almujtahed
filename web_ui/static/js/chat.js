@@ -13553,6 +13553,17 @@ async function runResearchAuditCritique() {
     status.textContent = `⏳ جارٍ إجراء «تحليل ونقد» علمي عبر ${chosenModel}… (المحرك الحتمي مستقل ولا يتأثر)`;
   }
   try {
+    const _agName = String(msg.agent_group || '').trim();
+    let _critDmax = null, _critDmin = null;
+    try {
+      const _allGrps = (typeof agentGroups !== 'undefined' && Array.isArray(agentGroups)) ? agentGroups : [];
+      const _matchedGrp = _allGrps.find(g => g && String(g.name || '').trim() === _agName);
+      if (_matchedGrp) {
+        const _mc = (_matchedGrp.mcp_contract && typeof _matchedGrp.mcp_contract === 'object') ? _matchedGrp.mcp_contract : {};
+        _critDmax = _mc.death_max || _matchedGrp.death_max || null;
+        _critDmin = _mc.death_min || _matchedGrp.death_min || null;
+      }
+    } catch (_) {}
     const resp = await fetch('/api/chat/audit/critique', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -13561,6 +13572,9 @@ async function runResearchAuditCritique() {
         answer: msg.content || '',
         audit_summary: auditSummary,
         model: chosenModel,
+        agent_group: _agName,
+        death_max: _critDmax,
+        death_min: _critDmin,
       }),
     });
     const data = await resp.json();
