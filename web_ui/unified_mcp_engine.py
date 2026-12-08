@@ -29,6 +29,37 @@ UNIFIED_MCP_CORE_TOOLS: List[str] = [
     "scan_books_exhaustive",
 ]
 
+# مصادر حديثية وسيطة (جمع/أطراف/زوائد/متأخرون) يُحظر الاكتفاء بها في تخريج الأحاديث بدل الأصول المسندة (v1.15.28)
+INDIRECT_HADITH_COMPILATIONS: Tuple[str, ...] = (
+    "مشكاة المصابيح",
+    "كنز العمال",
+    "جامع الأصول",
+    "إتحاف المهرة",
+    "بلوغ المرام",
+    "التلخيص الحبير",
+    "مجمع الزوائد",
+    "الجامع الصغير",
+    "فيض القدير",
+    "الترغيب والترهيب",
+    "المطالب العالية",
+    "الدر المنثور",
+    "سبل السلام",
+    "نيل الأوطار",
+)
+
+
+def _prose_word_count(html_text: str) -> int:
+    """عدد كلمات المتن الخالص (باستبعاد وسوم HTML وذيل الحواشي <hr><ol>...</ol>) لضبط التزام العمق بدقة."""
+    s = str(html_text or "")
+    if not s:
+        return 0
+    m_ol = re.search(r"<hr\b[^>]*>\s*<ol\b[^>]*>[\s\S]*?</ol>", s, re.I)
+    body = s[:m_ol.start()] if m_ol else s
+    body = re.sub(r"<sup\b[^>]*>[\s\S]*?</sup>", " ", body, flags=re.I)
+    plain = re.sub(r"<[^>]+>", " ", body)
+    plain = re.sub(r"\s+", " ", plain).strip()
+    return len(plain.split()) if plain else 0
+
 
 UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
     "usul": {
@@ -521,6 +552,11 @@ def _dispatch_parallel_mcp_workers(
             role_hints.append("• فروع المسألة الواجب فحصها في نطاقك: " + " ؛ ".join(bp_subs[:8]))
         if bp_hadiths and any(k in ag_low for k in ("حديث", "طرق", "تخريج", "علل", "hadith", "turuq", "takhrij")):
             role_hints.append("• أحاديث محورية يُلزم تخريجها من الأصول: " + " ؛ ".join(bp_hadiths))
+        if any(k in ag_low for k in ("حديث", "طرق", "تخريج", "علل", "hadith", "turuq", "takhrij")):
+            role_hints.append(
+                "• **قاعدة التخريج الأصيل الإلزامية (حظر التخريج بالواسطة):** يُمنع منعًا باتًا الاكتفاء في تخريج أي حديث أو أثر بكتب الجمع والأطراف والزوائد والمتأخرين (مثل: مشكاة المصابيح، كنز العمال، جامع الأصول، إتحاف المهرة، بلوغ المرام، التلخيص الحبير، مجمع الزوائد، الجامع الصغير). "
+                "افتح الديوان المسند الأصيل مباشرةً (صحيح البخاري، صحيح مسلم، سنن أبي داود، جامع الترمذي، سنن النسائي، سنن ابن ماجه، مسند أحمد، الموطأ، مصنف عبد الرزاق، مصنف ابن أبي شيبة، صحيح ابن حبان، صحيح ابن خزيمة، المستدرك، السنن الكبرى للبيهقي، المراسيل لأبي داود) واستخرج منه: اللفظ الحرفي، الكتاب والباب، رقم الحديث والجزء والصفحة، مع تمييز المتصل من المعلّق والمرسل والموقوف، ونقل حكم أئمة الحديث والنقاد عليه من كتب العلل والشروح."
+            )
         if bp_athars and any(k in ag_low for k in ("سلف", "صحابة", "آثار", "مأثور", "salaf", "tafsir_mathur")):
             role_hints.append("• آثار الصحابة والسلف المطلوب تتبعها: " + " ؛ ".join(bp_athars))
         if bp_roots and any(k in ag_low for k in ("لغة", "غريب", "معاجم", "lugha")):
@@ -877,13 +913,19 @@ def silent_pre_display_critique(
     event_year_max: Optional[Any] = None,
     allow_tarjih: bool = True,
     benchmark_plan: Optional[Dict[str, Any]] = None,
+    depth_norm: str = "medium",
+    aux_sciences: Optional[List[str]] = None,
+    prose_words: Optional[int] = None,
 ) -> Dict[str, Any]:
     """تعقّب علمي صامت قبل عرض البحث عبر Gemini 4 Neon (حتى 160 ألف حرف بلا بتر)."""
     t0 = time.monotonic()
-    plain = re.sub(r"<[^>]+>", " ", str(draft_text or ""))
-    plain = re.sub(r"\s+", " ", plain).strip()[:160000]
+    plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", str(draft_text or ""))).strip()[:160000]
     if len(plain) < 400 or not api_key:
         return {"parsed_ok": False, "needs_revision": False, "skipped": True}
+
+    _pw = int(prose_words) if prose_words is not None else _prose_word_count(draft_text)
+    _aux_list = [str(x).strip() for x in (aux_sciences or []) if str(x).strip()]
+    _want_takhrij = any(k in _aux_list for k in ("takhrij_grading", "takhrij", "hadith"))
 
     constraints = []
     if death_min or death_max:
@@ -891,6 +933,17 @@ def silent_pre_display_critique(
     if event_year_min or event_year_max:
         constraints.append(f"نطاق سنوات الحوادث المطلوب: من {event_year_min or 'البداية'}هـ إلى {event_year_max or 'النهاية'}هـ.")
     constraints.append("الموقف النقدي: " + ("الترجيح المنضبط مطلوب عند الاقتضاء." if allow_tarjih else "عرض الأقوال بلا ترجيح إلزامي."))
+    _depth_targets = {
+        "brief": ("مختصر (1000–2000 كلمة)", 850),
+        "medium": ("متوسط (2500–4500 كلمة)", 2200),
+        "detailed": ("مطوّل استقصائي محكّم (6000–9000 كلمة)", 4800),
+    }
+    _dt_lbl, _dt_floor = _depth_targets.get(str(depth_norm or "medium"), _depth_targets["medium"])
+    constraints.append(f"العمق المطلوب في العقد: {_dt_lbl} — عدد كلمات متن المسودة الفعلي الآن: {_pw} كلمة.")
+    if _want_takhrij:
+        constraints.append(
+            "التخريج والحكم على الأحاديث (مُفعّل إلزاميًا في العقد): يُلزم تخريج كل حديث وأثر من دواوين السنة المسندة الأصيلة مباشرةً (البخاري، مسلم، أبي داود، الترمذي، النسائي، ابن ماجه، مسند أحمد، الموطأ، المصنفات، صحيح ابن حبان...) مع بيان درجة الحديث وعلته وتمييز المتصل من المعلّق والمرسل. يُعدّ الاكتفاء بكتب الجمع والواسطة (مشكاة المصابيح، كنز العمال، جامع الأصول، إتحاف المهرة، بلوغ المرام، التلخيص الحبير) خللًا منهجيًا يستوجب الإصلاح فورًا."
+        )
     cons_txt = "\n".join(f"- {c}" for c in constraints)
 
     sys_prompt = (
@@ -900,18 +953,19 @@ def silent_pre_display_critique(
         "(دون إعادة كتابة البحث).\n"
         "أخرج JSON صالحًا فقط بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
         "{\n"
-        '  "scientific_score": رقم من 0 إلى 100 يقيّم العمق والاكتمال ودقة النسبة,\n'
-        '  "needs_revision": true إذا وجدت فجوة علمية حقيقية أو تناقض داخلي أو خلل نسبة أو نقص في مذهب/مصدر أصيل أو بتر يستحق الإصلاح قبل العرض، وfalse إذا كان البحث محكمًا مستوفيًا بحق,\n'
-        '  "verdict": "حكم علمي موجز في جملتين",\n'
-        '  "gaps": ["فجوة حقيقية محددة: مذهب أو مصدر أصيل في الشاملة غاب، أو شق من السؤال/فترة زمنية لم تُستوفَ", ...],\n'
-        '  "attribution_notes": ["تناقض داخلي بين صلب البحث وخلاصته، أو اضطراب في نسبة قول، أو تحرير محل نزاع يحتاج ضبطًا", ...],\n'
+        '  "scientific_score": رقم من 0 إلى 100 يقيّم العمق والاكتمال ودقة التخريج الأصيل والتمييز بين المنقول والتحرير,\n'
+        '  "needs_revision": true إذا وجدت فجوة علمية حقيقية أو تقصير واضح في العمق المطلوب أو تخريج بالواسطة أو شرح مرسل بلا عزو أو خلل نسبة أو إغفال مذهب/مصدر أصيل، وfalse فقط إذا كان البحث محكمًا مستوفيًا بحق,\n'
+        '  "verdict": "حكم علمي صارم وموجز في جملتين",\n'
+        '  "gaps": ["فجوة حقيقية محددة: تقصير عن العمق المطوّل، أو حديث خُرّج بالواسطة (مثل مشكاة المصابيح/كنز العمال/جامع الأصول/إتحاف المهرة/بلوغ المرام) بدل أصله المسند، أو غياب الحكم على الحديث، أو مذهب/مصدر أصيل غاب", ...],\n'
+        '  "attribution_notes": ["فقرة تحليلية أو وجه استدلال أو قاعدة بلا عزو لا يُعلم أهي منقولة أم من إنشاء النموذج، أو تعليقٌ في البخاري عُزي خطأً بلفظ «روى البخاري»، أو اضطراب في نسبة قول، أو إحالة غير مطابقة للكتاب/الصفحة", ...],\n'
         '  "strengths": ["نقطة قوة بارزة يجب الحفاظ عليها كما هي عند المراجعة", ...],\n'
-        '  "actionable_steps": ["خطوة إصلاح محددة ومباشرة باسم الكتاب/المذهب/المسألة لكي يستدركها النموذج القائد من الشاملة فورًا", ...]\n'
+        '  "actionable_steps": ["خطوة إصلاح محددة ومباشرة باسم المصدر الأصيل في الشاملة لاستبدال الإحالة الوسيطة أو سد الفجوة أو توثيق الفقرة العارية", ...]\n'
         "}\n"
         "قواعد صارمة:\n"
         "1. لا تختلق فجوة وهمية، ولا تطلب مؤلفًا خارج نطاق الوفاة المحدد في العقد.\n"
-        "2. ركّز على أهم 2–4 إصلاحات عالية الأثر فقط حتى لا تطول المراجعة بلا طائل.\n"
-        "3. إذا بلغت المسودة 88/100 فأعلى وخَلَت من الفجوات الجوهرية المتعددة فاجعل needs_revision = false."
+        "2. تحقّق بصرامة من أربعة معايير حاكمة: (أ) استيفاء العمق المطلوب في العقد (فبحثٌ مطوّلٌ تقلّ كلماته عن 4800 كلمة قاصرٌ حتمًا ولا يجوز منحه أكثر من 65/100)، (ب) تخريج الأحاديث من أصولها المسندة مباشرةً لا بالواسطة مع بيان درجة الحديث، (ج) التمييز الصريح بين المنقول عن الأئمة والتحرير الاستنباطي بحيث لا توجد شروح عارية بلا عزو، (د) دقة الإحالات للصحيحين وغيرها (تمييز المعلّق عن الموصول).\n"
+        "3. ركّز على أهم 3–5 إصلاحات عالية الأثر، واجعل needs_revision = true متى وُجد تخريج بالواسطة أو قصور واضح في العمق أو شروح بلا عزو.\n"
+        "4. لا تجعل needs_revision = false إلا إذا بلغت المسودة 88/100 فأعلى واستوفت العمق والتخريج الأصيل والتوثيق."
     )
     bench_critic_txt = _format_benchmark_guidance(benchmark_plan, for_critic=True)
     user_prompt = (
@@ -1046,23 +1100,59 @@ def _find_safe_append_point(text: str) -> int:
 
 
 def apply_surgical_patch(draft: str, patch_raw: str) -> Tuple[str, int]:
-    """تطبيق حزمة تعديلات JSON جراحية موضعيًا في بايثون خلال <10ms بلا إعادة كتابة كاملة للمقال (1.15.4)."""
+    """تطبيق حزمة تعديلات JSON جراحية موضعيًا في بايثون خلال <10ms بلا إعادة كتابة كاملة للمقال (v1.15.28):
+    يدعم replacements وinsertions وحقن حواشٍ مرقّمة جديدة `footnotes` داخل ذيل `<ol>` بدل الإحالات القوسية العارية في المتن."""
     obj = _extract_json_object(patch_raw)
     if not obj:
         return draft, 0
     repls = obj.get("replacements") if isinstance(obj.get("replacements"), list) else []
     ins_list = obj.get("insertions") if isinstance(obj.get("insertions"), list) else []
-    if not repls and not ins_list:
+    new_fns = obj.get("footnotes") if isinstance(obj.get("footnotes"), list) else []
+    if not repls and not ins_list and not new_fns:
         return draft, 0
 
     out = draft
     applied = 0
+    _ar_d = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
 
-    for item in repls[:12]:
+    # تحديد أكبر رقم حاشية قائم لإضافة الحواشي الجديدة بتسلسل صحيح
+    _existing_fn_nums = [int(n) for n in re.findall(r'id=["\']fn(\d+)["\']', out, re.I)]
+    next_fn = (max(_existing_fn_nums) + 1) if _existing_fn_nums else 1
+    fn_key_to_num: Dict[str, int] = {}
+    appended_li_html: List[str] = []
+
+    for f_item in new_fns[:16]:
+        if not isinstance(f_item, dict):
+            continue
+        f_key = str(f_item.get("key") or f_item.get("id") or "").strip()
+        f_txt = str(f_item.get("text") or f_item.get("html") or "").strip()
+        if not f_txt or len(f_txt) < 6:
+            continue
+        f_num = next_fn
+        next_fn += 1
+        if f_key:
+            fn_key_to_num[f_key] = f_num
+        ar_num = str(f_num).translate(_ar_d)
+        f_txt_clean = re.sub(r"^<li\b[^>]*>|</li>$", "", f_txt, flags=re.I).strip()
+        f_txt_clean = re.sub(r"^<sup>\s*<small>\s*\([0-9٠-٩]+\)\s*</small>\s*</sup>\s*", "", f_txt_clean, flags=re.I).strip()
+        appended_li_html.append(f'<li id="fn{f_num}"><sup><small>({ar_num})</small></sup> {f_txt_clean}</li>')
+
+    def _subst_fn_tokens(s: str) -> str:
+        if not fn_key_to_num or "{{" not in s:
+            return s
+        def _rep(m):
+            k = m.group(1).strip()
+            num = fn_key_to_num.get(k)
+            if not num:
+                return ""
+            return f"<sup><small>({str(num).translate(_ar_d)})</small></sup>"
+        return re.sub(r"\{\{\s*FN\s*:\s*([^}]+)\}\}", _rep, s)
+
+    for item in repls[:14]:
         if not isinstance(item, dict):
             continue
         find_s = str(item.get("find") or "").strip()
-        rep_s = str(item.get("replace") or "").strip()
+        rep_s = _subst_fn_tokens(str(item.get("replace") or "").strip())
         if len(find_s) < 10 or not rep_s or find_s == rep_s:
             continue
         span = _find_span_flexible(out, find_s)
@@ -1070,11 +1160,11 @@ def apply_surgical_patch(draft: str, patch_raw: str) -> Tuple[str, int]:
             out = out[: span[0]] + rep_s + out[span[1] :]
             applied += 1
 
-    for item in ins_list[:8]:
+    for item in ins_list[:10]:
         if not isinstance(item, dict):
             continue
         anchor_s = str(item.get("anchor") or item.get("after_heading") or "").strip()
-        block_s = str(item.get("html") or item.get("content") or "").strip()
+        block_s = _subst_fn_tokens(str(item.get("html") or item.get("content") or "").strip())
         if len(block_s) < 25:
             continue
         ins_pos = None
@@ -1086,6 +1176,15 @@ def apply_surgical_patch(draft: str, patch_raw: str) -> Tuple[str, int]:
             ins_pos = _find_safe_append_point(out)
         out = out[:ins_pos].rstrip() + "\n\n" + block_s + "\n\n" + out[ins_pos:].lstrip()
         applied += 1
+
+    if appended_li_html:
+        li_blob = "\n".join(appended_li_html)
+        m_close_ol = re.search(r"</ol>\s*$", out, re.I)
+        if m_close_ol:
+            out = out[: m_close_ol.start()].rstrip() + "\n" + li_blob + "\n" + out[m_close_ol.start() :]
+        else:
+            out = out.rstrip() + "\n<hr>\n<ol>\n" + li_blob + "\n</ol>"
+        applied += len(appended_li_html)
 
     return out, applied
 
@@ -1431,15 +1530,41 @@ def run_unified_mcp_research(
     )
     depth_line = {
         "brief": "- **العمق:** مختصر مركز ومحكم (1000–2000 كلمة) مباشر في صلب المطلوب.",
-        "medium": "- **العمق:** متوسط متوازن ومستوعب (2500–4500 كلمة) يجمع الشمول والإحكام دون إطناب.",
-        "detailed": "- **العمق:** استقصائي معمّق محكم (6000–9000 كلمة) مستوعب للأصول والفروع والشواهد بلا حشو ولا تطويل مفرط.",
+        "medium": "- **العمق:** متوسط متوازن ومستوعب (2500–4500 كلمة) يجمع الشمول والإحكام دون إطناب ولا اختصار مخل.",
+        "detailed": (
+            "- **العمق الإلزامي (بحث أكاديمي محكّم مطوّل — 6000 إلى 9000 كلمة من المتن الخالص غير الحواشي):**\n"
+            "  • يُحظر الإيجاز التلخيصي أو الاكتفاء بجوابٍ مختصرٍ (1500–2500 كلمة)؛ بل يجب بسط كل مبحث بسطًا علميًا أكاديميًا محكّمًا يستوعب: (1) تحرير المصطلح ومحل النزاع والتقسيمات الدقيقة، (2) استقصاء أقوال العلماء والمذاهب والروايات داخل كل مذهب بنقول حرفية موثّقة «...»، (3) بسط الأدلة النقلية والعقلية ومناقشتها والإيرادات والاعتراضات والأجوبة، (4) تخريج كل حديث وأثر من أصوله المسندة والحكم عليه، (5) الفروع والضوابط والقواعد الحاكمة وثمرة الخلاف، (6) الخاتمة الموحّدة.\n"
+            "  • لا حشو ولا تكرار؛ بل كثافة علمية حقيقية مستمدة من عشرات الشواهد التي جمعها الفريق وأدوات الشاملة."
+        ),
     }.get(depth_norm, "")
+
+    _want_takhrij_strict = any(k in _aux_opts for k in ("takhrij_grading", "takhrij", "hadith")) or (
+        bool(discipline_prof) and discipline_prof.get("key") == "hadith"
+    )
+    takhrij_mandate = (
+        "\n4. **قاعدة التخريج الأصيل والحكم على الأحاديث (حظر التخريج بالواسطة حظرًا قاطعًا):**\n"
+        "   - **ممنوع منعًا باتًا** الاكتفاء في تخريج أي حديث أو أثر بكتب الجمع والأطراف والزوائد والمتأخرين "
+        "(مثل: «مشكاة المصابيح»، «كنز العمال»، «جامع الأصول»، «إتحاف المهرة»، «بلوغ المرام»، «التلخيص الحبير»، «مجمع الزوائد»، «الجامع الصغير»، «الترغيب والترهيب»، «الدر المنثور»).\n"
+        "   - افتح **الديوان المسند الأصيل** مباشرةً في الشاملة (صحيح البخاري، صحيح مسلم، سنن أبي داود، جامع الترمذي، سنن النسائي، سنن ابن ماجه، مسند أحمد، موطأ مالك، مصنف عبد الرزاق، مصنف ابن أبي شيبة، صحيح ابن حبان، صحيح ابن خزيمة، المستدرك، السنن الكبرى للبيهقي، المراسيل لأبي داود) وتحقق بنفسك من: اللفظ الحرفي، الكتاب والباب، رقم الحديث والجزء والصفحة في الطبعة نفسها.\n"
+        "   - **الدقة في العزو للصحيحين وغيرهما:** ميّز تمييزًا صارمًا بين **الموصول المسند** و**المعلّق** و**المرسل** و**الموقوف**؛ فلا يُقال أبدًا «روى البخاري في الصحيح» فيما علّقه البخاري في التراجم، بل يُقال «علّقه البخاري في صحيحه بصيغة الجزم/التمريض (كتاب ...، باب ...) ووصله فلان...».\n"
+        + (
+            "   - **الحكم على الأحاديث وعللها (مطلوب إلزاميًا في عقد هذا المشروع):** عقب تخريج كل حديثٍ أو أثرٍ محوريٍّ من أصله المسند، اذكر بإيجازٍ علميٍّ محرّر **درجة الحديث ومداره وعلته** (إن وُجدت) مع عزو الحكم إلى أئمة النقد والشراح المعتمدين (البخاري، أحمد، أبو حاتم، الدارقطني، ابن حبان، ابن حجر، الذهبي...) من كتبهم المحققة في الشاملة.\n"
+            if _want_takhrij_strict else ""
+        )
+    )
+    attribution_mandate = (
+        "5. **قاعدة التمييز الصارم بين المنقول والتحرير (منع الشرح العاري المبهم):**\n"
+        "   - **كل قولٍ أو تعريفٍ أو تقسيمٍ أو وجه استدلالٍ أو قاعدةٍ أو توجيهٍ لأثرٍ منقولٍ عن إمامٍ أو كتاب** يجب نسبته صراحةً إلى صاحبه بحاشيةٍ فوريةٍ موثّقة من الشاملة (نقل حرفي بين «...» أو نقل بالمعنى مع عزو مباشر: ينظر: ...).\n"
+        "   - **يُمنع منعًا باتًا** سرد فقراتٍ أو وجوهِ ردٍّ أو قواعدَ أصوليةٍ/عقديةٍ عاريةً بلا عزوٍ تلتبس على القارئ أهي من كلام الأئمة أم من إنشاء النموذج!\n"
+        "   - وما كان من **جمعٍ أو تحريرٍ أو ربطٍ استنباطي من الباحث** بعد إيراد النصوص، فيُصرّح بكونه استنتاجًا مبنيًا على النصوص المذكورة بعبارةٍ كاشفةٍ واضحة (مثل: «وبالنظر إلى مجموع ما قرّره ابن القيم وابن حجر في النقول السابقة يتبيّن...»)، مع تجنب ضمير المتكلم المفرد «يظهر لي» في البحث الأكاديمي المحكّم.\n"
+        "   - **توحيد صيغة الحواشي:** كل إحالة مصدرية تكون داخل حاشيةٍ مرقّمة في ذيل البحث (`<sup><small>(١)</small></sup>` ← `<li id=\"fn1\">...</li>`)؛ ويُمنع إدراج إحالات قوسية عارية مثل `(فتح الباري 10/195)` داخل فقرات المتن.\n"
+    )
 
     is_exhaustive_discipline = bool(discipline_prof and discipline_prof.get("key") == "tarikh")
     scan_rule = (
         "   - **للمسح التاريخي والاستقصائي عبر الحوليات:** استدعِ `scan_books_exhaustive` مع `book_ids` ونمط عربي مرن و`exclude_pattern`."
         if is_exhaustive_discipline else
-        "   - **قاعدة انضباط السرعة:** لا تستدعِ `scan_books_exhaustive` في أبحاث الأصول والفقه والعقيدة والحديث المعتادة إلا عند طلب جرد استقصائي شامل لعشرات الكتب؛ واكتفِ بالأداة التخصصية (`usul_dossier`/`fiqh_dossier`...) + `search_toc_across_books` + `read_pages_batch` في 3–5 جولات مركّزة ثم ابدأ التحرير مباشرةً."
+        "   - **قاعدة انضباط السرعة:** لا تستدعِ `scan_books_exhaustive` في أبحاث الأصول والفقه والعقيدة والحديث المعتادة إلا عند طلب جرد استقصائي شامل لعشرات الكتب؛ واكتفِ بالأداة التخصصية (`usul_dossier`/`fiqh_dossier`...) + `search_toc_across_books` + `read_pages_batch` في جولات مركّزة ثم ابدأ التحرير مباشرةً."
     )
 
     benchmark_block = _format_benchmark_guidance(benchmark_plan, for_critic=False)
@@ -1449,7 +1574,7 @@ def run_unified_mcp_research(
     leader_team_note = (
         "0. **استثمار تقارير وشواهد الوكلاء التخصصيين (المرفقة أدناه):**\n"
         "   - لقد انطلق الوكلاء التخصصيون المختارون بالتوازي داخل نطاق كتب كل وكيل وسلموك تقاريرهم وشواهدهم المحققة أدناه.\n"
-        "   - اعتمد على ما حققوه من نصوص حرفية وإحالات، واستدعِ أدوات الشاملة المتاحة لك للاستيثاق من أي نص مشكوك أو سدّ أي فجوة لم تكتمل أو مقارنة موضع متعارض.\n"
+        "   - اعتمد على ما حققوه من نصوص حرفية وإحالات، واستدعِ أدوات الشاملة المتاحة لك للاستيثاق من أي نص مشكوك أو سدّ أي فجوة لم تكتمل أو استبدال أي تخريج حديثي وسيط بالأصل المسند مباشرةً.\n"
         "   - **منع كشف البنية الداخلية:** لا تذكر أبدًا في متن البحث عبارات مثل «وكيل الحنفية» أو «تقارير الفريق» أو «البطاقات»، بل اصهر المادة العلمية كلها في تحرير بحثي أكاديمي واحد متماسك.\n"
         if workers_dossiers_block else ""
     )
@@ -1457,7 +1582,7 @@ def run_unified_mcp_research(
     unified_guidance = (
         f"أنت باحث محقق وقائد تحرير رفيع المستوى تقود مكتبة الشاملة عبر {len(tools)} أدوات MCP عالية الدقة"
         + (f" ويُعينك {len(subagents_meta)} وكيلًا تخصصيًا أنجزوا البحث الأولي بالتوازي." if workers_dossiers_block else ".")
-        + "\n\n### منهجك البحثي المنضبط (دقة عالية في أقل عدد من الجولات):\n"
+        + "\n\n### منهجك البحثي المنضبط (دقة علمية عالية وتوثيق أصيل بلا واسطة):\n"
         f"{leader_team_note}"
         "1. **القفز المباشر عبر الدوسيه والفهارس (`usul_dossier`/`fiqh_dossier`... + `search_toc_across_books`):**\n"
         "   - استكمل أي محور لم يستوفِه الفريق عبر الأداة التخصصية للفن أو فتح المظانّ الفهرسية بـ `read_pages_batch`.\n"
@@ -1466,8 +1591,10 @@ def run_unified_mcp_research(
         f"{scan_rule}\n"
         "3. **التحرير العلمي المحكم والانضباط الحجمي والصدق الحرفي المطلق:**\n"
         "   - ادخل في البحث مباشرةً بلا مقدمات إجرائية أو ذكر أسماء الأدوات أو الخطة أو الوكلاء.\n"
-        "   - اجعل البحث محكمًا وكثيفًا علميًا بلا حشو إنشائي ولا تكرار للنصوص نفسها (التزم بنطاق الكلمات المحدد في العقد).\n"
-        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات أو شواهد الفريق المحققة؛ وكل إحالة تكون بالصيغة القياسية الحرفية، واحرص على الاتساق التام بين صلب البحث والخلاصة.\n"
+        "   - اجعل البحث محكمًا وكثيفًا علميًا بلا حشو إنشائي ولا تكرار للنصوص نفسها، والتزم التزامًا صارمًا بنطاق الكلمات المحدد في العقد.\n"
+        "   - **قاعدة الصدق التوثيقي:** لا تنقل نصًا ولا رقم جزء أو صفحة ولا سنة لم ترد في مخرجات الأدوات أو شواهد الفريق المحققة؛ وكل إحالة تكون بالصيغة القياسية الحرفية، واحرص على الاتساق التام بين صلب البحث والخلاصة."
+        f"{takhrij_mandate}"
+        f"{attribution_mandate}"
         f"\n### عقد هذا المشروع:\n"
         f"- **المشروع:** {group_name}"
         f"{time_line}{ev_line}{contract_scope_txt}{books_line}\n"
@@ -1510,6 +1637,80 @@ def run_unified_mcp_research(
     stages_used = ["محرك MCP الموحد", depth_norm]
     pre_critic_meta: Optional[Dict[str, Any]] = None
 
+    # ── بوابة استيفاء العمق الأكاديمي (v1.15.28): منع خروج بحث «مطوّل» (6000–9000 كلمة) مختصرًا في ~1500 كلمة ──
+    _min_prose_floor = 4200 if depth_norm == "detailed" else (1700 if depth_norm == "medium" else 0)
+    _draft_prose_words = _prose_word_count(reply_text)
+    if (
+        _min_prose_floor > 0
+        and reply_text
+        and 300 <= _draft_prose_words < _min_prose_floor
+        and not getattr(req, "is_amendment", False)
+    ):
+        _target_range_lbl = "6000–9000 كلمة" if depth_norm == "detailed" else "2500–4500 كلمة"
+        try:
+            if tid:
+                trace_event(
+                    tid, stage="leader", action="depth_expand_start",
+                    label=f"توسيع أكاديمي لاستيفاء العمق المطلوب ({_draft_prose_words} كلمة → {_target_range_lbl})",
+                    model=leader_model,
+                )
+            print(
+                f"📏 [Depth Gate] مسودة القائد ({_draft_prose_words} كلمة) دون حد العمق «{depth_norm}» "
+                f"({_min_prose_floor}+ كلمة) — إطلاق جولة استيفاء وبسط علمي محكم",
+                flush=True,
+            )
+            _expand_prompt = (
+                f"مسودتك السابقة بلغت ({_draft_prose_words}) كلمة فقط من المتن، وهذا إيجاز شديد لا يفي بعقد البحث «{depth_norm}» المطلوب ({_target_range_lbl} من المتن الخالص غير الحواشي).\n"
+                "أعِد تحرير البحث كاملًا الآن بعمقٍ أكاديميٍّ محكّمٍ يستوعب كامل المسألة بلا حشو ولا تكرار، ملتزمًا بصرامة بما يلي:\n"
+                f"1. **الاستيعاب الحجمي والعلمي ({_target_range_lbl}):** ابسط كل مبحث بسطًا علميًا وافيًا: تحرير المصطلح ومحل النزاع والتقسيمات، عرض جميع الأقوال والمذاهب والروايات داخل كل مذهب بنقول حرفية موثقة «...»، بسط الأدلة النقلية والعقلية ومناقشة كل دليل وإيراد الاعتراضات والأجوبة، الضوابط والقواعد والفروع والتطبيقات، وثمرة الخلاف، ثم الخاتمة الموحّدة.\n"
+                "2. **تخريج الأحاديث من أصولها المسندة مباشرةً (حظر الواسطة):** استبدل فورًا أي إحالة حديثية من كتب الجمع والأطراف (مشكاة المصابيح، كنز العمال، جامع الأصول، إتحاف المهرة، بلوغ المرام، التلخيص الحبير) بفتح الديوان المسند الأصيل عبر أدوات الشاملة (البخاري، مسلم، أبي داود، الترمذي، النسائي، ابن ماجه، مسند أحمد، المصنفات، صحيح ابن حبان، السنن الكبرى...) مع بيان درجة الحديث وعلته وتمييز المعلّق عن الموصول.\n"
+                "3. **التمييز الصارم بين المنقول والتحرير:** لا تترك أي فقرةٍ تحليليةٍ أو وجهِ استدلالٍ أو قاعدةٍ بلا عزوٍ موثّقٍ بحاشيةٍ مرقّمة في ذيل البحث (`<sup><small>(١)</small></sup>` ← `<li id=\"fn1\">...</li>`)؛ وما كان من جمعٍ استنباطي منك فصرّح بارتباطه بالنقول المذكورة بلا ضمير متكلم مفرد.\n"
+                "4. استعمل أدوات الشاملة المتاحة لك الآن (حتى 3 جولات) لسدّ أي ثغرة أو استخراج النصوص الأصلية ثم أخرج البحث الكامل الموحّد بصيغة HTML الأكاديمية وبحواشٍ مرقّمة في ذيله."
+            )
+            _exp_msgs = list(dialog_msgs) + [
+                {"role": "assistant", "content": reply_text},
+                {"role": "user", "content": _expand_prompt},
+            ]
+            _exp_out = mcp_model_loop(
+                key=api_key,
+                model=leader_model,
+                request=request,
+                messages=_exp_msgs,
+                tools=tools,
+                mapping=mapping,
+                thinking_level=leader_thinking,
+                guidance=unified_guidance,
+                max_rounds=4,
+                temperature=float(req.temperature if req.temperature is not None else 0.2),
+                enforced_death_min=death_min,
+                enforced_death_max=death_max,
+                research_depth=depth_norm,
+                tavily_key=tavily_key or None,
+                collect_citations=True,
+                seed_citations=cits_collected,
+            )
+            _exp_txt = strip_meta(_exp_out.get("text") or "")
+            _exp_words = _prose_word_count(_exp_txt)
+            if _exp_txt and _exp_words > int(_draft_prose_words * 1.25):
+                reply_text = _exp_txt
+                cits_collected = list(_exp_out.get("citations") or cits_collected)
+                _base_er = len(combined_round_log)
+                for _rr in (_exp_out.get("round_log") or []):
+                    _rc = dict(_rr)
+                    _rc["round"] = _base_er + int(_rr.get("round") or 1)
+                    _rc["tools"] = [f"استيفاء العمق: {t}" if t == "كتابة الجواب" else t for t in (_rr.get("tools") or [])]
+                    combined_round_log.append(_rc)
+                stages_used.append(f"استيفاء العمق ({_draft_prose_words} ← {_exp_words} كلمة)")
+                print(f"📏 [Depth Gate] تم التوسيع الأكاديمي بنجاح: {_draft_prose_words} ← {_exp_words} كلمة", flush=True)
+                if tid:
+                    trace_event(
+                        tid, stage="leader", action="depth_expand_done",
+                        label=f"اكتمل التوسيع الأكاديمي ({_draft_prose_words} ← {_exp_words} كلمة)",
+                        model=leader_model,
+                    )
+        except Exception as _dexc:
+            print(f"📏 [Depth Gate] تعذر التوسيع ({_dexc}) — استمرار بالمسودة", flush=True)
+
     # ── التعقب العلمي الصامت قبل العرض (Gemini 4 Neon) + الدمج الموضعي السريع ──
     if (
         want_silent_critic
@@ -1536,6 +1737,9 @@ def run_unified_mcp_research(
                 event_year_max=ev_max,
                 allow_tarjih=allow_tarjih,
                 benchmark_plan=benchmark_plan,
+                depth_norm=depth_norm,
+                aux_sciences=_aux_opts,
+                prose_words=_prose_word_count(reply_text),
             )
             if crit.get("parsed_ok"):
                 _c_score = int(crit.get("scientific_score") or 0)
@@ -1573,15 +1777,18 @@ def run_unified_mcp_research(
                     _lines_dir = [
                         f"وصلتك مراجعة تحكيمية صامتة قبل عرض البحث (تقييم المسودة الأولى: {_c_score}/100).",
                         "مهمتك السريعة الآن (حقن جراحي موضعي فائق السرعة بلا إعادة كتابة البحث كله!):",
-                        "1. استعمل أدوات الشاملة المتاحة لك لجلب النصوص الأصلية الناقصة والتحقق من أرقام صفحاتها حرفيًا (ممنوع اختراع أي نص أو صفحة!).",
+                        "1. استعمل أدوات الشاملة المتاحة لك لجلب النصوص الأصلية الناقصة والتحقق من أرقام صفحاتها حرفيًا (ممنوع اختراع أي نص أو صفحة، وممنوع التخريج بالواسطة من مشكاة المصابيح أو كنز العمال أو جامع الأصول أو بلوغ المرام؛ افتح الدواوين المسندة الأصيلة مباشرةً!).",
                         "2. أخرج **كائن JSON صالحًا فقط** (بلا أي مقدمة أو إعادة كتابة للبحث) بهذه البنية بالضبط لكي تُحقَن التعديلات آليًا في المسودة خلال أجزاء من الثانية:",
                         "```json",
                         "{",
                         '  "replacements": [',
-                        '    {"find": "عبارة حرفية مطابقة من المسودة (10 أحرف فأكثر)", "replace": "العبارة المصوّبة الموثّقة"}',
+                        '    {"find": "عبارة حرفية مطابقة من المسودة أو سطر حاشية وسيطة <li id=\\"fn4\\">...</li> (10 أحرف فأكثر)", "replace": "العبارة المصوّبة الموثّقة مع استخدام {{FN:k1}} عند الحاجة لحاشية جديدة — أو استبدال سطر <li id=\\"fn4\\">...</li> بالمصدر الأصيل مباشرة"}',
                         "  ],",
                         '  "insertions": [',
-                        '    {"anchor": "عنوان مبحث أو جملة حرفية من المسودة يُدرج الاستدراك بعدها مباشرة", "html": "<p>فقرة استدراكية محررة بلغة البحث وموثّقة بإحالة صريحة بين قوسين مثل (اسم الكتاب، للمؤلف، ج/ص)</p>"}',
+                        '    {"anchor": "عنوان مبحث أو جملة حرفية من المسودة يُدرج الاستدراك بعدها مباشرة", "html": "<p>فقرة استدراكية محررة بلغة البحث وتُحال إلى حاشيتها عبر الرمز {{FN:k1}} — ممنوع وضع إحالات قوسية عارية مثل (فتح الباري 10/195) داخل المتن!</p>"}',
+                        "  ],",
+                        '  "footnotes": [',
+                        '    {"key": "k1", "text": "انظر: اسم الكتاب الأصيل للمؤلف (الجزء-الصفحة)."}',
                         "  ]",
                         "}",
                         "```",
@@ -1834,6 +2041,9 @@ def run_unified_mcp_research(
         duration_sec=round(dur_ms / 1000.0, 1),
         model=leader_model,
         stages=stages_used,
+        requested_depth=depth_norm,
+        aux_sciences=_aux_opts,
+        scientific_score=(pre_critic_meta.get("draft_score") if isinstance(pre_critic_meta, dict) and not pre_critic_meta.get("repaired") else None),
     )
     if subagents_meta:
         audit_obj["parallel_workers"] = {
