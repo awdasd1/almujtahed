@@ -2374,6 +2374,25 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
+    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.15.14)
+    const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
+      <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.45);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
+        <div class="chat-audio-summary-head" style="margin-bottom:8px;">
+          <span>🎬 موشن جرافيك تعليمي${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث · ${escapeHtml(msg.motion_graphics.aspect || '16:9')}${msg.motion_graphics.audio_url ? ' · بصوت عربي' : ' · صامت'}</span>
+        </div>
+        <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
+          <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '560px' : '430px'};border:0;display:block;" allowfullscreen></iframe>
+        </div>
+        <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+          <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>
+          <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>
+          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى ملف فيديو MP4 بدقة عالية (H.264) جاهز للنشر">🎥 تصدير فيديو MP4</button>
+          ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="موشن-جرافيك-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
+        </div>
+      </div>
+    ` : '';
+
     // بطاقة العرض التقديمي الجاهز: تنزيل ومشاركة لملف PowerPoint بصري صوتي
     const presentationHtml = (!isUser && msg.presentation && msg.presentation.url) ? `
       <div class="chat-audio-summary chat-presentation">
@@ -2417,6 +2436,9 @@ function renderSessionMessages(sessionId, options) {
         ${stageByIdx.get(idx) === 'final' ? `<button type="button" class="btn-msg-export" onclick="generatePodcast(${idx}, this)" title="تحويل هذه الإجابة المعتمدة إلى بودكاست حواري: محمد المقدّم (Iapetus) يحاور إبراهيم الضيف المجيب (Algieba)، يفتتح بالحمد والصلاة على النبي ﷺ والتعريف والترحيب، ويختم بالشكر وتوديع المستمعين">
           🎙️ بودكاست حواري
         </button>` : ''}
+        <button type="button" class="btn-msg-export" onclick="openMotionGraphicsModal(${idx}, this)" title="تحويل هذه الإجابة إلى موشن جرافيك تعليمي متحرك بالعربية (خرائط قرار ومشاهد متتابعة) مع صوت عربي وتصدير MP4">
+          🎬 موشن جرافيك
+        </button>
         <button type="button" class="btn-msg-export" onclick="copyChatMessageText(${idx})" title="نسخ نص الإجابة كاملاً">
           📋 نسخ
         </button>
@@ -2508,6 +2530,7 @@ function renderSessionMessages(sessionId, options) {
           ${audioSummaryHtml}
           ${podcastHtml}
           ${presentationHtml}
+          ${motionGraphicsHtml}
           ${typeof smartTreesHtml === 'function' ? smartTreesHtml(msg, idx) : ''}
           ${typeof treeImagesHtml === 'function' ? treeImagesHtml(msg, idx) : ''}
           ${actionsBar}
@@ -15375,3 +15398,139 @@ window.detachLiveTraceInline = detachLiveTraceInline;
 window.openLiveTraceModal = openLiveTraceModal;
 window.openSavedMessageTrace = openSavedMessageTrace;
 window.closeLiveTraceModal = closeLiveTraceModal;
+
+// ===== محرك الموشن جرافيك التعليمي داخل المحادثة (v1.15.14) =====
+function openMotionGraphicsModal(idx, btn) {
+  const existing = document.getElementById('mgOptionsModal');
+  if (existing) existing.remove();
+  const overlay = document.createElement('div');
+  overlay.id = 'mgOptionsModal';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(2,10,8,0.62);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);';
+  overlay.innerHTML = `
+    <div style="width:min(460px,96vw);background:var(--bg-card,#fff);color:var(--text-primary,#1e293b);border:1px solid var(--border-subtle,#e2e8f0);border-radius:16px;padding:20px;direction:rtl;box-shadow:0 24px 60px rgba(0,0,0,0.35);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
+        <h3 style="margin:0;font-size:17px;">🎬 إنشاء موشن جرافيك تعليمي</h3>
+        <button type="button" id="mgCloseBtn" style="border:0;background:transparent;font-size:20px;cursor:pointer;color:inherit;">×</button>
+      </div>
+      <div style="display:flex;flex-direction:column;gap:12px;font-size:13.5px;">
+        <label style="display:flex;flex-direction:column;gap:5px;">
+          <strong>مقاس العرض:</strong>
+          <select id="mgAspectSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
+            <option value="16:9">16:9 أفقي (يوتيوب / عرض تعليمي)</option>
+            <option value="9:16">9:16 عمودي (ريلز / تيك توك / شورتس)</option>
+          </select>
+        </label>
+        <label style="display:flex;flex-direction:column;gap:5px;">
+          <strong>الهوية البصرية:</strong>
+          <select id="mgThemeSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
+            <option value="emerald_gold">زمردي ذهبي تراثي (افتراضي)</option>
+            <option value="academic_navy">أزرق أكاديمي حديث</option>
+            <option value="parchment_light">مخطوطة نهارية</option>
+          </select>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="mgAudioChk" checked />
+          <span>توليد تعليق صوتي عربي متزامن مع المشاهد (Algieba)</span>
+        </label>
+      </div>
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+        <button type="button" id="mgCancelBtn" class="btn-msg-export">إلغاء</button>
+        <button type="button" id="mgStartBtn" class="btn-msg-export" style="background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700;">🎬 توليد الموشن جرافيك</button>
+      </div>
+    </div>
+  `;
+  document.body.appendChild(overlay);
+  const close = () => overlay.remove();
+  overlay.querySelector('#mgCloseBtn').onclick = close;
+  overlay.querySelector('#mgCancelBtn').onclick = close;
+  overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  overlay.querySelector('#mgStartBtn').onclick = () => {
+    const aspect = overlay.querySelector('#mgAspectSel').value || '16:9';
+    const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
+    const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
+    close();
+    runGenerateMotionGraphics(idx, btn, { aspect, theme, withAudio });
+  };
+}
+
+async function runGenerateMotionGraphics(idx, btn, opts = {}) {
+  const session = (typeof chatSessions !== 'undefined' ? chatSessions : []).find(s => s.id === activeSessionId);
+  const msg = session && session.messages ? session.messages[idx] : null;
+  if (!msg || !msg.content) {
+    if (typeof showToast === 'function') showToast('لا توجد إجابة لتوليد الموشن جرافيك منها', true);
+    return;
+  }
+  const origLabel = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ إخراج الموشن...'; }
+  try {
+    let apiKey = '';
+    try { apiKey = (typeof readProviderKeys === 'function' ? readProviderKeys().openrouter : '') || ''; } catch (e) {}
+    const res = await fetch('/api/chat/motion-graphics', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        text: msg.content,
+        title: session.title || '',
+        aspect: opts.aspect || '16:9',
+        theme: opts.theme || 'emerald_gold',
+        with_audio: opts.withAudio !== false,
+        api_key: apiKey,
+      }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.status !== 'ok') {
+      throw new Error(data.detail || data.message || 'تعذر توليد الموشن جرافيك');
+    }
+    msg.motion_graphics = {
+      motion_id: data.motion_id,
+      title: data.title,
+      discipline: data.discipline,
+      aspect: data.aspect,
+      theme: data.theme,
+      html_url: data.html_url,
+      audio_url: data.audio_url || '',
+      total_duration: data.total_duration,
+      scenes_count: data.scenes_count,
+      video_url: '',
+    };
+    if (typeof saveChatSessions === 'function') saveChatSessions();
+    if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
+    if (typeof showToast === 'function') showToast(`🎬 اكتمل الموشن جرافيك (${data.scenes_count} مشاهد)`);
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`تعذر توليد الموشن جرافيك: ${err.message}`, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = origLabel || '🎬 موشن جرافيك'; }
+  }
+}
+
+async function exportMotionGraphicsVideo(idx, btn) {
+  const session = (typeof chatSessions !== 'undefined' ? chatSessions : []).find(s => s.id === activeSessionId);
+  const msg = session && session.messages ? session.messages[idx] : null;
+  const mg = msg && msg.motion_graphics;
+  if (!mg || !mg.motion_id) return;
+  const orig = btn ? btn.innerHTML : '';
+  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ تصدير MP4 (قد يستغرق دقيقة)...'; }
+  try {
+    const res = await fetch('/api/chat/motion-graphics/video', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ motion_id: mg.motion_id, fps: 24 }),
+    });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.status !== 'ok' || !data.video_url) {
+      throw new Error(data.detail || data.message || 'فشل تصدير الفيديو');
+    }
+    mg.video_url = data.video_url;
+    if (typeof saveChatSessions === 'function') saveChatSessions();
+    if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
+    if (typeof showToast === 'function') showToast('✅ تم تصدير فيديو MP4 بنجاح وجاهز للتحميل!');
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`فشل تصدير MP4: ${err.message}`, true);
+  } finally {
+    if (btn) { btn.disabled = false; btn.innerHTML = orig || '🎥 تصدير فيديو MP4'; }
+  }
+}
+
+window.openMotionGraphicsModal = openMotionGraphicsModal;
+window.runGenerateMotionGraphics = runGenerateMotionGraphics;
+window.exportMotionGraphicsVideo = exportMotionGraphicsVideo;

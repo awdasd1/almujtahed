@@ -10116,6 +10116,201 @@ def _media_duration(ffmpeg: str, path: Path) -> float:
     return 0.0
 
 
+class MotionGraphicsRequest(BaseModel):
+    text: str = ""
+    title: Optional[str] = None
+    aspect: str = "16:9"
+    theme: str = "emerald_gold"
+    with_audio: bool = True
+    api_key: Optional[str] = None
+    tts_model: Optional[str] = None
+    demo_sujud: bool = False
+
+
+class MotionGraphicsVideoRequest(BaseModel):
+    motion_id: str
+    fps: int = 24
+
+
+@app.post("/api/chat/motion-graphics")
+async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
+    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية (HTML5/SVG + صوت عربي متزامن) من ناتج البحث (v1.15.14)."""
+    import motion_graphics_engine as mge
+
+    aspect = "9:16" if str(req.aspect or "").strip() == "9:16" else "16:9"
+    theme = req.theme if req.theme in mge.THEMES else "emerald_gold"
+    key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
+
+    if req.demo_sujud:
+        script = mge.build_sujud_alsahw_demo_script()
+    else:
+        raw_text = (req.text or "").strip()
+        if len(raw_text) < 60:
+            raise HTTPException(status_code=400, detail="نص الإجابة قصير جدًا لإنشاء موشن جرافيك تعليمي")
+        if not key:
+            raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+
+        parsed = _parse_almoghni_research(raw_text)
+        clean_src = parsed.get("body_text") or parsed.get("plain_text") or raw_text
+        fn_tail = (parsed.get("footnotes_text") or "")[:3000]
+        planner_input = clean_src[:38000] + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
+
+        raw_reply = ""
+        last_err: Optional[Exception] = None
+        for model in AUDIO_SUMMARY_MODELS:
+            try:
+                raw_reply = await asyncio.to_thread(
+                    _openrouter_chat_text,
+                    key, model, mge.MOTION_SCRIPT_SYSTEM_PROMPT, planner_input, 180, 6000,
+                )
+                if raw_reply and "{" in raw_reply:
+                    break
+            except Exception as exc:
+                last_err = exc
+        if not raw_reply:
+            raise HTTPException(status_code=502, detail=f"تعذر إعداد سيناريو الموشن جرافيك: {last_err}")
+        try:
+            parsed_json = mge.extract_json_object(raw_reply)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"تعذر قراءة سيناريو الموشن جرافيك (JSON): {exc}")
+        script = mge.validate_motion_script(parsed_json, fallback_title=req.title or "شرح تعليمي مرئي")
+
+    owner_id = current_owner_id(request)
+    motion_dir = UPLOADS_BUCKET_DIR / owner_id / "motion"
+    motion_dir.mkdir(parents=True, exist_ok=True)
+    motion_id = f"mg_{int(time.time())}_{secrets.token_hex(3)}"
+
+    audio_url = ""
+    audio_file_path = ""
+    if req.with_audio and key:
+        tts_model = (req.tts_model or "").strip() or AUDIO_TTS_MODEL
+        scenes = script.get("scenes") or []
+        tmp_dir = motion_dir / f"_tmp_{motion_id}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _synth_scene(idx: int, sc: Dict[str, Any]) -> str:
+            narr = str(sc.get("narration") or "").strip()
+            if not narr:
+                narr = str(sc.get("heading") or "").strip()
+            if not narr:
+                return ""
+            for with_inst in (True, False):
+                try:
+                    raw_bytes = await asyncio.to_thread(_openrouter_tts, key, narr, with_inst, None, None, tts_model)
+                    if not raw_bytes:
+                        continue
+                    is_mp3 = raw_bytes[:3] == b"ID3" or raw_bytes[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
+                    if is_mp3:
+                        p = tmp_dir / f"s{idx:02d}.mp3"
+                        p.write_bytes(raw_bytes)
+                        return str(p)
+                    pcm = raw_bytes[44:] if raw_bytes[:4] == b"RIFF" else raw_bytes
+                    mp3 = _pcm16_to_mp3(pcm)
+                    if mp3:
+                        p = tmp_dir / f"s{idx:02d}.mp3"
+                        p.write_bytes(mp3)
+                        return str(p)
+                    p = tmp_dir / f"s{idx:02d}.wav"
+                    p.write_bytes(_pcm16_to_wav(pcm))
+                    return str(p)
+                except Exception:
+                    continue
+            return ""
+
+        try:
+            scene_audio_paths = await asyncio.gather(*[_synth_scene(i, sc) for i, sc in enumerate(scenes)])
+            if scene_audio_paths and all(scene_audio_paths):
+                out_mp3 = motion_dir / f"{motion_id}.mp3"
+                ok_cat, exact_durs = await asyncio.to_thread(mge.concat_scene_audios, list(scene_audio_paths), str(out_mp3), 0.4)
+                if ok_cat and len(exact_durs) == len(scenes):
+                    cursor = 0.0
+                    for sc, d_sec in zip(scenes, exact_durs):
+                        d_clean = max(3.5, round(float(d_sec), 2))
+                        sc["duration"] = d_clean
+                        sc["start_sec"] = round(cursor, 2)
+                        cursor += d_clean
+                        sc["end_sec"] = round(cursor, 2)
+                    script["total_duration"] = round(cursor, 2)
+                    audio_url = f"/uploads/{owner_id}/motion/{motion_id}.mp3"
+                    audio_file_path = str(out_mp3)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+
+    html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False)
+    html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True)
+
+    html_path = motion_dir / f"{motion_id}.html"
+    export_html_path = motion_dir / f"{motion_id}_export.html"
+    meta_path = motion_dir / f"{motion_id}.json"
+
+    html_path.write_text(html_interactive, encoding="utf-8")
+    export_html_path.write_text(html_export, encoding="utf-8")
+    meta_path.write_text(json.dumps({
+        "motion_id": motion_id,
+        "aspect": aspect,
+        "theme": theme,
+        "audio_path": audio_file_path,
+        "audio_url": audio_url,
+        "html_url": f"/uploads/{owner_id}/motion/{motion_id}.html",
+        "script": script,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "status": "ok",
+        "motion_id": motion_id,
+        "title": script.get("title") or "",
+        "discipline": script.get("discipline") or "",
+        "aspect": aspect,
+        "theme": theme,
+        "html_url": f"/uploads/{owner_id}/motion/{motion_id}.html",
+        "audio_url": audio_url,
+        "total_duration": script.get("total_duration") or 0,
+        "scenes_count": len(script.get("scenes") or []),
+    }
+
+
+@app.post("/api/chat/motion-graphics/video")
+async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: Request):
+    """تصدير عرض الموشن جرافيك التفاعلي إلى ملف فيديو MP4 احترافي عبر Playwright + FFmpeg (v1.15.14)."""
+    import motion_graphics_engine as mge
+
+    mid = re.sub(r"[^a-zA-Z0-9_-]", "", str(req.motion_id or "").strip())
+    if not mid:
+        raise HTTPException(status_code=400, detail="معرّف الموشن جرافيك غير صالح")
+    owner_id = current_owner_id(request)
+    motion_dir = (UPLOADS_BUCKET_DIR / owner_id / "motion").resolve()
+    meta_path = (motion_dir / f"{mid}.json").resolve()
+    export_html_path = (motion_dir / f"{mid}_export.html").resolve()
+    if not meta_path.is_file() or not export_html_path.is_file() or not str(meta_path).startswith(str(motion_dir)):
+        raise HTTPException(status_code=404, detail="ملف الموشن جرافيك غير موجود")
+
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    script = meta.get("script") or {}
+    aspect = meta.get("aspect") or "16:9"
+    audio_path = meta.get("audio_path") or ""
+    total_dur = float(script.get("total_duration") or 20.0)
+    out_mp4 = motion_dir / f"{mid}.mp4"
+
+    try:
+        info = await asyncio.to_thread(
+            mge.export_motion_to_mp4,
+            str(export_html_path),
+            str(out_mp4),
+            total_dur,
+            aspect,
+            audio_path if audio_path and os.path.exists(audio_path) else None,
+            int(req.fps or 24),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"تعذر تصدير فيديو MP4: {exc}")
+
+    return {
+        "status": "ok",
+        "video_url": f"/uploads/{owner_id}/motion/{mid}.mp4",
+        **info,
+    }
+
+
 @app.post("/api/chat/presentation/video")
 async def presentation_video(req: PresentationVideoRequest, request: Request):
     """تحويل عرض تقديمي مولّد إلى فيديو MP4: كل شريحة بصورتها وصوت تعليقها بمدته، لنشره في منصات الفيديو."""
