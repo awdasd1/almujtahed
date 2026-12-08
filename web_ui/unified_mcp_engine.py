@@ -297,6 +297,49 @@ def detect_discipline_profile(
     return UNIFIED_DISCIPLINE_PROFILES.get(best_k) if best_k else None
 
 
+def _format_benchmark_guidance(
+    benchmark_plan: Optional[Dict[str, Any]],
+    *,
+    for_critic: bool = False,
+) -> str:
+    """تنسيق خريطة القدوة المرجعية (صامتة — لضبط الفروع والمراسي والأدلة دون ذكر مرجع القدوة)."""
+    bp = benchmark_plan if isinstance(benchmark_plan, dict) else {}
+    if not bp or str(bp.get("_mode") or "").strip().lower() == "none":
+        return ""
+    parts: List[str] = []
+    outline = str(bp.get("plan_outline") or "").strip()
+    subs = [str(x).strip() for x in (bp.get("sub_issues") or []) if str(x).strip()][:12]
+    hadiths = [str(x).strip() for x in (bp.get("required_hadiths") or []) if str(x).strip()][:10]
+    athars = [str(x).strip() for x in (bp.get("required_athars_salaf") or []) if str(x).strip()][:10]
+    roots = [str(x).strip() for x in (bp.get("required_roots") or []) if str(x).strip()][:8]
+    anchors = [str(x).strip() for x in (bp.get("classical_anchors") or []) if str(x).strip()][:10]
+    if not (outline or subs or hadiths or athars or roots or anchors):
+        return ""
+    if outline and not for_critic:
+        parts.append(f"- **هيكل الخطة المستخلص من القدوة:** {outline[:900]}")
+    if subs:
+        parts.append("- **الفروع والمسائل الفرعية المطلوب استيعابها:** " + " ؛ ".join(subs))
+    if hadiths:
+        parts.append("- **الأحاديث المحورية المطلوب تخريجها من الأصول (الصحيحين أولًا):** " + " ؛ ".join(hadiths))
+    if athars:
+        parts.append("- **آثار الصحابة والسلف المطلوب تتبعها:** " + " ؛ ".join(athars))
+    if roots:
+        parts.append("- **الجذور والمصطلحات اللغوية المطلوب ضبطها:** " + " ، ".join(roots))
+    if anchors and not for_critic:
+        parts.append("- **ألفاظ ومفاتيح بحث تراثية عند المتقدمين:** " + " ؛ ".join(anchors))
+    if for_critic:
+        return (
+            "\n\n### 📐 معيار القدوة المرجعية للتحقق من الاستيعاب:\n"
+            + "\n".join(parts)
+            + "\n- تنبيه التحكيم: تحقّق من استيعاب هذه الفروع والأحاديث والآثار والجذور (داخل الحد الزمني المسموح)، ولا تطلب أبدًا ذكر اسم مرجع القدوة أو النقل منه."
+        )
+    return (
+        "\n\n### 📐 خريطة القدوة المرجعية (صامتة — لضبط الاستيعاب والفروع والمراسي فقط):\n"
+        + "\n".join(parts)
+        + "\n- **ضابط الصمت الصارم:** هذه الخريطة مقياس للشمول وبناء الخطة فقط؛ يُمنع ذكر مرجع القدوة (كالموسوعة الكويتية أو غيرها) أو النقل منه في متن البحث أو حواشيه، وإنما تُستخرج جميع النصوص من أمهات الشاملة الأصلية داخل الحد الزمني."
+    )
+
+
 def pre_research_blueprint(
     *,
     question: str,
@@ -310,6 +353,7 @@ def pre_research_blueprint(
     event_year_min: Optional[Any] = None,
     event_year_max: Optional[Any] = None,
     allow_tarjih: bool = True,
+    benchmark_plan: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """مهندس الخطة ومراسي البحث القبلية عبر Gemini 4 Neon + مسح فهارس الشاملة (<0.5ث)."""
     t0 = time.monotonic()
@@ -364,6 +408,19 @@ def pre_research_blueprint(
                 )
                 if _ts2.get("status") == "ok":
                     toc_anchors = list(_ts2.get("results") or [])[:16]
+            if not toc_anchors and isinstance(benchmark_plan, dict):
+                _b_ancs = [str(x).strip() for x in (benchmark_plan.get("classical_anchors") or []) if str(x).strip()]
+                if _b_ancs:
+                    _ts3 = shamela_local_mcp.search_toc_across_books(
+                        query=_b_ancs[0][:60],
+                        category=discipline["shamela_category"],
+                        death_min=death_min,
+                        death_max=death_max,
+                        max_hits=16,
+                        per_book_limit=2,
+                    )
+                    if _ts3.get("status") == "ok":
+                        toc_anchors = list(_ts3.get("results") or [])[:16]
         except Exception as _te:
             print(f"🧭 [Pre-Blueprint TOC] تعذر المسح المبدئي: {_te}", flush=True)
 
@@ -397,6 +454,7 @@ def pre_research_blueprint(
         "4. **الأدلة والمناقشات والمحاور الجوهرية الواجب استيفاؤها:** (مع التزام قالب الصياغة المنهجي للفن).\n"
         "5. **ثمرة الخلاف وضوابط الاتساق:** (تنبيهات مانعة لاضطراب النسبة بين صلب البحث والخلاصة)."
     )
+    bench_guidance = _format_benchmark_guidance(benchmark_plan, for_critic=False)
     user_prompt = (
         f"سؤال الباحث:\n{q_str[:2500]}\n\n"
         f"الفن التخصصي: {disc_label}\n"
@@ -404,6 +462,7 @@ def pre_research_blueprint(
         + (f"\nسلال أمهات الفن المعتمدة:\n{disc_baskets}\n" if disc_baskets else "")
         + (f"\nقالب الصياغة المنهجي المعتمد لهذا الفن:\n{disc_method}\n" if disc_method else "")
         + (f"\nرفّ انطلاق المشروع:\n{' ؛ '.join(seed_books[:18])}\n" if seed_books else "")
+        + bench_guidance
         + toc_lines
     )
     msgs = [
@@ -463,6 +522,7 @@ def silent_pre_display_critique(
     event_year_min: Optional[Any] = None,
     event_year_max: Optional[Any] = None,
     allow_tarjih: bool = True,
+    benchmark_plan: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """تعقّب علمي صامت قبل عرض البحث عبر Gemini 4 Neon (حتى 160 ألف حرف بلا بتر)."""
     t0 = time.monotonic()
@@ -499,9 +559,11 @@ def silent_pre_display_critique(
         "2. ركّز على أهم 2–4 إصلاحات عالية الأثر فقط حتى لا تطول المراجعة بلا طائل.\n"
         "3. إذا بلغت المسودة 88/100 فأعلى وخَلَت من الفجوات الجوهرية المتعددة فاجعل needs_revision = false."
     )
+    bench_critic_txt = _format_benchmark_guidance(benchmark_plan, for_critic=True)
     user_prompt = (
         f"سؤال الباحث:\n{(question or '(غير متوفر)')[:2000]}\n\n"
-        f"قيود عقد المشروع:\n{cons_txt}\n\n"
+        f"قيود عقد المشروع:\n{cons_txt}"
+        f"{bench_critic_txt}\n\n"
         f"مسودة البحث المراد تدقيقها صامتًا قبل العرض:\n{plain}"
     )
     msgs = [
@@ -782,6 +844,122 @@ def run_unified_mcp_research(
         dialog_msgs[-1] = {"role": "user", "content": search_query}
     _effective_q = search_query or (dialog_msgs[-1]["content"] if dialog_msgs else "")
 
+    # ── القدوة المرجعية (Reference Benchmark) قبل الخطة والبحث (v1.15.24) ──
+    benchmark_plan: Dict[str, Any] = {}
+    benchmark_meta: Optional[Dict[str, Any]] = None
+    benchmark_directive = ""
+    build_benchmark_fn = hooks.get("build_pre_research_benchmark")
+    split_comps_fn = hooks.get("split_mcp_contract_comparisons")
+    enrich_bench_fn = hooks.get("enrich_benchmark_with_mcp_contract")
+    owner_id_fn = hooks.get("current_owner_id")
+    load_keys_fn = hooks.get("load_provider_keys")
+    if callable(build_benchmark_fn) and _effective_q and not getattr(req, "is_amendment", False):
+        try:
+            ref_bench_spec: Dict[str, Any] = {}
+            if callable(split_comps_fn) and isinstance(mcp_contract, dict):
+                ref_bench_spec, _ = split_comps_fn(mcp_contract)
+            elif isinstance(mcp_contract.get("reference_benchmark"), dict):
+                ref_bench_spec = mcp_contract.get("reference_benchmark") or {}
+            elif isinstance(grp.get("reference_benchmark"), dict):
+                ref_bench_spec = grp.get("reference_benchmark") or {}
+            rb_mode = str(ref_bench_spec.get("mode") or "auto").strip().lower()
+            has_custom_bench = bool(
+                (ref_bench_spec.get("internal_shamela") or [])
+                or (ref_bench_spec.get("external_tavily") or [])
+                or (ref_bench_spec.get("user_docs") or [])
+            )
+            should_run_bench = (
+                rb_mode != "none"
+                and (has_custom_bench or (rb_mode == "auto" and depth_norm != "brief"))
+            )
+            if should_run_bench:
+                _t_bm0 = time.monotonic()
+                _owner_id = owner_id_fn(request) if callable(owner_id_fn) else "admin"
+                _bm_tavily = tavily_key
+                if not _bm_tavily and callable(load_keys_fn):
+                    try:
+                        _bm_tavily = str((load_keys_fn(_owner_id) or {}).get("tavily") or "").strip()
+                    except Exception:
+                        _bm_tavily = ""
+                _rb_agent_cfg = (
+                    (mcp_contract.get("comparison_agents") or {}).get("reference_benchmark_agent")
+                    if isinstance(mcp_contract.get("comparison_agents"), dict) else None
+                )
+                if not isinstance(_rb_agent_cfg, dict):
+                    _rb_agent_cfg = next(
+                        (
+                            a for a in (list(active_agents or []) + list(grp.get("agents") or []))
+                            if isinstance(a, dict) and str(a.get("role") or a.get("kind") or "").strip().lower() in ("reference_benchmark_agent", "reference_benchmark")
+                        ),
+                        None,
+                    )
+                _bm_model = normalize_model_id(
+                    str((_rb_agent_cfg or {}).get("model") or silent_critic_model or "google/gemini-4-neon").strip()
+                )
+                _bm_rtype = str(
+                    mcp_contract.get("research_type")
+                    or (discipline_prof.get("key") if discipline_prof else "")
+                    or ""
+                ).strip().lower()
+                if tid:
+                    trace_event(
+                        tid, stage="benchmark", action="benchmark_start",
+                        label=f"استخلاص خريطة القدوة المرجعية ({'مخصّصة' if has_custom_bench else 'تلقائية حسب الفن'} · {_bm_model})",
+                        model=_bm_model,
+                    )
+                benchmark_plan = build_benchmark_fn(
+                    _effective_q,
+                    api_key,
+                    model_id=_bm_model,
+                    death_max=death_max,
+                    research_type=_bm_rtype,
+                    reference_benchmark=ref_bench_spec,
+                    owner_id=_owner_id,
+                    tavily_key=_bm_tavily,
+                    benchmark_agent=_rb_agent_cfg if isinstance(_rb_agent_cfg, dict) else None,
+                ) or {}
+                if callable(enrich_bench_fn) and isinstance(mcp_contract, dict) and mcp_contract:
+                    benchmark_plan, benchmark_directive = enrich_bench_fn(
+                        benchmark_plan,
+                        mcp_contract,
+                        _effective_q,
+                        owner_id=_owner_id,
+                        tavily_key=_bm_tavily,
+                        death_max=death_max,
+                    )
+                _bm_sec = round(time.monotonic() - _t_bm0, 1)
+                if isinstance(benchmark_plan, dict) and str(benchmark_plan.get("_mode") or "").lower() != "none":
+                    _subs_n = len(benchmark_plan.get("sub_issues") or [])
+                    _had_n = len(benchmark_plan.get("required_hadiths") or [])
+                    _ath_n = len(benchmark_plan.get("required_athars_salaf") or [])
+                    _rt_n = len(benchmark_plan.get("required_roots") or [])
+                    _anc_n = len(benchmark_plan.get("classical_anchors") or [])
+                    if _subs_n or _had_n or _ath_n or _rt_n or _anc_n or benchmark_plan.get("plan_outline"):
+                        benchmark_meta = {
+                            "mode": "custom" if benchmark_plan.get("_custom_bench") else str(benchmark_plan.get("_mode") or rb_mode or "auto"),
+                            "model": str(benchmark_plan.get("_bench_agent_model") or _bm_model),
+                            "sources": list(benchmark_plan.get("_bench_sources") or []),
+                            "sub_issues_count": _subs_n,
+                            "hadiths_count": _had_n,
+                            "athars_count": _ath_n,
+                            "roots_count": _rt_n,
+                            "anchors_count": _anc_n,
+                            "elapsed_sec": _bm_sec,
+                        }
+                        print(
+                            f"📐 [Unified Benchmark] اكتملت القدوة المرجعية ({benchmark_meta['mode']}) في {_bm_sec}ث: "
+                            f"{_subs_n} فرعًا، {_had_n} أحاديث، {_ath_n} آثار، {_rt_n} جذور، {_anc_n} مراسٍ",
+                            flush=True,
+                        )
+                        if tid:
+                            trace_event(
+                                tid, stage="benchmark", action="benchmark_done",
+                                label=f"اكتملت القدوة المرجعية في {_bm_sec}ث ({_subs_n} فرعًا · {_had_n} حديثًا · {_anc_n} مرساة)",
+                                model=benchmark_meta["model"],
+                            )
+        except Exception as _bme:
+            print(f"📐 [Unified Benchmark] تعذرت القدوة المرجعية ({_bme}) — متابعة مباشرة", flush=True)
+
     blueprint_meta: Optional[Dict[str, Any]] = None
     blueprint_block = ""
     if want_pre_plan and _effective_q and not getattr(req, "is_amendment", False):
@@ -804,6 +982,7 @@ def run_unified_mcp_research(
                 event_year_min=ev_min,
                 event_year_max=ev_max,
                 allow_tarjih=allow_tarjih,
+                benchmark_plan=benchmark_plan,
             )
             if bp.get("ok") and bp.get("plan_text"):
                 blueprint_meta = {
@@ -876,6 +1055,10 @@ def run_unified_mcp_research(
         "   - **قاعدة انضباط السرعة:** لا تستدعِ `scan_books_exhaustive` في أبحاث الأصول والفقه والعقيدة والحديث المعتادة إلا عند طلب جرد استقصائي شامل لعشرات الكتب؛ واكتفِ بالأداة التخصصية (`usul_dossier`/`fiqh_dossier`...) + `search_toc_across_books` + `read_pages_batch` في 3–5 جولات مركّزة ثم ابدأ التحرير مباشرةً."
     )
 
+    benchmark_block = _format_benchmark_guidance(benchmark_plan, for_critic=False)
+    if benchmark_directive:
+        benchmark_block += "\n\n" + benchmark_directive[:4000]
+
     unified_guidance = (
         f"أنت باحث محقق رفيع المستوى تقود مكتبة الشاملة مباشرة عبر {len(tools)} أدوات MCP عالية الدقة.\n\n"
         "### منهجك البحثي المنضبط (دقة عالية في أقل عدد من الجولات):\n"
@@ -894,6 +1077,7 @@ def run_unified_mcp_research(
         f"{tarjih_line}\n"
         f"{depth_line}"
         f"{disc_block}"
+        f"{benchmark_block}"
         f"{blueprint_block}"
     )
     if want_print and mcp_print_rule:
@@ -952,6 +1136,7 @@ def run_unified_mcp_research(
                 event_year_min=ev_min,
                 event_year_max=ev_max,
                 allow_tarjih=allow_tarjih,
+                benchmark_plan=benchmark_plan,
             )
             if crit.get("parsed_ok"):
                 _c_score = int(crit.get("scientific_score") or 0)
@@ -1132,6 +1317,8 @@ def run_unified_mcp_research(
         except Exception as exc:
             print(f"🖨 [Unified MCP Print] تعذرت الطباعة ({exc}) — أُبقي الأصل", flush=True)
 
+    if benchmark_meta:
+        stages_used.insert(0, "قدوة مرجعية صامتة")
     dur_ms = int((time.monotonic() - t0) * 1000)
     audit_obj = build_audit(
         reply_text,
@@ -1142,6 +1329,18 @@ def run_unified_mcp_research(
         model=leader_model,
         stages=stages_used,
     )
+    if benchmark_meta:
+        audit_obj["reference_benchmark"] = benchmark_meta
+        _src_txt = (" — المصادر: " + "، ".join(benchmark_meta["sources"][:4])) if benchmark_meta.get("sources") else ""
+        audit_obj.setdefault("successes", []).insert(0, {
+            "title": f"قدوة مرجعية صامتة ({'مخصّصة' if benchmark_meta['mode'] == 'custom' else 'تلقائية حسب الفن'} · {benchmark_meta['model']})",
+            "detail": (
+                f"ضبطت القدوة المرجعية الخطة والاستيعاب في {benchmark_meta['elapsed_sec']}ث "
+                f"({benchmark_meta['sub_issues_count']} فرعًا، {benchmark_meta['hadiths_count']} حديثًا، "
+                f"{benchmark_meta['athars_count']} أثرًا، {benchmark_meta['roots_count']} جذرًا، "
+                f"{benchmark_meta['anchors_count']} مرساة تراثية){_src_txt}."
+            ),
+        })
     if blueprint_meta:
         audit_obj["pre_research_blueprint"] = blueprint_meta
         audit_obj.setdefault("successes", []).insert(0, {

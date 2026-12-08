@@ -33145,6 +33145,11 @@ def _unified_mcp_hooks() -> Dict[str, Any]:
         "build_research_audit": _build_research_audit,
         "mcp_print_rule": _MCP_PRINT_RULE,
         "amendment_critical_verify_rule": _AMENDMENT_CRITICAL_VERIFY_RULE,
+        "build_pre_research_benchmark": _build_pre_research_benchmark,
+        "split_mcp_contract_comparisons": _split_mcp_contract_comparisons,
+        "enrich_benchmark_with_mcp_contract": _enrich_benchmark_with_mcp_contract,
+        "current_owner_id": current_owner_id,
+        "load_provider_keys": load_provider_keys,
     }
 
 
