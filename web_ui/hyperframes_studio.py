@@ -106,7 +106,148 @@ ISLAMIC_WORLD_CITIES: Dict[str, Tuple[float, float]] = {
     "الإسكندرية": (29.92, 31.20), "القيروان": (10.10, 35.67), "فاس": (-5.00, 34.03),
     "قرطبة": (-4.78, 37.88), "الأندلس": (-4.78, 37.88), "إسطنبول": (28.98, 41.01),
     "القسطنطينية": (28.98, 41.01), "طنجة": (-5.80, 35.76), "خراسان": (59.60, 36.30),
+    "تونس": (10.18, 36.80), "الجزائر": (3.06, 36.75), "الرياض": (46.68, 24.71),
+    "عمان": (35.93, 31.95), "بيروت": (35.50, 33.89), "الخرطوم": (32.56, 15.50),
+    "دهلي": (77.21, 28.61), "لاهور": (74.35, 31.55), "كابل": (69.17, 34.53),
+    "جاكرتا": (106.85, -6.21), "بكين": (116.40, 39.90), "لندن": (-0.12, 51.51),
+    "باريس": (2.35, 48.86), "روما": (12.50, 41.90), "أثينا": (23.73, 37.98),
 }
+
+# مسطحات مائية بارزة للعرض الخرائطي الحقيقي بالعربية
+WORLD_WATER_LABELS: List[Tuple[str, float, float]] = [
+    ("البحر المتوسط", 19.5, 34.8),
+    ("البحر الأحمر", 38.2, 20.5),
+    ("الخليج العربي", 51.3, 26.8),
+    ("بحر العرب", 63.0, 16.5),
+    ("بحر قزوين", 50.8, 41.6),
+    ("البحر الأسود", 34.2, 43.2),
+    ("المحيط الهندي", 74.0, 4.0),
+    ("المحيط الأطلسي", -22.0, 30.0),
+]
+
+_WORLD_GEO_CACHE: Optional[List[Dict[str, Any]]] = None
+
+
+def _load_world_countries_geo() -> List[Dict[str, Any]]:
+    """تحميل بيانات خريطة العالم الحقيقية (Natural Earth 50m) محليًا بدون إنترنت."""
+    global _WORLD_GEO_CACHE
+    if _WORLD_GEO_CACHE is not None:
+        return _WORLD_GEO_CACHE
+    here = Path(__file__).resolve().parent
+    candidates = [
+        here / "static" / "vendor" / "world_countries_geo.json",
+        Path("/Users/maa/almujtahed-v2/web_ui/static/vendor/world_countries_geo.json"),
+        Path("/Users/maa/Library/Application Support/Almoghni/runtime/web_ui/static/vendor/world_countries_geo.json"),
+        Path("/Applications/almoghni.app/Contents/Resources/source/web_ui/static/vendor/world_countries_geo.json"),
+    ]
+    for p in candidates:
+        if p.is_file():
+            try:
+                _WORLD_GEO_CACHE = json.loads(p.read_text(encoding="utf-8"))
+                return _WORLD_GEO_CACHE
+            except Exception:
+                pass
+    _WORLD_GEO_CACHE = []
+    return _WORLD_GEO_CACHE
+
+
+def compute_geo_viewport(lons: List[float], lats: List[float], w: float, h: float) -> Tuple[float, float, float, float]:
+    """حساب نافذة عرض جغرافية متناسقة حقيقيًا (True-aspect viewport) بلا مطّ أو تشويه للقارات."""
+    import math
+    if not lons or not lats:
+        return (10.0, 82.0, 10.0, 48.0)
+    min_lo, max_lo = min(lons), max(lons)
+    min_la, max_la = min(lats), max(lats)
+    # هامش واسع يظهر القارات والبحار الحقيقية حول مسار الرحلة
+    span_lo = max(24.0, (max_lo - min_lo) * 1.48 + 14.0)
+    span_la = max(16.0, (max_la - min_la) * 1.55 + 9.0)
+    mid_lo = (min_lo + max_lo) / 2.0
+    mid_la = (min_la + max_la) / 2.0
+    cos_lat = max(0.35, math.cos(math.radians(mid_la)))
+    target_ratio = w / max(1.0, h)
+    # موازنة نسبة الطول للعرض وفق عامل cos(lat) الحقيقي
+    geo_ratio = (span_lo * cos_lat) / max(1.0, span_la)
+    if geo_ratio < target_ratio:
+        span_lo = (span_la * target_ratio) / cos_lat
+    else:
+        span_la = (span_lo * cos_lat) / target_ratio
+    lon_min = max(-180.0, mid_lo - span_lo / 2.0)
+    lon_max = min(180.0, mid_lo + span_lo / 2.0)
+    lat_min = max(-60.0, mid_la - span_la / 2.0)
+    lat_max = min(78.0, mid_la + span_la / 2.0)
+    return (round(lon_min, 2), round(lon_max, 2), round(lat_min, 2), round(lat_max, 2))
+
+
+def project_geo_to_svg(lon: float, lat: float, lon_min: float = 10.0, lon_max: float = 82.0, lat_min: float = 10.0, lat_max: float = 48.0, w: float = 1660.0, h: float = 640.0, clamp: bool = True) -> Tuple[float, float]:
+    """إسقاط جغرافي دقيق لإحداثيات العالم الحقيقي على لوحة SVG."""
+    x = ((lon - lon_min) / max(0.5, lon_max - lon_min)) * w
+    y = ((lat_max - lat) / max(0.5, lat_max - lat_min)) * h
+    if clamp:
+        x = max(72.0, min(w - 72.0, x))
+        y = max(72.0, min(h - 64.0, y))
+    return round(x, 1), round(y, 1)
+
+
+def build_real_world_map_svg_layers(
+    lon_min: float, lon_max: float, lat_min: float, lat_max: float, w: float, h: float
+) -> str:
+    """بناء طبقات خريطة العالم الحقيقية (سواحل وحدود Natural Earth 50m + شبكة خطوط طول/عرض + أسماء البحار)."""
+    countries = _load_world_countries_geo()
+    parts: List[str] = []
+
+    # 1) شبكة خطوط الطول والعرض الحقيقية كل 10 درجات
+    grid_lines: List[str] = []
+    lo_start = int(lon_min // 10) * 10
+    for lo in range(lo_start, int(lon_max) + 11, 10):
+        gx, _ = project_geo_to_svg(lo, lat_min, lon_min, lon_max, lat_min, lat_max, w, h, clamp=False)
+        if 0 <= gx <= w:
+            grid_lines.append(f'<line x1="{gx}" y1="0" x2="{gx}" y2="{int(h)}"/>')
+    la_start = int(lat_min // 10) * 10
+    for la in range(la_start, int(lat_max) + 11, 10):
+        _, gy = project_geo_to_svg(lon_min, la, lon_min, lon_max, lat_min, lat_max, w, h, clamp=False)
+        if 0 <= gy <= h:
+            grid_lines.append(f'<line x1="0" y1="{gy}" x2="{int(w)}" y2="{gy}"/>')
+    parts.append(f'<g opacity="0.14" stroke="#f0c969" stroke-width="1" stroke-dasharray="5 6">{"".join(grid_lines)}</g>')
+
+    # 2) مسارات القارات والدول الحقيقية (Natural Earth 50m) داخل نافذة العرض
+    pad_lo, pad_la = 4.0, 4.0
+    country_paths: List[str] = []
+    for c in countries:
+        d_segs: List[str] = []
+        for ring in c.get("r") or []:
+            xs = [pt[0] for pt in ring]
+            ys = [pt[1] for pt in ring]
+            if max(xs) < lon_min - pad_lo or min(xs) > lon_max + pad_lo or max(ys) < lat_min - pad_la or min(ys) > lat_max + pad_la:
+                continue
+            pts_str = []
+            for idx_p, pt in enumerate(ring):
+                px, py = project_geo_to_svg(pt[0], pt[1], lon_min, lon_max, lat_min, lat_max, w, h, clamp=False)
+                pts_str.append(f"{'M' if idx_p == 0 else 'L'}{px},{py}")
+            if len(pts_str) >= 3:
+                d_segs.append(" ".join(pts_str) + " Z")
+        if d_segs:
+            country_paths.append(f'<path d="{" ".join(d_segs)}"/>')
+
+    if country_paths:
+        # ظل ساحلي عميق + طبقة اليابسة الزمردية بحدود ذهبية حقيقية للدول والسواحل
+        parts.append(
+            '<g fill="rgba(19, 76, 58, 0.84)" stroke="rgba(240, 201, 105, 0.38)" stroke-width="1.4" stroke-linejoin="round">'
+            + "".join(country_paths)
+            + "</g>"
+        )
+
+    # 3) تسميات البحار والمحيطات الواقعة داخل النافذة بخط خرائطي لطيف
+    water_els: List[str] = []
+    for label_ar, wlo, wla in WORLD_WATER_LABELS:
+        if lon_min + 2.0 <= wlo <= lon_max - 2.0 and lat_min + 1.5 <= wla <= lat_max - 1.5:
+            wx, wy = project_geo_to_svg(wlo, wla, lon_min, lon_max, lat_min, lat_max, w, h, clamp=False)
+            water_els.append(
+                f'<text x="{wx}" y="{wy}" text-anchor="middle" fill="rgba(125, 211, 252, 0.44)" font-size="16" font-weight="800" letter-spacing="1">{_esc(label_ar)}</text>'
+            )
+    if water_els:
+        parts.append(f'<g>{"".join(water_els)}</g>')
+
+    return "\n        ".join(parts)
 
 
 def resolve_city_coords(city_name: str, lon: Optional[float] = None, lat: Optional[float] = None, fallback_idx: int = 0) -> Tuple[float, float]:
@@ -125,13 +266,6 @@ def resolve_city_coords(city_name: str, lon: Optional[float] = None, lat: Option
     # توزيع احتياطي جميل من الشرق للغرب داخل العالم الإسلامي
     defaults = [(64.4, 39.7), (58.8, 36.2), (44.4, 33.3), (39.8, 21.4), (36.3, 33.5), (31.2, 30.0)]
     return defaults[fallback_idx % len(defaults)]
-
-
-def project_geo_to_svg(lon: float, lat: float, lon_min: float = 22.0, lon_max: float = 72.0, lat_min: float = 14.0, lat_max: float = 44.0, w: float = 1660.0, h: float = 680.0) -> Tuple[float, float]:
-    """إسقاط جغرافي دقيق لإحداثيات العالم الإسلامي على لوحة خريطة SVG."""
-    x = 90.0 + ((lon - lon_min) / max(1.0, lon_max - lon_min)) * (w - 180.0)
-    y = 75.0 + ((lat_max - lat) / max(1.0, lat_max - lat_min)) * (h - 150.0)
-    return round(max(110.0, min(w - 110.0, x)), 1), round(max(85.0, min(h - 95.0, y)), 1)
 
 
 def _esc(s: Any) -> str:
@@ -611,11 +745,8 @@ def _render_scene_html_and_gsap(
     if sc_type == "title":
         pill_a = sc.get("pill_a") or ""
         pill_b = sc.get("pill_b") or ""
-        hero_img = assets_map.get("hero_bg") or ""
-        hero_bg_el = f'<img id="{cid}_hbg" class="hero-ai-bg" src="./{_esc(hero_img)}" alt="" />' if hero_img else ""
         html = f"""
-  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
-    {hero_bg_el}
+  <section class="clip clip-title" id="{cid}" data-start="{st}" data-duration="{dur}">
     <div class="c1-wrap" style="position:relative;z-index:2;">
       <div class="seal-wrap" id="{cid}_seal">
         <svg class="seal-svg" viewBox="0 0 220 220">
@@ -626,8 +757,8 @@ def _render_scene_html_and_gsap(
       </div>
       <div class="c1-kicker" id="{cid}_k">{_esc(sc.get("badge") or "برنامج تعليمي مرئي")}</div>
       <div class="mask-line"><h1 class="c1-title" id="{cid}_t">{_esc(sc.get("heading"))}</h1></div>
-      <svg width="460" height="22" viewBox="0 0 460 22" style="overflow:visible;">
-        <path id="{cid}_rib" d="M20 11 Q230 24 440 11" fill="none" stroke="var(--gold)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="440" stroke-dashoffset="440"/>
+      <svg width="380" height="18" viewBox="0 0 380 18" style="overflow:visible;">
+        <path id="{cid}_rib" d="M16 9 Q190 20 364 9" fill="none" stroke="var(--gold)" stroke-width="5" stroke-linecap="round" stroke-dasharray="380" stroke-dashoffset="380"/>
       </svg>
       {f'<p class="c1-sub" id="{cid}_sub">{_esc(sc.get("subtitle"))}</p>' if sc.get("subtitle") else ''}
       <div class="c1-pills" id="{cid}_pills">
@@ -636,14 +767,12 @@ def _render_scene_html_and_gsap(
       </div>
     </div>
   </section>"""
-        if hero_img:
-            js.append(f'tl.fromTo("#{cid}_hbg", {{ scale: 1.12, opacity: 0 }}, {{ scale: 1.02, opacity: 0.36, duration: {dur:.2f}, ease: "none" }}, {st:.2f});')
         js.extend([
             f'tl.from("#{cid}_seal", {{ scale: 0.3, opacity: 0, duration: 0.72, ease: "back.out(1.8)" }}, {st + 0.08:.2f});',
             f'tl.to("#{cid}_so", {{ rotation: 160, svgOrigin: "110 110", duration: {dur:.2f}, ease: "none" }}, {st:.2f});',
             f'tl.to("#{cid}_si", {{ rotation: -210, svgOrigin: "110 110", duration: {dur:.2f}, ease: "none" }}, {st:.2f});',
             f'tl.from("#{cid}_k", {{ y: 24, opacity: 0, duration: 0.45, ease: "power3.out" }}, {st + 0.40:.2f});',
-            f'tl.from("#{cid}_t", {{ y: 110, opacity: 0, duration: 0.68, ease: "expo.out" }}, {st + 0.66:.2f});',
+            f'tl.from("#{cid}_t", {{ y: 90, opacity: 0, duration: 0.68, ease: "expo.out" }}, {st + 0.66:.2f});',
             f'tl.to("#{cid}_rib", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.65, ease: "power2.out" }}, {st + 1.05:.2f});',
             f'if (document.getElementById("{cid}_sub")) tl.from("#{cid}_sub", {{ y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }}, {st + 1.32:.2f});',
             f'tl.from("#{cid}_pills .c1-pill", {{ scale: 0.75, opacity: 0, y: 18, duration: 0.48, stagger: 0.22, ease: "back.out(1.7)" }}, {st + 1.72:.2f});',
@@ -654,29 +783,11 @@ def _render_scene_html_and_gsap(
         n = max(1, len(stops))
         lons = [float(s.get("lon", 45.0)) for s in stops]
         lats = [float(s.get("lat", 30.0)) for s in stops]
-        lon_min = min(22.0, min(lons) - 6.0)
-        lon_max = max(72.0, max(lons) + 6.0)
-        lat_min = min(15.0, min(lats) - 5.0)
-        lat_max = max(44.0, max(lats) + 5.0)
-        mw, mh = 1660.0, 640.0
+        mw, mh = 1760.0, 560.0
+        lon_min, lon_max, lat_min, lat_max = compute_geo_viewport(lons, lats, mw, mh)
 
         pts = [project_geo_to_svg(float(s.get("lon", 45.0)), float(s.get("lat", 30.0)), lon_min, lon_max, lat_min, lat_max, mw, mh) for s in stops]
-
-        # مسار خريطة العالم الإسلامي المتجهة (شبه الجزيرة، الشام، العراق، فارس، آسيا الوسطى، مصر، الأناضول، البحر الأحمر والخليج)
-        def _poly(coords: List[Tuple[float, float]]) -> str:
-            return " ".join(f"{'M' if i == 0 else 'L'}{project_geo_to_svg(lo, la, lon_min, lon_max, lat_min, lat_max, mw, mh)[0]},{project_geo_to_svg(lo, la, lon_min, lon_max, lat_min, lat_max, mw, mh)[1]}" for i, (lo, la) in enumerate(coords)) + " Z"
-
-        land_arabia_asia = _poly([
-            (26, 42), (36, 42), (42, 43), (50, 44), (60, 44), (72, 43), (72, 24),
-            (66, 25), (59, 25), (56, 27), (50, 29), (48, 30), (50, 26), (56, 24),
-            (59, 22), (53, 16), (44, 13), (43, 15), (40, 20), (38, 25), (35, 29),
-            (34, 31), (36, 36), (30, 36), (26, 38),
-        ])
-        land_egypt_africa = _poly([
-            (22, 32), (32, 31.5), (34, 28), (37, 22), (41, 14), (22, 14),
-        ])
-        sea_caspian = _poly([(47, 44), (53, 44), (54, 37), (49, 37), (47, 40)])
-        sea_aral = _poly([(58.5, 44), (61.5, 44), (61, 41.8), (58.5, 42.2)])
+        world_map_layers = build_real_world_map_svg_layers(lon_min, lon_max, lat_min, lat_max, mw, mh)
 
         # مسارات الرحلة المنحنية بين المدن + الدبابيس الساقطة + حلقات الصدمة
         route_paths_svg: List[str] = []
@@ -689,11 +800,11 @@ def _render_scene_html_and_gsap(
             t_drop = st + 0.65 + si * step_t
             if si > 0:
                 px0, py0 = pts[si - 1]
-                mx, my = (px0 + px) / 2.0, min(py0, py) - 52.0
+                mx, my = (px0 + px) / 2.0, min(py0, py) - 44.0
                 seg_d = f"M{px0} {py0} Q{mx:.1f} {my:.1f} {px} {py}"
                 route_paths_svg.append(
-                    f'<path id="{cid}_rt{si}" d="{seg_d}" fill="none" stroke="var(--gold)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="12 8" stroke-dashoffset="900"/>'
-                    f'<path id="{cid}_rtg{si}" d="{seg_d}" fill="none" stroke="rgba(240,201,105,0.28)" stroke-width="14" stroke-linecap="round" stroke-dasharray="900" stroke-dashoffset="900"/>'
+                    f'<path id="{cid}_rt{si}" d="{seg_d}" fill="none" stroke="var(--gold)" stroke-width="5.2" stroke-linecap="round" stroke-dasharray="12 8" stroke-dashoffset="950"/>'
+                    f'<path id="{cid}_rtg{si}" d="{seg_d}" fill="none" stroke="rgba(240,201,105,0.28)" stroke-width="14" stroke-linecap="round" stroke-dasharray="950" stroke-dashoffset="950"/>'
                 )
                 js.append(f'tl.to(["#{cid}_rt{si}", "#{cid}_rtg{si}"], {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.55, ease: "power2.inOut" }}, {t_drop - 0.42:.2f});')
 
@@ -705,9 +816,9 @@ def _render_scene_html_and_gsap(
           <circle id="{cid}_rip2_{si}" cx="0" cy="0" r="18" fill="none" stroke="var(--gold)" stroke-width="2.5" opacity="0"/>
           <ellipse id="{cid}_sh_{si}" cx="0" cy="4" rx="18" ry="7" fill="rgba(0,0,0,0.55)" opacity="0"/>
           <g id="{cid}_pin_{si}" opacity="0">
-            <path d="M0 0 C0 0 -22 -24 -22 -42 C-22 -55 -12 -64 0 -64 C12 -64 22 -55 22 -42 C22 -24 0 0 0 0 Z" fill="{pin_col}" stroke="#f8faf8" stroke-width="3"/>
-            <circle cx="0" cy="-42" r="10" fill="#031512" stroke="#f0c969" stroke-width="2.5"/>
-            <text y="-37" text-anchor="middle" fill="#f8faf8" font-size="14" font-weight="900">{si + 1}</text>
+            <path d="M0 0 C0 0 -20 -22 -20 -38 C-20 -50 -11 -58 0 -58 C11 -58 20 -50 20 -38 C20 -22 0 0 0 0 Z" fill="{pin_col}" stroke="#f8faf8" stroke-width="3"/>
+            <circle cx="0" cy="-38" r="9.5" fill="#031512" stroke="#f0c969" stroke-width="2.5"/>
+            <text y="-33" text-anchor="middle" fill="#f8faf8" font-size="14" font-weight="900">{si + 1}</text>
           </g>
           <g id="{cid}_lbl_{si}" opacity="0" transform="translate(0, 26)">
             <rect x="-74" y="-16" width="148" height="32" rx="16" fill="rgba(3,21,18,0.92)" stroke="{pin_col}" stroke-width="2"/>
@@ -742,40 +853,35 @@ def _render_scene_html_and_gsap(
 
         stats_html = "".join(f'<span class="map-stat">{_esc(s)}</span>' for s in (sc.get("stats") or []))
         html = f"""
-  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}" style="padding:94px 64px 86px;">
-    <div class="sec-hd" id="{cid}_hd" style="margin-bottom:14px;">
+  <section class="clip clip-map" id="{cid}" data-start="{st}" data-duration="{dur}">
+    <div class="sec-hd sec-hd-top" id="{cid}_hd">
       <h2>{_esc(sc.get("heading"))}</h2>
       {f'<p>{_esc(sc.get("subtitle"))}</p>' if sc.get("subtitle") else ''}
     </div>
     <div class="map-stage" id="{cid}_map">
       <svg class="map-svg" viewBox="0 0 {int(mw)} {int(mh)}">
         <defs>
-          <radialGradient id="{cid}_ocean" cx="50%" cy="48%" r="65%">
-            <stop offset="0%" stop-color="#0a3330"/>
-            <stop offset="100%" stop-color="#031614"/>
+          <radialGradient id="{cid}_ocean" cx="50%" cy="48%" r="68%">
+            <stop offset="0%" stop-color="#0a2e38"/>
+            <stop offset="100%" stop-color="#031217"/>
           </radialGradient>
+          <clipPath id="{cid}_mclip"><rect width="{int(mw)}" height="{int(mh)}" rx="24"/></clipPath>
         </defs>
-        <rect width="{int(mw)}" height="{int(mh)}" rx="26" fill="url(#{cid}_ocean)" stroke="var(--gold-dim)" stroke-width="2.5"/>
-        <!-- خطوط الطول والعرض الخرائطية -->
-        <g opacity="0.14" stroke="#f0c969" stroke-width="1" stroke-dasharray="6 6">
-          <line x1="0" y1="160" x2="{int(mw)}" y2="160"/><line x1="0" y1="320" x2="{int(mw)}" y2="320"/><line x1="0" y1="480" x2="{int(mw)}" y2="480"/>
-          <line x1="332" y1="0" x2="332" y2="{int(mh)}"/><line x1="664" y1="0" x2="664" y2="{int(mh)}"/><line x1="996" y1="0" x2="996" y2="{int(mh)}"/><line x1="1328" y1="0" x2="1328" y2="{int(mh)}"/>
+        <g clip-path="url(#{cid}_mclip)">
+          <rect width="{int(mw)}" height="{int(mh)}" fill="url(#{cid}_ocean)"/>
+          {world_map_layers}
         </g>
-        <!-- اليابسة والبحار -->
-        <path d="{land_arabia_asia}" fill="rgba(20, 74, 58, 0.72)" stroke="rgba(240, 201, 105, 0.42)" stroke-width="2.5" stroke-linejoin="round"/>
-        <path d="{land_egypt_africa}" fill="rgba(20, 74, 58, 0.65)" stroke="rgba(240, 201, 105, 0.36)" stroke-width="2.5" stroke-linejoin="round"/>
-        <path d="{sea_caspian}" fill="#05211f" stroke="rgba(56,189,248,0.35)" stroke-width="2"/>
-        <path d="{sea_aral}" fill="#05211f" stroke="rgba(56,189,248,0.35)" stroke-width="2"/>
+        <rect width="{int(mw)}" height="{int(mh)}" rx="24" fill="none" stroke="var(--gold-dim)" stroke-width="2.5"/>
         <!-- بوصلة خرائطية دوّارة في الزاوية -->
-        <g transform="translate(1556, 92)">
-          <circle r="48" fill="rgba(3,21,18,0.82)" stroke="var(--gold)" stroke-width="2" stroke-dasharray="6 5"/>
+        <g transform="translate({int(mw) - 78}, 74)">
+          <circle r="42" fill="rgba(3,18,22,0.84)" stroke="var(--gold)" stroke-width="2" stroke-dasharray="6 5"/>
           <g id="{cid}_comp">
-            <polygon points="0,-34 8,0 0,-7 -8,0" fill="#fb7185"/>
-            <polygon points="0,34 -8,0 0,7 8,0" fill="#f0c969"/>
-            <polygon points="34,0 0,8 7,0 0,-8" fill="#10b981"/>
-            <polygon points="-34,0 0,-8 -7,0 0,8" fill="#38bdf8"/>
+            <polygon points="0,-30 7,0 0,-6 -7,0" fill="#fb7185"/>
+            <polygon points="0,30 -7,0 0,6 7,0" fill="#f0c969"/>
+            <polygon points="30,0 0,7 6,0 0,-7" fill="#10b981"/>
+            <polygon points="-30,0 0,-7 -6,0 0,7" fill="#38bdf8"/>
           </g>
-          <circle r="5" fill="#f8faf8"/>
+          <circle r="4.5" fill="#f8faf8"/>
         </g>
         {"".join(route_paths_svg)}
         {"".join(pins_svg)}
@@ -785,7 +891,7 @@ def _render_scene_html_and_gsap(
     {f'<div class="map-stats-bar" id="{cid}_sts">{stats_html}</div>' if stats_html else ''}
   </section>"""
         js.insert(1, f'tl.from("#{cid}_hd", {{ y: -20, opacity: 0, duration: 0.4 }}, {st + 0.10:.2f});')
-        js.insert(2, f'tl.fromTo("#{cid}_map", {{ scale: 1.05, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.6, ease: "power2.out" }}, {st + 0.16:.2f});')
+        js.insert(2, f'tl.fromTo("#{cid}_map", {{ scale: 1.04, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.6, ease: "power2.out" }}, {st + 0.16:.2f});')
         js.append(f'tl.to("#{cid}_comp", {{ rotation: 360, svgOrigin: "0 0", duration: {dur:.2f}, ease: "none" }}, {st:.2f});')
         if stats_html:
             js.append(f'tl.from("#{cid}_sts .map-stat", {{ y: 18, opacity: 0, duration: 0.35, stagger: 0.12 }}, {st + dur - 1.9:.2f});')
@@ -1058,9 +1164,28 @@ def build_hyperframes_project(
             short_hd = short_hd[:26].rsplit(" ", 1)[0] + "…"
         hud_chapters.append(f'<div class="hud-chapter" id="hc{idx + 1}" style="position:absolute;left:0;top:0;white-space:nowrap;{op}">{idx + 1} / {len(scenes)} · {_esc(short_hd)}</div>')
         narr_txt = (sc.get("narration") or sc.get("heading") or "").strip()
-        if len(narr_txt) > 92:
-            narr_txt = narr_txt[:92].rsplit(" ", 1)[0].rstrip("،.؛:") + "…"
-        sub_pills.append(f'<span class="sub-pill" id="sub{idx + 1}" style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;{op}">{_esc(narr_txt)}</span>')
+        if len(narr_txt) > 185:
+            narr_txt = narr_txt[:185].rsplit(" ", 1)[0].rstrip("،.؛:") + "…"
+        sub_pills.append(f'<div class="sub-pill" id="sub{idx + 1}" style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);{op}">{_esc(narr_txt)}</div>')
+
+    # طبقة صورة الخلفية السينمائية الدائمة (ترافق الموشن من البداية إلى النهاية بحركة Ken Burns متصلة!)
+    global_bg_file = assets_map.get("hero_bg") or ""
+    global_bg_html = ""
+    global_bg_js = ""
+    if global_bg_file:
+        global_bg_html = f"""
+  <div class="global-ai-bg-wrap" id="globalBgWrap">
+    <img id="globalAiBg" class="global-ai-bg" src="./{_esc(global_bg_file)}" alt="" />
+    <div class="global-ai-vignette" id="globalBgVig"></div>
+  </div>"""
+        first_dur = float(scenes[0].get("duration") or 5.0) if scenes else 5.0
+        last_start = float(scenes[-1].get("start_sec") or max(0.0, total_dur - 4.8)) if len(scenes) > 1 else total_dur
+        global_bg_js = "\n".join([
+            f'tl.fromTo("#globalAiBg", {{ scale: 1.04, x: 0, y: 0, opacity: 0.08 }}, {{ opacity: 0.44, duration: 0.9, ease: "power2.out" }}, 0);',
+            f'tl.to("#globalAiBg", {{ scale: 1.18, x: -34, y: -18, rotation: 0.6, duration: {total_dur:.2f}, ease: "sine.inOut" }}, 0);',
+            f'tl.to("#globalAiBg", {{ opacity: 0.25, duration: 0.75, ease: "power2.inOut" }}, {max(0.5, first_dur - 0.35):.2f});',
+            f'tl.to("#globalAiBg", {{ opacity: 0.34, duration: 0.75, ease: "power2.inOut" }}, {max(0.8, last_start):.2f});',
+        ])
 
     audio_tags = []
     if has_narration:
@@ -1101,115 +1226,121 @@ def build_hyperframes_project(
     position: relative; width: {w}px; height: {h}px; overflow: hidden;
     background: radial-gradient(120% 105% at 80% 14%, var(--bg-mid) 0%, var(--bg-deep) 74%);
   }}
-  .bg-layer {{ position: absolute; inset: 0; pointer-events: none; }}
+  .global-ai-bg-wrap {{ position: absolute; inset: 0; overflow: hidden; pointer-events: none; z-index: 1; }}
+  .global-ai-bg {{ position: absolute; inset: -4%; width: 108%; height: 108%; object-fit: cover; opacity: 0; filter: saturate(1.10) contrast(1.04); transform-origin: center center; }}
+  .global-ai-vignette {{ position: absolute; inset: 0; background: radial-gradient(95% 88% at 50% 48%, rgba(3, 18, 15, 0.28) 0%, rgba(2, 12, 10, 0.72) 100%); }}
+  .bg-layer {{ position: absolute; inset: 0; pointer-events: none; z-index: 2; }}
   .bg-grid {{
-    opacity: 0.26;
+    opacity: 0.22;
     background-image: linear-gradient(var(--gold-dim) 1px, transparent 1px), linear-gradient(90deg, var(--gold-dim) 1px, transparent 1px);
     background-size: 80px 80px;
   }}
-  .orb {{ position: absolute; border-radius: 50%; filter: blur(130px); opacity: 0.30; pointer-events: none; }}
+  .orb {{ position: absolute; border-radius: 50%; filter: blur(130px); opacity: 0.26; pointer-events: none; z-index: 2; }}
   .orb-gold {{ width: 700px; height: 700px; background: var(--gold); top: -210px; right: -160px; }}
   .orb-teal {{ width: 660px; height: 660px; background: var(--emerald); bottom: -240px; left: -170px; }}
-  .hud-top {{ position: absolute; top: 32px; left: 56px; right: 56px; z-index: 40; display: flex; align-items: center; justify-content: space-between; }}
-  .hud-brand {{ display: inline-flex; align-items: center; gap: 12px; padding: 10px 24px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 21px; font-weight: 800; color: var(--gold); }}
-  .hud-dot {{ width: 11px; height: 11px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 14px var(--emerald); }}
-  .hud-chapter {{ padding: 9px 22px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 19px; font-weight: 800; color: var(--muted); }}
-  .progress-rail {{ position: absolute; top: 0; right: 0; left: 0; height: 7px; background: rgba(255,255,255,0.08); z-index: 50; }}
+  .hud-top {{ position: absolute; top: 18px; left: 48px; right: 48px; z-index: 40; display: flex; align-items: center; justify-content: space-between; }}
+  .hud-brand {{ display: inline-flex; align-items: center; gap: 10px; padding: 7px 20px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 18px; font-weight: 800; color: var(--gold); backdrop-filter: blur(8px); }}
+  .hud-dot {{ width: 10px; height: 10px; border-radius: 50%; background: var(--emerald); box-shadow: 0 0 12px var(--emerald); }}
+  .hud-chapter {{ padding: 6px 18px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold-dim); font-size: 17px; font-weight: 800; color: var(--muted); backdrop-filter: blur(8px); }}
+  .progress-rail {{ position: absolute; top: 0; right: 0; left: 0; height: 6px; background: rgba(255,255,255,0.08); z-index: 50; }}
   .progress-fill {{ height: 100%; width: 0%; background: linear-gradient(90deg, var(--sky), var(--emerald), var(--gold)); }}
-  .clip {{ position: absolute; inset: 0; width: {w}px; height: {h}px; display: flex; flex-direction: column; align-items: center; justify-content: center; padding: {"120px 44px 110px" if is_vertical else "104px 86px 90px"}; opacity: 0; pointer-events: none; }}
-  .c1-wrap {{ display: flex; flex-direction: column; align-items: center; text-align: center; gap: 26px; }}
-  .seal-wrap {{ position: relative; width: 210px; height: 210px; display: flex; align-items: center; justify-content: center; }}
+  .clip {{ position: absolute; inset: 0; width: {w}px; height: {h}px; z-index: 10; display: flex; flex-direction: column; align-items: center; justify-content: flex-start; padding: {"96px 40px 142px" if is_vertical else "72px 72px 128px"}; opacity: 0; pointer-events: none; }}
+  .clip-title {{ justify-content: flex-start; padding-top: {"140px" if is_vertical else "96px"}; }}
+  .clip-map {{ padding: {"88px 36px 136px" if is_vertical else "64px 56px 118px"}; }}
+  .c1-wrap {{ display: flex; flex-direction: column; align-items: center; text-align: center; gap: 18px; }}
+  .seal-wrap {{ position: relative; width: 148px; height: 148px; display: flex; align-items: center; justify-content: center; }}
   .seal-svg {{ position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }}
-  .seal-core {{ width: 92px; height: 92px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 44px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
-  .c1-kicker {{ padding: 11px 32px; border-radius: 999px; background: var(--card); border: 2px solid var(--gold); color: var(--gold); font-size: 26px; font-weight: 800; }}
-  .mask-line {{ overflow: hidden; padding: 6px 12px; }}
-  .c1-title {{ font-size: {"74px" if is_vertical else "92px"}; font-weight: 900; line-height: 1.18; max-width: 1500px; }}
-  .c1-sub {{ font-size: {"30px" if is_vertical else "35px"}; font-weight: 700; color: var(--muted); max-width: 1220px; line-height: 1.5; }}
-  .c1-pills {{ display: flex; gap: 20px; flex-wrap: wrap; justify-content: center; }}
-  .c1-pill {{ padding: 13px 30px; border-radius: 999px; font-size: 24px; font-weight: 800; background: var(--card-dark); border: 2px solid var(--emerald); color: var(--emerald); }}
+  .seal-core {{ width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 36px; font-weight: 900; display: flex; align-items: center; justify-content: center; padding: 10px; }}
+  .c1-kicker {{ padding: 8px 26px; border-radius: 999px; background: var(--card); border: 2px solid var(--gold); color: var(--gold); font-size: 22px; font-weight: 800; }}
+  .mask-line {{ overflow: hidden; padding: 4px 10px; }}
+  .c1-title {{ font-size: {"60px" if is_vertical else "72px"}; font-weight: 900; line-height: 1.16; max-width: 1520px; text-shadow: 0 8px 26px rgba(0,0,0,0.45); }}
+  .c1-sub {{ font-size: {"32px" if is_vertical else "38px"}; font-weight: 800; color: #eef7f4; max-width: 1360px; line-height: 1.52; text-shadow: 0 4px 18px rgba(0,0,0,0.45); }}
+  .c1-pills {{ display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }}
+  .c1-pill {{ padding: 12px 28px; border-radius: 999px; font-size: 24px; font-weight: 800; background: var(--card-dark); border: 2px solid var(--emerald); color: var(--emerald); }}
   .c1-pill.sky {{ border-color: var(--sky); color: var(--sky); }}
-  .sec-hd {{ text-align: center; margin-bottom: 28px; }}
-  .sec-hd h2 {{ font-size: {"46px" if is_vertical else "54px"}; font-weight: 900; }}
-  .sec-hd p {{ font-size: 26px; font-weight: 700; color: var(--muted); margin-top: 8px; }}
-  .prayer-stage {{ width: {"980px" if is_vertical else "1660px"}; background: var(--card-dark); border: 2px solid var(--gold-dim); border-radius: 34px; padding: 44px 42px 38px; }}
-  .prayer-track-svg {{ width: 100%; height: 245px; overflow: visible; display: block; }}
-  .causes-cards {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "repeat(3, 1fr)"}; gap: 26px; margin-top: 24px; width: {"980px" if is_vertical else "1660px"}; }}
-  .cause-card {{ border-radius: 26px; padding: 24px 28px; background: var(--card); border: 2px solid var(--gold-dim); display: flex; align-items: center; gap: 20px; }}
+  .sec-hd {{ text-align: center; margin-bottom: 18px; width: 100%; }}
+  .sec-hd-top {{ margin-bottom: 10px; }}
+  .sec-hd h2 {{ font-size: {"36px" if is_vertical else "38px"}; font-weight: 900; color: var(--gold); letter-spacing: -0.2px; text-shadow: 0 4px 18px rgba(0,0,0,0.42); }}
+  .sec-hd p {{ font-size: 21px; font-weight: 700; color: var(--muted); margin-top: 3px; }}
+  .prayer-stage {{ width: {"980px" if is_vertical else "1720px"}; background: var(--card-dark); border: 2px solid var(--gold-dim); border-radius: 30px; padding: 36px 38px 32px; }}
+  .prayer-track-svg {{ width: 100%; height: 235px; overflow: visible; display: block; }}
+  .causes-cards {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "repeat(3, 1fr)"}; gap: 24px; margin-top: 22px; width: {"980px" if is_vertical else "1720px"}; }}
+  .cause-card {{ border-radius: 26px; padding: 26px 28px; background: var(--card); border: 2px solid var(--gold-dim); display: flex; align-items: center; gap: 20px; backdrop-filter: blur(8px); }}
   .cause-card.c-coral {{ border-color: var(--coral); background: linear-gradient(135deg, var(--coral-soft), var(--card)); }}
   .cause-card.c-emerald {{ border-color: var(--emerald); background: linear-gradient(135deg, var(--emerald-soft), var(--card)); }}
   .cause-card.c-gold {{ border-color: var(--gold); }}
   .cause-badge {{ flex: 0 0 76px; height: 76px; border-radius: 22px; display: flex; align-items: center; justify-content: center; font-size: 38px; font-weight: 900; color: #031512; background: var(--gold); }}
   .c-coral .cause-badge {{ background: var(--coral); }}
   .c-emerald .cause-badge {{ background: var(--emerald); }}
-  .cause-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); margin-bottom: 5px; }}
+  .cause-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); margin-bottom: 6px; }}
   .c-coral h3 {{ color: var(--coral); }}
   .c-emerald h3 {{ color: var(--emerald); }}
-  .cause-card p {{ font-size: 22px; line-height: 1.46; font-weight: 600; }}
-  .balance-wrap {{ width: {"980px" if is_vertical else "1680px"}; display: flex; flex-direction: column; align-items: center; }}
-  .balance-svg {{ width: 100%; height: {"160px" if is_vertical else "215px"}; overflow: visible; display: block; }}
-  .dt-grid {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"}; gap: {"22px" if is_vertical else "40px"}; width: 100%; }}
-  .dt-panel {{ border-radius: 32px; padding: 30px 34px; background: var(--card); border: 2.5px solid var(--gold-dim); }}
+  .cause-card p {{ font-size: 25px; line-height: 1.5; font-weight: 700; color: #f1f7f5; }}
+  .balance-wrap {{ width: {"980px" if is_vertical else "1740px"}; display: flex; flex-direction: column; align-items: center; }}
+  .balance-svg {{ width: 100%; height: {"150px" if is_vertical else "195px"}; overflow: visible; display: block; }}
+  .dt-grid {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"}; gap: {"22px" if is_vertical else "36px"}; width: 100%; }}
+  .dt-panel {{ border-radius: 30px; padding: 28px 34px; background: var(--card); border: 2.5px solid var(--gold-dim); backdrop-filter: blur(8px); }}
   .dt-panel.p-before {{ border-color: var(--emerald); background: linear-gradient(180deg, var(--emerald-soft), var(--card)); }}
   .dt-panel.p-after {{ border-color: var(--sky); background: linear-gradient(180deg, var(--sky-soft), var(--card)); }}
-  .dt-head {{ display: flex; align-items: center; justify-content: space-between; padding-bottom: 16px; margin-bottom: 18px; border-bottom: 1.5px dashed rgba(255,255,255,0.18); }}
-  .dt-title {{ font-size: 40px; font-weight: 900; }}
+  .dt-head {{ display: flex; align-items: center; justify-content: space-between; padding-bottom: 14px; margin-bottom: 16px; border-bottom: 1.5px dashed rgba(255,255,255,0.18); }}
+  .dt-title {{ font-size: 36px; font-weight: 900; }}
   .p-before .dt-title {{ color: var(--emerald); }}
   .p-after .dt-title {{ color: var(--sky); }}
-  .dt-tag {{ padding: 8px 20px; border-radius: 999px; font-size: 21px; font-weight: 800; background: rgba(0,0,0,0.3); }}
-  .dt-item {{ display: flex; align-items: flex-start; gap: 16px; padding: 13px 16px; border-radius: 16px; margin-bottom: 12px; background: rgba(2,16,13,0.4); font-size: 26px; font-weight: 700; line-height: 1.45; }}
+  .dt-tag {{ padding: 7px 18px; border-radius: 999px; font-size: 20px; font-weight: 800; background: rgba(0,0,0,0.34); }}
+  .dt-item {{ display: flex; align-items: flex-start; gap: 16px; padding: 14px 18px; border-radius: 16px; margin-bottom: 12px; background: rgba(2,16,13,0.48); font-size: 27px; font-weight: 700; line-height: 1.48; }}
   .dt-check {{ flex: 0 0 36px; height: 36px; border-radius: 50%; display: flex; align-items: center; justify-content: center; font-size: 20px; font-weight: 900; color: #031512; }}
   .p-before .dt-check {{ background: var(--emerald); }}
   .p-after .dt-check {{ background: var(--sky); }}
-  .quiz-list {{ width: {"980px" if is_vertical else "1660px"}; display: flex; flex-direction: column; gap: 20px; }}
+  .quiz-list {{ width: {"980px" if is_vertical else "1720px"}; display: flex; flex-direction: column; gap: 18px; margin-top: 8px; }}
   .quiz-row {{ display: flex; align-items: center; justify-content: space-between; gap: 18px; flex-direction: {"column" if is_vertical else "row"}; align-items: {"stretch" if is_vertical else "center"}; }}
-  .quiz-bubble {{ position: relative; flex: 1; background: var(--card); border: 2px solid var(--gold-dim); border-radius: 26px; padding: 22px 30px; display: flex; align-items: center; gap: 20px; }}
+  .quiz-bubble {{ position: relative; flex: 1; background: var(--card); border: 2px solid var(--gold-dim); border-radius: 24px; padding: 22px 28px; display: flex; align-items: center; gap: 18px; backdrop-filter: blur(8px); }}
   .quiz-num {{ flex: 0 0 50px; height: 50px; border-radius: 50%; background: var(--card-dark); border: 2px solid var(--gold); color: var(--gold); font-size: 25px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
   .quiz-text {{ font-size: 30px; font-weight: 800; }}
-  .quiz-arrow {{ flex: 0 0 150px; width: 150px; height: 50px; overflow: visible; display: {"none" if is_vertical else "block"}; }}
-  .quiz-stamp {{ flex: 0 0 {"auto" if is_vertical else "370px"}; padding: 20px 26px; border-radius: 999px; font-size: 27px; font-weight: 900; text-align: center; }}
+  .quiz-arrow {{ flex: 0 0 140px; width: 140px; height: 48px; overflow: visible; display: {"none" if is_vertical else "block"}; }}
+  .quiz-stamp {{ flex: 0 0 {"auto" if is_vertical else "380px"}; padding: 20px 26px; border-radius: 999px; font-size: 27px; font-weight: 900; text-align: center; }}
   .quiz-stamp.st-a {{ background: var(--emerald-soft); color: var(--emerald); border: 2.5px solid var(--emerald); }}
   .quiz-stamp.st-b {{ background: var(--sky-soft); color: var(--sky); border: 2.5px solid var(--sky); }}
   .quiz-stamp.st-n {{ background: var(--card-dark); color: var(--gold); border: 2.5px solid var(--gold); }}
-  .studio-wave-svg {{ width: {"980px" if is_vertical else "1600px"}; height: 84px; overflow: visible; margin-bottom: 14px; display: {"none" if is_vertical else "block"}; }}
-  .pillar-st-grid {{ display: grid; gap: 26px; width: {"980px" if is_vertical else "1660px"}; }}
-  .pillar-st-card {{ background: var(--card); border: 2px solid var(--gold-dim); border-radius: 28px; padding: 30px 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
+  .studio-wave-svg {{ width: {"980px" if is_vertical else "1660px"}; height: 64px; overflow: visible; margin-bottom: 12px; display: {"none" if is_vertical else "block"}; }}
+  .pillar-st-grid {{ display: grid; gap: 28px; width: {"980px" if is_vertical else "1720px"}; margin-top: 8px; }}
+  .pillar-st-card {{ background: rgba(7, 36, 30, 0.86); border: 2px solid var(--gold-dim); border-radius: 30px; padding: 36px 32px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px; backdrop-filter: blur(10px); box-shadow: 0 18px 46px rgba(0,0,0,0.34); }}
   .pillar-st-num {{ width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 34px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
-  .pillar-st-ico {{ width: 88px; height: 88px; border-radius: 24px; background: var(--card-dark); border: 2px solid var(--gold); padding: 12px; display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 30px rgba(0,0,0,0.34); }}
+  .pillar-st-ico {{ width: 92px; height: 92px; border-radius: 24px; background: var(--card-dark); border: 2px solid var(--gold); padding: 13px; display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 30px rgba(0,0,0,0.38); }}
   .pillar-st-ico svg, .seal-core svg {{ width: 100%; height: 100%; display: block; }}
-  .hero-ai-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; pointer-events: none; z-index: 1; filter: saturate(1.08) contrast(1.04); }}
-  .map-stage {{ width: {"980px" if is_vertical else "1660px"}; border-radius: 28px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.48); }}
-  .map-svg {{ width: 100%; height: {"420px" if is_vertical else "435px"}; display: block; }}
-  .lm-strip {{ display: grid; gap: 12px; width: {"980px" if is_vertical else "1660px"}; margin-top: 12px; }}
-  .lm-card {{ background: var(--card); border: 1.8px solid var(--gold-dim); border-radius: 16px; padding: 9px 11px; display: flex; align-items: center; gap: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.34); }}
-  .lm-photo {{ flex: 0 0 60px; width: 60px; height: 60px; border-radius: 13px; object-fit: cover; border: 2px solid var(--gold); }}
-  .lm-ico {{ flex: 0 0 54px; width: 54px; height: 54px; border-radius: 13px; background: var(--card-dark); border: 1.8px solid var(--gold); padding: 6px; display: flex; align-items: center; justify-content: center; }}
+  .pillar-st-card h3 {{ font-size: 32px; font-weight: 900; color: var(--gold); }}
+  .pillar-st-card p {{ font-size: 27px; line-height: 1.56; font-weight: 700; color: #f3faf7; }}
+  .map-stage {{ width: {"990px" if is_vertical else "1760px"}; border-radius: 26px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.52); }}
+  .map-svg {{ width: 100%; height: {"420px" if is_vertical else "472px"}; display: block; }}
+  .lm-strip {{ display: grid; gap: 12px; width: {"990px" if is_vertical else "1760px"}; margin-top: 12px; }}
+  .lm-card {{ background: rgba(7, 36, 30, 0.88); border: 1.8px solid var(--gold-dim); border-radius: 16px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.38); backdrop-filter: blur(8px); }}
+  .lm-photo {{ flex: 0 0 64px; width: 64px; height: 64px; border-radius: 14px; object-fit: cover; border: 2px solid var(--gold); }}
+  .lm-ico {{ flex: 0 0 56px; width: 56px; height: 56px; border-radius: 14px; background: var(--card-dark); border: 1.8px solid var(--gold); padding: 6px; display: flex; align-items: center; justify-content: center; }}
   .lm-ico svg {{ width: 100%; height: 100%; display: block; }}
   .lm-body {{ min-width: 0; flex: 1; text-align: right; }}
-  .lm-top {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 19px; font-weight: 900; color: var(--gold); }}
-  .lm-yr {{ font-size: 13.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--emerald-soft); color: var(--emerald); white-space: nowrap; }}
-  .lm-role {{ font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.3; margin-top: 3px; }}
+  .lm-top {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 20px; font-weight: 900; color: var(--gold); }}
+  .lm-yr {{ font-size: 14px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--emerald-soft); color: var(--emerald); white-space: nowrap; }}
+  .lm-role {{ font-size: 16.5px; font-weight: 700; color: #f1f7f5; line-height: 1.32; margin-top: 3px; }}
   .map-stats-bar {{ display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }}
-  .map-stat {{ padding: 5px 16px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold); color: var(--gold); font-size: 17px; font-weight: 800; }}
-  .pillar-st-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); }}
-  .pillar-st-card p {{ font-size: 23px; line-height: 1.5; font-weight: 600; }}
-  .outro-card {{ width: {"980px" if is_vertical else "1560px"}; border-radius: 40px; padding: 54px 66px; background: var(--card); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 28px; }}
-  .outro-pill {{ padding: 11px 34px; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--emerald)); color: #031512; font-size: 26px; font-weight: 900; }}
-  .outro-rules {{ display: flex; flex-direction: column; gap: 18px; width: 100%; }}
-  .rule-line {{ padding: 22px 34px; border-radius: 24px; font-size: {"34px" if is_vertical else "42px"}; font-weight: 900; }}
+  .map-stat {{ padding: 5px 18px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold); color: var(--gold); font-size: 18px; font-weight: 800; }}
+  .outro-card {{ width: {"980px" if is_vertical else "1640px"}; border-radius: 38px; padding: 42px 58px; margin-top: 22px; background: rgba(7, 36, 30, 0.88); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24px; backdrop-filter: blur(10px); }}
+  .outro-pill {{ padding: 9px 32px; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--emerald)); color: #031512; font-size: 25px; font-weight: 900; }}
+  .outro-rules {{ display: flex; flex-direction: column; gap: 16px; width: 100%; }}
+  .rule-line {{ padding: 20px 32px; border-radius: 22px; font-size: {"32px" if is_vertical else "40px"}; font-weight: 900; }}
   .rule-line.r-a {{ background: var(--emerald-soft); border: 2px solid var(--emerald); }}
   .rule-line.r-b {{ background: var(--sky-soft); border: 2px solid var(--sky); }}
-  .outro-quote {{ font-size: 40px; font-weight: 900; color: var(--gold); line-height: 1.5; }}
-  .outro-sum {{ font-size: 27px; color: var(--muted); font-weight: 700; max-width: 1180px; }}
+  .outro-quote {{ font-size: 38px; font-weight: 900; color: var(--gold); line-height: 1.5; }}
+  .outro-sum {{ font-size: 29px; color: #eef7f4; font-weight: 700; max-width: 1320px; line-height: 1.5; }}
   .outro-srcs {{ display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }}
-  .src-chip {{ padding: 10px 24px; border-radius: 999px; font-size: 22px; font-weight: 800; background: var(--card-dark); border: 1.5px solid var(--gold-dim); color: var(--muted); }}
-  .sub-bar {{ position: absolute; bottom: 18px; left: 60px; right: 60px; z-index: 45; height: 52px; text-align: center; pointer-events: none; }}
-  .sub-pill {{ display: inline-block; padding: 9px 26px; border-radius: 999px; background: rgba(2, 12, 10, 0.86); border: 1.5px solid var(--gold-dim); font-size: {"20px" if is_vertical else "22px"}; font-weight: 800; color: #f8fafc; }}
+  .src-chip {{ padding: 9px 22px; border-radius: 999px; font-size: 22px; font-weight: 800; background: var(--card-dark); border: 1.5px solid var(--gold-dim); color: var(--muted); }}
+  .sub-bar {{ position: absolute; bottom: 16px; left: 48px; right: 48px; z-index: 45; height: 96px; text-align: center; pointer-events: none; }}
+  .sub-pill {{ width: max-content; max-width: 96%; padding: 12px 32px; border-radius: 24px; background: rgba(2, 13, 11, 0.90); border: 1.8px solid rgba(240, 201, 105, 0.45); font-size: {"23px" if is_vertical else "27px"}; font-weight: 800; line-height: 1.46; color: #ffffff; box-shadow: 0 12px 34px rgba(0,0,0,0.45); backdrop-filter: blur(10px); }}
   #wipeRing {{ position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; border: 4px solid var(--gold); opacity: 0; pointer-events: none; z-index: 35; }}
 """
 
     composition_body = f"""
 <div id="root" data-composition-id="root" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
   {"".join(audio_tags)}
+  {global_bg_html}
   <div class="bg-layer bg-grid"></div>
   <svg class="bg-layer" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid slice">
     <defs>
@@ -1231,7 +1362,7 @@ def build_hyperframes_project(
   <div class="progress-rail"><div class="progress-fill" id="progFill"></div></div>
   <div class="hud-top">
     <div class="hud-brand"><span class="hud-dot"></span> {disc_esc} · HyperFrames Studio</div>
-    <div style="position:relative;min-width:300px;height:48px;">{"".join(hud_chapters)}</div>
+    <div style="position:relative;min-width:300px;height:44px;">{"".join(hud_chapters)}</div>
   </div>
   {"".join(sections_html)}
   <div class="sub-bar">{"".join(sub_pills)}</div>
@@ -1242,6 +1373,7 @@ tl.to("#progFill", {{ width: "100%", duration: {total_dur:.2f}, ease: "none" }},
 tl.to("#orbGold", {{ x: -70, y: 42, duration: {total_dur:.2f}, ease: "sine.inOut" }}, 0);
 tl.to("#orbTeal", {{ x: 80, y: -50, duration: {total_dur:.2f}, ease: "sine.inOut" }}, 0);
 tl.to(".fb", {{ y: -140, duration: {total_dur:.2f}, stagger: 0.35, ease: "none" }}, 0);
+{global_bg_js}
 function pulseTransition(t, isFirst) {{
   tl.fromTo("#wipeRing", {{ scale: 0.35, opacity: 0.55 }}, {{ scale: 6.2, opacity: 0, duration: 0.65, ease: "power2.out", immediateRender: !!isFirst }}, t);
 }}
