@@ -10124,9 +10124,12 @@ class MotionGraphicsRequest(BaseModel):
     engine: str = "hyperframes_studio"
     with_audio: bool = True
     with_sfx: bool = True
+    with_ai_images: bool = False
+    image_model: Optional[str] = None
     api_key: Optional[str] = None
     tts_model: Optional[str] = None
     demo_sujud: bool = False
+    demo_bukhari: bool = False
 
 
 class MotionGraphicsVideoRequest(BaseModel):
@@ -10146,7 +10149,9 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
     engine = "instant" if str(req.engine or "").strip().lower() == "instant" else "hyperframes_studio"
     key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
 
-    if req.demo_sujud:
+    if req.demo_bukhari:
+        script = hfs.build_bukhari_journey_script()
+    elif req.demo_sujud:
         script = hfs.build_sujud_studio_script() if engine == "hyperframes_studio" else mge.build_sujud_alsahw_demo_script()
     else:
         raw_text = (req.text or "").strip()
@@ -10249,6 +10254,29 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
 
     if engine == "hyperframes_studio":
         proj_dir = motion_dir / motion_id
+        proj_dir.mkdir(parents=True, exist_ok=True)
+        assets_map: Dict[str, str] = {}
+        if req.with_ai_images and key:
+            img_model_id = _design_image_model_id(req.image_model)
+            img_jobs = hfs.collect_image_jobs(script)
+
+            async def _gen_one_img(job: Dict[str, str]) -> Tuple[str, str]:
+                for m_try in (img_model_id, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
+                    try:
+                        raw_img = await asyncio.to_thread(_openrouter_image_bytes, key, job["prompt"], m_try, job["size"])
+                        if raw_img and len(raw_img) > 1024:
+                            (proj_dir / job["filename"]).write_bytes(raw_img)
+                            return job["key"], job["filename"]
+                    except Exception:
+                        continue
+                return job["key"], ""
+
+            if img_jobs:
+                results = await asyncio.gather(*[_gen_one_img(j) for j in img_jobs])
+                for k, fn in results:
+                    if fn:
+                        assets_map[k] = fn
+
         proj_info = await asyncio.to_thread(
             hfs.build_hyperframes_project,
             script,
@@ -10257,6 +10285,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             theme,
             audio_file_path,
             bool(req.with_sfx),
+            assets_map,
         )
         html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
         meta_path.write_text(json.dumps({
@@ -10266,6 +10295,8 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             "aspect": aspect,
             "theme": theme,
             "with_sfx": bool(req.with_sfx),
+            "with_ai_images": bool(assets_map),
+            "ai_images_count": len(assets_map),
             "audio_path": audio_file_path,
             "audio_url": audio_url,
             "html_url": html_url,

@@ -21,25 +21,117 @@ import motion_graphics_engine as mge
 
 
 STUDIO_MOTION_PROMPT = """أنت مخرج استوديو موشن جرافيك تعليمي (HyperFrames + GSAP Motions Lab) في «منظومة المغني».
-مهمتك: تحويل نص الإجابة العلمية الموثّقة إلى سيناريو استوديوي بصري حركي غنيّ بالرسوم التوضيحية والمسارات والفقاعات بصيغة JSON صالحة فقط.
+مهمتك: تحويل نص الإجابة العلمية الموثّقة إلى سيناريو استوديوي بصري حركي غنيّ بالرسوم التوضيحية والأيقونات والخرائط والفقاعات بصيغة JSON صالحة فقط.
 
 القواعد الصارمة:
 1. التزم التزامًا تامًا بالأحكام والأدلة والمعلومات الواردة في النص المُعطى فقط، ولا تخترع حكمًا أو دليلًا أو مرجعًا من خارج النص.
 2. اجعل نصوص الشاشة مختصرة جدًا وقوية (3 إلى 11 كلمة لكل بطاقة)، واجعل الشرح الصوتي المفصّل في حقل `narration` بعربية فصحى سلسة قابلة للنطق المباشر بلا رموز أو أقواس.
 3. استخدم من **5 إلى 6 مشاهد** متتابعة من الأنواع التالية:
-   - `"title"`: الافتتاح السينمائي (`badge`, `heading`, `subtitle`, `tag`, `pill_a`, `pill_b`, `narration`, `duration`).
-   - `"visual_timeline"`: مخطط مسار بصري تفاعلي من 3 إلى 5 محطات متسلسلة مع فقاعات تنبيه فوق المحطات المفتاحية وبطاقات أسباب/عناصر أسفل المسار (مثالي لمراحل العبادة كركعات الصلاة أو خطوات الحكم أو التسلسل التاريخي):
+   - `"title"`: الافتتاح السينمائي (`badge`, `heading`, `subtitle`, `tag`, `pill_a`, `pill_b`, `hero_image_prompt`, `narration`, `duration`). اجعل `hero_image_prompt` وصفًا فنيًا قصيرًا بالإنجليزية لخلفية تراثية/علمية بلا أي نص.
+   - `"journey_map"`: **خريطة رحلات ومعالم تاريخية حية** (مثالية لرحلات العلماء كالإمام البخاري والشافعي وابن بطوطة والهجرة النبوية والفتوحات وانتشار المذاهب والأمصار) تسقط فيها الدبابيس بفيزياء ارتدادية وتظهر معالم المدن وترسم خطوط الرحلة:
+     `{"type":"journey_map","heading":"...","subtitle":"...","stops":[{"city":"بخارى","year":"١٩٤هـ","role":"النشأة وبداية السماع","icon":"city|kaaba|mosque|book|scroll|compass","landmark_prompt":"English art prompt for this city historic landmark, no text"}],"stats":["١٦ عامًا","١٠٨٠ شيخًا","٦ أقاليم"],"narration":"...","duration":11}`
+   - `"visual_timeline"`: مخطط مسار بصري تفاعلي من 3 إلى 5 محطات متسلسلة مع فقاعات تنبيه فوق المحطات المفتاحية وبطاقات أسباب/عناصر أسفل المسار:
      `{"type":"visual_timeline","heading":"...","subtitle":"...","nodes":[{"label":"١","caption":"...","alert":"","kind":"normal|warn|danger"}],"cards":[{"badge":"+","title":"...","desc":"...","tone":"coral|emerald|gold"}],"narration":"...","duration":8.5}`
-   - `"pillars"`: بطاقات الأركان والأسباب بمسارات منحنية علوية (`items: [{"icon":"١","title":"...","desc":"..."}]`).
-   - `"decision_tree"`: **الميزان الفقهي المتحرّك** مع مسارَي بيزيه منحنيين وفرعين متقابلين (مثالي لـ قبل السلام / بعد السلام، الجمهور / الحنفية، الراجح / المرجوح):
+   - `"pillars"`: بطاقات الأركان والأسباب بمسارات منحنية وأيقونات ساقطة احترافية (`items: [{"icon":"book|mosque|scale|compass|star|lightbulb|scroll|shield|city","title":"...","desc":"..."}]`).
+   - `"decision_tree"`: **الميزان الفقهي المتحرّك** مع مسارَي بيزيه منحنيين وفرعين متقابلين:
      `{"type":"decision_tree","heading":"...","root_label":"...","branch_a":{"label":"...","badge":"...","points":["...","..."]},"branch_b":{"label":"...","badge":"...","points":["...","..."]},"narration":"...","duration":10}`
    - `"examples"`: تطبيقات عملية فورية بفقاعات حالات وأسهم وأختام أحكام (`cases: [{"case":"...","ruling":"...","tag":"a|b|neutral"}]`).
-   - `"steps"`: خارطة طريق متموجة للخطوات العملية (`steps: [{"step":"١","title":"...","desc":"..."}]`).
+   - `"steps"`: خارطة طريق متموجة للخطوات العملية (`steps: [{"step":"١","icon":"compass|book|mosque|check|star","title":"...","desc":"..."}]`).
    - `"quote_outro"`: القاعدة الحافظة الختامية (`heading`, `quote`, `rule_a`, `rule_b`, `rule_summary`, `sources: ["..."]`, `narration`, `duration`).
-4. يجب أن يبدأ بـ `"title"` ويُختم بـ `"quote_outro"`. استخدم `"visual_timeline"` متى أمكن تمثيل المسألة بمسار بصري، و`"decision_tree"` متى وجد تفريع أو مقارنة.
+4. يجب أن يبدأ بـ `"title"` ويُختم بـ `"quote_outro"`. استخدم `"journey_map"` فورًا كلما احتوى النص على رحلة علمية أو مدن وأمصار وتنقل جغرافي، و`"visual_timeline"` للمسارات الزمنية أو الفقهية، و`"decision_tree"` للمقارنات.
 5. أرجع **JSON صالحًا فقط** دون أي نص خارج JSON:
 {"title":"...","discipline":"...","scenes":[...]}
 """
+
+
+# مكتبة الأيقونات المتجهة الاحترافية (Multi-layer Vector SVG Icons)
+STUDIO_ICONS: Dict[str, str] = {
+    "kaaba": '<svg viewBox="0 0 64 64" fill="none"><rect x="14" y="18" width="36" height="34" rx="3" fill="#0d1b18" stroke="#f0c969" stroke-width="3"/><rect x="14" y="25" width="36" height="6" fill="#f0c969"/><rect x="34" y="34" width="8" height="14" rx="1.5" fill="#f0c969"/><path d="M10 54 H54" stroke="#10b981" stroke-width="3" stroke-linecap="round"/></svg>',
+    "mosque": '<svg viewBox="0 0 64 64" fill="none"><path d="M18 34 C18 22 32 16 32 12 C32 16 46 22 46 34 Z" fill="#10b981" stroke="#f0c969" stroke-width="2.5"/><rect x="14" y="34" width="36" height="18" rx="2" fill="#0a2e26" stroke="#f0c969" stroke-width="2.5"/><path d="M27 52 V41 C27 38 37 38 37 41 V52" fill="#f0c969"/><rect x="8" y="20" width="5" height="32" rx="1.5" fill="#f0c969"/><rect x="51" y="20" width="5" height="32" rx="1.5" fill="#f0c969"/><circle cx="32" cy="9" r="2.5" fill="#f0c969"/></svg>',
+    "city": '<svg viewBox="0 0 64 64" fill="none"><path d="M20 30 C20 19 32 15 32 11 C32 15 44 19 44 30 Z" fill="#38bdf8" stroke="#f0c969" stroke-width="2.5"/><rect x="10" y="30" width="44" height="22" rx="3" fill="#0c2d3a" stroke="#f0c969" stroke-width="2.5"/><path d="M25 52 V39 C25 35 39 35 39 39 V52" fill="#f0c969"/><rect x="15" y="37" width="6" height="8" rx="3" fill="#38bdf8"/><rect x="43" y="37" width="6" height="8" rx="3" fill="#38bdf8"/></svg>',
+    "book": '<svg viewBox="0 0 64 64" fill="none"><path d="M10 16 C18 14 26 16 32 21 C38 16 46 14 54 16 V48 C46 46 38 48 32 52 C26 48 18 46 10 48 Z" fill="#0a2e26" stroke="#f0c969" stroke-width="3" stroke-linejoin="round"/><line x1="32" y1="21" x2="32" y2="52" stroke="#f0c969" stroke-width="2.5"/><line x1="16" y1="26" x2="26" y2="28" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/><line x1="16" y1="34" x2="26" y2="36" stroke="#34d399" stroke-width="2.5" stroke-linecap="round"/><line x1="38" y1="28" x2="48" y2="26" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/><line x1="38" y1="36" x2="48" y2="34" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/></svg>',
+    "scroll": '<svg viewBox="0 0 64 64" fill="none"><rect x="15" y="14" width="34" height="36" rx="5" fill="#0d2a23" stroke="#f0c969" stroke-width="3"/><circle cx="15" cy="18" r="5" fill="#f0c969"/><circle cx="49" cy="46" r="5" fill="#f0c969"/><line x1="23" y1="24" x2="42" y2="24" stroke="#34d399" stroke-width="2.8" stroke-linecap="round"/><line x1="23" y1="32" x2="42" y2="32" stroke="#f8faf8" stroke-width="2.5" stroke-linecap="round"/><line x1="23" y1="40" x2="36" y2="40" stroke="#38bdf8" stroke-width="2.5" stroke-linecap="round"/></svg>',
+    "compass": '<svg viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="23" fill="#06221c" stroke="#f0c969" stroke-width="3"/><circle cx="32" cy="32" r="17" fill="none" stroke="#10b981" stroke-width="1.5" stroke-dasharray="4 4"/><polygon points="32,14 38,32 32,28 26,32" fill="#fb7185"/><polygon points="32,50 26,32 32,36 38,32" fill="#f0c969"/><circle cx="32" cy="32" r="3.5" fill="#f8faf8"/></svg>',
+    "scale": '<svg viewBox="0 0 64 64" fill="none"><line x1="32" y1="12" x2="32" y2="52" stroke="#f0c969" stroke-width="3.5" stroke-linecap="round"/><line x1="18" y1="52" x2="46" y2="52" stroke="#f0c969" stroke-width="3.5" stroke-linecap="round"/><line x1="12" y1="22" x2="52" y2="22" stroke="#f0c969" stroke-width="3" stroke-linecap="round"/><path d="M12 22 L7 36 H17 Z" fill="#10b981" opacity="0.85"/><path d="M52 22 L47 36 H57 Z" fill="#38bdf8" opacity="0.85"/><circle cx="32" cy="14" r="4" fill="#f0c969"/></svg>',
+    "star": '<svg viewBox="0 0 64 64" fill="none"><polygon points="32,8 39,23 55,25 43,36 46,53 32,45 18,53 21,36 9,25 25,23" fill="#f0c969" stroke="#34d399" stroke-width="2.5" stroke-linejoin="round"/></svg>',
+    "lightbulb": '<svg viewBox="0 0 64 64" fill="none"><path d="M22 36 C17 31 17 20 24 15 C30 10 38 11 43 16 C48 22 47 31 42 36 C39 39 38 42 38 45 H26 C26 42 25 39 22 36 Z" fill="#f0c969" stroke="#f8faf8" stroke-width="2.5"/><rect x="26" y="48" width="12" height="5" rx="2" fill="#10b981"/></svg>',
+    "shield": '<svg viewBox="0 0 64 64" fill="none"><path d="M32 10 L50 17 V32 C50 43 42 50 32 54 C22 50 14 43 14 32 V17 Z" fill="#0a2e26" stroke="#f0c969" stroke-width="3"/><path d="M24 32 L30 38 L42 25" stroke="#10b981" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    "clock": '<svg viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="22" fill="#0a2e26" stroke="#f0c969" stroke-width="3"/><path d="M32 19 V32 L42 38" stroke="#38bdf8" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    "check": '<svg viewBox="0 0 64 64" fill="none"><circle cx="32" cy="32" r="22" fill="#10b981"/><path d="M21 33 L29 41 L44 24" stroke="#031512" stroke-width="5" stroke-linecap="round" stroke-linejoin="round"/></svg>',
+    "pin": '<svg viewBox="0 0 64 64" fill="none"><path d="M32 58 C32 58 14 39 14 25 C14 15 22 7 32 7 C42 7 50 15 50 25 C50 39 32 58 32 58 Z" fill="#fb7185" stroke="#f0c969" stroke-width="3"/><circle cx="32" cy="25" r="8" fill="#031512" stroke="#f8faf8" stroke-width="2.5"/></svg>',
+}
+
+
+def pick_studio_icon(text: str = "", hint: str = "") -> str:
+    """اختيار الأيقونة المتجهة المناسبة تلقائيًا من التلميح أو النص العربي."""
+    h = str(hint or "").strip().lower()
+    if h in STUDIO_ICONS:
+        return STUDIO_ICONS[h]
+    s = f"{h} {text}".lower()
+    if any(k in s for k in ("مكة", "الحرم", "الكعبة", "الحج", "makkah", "mecca")):
+        return STUDIO_ICONS["kaaba"]
+    if any(k in s for k in ("المدينة", "النبوي", "دمشق", "الأموي", "القدس", "مسجد", "صلاة", "madinah", "mosque")):
+        return STUDIO_ICONS["mosque"]
+    if any(k in s for k in ("بخارى", "سمرقند", "بغداد", "مرو", "نيسابور", "البصرة", "الكوفة", "مصر", "الفسطاط", "القاهرة", "قرطبة", "مدينة")):
+        return STUDIO_ICONS["city"]
+    if any(k in s for k in ("حديث", "صحيح", "كتاب", "تفسير", "مصنف", "علم", "قرآن", "شيوخ")):
+        return STUDIO_ICONS["book"]
+    if any(k in s for k in ("مخطوط", "سند", "إسناد", "رواية", "وثيقة", "صحيفة")):
+        return STUDIO_ICONS["scroll"]
+    if any(k in s for k in ("رحلة", "سفر", "خريطة", "مسار", "هجرة", "اتجاه")):
+        return STUDIO_ICONS["compass"]
+    if any(k in s for k in ("ميزان", "حكم", "فقه", "قضاء", "ترجيح", "عدل")):
+        return STUDIO_ICONS["scale"]
+    if any(k in s for k in ("وقت", "سنة", "عمر", "تاريخ", "عام", "قرن")):
+        return STUDIO_ICONS["clock"]
+    if any(k in s for k in ("قاعدة", "حفظ", "ثبات", "شرط", "وقاية")):
+        return STUDIO_ICONS["shield"]
+    return STUDIO_ICONS["star"]
+
+
+# أطلس إحداثيات حقيقية لأشهر 32 مدينة تاريخية في العالم الإسلامي (lon, lat)
+ISLAMIC_WORLD_CITIES: Dict[str, Tuple[float, float]] = {
+    "بخارى": (64.42, 39.77), "سمرقند": (66.97, 39.65), "خرتنك": (66.90, 39.78),
+    "بلخ": (66.89, 36.75), "مرو": (62.18, 37.66), "هراة": (62.20, 34.35),
+    "نيسابور": (58.79, 36.21), "الري": (51.43, 35.59), "همذان": (48.51, 34.79),
+    "أصبهان": (51.67, 32.65), "أصفهان": (51.67, 32.65), "شيراز": (52.53, 29.59),
+    "بغداد": (44.36, 33.31), "الكوفة": (44.40, 32.03), "البصرة": (47.78, 30.50),
+    "واسط": (46.30, 32.19), "الموصل": (43.13, 36.34), "حلب": (37.16, 36.20),
+    "حمص": (36.71, 34.73), "دمشق": (36.29, 33.51), "الشام": (36.29, 33.51),
+    "القدس": (35.21, 31.77), "عسقلان": (34.57, 31.66), "قيسارية": (34.89, 32.50),
+    "المدينة": (39.61, 24.47), "المدينة المنورة": (39.61, 24.47),
+    "مكة": (39.82, 21.42), "مكة المكرمة": (39.82, 21.42), "الحجاز": (39.70, 23.00),
+    "الطائف": (40.41, 21.27), "صنعاء": (44.21, 15.37), "اليمن": (44.21, 15.37),
+    "مصر": (31.23, 30.04), "الفسطاط": (31.23, 30.04), "القاهرة": (31.23, 30.04),
+    "الإسكندرية": (29.92, 31.20), "القيروان": (10.10, 35.67), "فاس": (-5.00, 34.03),
+    "قرطبة": (-4.78, 37.88), "الأندلس": (-4.78, 37.88), "إسطنبول": (28.98, 41.01),
+    "القسطنطينية": (28.98, 41.01), "طنجة": (-5.80, 35.76), "خراسان": (59.60, 36.30),
+}
+
+
+def resolve_city_coords(city_name: str, lon: Optional[float] = None, lat: Optional[float] = None, fallback_idx: int = 0) -> Tuple[float, float]:
+    """إرجاع (lon, lat) دقيقة للمدينة التاريخية من الأطلس."""
+    if lon is not None and lat is not None:
+        try:
+            return float(lon), float(lat)
+        except Exception:
+            pass
+    name = str(city_name or "").strip()
+    if name in ISLAMIC_WORLD_CITIES:
+        return ISLAMIC_WORLD_CITIES[name]
+    for k, v in ISLAMIC_WORLD_CITIES.items():
+        if k in name or name in k:
+            return v
+    # توزيع احتياطي جميل من الشرق للغرب داخل العالم الإسلامي
+    defaults = [(64.4, 39.7), (58.8, 36.2), (44.4, 33.3), (39.8, 21.4), (36.3, 33.5), (31.2, 30.0)]
+    return defaults[fallback_idx % len(defaults)]
+
+
+def project_geo_to_svg(lon: float, lat: float, lon_min: float = 22.0, lon_max: float = 72.0, lat_min: float = 14.0, lat_max: float = 44.0, w: float = 1660.0, h: float = 680.0) -> Tuple[float, float]:
+    """إسقاط جغرافي دقيق لإحداثيات العالم الإسلامي على لوحة خريطة SVG."""
+    x = 90.0 + ((lon - lon_min) / max(1.0, lon_max - lon_min)) * (w - 180.0)
+    y = 75.0 + ((lat_max - lat) / max(1.0, lat_max - lat_min)) * (h - 150.0)
+    return round(max(110.0, min(w - 110.0, x)), 1), round(max(85.0, min(h - 95.0, y)), 1)
 
 
 def _esc(s: Any) -> str:
@@ -84,7 +176,7 @@ def validate_studio_script(data: Any, fallback_title: str = "عرض تعليمي
     title = str(data.get("title") or fallback_title).strip()[:110]
     discipline = str(data.get("discipline") or "المغني الإنفوجرافي").strip()[:55]
     raw_scenes = data.get("scenes") if isinstance(data.get("scenes"), list) else []
-    valid_types = {"title", "visual_timeline", "pillars", "decision_tree", "examples", "steps", "quote_outro"}
+    valid_types = {"title", "journey_map", "visual_timeline", "pillars", "decision_tree", "examples", "steps", "quote_outro"}
     scenes: List[Dict[str, Any]] = []
 
     for idx, sc in enumerate(raw_scenes[:8]):
@@ -114,6 +206,33 @@ def validate_studio_script(data: Any, fallback_title: str = "عرض تعليمي
             clean["tag"] = str(sc.get("tag") or "خلاصة محرّرة وموثّقة").strip()[:70]
             clean["pill_a"] = str(sc.get("pill_a") or "").strip()[:48]
             clean["pill_b"] = str(sc.get("pill_b") or "").strip()[:48]
+            clean["hero_image_prompt"] = str(sc.get("hero_image_prompt") or "").strip()[:240]
+        elif sc_type == "journey_map":
+            clean["subtitle"] = str(sc.get("subtitle") or "").strip()[:130]
+            clean["map_image_prompt"] = str(sc.get("map_image_prompt") or "").strip()[:240]
+            stops = []
+            for si, stp in enumerate((sc.get("stops") or [])[:6]):
+                if not isinstance(stp, dict):
+                    continue
+                cname = str(stp.get("city") or "").strip()[:36]
+                if not cname:
+                    continue
+                lon, lat = resolve_city_coords(cname, stp.get("lon"), stp.get("lat"), si)
+                stops.append({
+                    "city": cname,
+                    "year": str(stp.get("year") or "").strip()[:22],
+                    "role": str(stp.get("role") or "").strip()[:64],
+                    "icon": str(stp.get("icon") or "").strip()[:20],
+                    "landmark_prompt": str(stp.get("landmark_prompt") or "").strip()[:220],
+                    "lon": lon,
+                    "lat": lat,
+                })
+            clean["stops"] = stops or [
+                {"city": "بخارى", "year": "١٩٤هـ", "role": "النشأة والانطلاق", "icon": "city", "landmark_prompt": "", "lon": 64.42, "lat": 39.77},
+                {"city": "مكة المكرمة", "year": "٢١٠هـ", "role": "الحج وبداية الرحلة", "icon": "kaaba", "landmark_prompt": "", "lon": 39.82, "lat": 21.42},
+                {"city": "بغداد", "year": "٢١٨هـ", "role": "مناظرة الإمام أحمد", "icon": "book", "landmark_prompt": "", "lon": 44.36, "lat": 33.31},
+            ]
+            clean["stats"] = [str(s).strip()[:40] for s in (sc.get("stats") or [])[:4] if str(s).strip()]
         elif sc_type == "visual_timeline":
             clean["subtitle"] = str(sc.get("subtitle") or "").strip()[:120]
             nodes = []
@@ -309,6 +428,114 @@ def build_sujud_studio_script() -> Dict[str, Any]:
     return validate_studio_script(raw)
 
 
+def build_bukhari_journey_script() -> Dict[str, Any]:
+    """نموذج استوديوي متكامل لـ «رحلة الإمام البخاري في طلب الحديث» بخارطة العالم الإسلامي وسقوط الدبابيس ومعالم المدن."""
+    raw = {
+        "title": "رحلة الإمام البخاري في طلب الحديث",
+        "discipline": "التراجم والحديث · رحلات العلماء",
+        "scenes": [
+            {
+                "type": "title",
+                "badge": "وثائقي إنفوجرافي حركي · Motions Lab",
+                "heading": "رحلة الإمام البخاري في طلب الحديث",
+                "subtitle": "ستة عشر عامًا بين بخارى والحرمين والعراق والشام ومصر في جمع السنة النبوية",
+                "tag": "أمير المؤمنين في الحديث (١٩٤ – ٢٥٦ هـ)",
+                "pill_a": "🧭 ٦ أقاليم تاريخية كبرى",
+                "pill_b": "📚 ١٠٨٠ شيخًا و٦٠٠ ألف حديث",
+                "hero_image_prompt": "Atmospheric editorial illustration of ancient Silk Road Islamic scholarly library with glowing brass astrolabe, illuminated parchment scrolls, distant Bukhara turquoise domes at dusk, deep emerald and warm gold palette, no text, no letters",
+                "narration": "انطلق الإمام محمد بن إسماعيل البخاري من بخارى وهو ابن ست عشرة سنة في رحلة علمية مهيبة جاب فيها حواضر العالم الإسلامي لجمع السنة النبوية وتمحيص أسانيدها.",
+                "duration": 5.0,
+            },
+            {
+                "type": "journey_map",
+                "heading": "خارطة الرحلة العلمية عبر حواضر الإسلام",
+                "subtitle": "تتبّع مسار الإمام البخاري وسقوط دبابيس المدن والمعالم التي زارها",
+                "stops": [
+                    {
+                        "city": "بخارى", "year": "١٩٤هـ", "role": "النشأة وحفظ الحديث صبيًا", "icon": "city",
+                        "landmark_prompt": "Editorial architectural miniature illustration of historic Bukhara turquoise tile dome and Kalon minaret at golden sunset, warm gold and deep emerald tones, no text",
+                    },
+                    {
+                        "city": "نيسابور", "year": "٢٠٩هـ", "role": "السماع من إسحاق بن راهويه", "icon": "scroll",
+                        "landmark_prompt": "Editorial illustration of medieval Khorasan Nishapur madrasa courtyard arches with lanterns, deep teal and gold palette, no text",
+                    },
+                    {
+                        "city": "بغداد", "year": "٢١٨هـ", "role": "لقاء الإمام أحمد بن حنبل", "icon": "book",
+                        "landmark_prompt": "Editorial illustration of Abbasid Baghdad House of Wisdom grand archway overlooking the Tigris river at twilight, emerald and gold, no text",
+                    },
+                    {
+                        "city": "دمشق", "year": "٢٢٠هـ", "role": "الرواية عن محدّثي الشام", "icon": "mosque",
+                        "landmark_prompt": "Editorial illustration of the historic Umayyad Mosque in Damascus courtyard and minarets with warm golden glow, no text",
+                    },
+                    {
+                        "city": "مكة المكرمة", "year": "٢١٠هـ", "role": "بداية الرحلة ومجاورة الحرم", "icon": "kaaba",
+                        "landmark_prompt": "Editorial dignified artistic illustration of historic Masjid al-Haram and the Kaaba in warm gold and deep emerald moonlight, no text",
+                    },
+                    {
+                        "city": "مصر", "year": "٢٢٢هـ", "role": "السماع من أعلام الفسطاط", "icon": "compass",
+                        "landmark_prompt": "Editorial illustration of historic Fustat Cairo mosque domes beside the Nile river at dusk, gold and teal aesthetic, no text",
+                    },
+                ],
+                "stats": ["🧭 ١٦ عامًا في الرحلة", "🏙️ أكثر من ١٠ حواضر", "🎓 ١٠٨٠ شيخًا", "📖 ٦٠٠ ألف حديث"],
+                "narration": "بدأت الرحلة من بخارى نحو الحجاز ومكة والمدينة، حيث ألّف التاريخ الكبير عند قبر النبي صلى الله عليه وسلم، ثم طاف بالبصرة والكوفة وبغداد والشام ومصر ونيسابور.",
+                "duration": 10.5,
+            },
+            {
+                "type": "pillars",
+                "heading": "أبرز محطات التأليف ومنهجه الدقيق",
+                "items": [
+                    {"icon": "mosque", "title": "التاريخ الكبير بالمدينة", "desc": "صنّفه في الليالي المقمرة عند الروضة الشريفة وهو ابن ثمان عشرة سنة"},
+                    {"icon": "book", "title": "تأليف الجامع الصحيح", "desc": "انتقاه في ست عشرة سنة ولم يضع فيه حديثًا إلا اغتسل وصلّى ركعتين"},
+                    {"icon": "shield", "title": "دقة الجرح والتعديل", "desc": "اشترط المعاصرة وثبوت اللُّقيا في الإسناد فصار أصحّ كتاب بعد كتاب الله"},
+                ],
+                "narration": "تميّز الإمام البخاري بمنهج نقدي فريد: ألّف التاريخ الكبير في المدينة، وصنّف الجامع الصحيح في ست عشرة سنة بشرط ثبوت اللقاء بين الراوي وشيخه.",
+                "duration": 6.2,
+            },
+            {
+                "type": "quote_outro",
+                "heading": "أثر الرحلة الخالد",
+                "quote": "«ما وضعتُ في كتابي الصحيح حديثًا إلا اغتسلتُ قبل ذلك وصلّيتُ ركعتين»",
+                "rule_a": "رحلة ١٦ عامًا عبر الأقاليم ⬅ أصحّ كتاب بعد كتاب الله",
+                "rule_b": "عنايةٌ بالإسناد والرحلة ⬅ حفظُ السنة النبوية للأمة",
+                "rule_summary": "توفي الإمام البخاري ليلة عيد الفطر سنة ٢٥٦هـ بقرية خرتنك قرب سمرقند، وبقي أثر رحلته منارةً للعلم.",
+                "sources": ["سير أعلام النبلاء للذهبي", "هدي الساري لابن حجر", "تاريخ بغداد للخطيب"],
+                "narration": "وبهذه الهمة العالية والرحلة المباركة، حفظ الله للإمام البخاري أثره فبقي صحيحه منارةً خالدة للسنة النبوية.",
+                "duration": 4.8,
+            },
+        ],
+    }
+    return validate_studio_script(raw)
+
+
+def collect_image_jobs(script: Dict[str, Any]) -> List[Dict[str, str]]:
+    """استخراج قائمة مهام توليد الصور الفنية عبر OpenRouter (بلا أي نص داخل الصور) للخلفية ومعالم المدن."""
+    jobs: List[Dict[str, str]] = []
+    no_text_guard = (
+        "Strictly NO text, NO letters, NO Arabic writing, NO numbers, NO labels, NO watermarks. "
+        "Editorial painterly-vector Islamic heritage illustration, deep emerald teal and warm antique gold color palette, dramatic soft lighting."
+    )
+    for s_idx, sc in enumerate(script.get("scenes") or []):
+        sc_type = sc.get("type") or ""
+        if sc_type == "title":
+            base_p = sc.get("hero_image_prompt") or f"Atmospheric editorial illustration inspired by {script.get('title', 'Islamic scholarship')}, illuminated heritage architecture and golden geometric light"
+            jobs.append({
+                "key": "hero_bg",
+                "filename": "hero_bg.png",
+                "size": "1536x1024",
+                "prompt": f"{base_p}. Wide cinematic background with darker calm center area for typography overlay. {no_text_guard}",
+            })
+        elif sc_type == "journey_map":
+            for st_idx, stp in enumerate((sc.get("stops") or [])[:6]):
+                city_en = stp.get("landmark_prompt") or f"Iconic historic Islamic landmark architecture of {stp.get('city', 'historic city')}, dome and arches at twilight"
+                jobs.append({
+                    "key": f"map_{s_idx}_stop_{st_idx}",
+                    "filename": f"map_{s_idx}_stop_{st_idx}.png",
+                    "size": "1024x1024",
+                    "prompt": f"{city_en}. Clean centered square iconic landmark vignette portrait, rich details, crisp silhouette. {no_text_guard}",
+                })
+    return jobs[:7]
+
+
 def _compute_studio_sfx_cues(script: Dict[str, Any]) -> List[Tuple[float, str]]:
     """استخراج جدول زمني دقيق للمؤثرات الصوتية متزامن مع كل حركة GSAP في الاستوديو."""
     cues: List[Tuple[float, str]] = []
@@ -318,6 +545,16 @@ def _compute_studio_sfx_cues(script: Dict[str, Any]) -> List[Tuple[float, str]]:
         cues.append((round(st + 0.05, 3), "whoosh"))
         if sc_type == "title":
             cues.extend([(round(st + 0.42, 3), "pop"), (round(st + 0.72, 3), "sparkle"), (round(st + 1.15, 3), "arrow")])
+        elif sc_type == "journey_map":
+            stops = sc.get("stops") or []
+            n = max(1, len(stops))
+            step_t = min(1.35, max(0.85, (float(sc.get("duration") or 9.0) - 1.6) / n))
+            for i in range(n):
+                base = st + 0.65 + i * step_t
+                if i > 0:
+                    cues.append((round(base - 0.35, 3), "arrow"))
+                cues.append((round(base, 3), "stamp"))  # صوت سقوط الدبوس والارتداد!
+                cues.append((round(base + 0.22, 3), "pop"))  # صوت ظهور بطاقة المعلم!
         elif sc_type == "visual_timeline":
             cues.append((round(st + 0.55, 3), "arrow"))
             for i in range(len(sc.get("nodes") or [])):
@@ -346,8 +583,15 @@ def _compute_studio_sfx_cues(script: Dict[str, Any]) -> List[Tuple[float, str]]:
     return cues
 
 
-def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int, is_vertical: bool) -> Tuple[str, str]:
-    """توليد HTML وخط GSAP حتمي كامل لكل فصل داخل تركيبة HyperFrames."""
+def _render_scene_html_and_gsap(
+    idx: int,
+    sc: Dict[str, Any],
+    total_scenes: int,
+    is_vertical: bool,
+    assets_map: Optional[Dict[str, str]] = None,
+) -> Tuple[str, str]:
+    """توليد HTML وخط GSAP حتمي كامل لكل فصل داخل تركيبة HyperFrames مع الأيقونات والخرائط والصور."""
+    assets_map = assets_map or {}
     cid = f"ch{idx + 1}"
     st = float(sc.get("start_sec") or 0.0)
     dur = float(sc.get("duration") or 5.0)
@@ -367,15 +611,18 @@ def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int,
     if sc_type == "title":
         pill_a = sc.get("pill_a") or ""
         pill_b = sc.get("pill_b") or ""
+        hero_img = assets_map.get("hero_bg") or ""
+        hero_bg_el = f'<img id="{cid}_hbg" class="hero-ai-bg" src="./{_esc(hero_img)}" alt="" />' if hero_img else ""
         html = f"""
   <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}">
-    <div class="c1-wrap">
+    {hero_bg_el}
+    <div class="c1-wrap" style="position:relative;z-index:2;">
       <div class="seal-wrap" id="{cid}_seal">
         <svg class="seal-svg" viewBox="0 0 220 220">
           <circle id="{cid}_so" cx="110" cy="110" r="100" fill="none" stroke="var(--gold)" stroke-width="3.5" stroke-dasharray="14 10" opacity="0.85"/>
           <circle id="{cid}_si" cx="110" cy="110" r="78" fill="none" stroke="var(--emerald)" stroke-width="3" stroke-dasharray="28 12" opacity="0.8"/>
         </svg>
-        <div class="seal-core">✦</div>
+        <div class="seal-core">{pick_studio_icon(sc.get("heading", ""), "compass" if "رحل" in str(sc.get("heading", "")) else "star")}</div>
       </div>
       <div class="c1-kicker" id="{cid}_k">{_esc(sc.get("badge") or "برنامج تعليمي مرئي")}</div>
       <div class="mask-line"><h1 class="c1-title" id="{cid}_t">{_esc(sc.get("heading"))}</h1></div>
@@ -389,6 +636,8 @@ def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int,
       </div>
     </div>
   </section>"""
+        if hero_img:
+            js.append(f'tl.fromTo("#{cid}_hbg", {{ scale: 1.12, opacity: 0 }}, {{ scale: 1.02, opacity: 0.36, duration: {dur:.2f}, ease: "none" }}, {st:.2f});')
         js.extend([
             f'tl.from("#{cid}_seal", {{ scale: 0.3, opacity: 0, duration: 0.72, ease: "back.out(1.8)" }}, {st + 0.08:.2f});',
             f'tl.to("#{cid}_so", {{ rotation: 160, svgOrigin: "110 110", duration: {dur:.2f}, ease: "none" }}, {st:.2f});',
@@ -399,6 +648,147 @@ def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int,
             f'if (document.getElementById("{cid}_sub")) tl.from("#{cid}_sub", {{ y: 24, opacity: 0, duration: 0.5, ease: "power3.out" }}, {st + 1.32:.2f});',
             f'tl.from("#{cid}_pills .c1-pill", {{ scale: 0.75, opacity: 0, y: 18, duration: 0.48, stagger: 0.22, ease: "back.out(1.7)" }}, {st + 1.72:.2f});',
         ])
+
+    elif sc_type == "journey_map":
+        stops = sc.get("stops") or []
+        n = max(1, len(stops))
+        lons = [float(s.get("lon", 45.0)) for s in stops]
+        lats = [float(s.get("lat", 30.0)) for s in stops]
+        lon_min = min(22.0, min(lons) - 6.0)
+        lon_max = max(72.0, max(lons) + 6.0)
+        lat_min = min(15.0, min(lats) - 5.0)
+        lat_max = max(44.0, max(lats) + 5.0)
+        mw, mh = 1660.0, 640.0
+
+        pts = [project_geo_to_svg(float(s.get("lon", 45.0)), float(s.get("lat", 30.0)), lon_min, lon_max, lat_min, lat_max, mw, mh) for s in stops]
+
+        # مسار خريطة العالم الإسلامي المتجهة (شبه الجزيرة، الشام، العراق، فارس، آسيا الوسطى، مصر، الأناضول، البحر الأحمر والخليج)
+        def _poly(coords: List[Tuple[float, float]]) -> str:
+            return " ".join(f"{'M' if i == 0 else 'L'}{project_geo_to_svg(lo, la, lon_min, lon_max, lat_min, lat_max, mw, mh)[0]},{project_geo_to_svg(lo, la, lon_min, lon_max, lat_min, lat_max, mw, mh)[1]}" for i, (lo, la) in enumerate(coords)) + " Z"
+
+        land_arabia_asia = _poly([
+            (26, 42), (36, 42), (42, 43), (50, 44), (60, 44), (72, 43), (72, 24),
+            (66, 25), (59, 25), (56, 27), (50, 29), (48, 30), (50, 26), (56, 24),
+            (59, 22), (53, 16), (44, 13), (43, 15), (40, 20), (38, 25), (35, 29),
+            (34, 31), (36, 36), (30, 36), (26, 38),
+        ])
+        land_egypt_africa = _poly([
+            (22, 32), (32, 31.5), (34, 28), (37, 22), (41, 14), (22, 14),
+        ])
+        sea_caspian = _poly([(47, 44), (53, 44), (54, 37), (49, 37), (47, 40)])
+        sea_aral = _poly([(58.5, 44), (61.5, 44), (61, 41.8), (58.5, 42.2)])
+
+        # مسارات الرحلة المنحنية بين المدن + الدبابيس الساقطة + حلقات الصدمة
+        route_paths_svg: List[str] = []
+        pins_svg: List[str] = []
+        cards_html: List[str] = []
+        step_t = min(1.38, max(0.85, (dur - 1.65) / n))
+
+        for si, stp in enumerate(stops):
+            px, py = pts[si]
+            t_drop = st + 0.65 + si * step_t
+            if si > 0:
+                px0, py0 = pts[si - 1]
+                mx, my = (px0 + px) / 2.0, min(py0, py) - 52.0
+                seg_d = f"M{px0} {py0} Q{mx:.1f} {my:.1f} {px} {py}"
+                route_paths_svg.append(
+                    f'<path id="{cid}_rt{si}" d="{seg_d}" fill="none" stroke="var(--gold)" stroke-width="5.5" stroke-linecap="round" stroke-dasharray="12 8" stroke-dashoffset="900"/>'
+                    f'<path id="{cid}_rtg{si}" d="{seg_d}" fill="none" stroke="rgba(240,201,105,0.28)" stroke-width="14" stroke-linecap="round" stroke-dasharray="900" stroke-dashoffset="900"/>'
+                )
+                js.append(f'tl.to(["#{cid}_rt{si}", "#{cid}_rtg{si}"], {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.55, ease: "power2.inOut" }}, {t_drop - 0.42:.2f});')
+
+            # دبوس خريطة ثلاثي الأبعاد يسقط بفيزياء ارتدادية + موجتا صدمة على الأرض!
+            pin_col = "#fb7185" if si == 0 else ("#f0c969" if si == n - 1 else "#10b981")
+            pins_svg.append(f"""
+        <g transform="translate({px},{py})">
+          <circle id="{cid}_rip1_{si}" cx="0" cy="0" r="18" fill="none" stroke="{pin_col}" stroke-width="4" opacity="0"/>
+          <circle id="{cid}_rip2_{si}" cx="0" cy="0" r="18" fill="none" stroke="var(--gold)" stroke-width="2.5" opacity="0"/>
+          <ellipse id="{cid}_sh_{si}" cx="0" cy="4" rx="18" ry="7" fill="rgba(0,0,0,0.55)" opacity="0"/>
+          <g id="{cid}_pin_{si}" opacity="0">
+            <path d="M0 0 C0 0 -22 -24 -22 -42 C-22 -55 -12 -64 0 -64 C12 -64 22 -55 22 -42 C22 -24 0 0 0 0 Z" fill="{pin_col}" stroke="#f8faf8" stroke-width="3"/>
+            <circle cx="0" cy="-42" r="10" fill="#031512" stroke="#f0c969" stroke-width="2.5"/>
+            <text y="-37" text-anchor="middle" fill="#f8faf8" font-size="14" font-weight="900">{si + 1}</text>
+          </g>
+          <g id="{cid}_lbl_{si}" opacity="0" transform="translate(0, 26)">
+            <rect x="-74" y="-16" width="148" height="32" rx="16" fill="rgba(3,21,18,0.92)" stroke="{pin_col}" stroke-width="2"/>
+            <text y="6" text-anchor="middle" fill="#f8faf8" font-size="18" font-weight="900">{_esc(stp.get("city"))}</text>
+          </g>
+        </g>""")
+
+            # فيزياء سقوط الدبوس + ارتداد bounce.out + موجتا الصدمة
+            js.extend([
+                f'tl.fromTo("#{cid}_pin_{si}", {{ y: -150, scale: 1.35, opacity: 0 }}, {{ y: 0, scale: 1, opacity: 1, duration: 0.62, ease: "bounce.out" }}, {t_drop:.2f});',
+                f'tl.to("#{cid}_sh_{si}", {{ opacity: 0.85, duration: 0.25 }}, {t_drop + 0.16:.2f});',
+                f'tl.fromTo("#{cid}_rip1_{si}", {{ scale: 0.3, opacity: 0.95, svgOrigin: "0 0" }}, {{ scale: 3.1, opacity: 0, duration: 0.75, ease: "power2.out" }}, {t_drop + 0.18:.2f});',
+                f'tl.fromTo("#{cid}_rip2_{si}", {{ scale: 0.3, opacity: 0.85, svgOrigin: "0 0" }}, {{ scale: 4.0, opacity: 0, duration: 0.90, ease: "power2.out" }}, {t_drop + 0.30:.2f});',
+                f'tl.fromTo("#{cid}_lbl_{si}", {{ y: 38, opacity: 0 }}, {{ y: 26, opacity: 1, duration: 0.35, ease: "back.out(1.6)" }}, {t_drop + 0.22:.2f});',
+            ])
+
+            # بطاقة معلم المدينة (بصورة OpenRouter AI إن وُجدت أو أيقونة معمارية متجهة احترافية)
+            img_file = assets_map.get(f"map_{idx}_stop_{si}") or ""
+            if img_file:
+                thumb = f'<img class="lm-photo" src="./{_esc(img_file)}" alt="" />'
+            else:
+                thumb = f'<div class="lm-ico">{pick_studio_icon(stp.get("city", "") + " " + stp.get("role", ""), stp.get("icon", ""))}</div>'
+            cards_html.append(f"""
+        <div class="lm-card" id="{cid}_lm_{si}">
+          {thumb}
+          <div class="lm-body">
+            <div class="lm-top"><strong>{_esc(stp.get("city"))}</strong>{f'<span class="lm-yr">{_esc(stp.get("year"))}</span>' if stp.get("year") else ''}</div>
+            <div class="lm-role">{_esc(stp.get("role"))}</div>
+          </div>
+        </div>""")
+            js.append(f'tl.from("#{cid}_lm_{si}", {{ y: -44, scale: 0.82, opacity: 0, duration: 0.48, ease: "back.out(1.7)" }}, {t_drop + 0.20:.2f});')
+
+        stats_html = "".join(f'<span class="map-stat">{_esc(s)}</span>' for s in (sc.get("stats") or []))
+        html = f"""
+  <section class="clip" id="{cid}" data-start="{st}" data-duration="{dur}" style="padding:94px 64px 86px;">
+    <div class="sec-hd" id="{cid}_hd" style="margin-bottom:14px;">
+      <h2>{_esc(sc.get("heading"))}</h2>
+      {f'<p>{_esc(sc.get("subtitle"))}</p>' if sc.get("subtitle") else ''}
+    </div>
+    <div class="map-stage" id="{cid}_map">
+      <svg class="map-svg" viewBox="0 0 {int(mw)} {int(mh)}">
+        <defs>
+          <radialGradient id="{cid}_ocean" cx="50%" cy="48%" r="65%">
+            <stop offset="0%" stop-color="#0a3330"/>
+            <stop offset="100%" stop-color="#031614"/>
+          </radialGradient>
+        </defs>
+        <rect width="{int(mw)}" height="{int(mh)}" rx="26" fill="url(#{cid}_ocean)" stroke="var(--gold-dim)" stroke-width="2.5"/>
+        <!-- خطوط الطول والعرض الخرائطية -->
+        <g opacity="0.14" stroke="#f0c969" stroke-width="1" stroke-dasharray="6 6">
+          <line x1="0" y1="160" x2="{int(mw)}" y2="160"/><line x1="0" y1="320" x2="{int(mw)}" y2="320"/><line x1="0" y1="480" x2="{int(mw)}" y2="480"/>
+          <line x1="332" y1="0" x2="332" y2="{int(mh)}"/><line x1="664" y1="0" x2="664" y2="{int(mh)}"/><line x1="996" y1="0" x2="996" y2="{int(mh)}"/><line x1="1328" y1="0" x2="1328" y2="{int(mh)}"/>
+        </g>
+        <!-- اليابسة والبحار -->
+        <path d="{land_arabia_asia}" fill="rgba(20, 74, 58, 0.72)" stroke="rgba(240, 201, 105, 0.42)" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="{land_egypt_africa}" fill="rgba(20, 74, 58, 0.65)" stroke="rgba(240, 201, 105, 0.36)" stroke-width="2.5" stroke-linejoin="round"/>
+        <path d="{sea_caspian}" fill="#05211f" stroke="rgba(56,189,248,0.35)" stroke-width="2"/>
+        <path d="{sea_aral}" fill="#05211f" stroke="rgba(56,189,248,0.35)" stroke-width="2"/>
+        <!-- بوصلة خرائطية دوّارة في الزاوية -->
+        <g transform="translate(1556, 92)">
+          <circle r="48" fill="rgba(3,21,18,0.82)" stroke="var(--gold)" stroke-width="2" stroke-dasharray="6 5"/>
+          <g id="{cid}_comp">
+            <polygon points="0,-34 8,0 0,-7 -8,0" fill="#fb7185"/>
+            <polygon points="0,34 -8,0 0,7 8,0" fill="#f0c969"/>
+            <polygon points="34,0 0,8 7,0 0,-8" fill="#10b981"/>
+            <polygon points="-34,0 0,-8 -7,0 0,8" fill="#38bdf8"/>
+          </g>
+          <circle r="5" fill="#f8faf8"/>
+        </g>
+        {"".join(route_paths_svg)}
+        {"".join(pins_svg)}
+      </svg>
+    </div>
+    <div class="lm-strip" style="grid-template-columns:repeat({min(6, max(2, n))}, 1fr);">{"".join(cards_html)}</div>
+    {f'<div class="map-stats-bar" id="{cid}_sts">{stats_html}</div>' if stats_html else ''}
+  </section>"""
+        js.insert(1, f'tl.from("#{cid}_hd", {{ y: -20, opacity: 0, duration: 0.4 }}, {st + 0.10:.2f});')
+        js.insert(2, f'tl.fromTo("#{cid}_map", {{ scale: 1.05, opacity: 0 }}, {{ scale: 1, opacity: 1, duration: 0.6, ease: "power2.out" }}, {st + 0.16:.2f});')
+        js.append(f'tl.to("#{cid}_comp", {{ rotation: 360, svgOrigin: "0 0", duration: {dur:.2f}, ease: "none" }}, {st:.2f});')
+        if stats_html:
+            js.append(f'tl.from("#{cid}_sts .map-stat", {{ y: 18, opacity: 0, duration: 0.35, stagger: 0.12 }}, {st + dur - 1.9:.2f});')
 
     elif sc_type == "visual_timeline":
         nodes = sc.get("nodes") or []
@@ -560,7 +950,7 @@ def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int,
         items = items or []
         cards_html = "".join(f"""
       <div class="pillar-st-card" id="{cid}_it{i}">
-        <div class="pillar-st-num">{_esc(it.get("icon") or it.get("step") or (i + 1))}</div>
+        <div class="pillar-st-ico" id="{cid}_ic{i}">{pick_studio_icon(str(it.get("title", "")) + " " + str(it.get("desc", "")), str(it.get("icon", "")))}</div>
         <h3>{_esc(it.get("title"))}</h3>
         <p>{_esc(it.get("desc"))}</p>
       </div>""" for i, it in enumerate(items))
@@ -576,6 +966,7 @@ def _render_scene_html_and_gsap(idx: int, sc: Dict[str, Any], total_scenes: int,
             f'tl.from("#{cid}_hd", {{ y: -22, opacity: 0, duration: 0.42 }}, {st + 0.12:.2f});',
             f'tl.to("#{cid}_wv", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 1.2, ease: "power2.out" }}, {st + 0.25:.2f});',
             f'tl.from("#{cid} .pillar-st-card", {{ y: 40, scale: 0.9, opacity: 0, duration: 0.48, stagger: 0.42, ease: "back.out(1.6)" }}, {st + 0.42:.2f});',
+            f'tl.from("#{cid} .pillar-st-ico", {{ y: -65, scale: 1.25, rotation: -12, opacity: 0, duration: 0.62, stagger: 0.42, ease: "bounce.out" }}, {st + 0.56:.2f});',
         ])
 
     else:  # quote_outro
@@ -621,8 +1012,10 @@ def build_hyperframes_project(
     theme: str = "emerald_gold",
     narration_audio_path: str = "",
     with_sfx: bool = True,
+    assets_map: Optional[Dict[str, str]] = None,
 ) -> Dict[str, Any]:
-    """إنشاء مجلد مشروع HyperFrames كامل (index.html + preview.html + gsap.min.js + sfx.wav + audio)."""
+    """إنشاء مجلد مشروع HyperFrames كامل (index.html + preview.html + gsap.min.js + sfx.wav + صور AI + audio)."""
+    assets_map = assets_map or {}
     project_dir.mkdir(parents=True, exist_ok=True)
     th = mge.THEMES.get(theme) or mge.THEMES["emerald_gold"]
     is_vertical = str(aspect or "16:9").strip() == "9:16"
@@ -656,14 +1049,18 @@ def build_hyperframes_project(
     hud_chapters: List[str] = []
     sub_pills: List[str] = []
     for idx, sc in enumerate(scenes):
-        sh, sj = _render_scene_html_and_gsap(idx, sc, len(scenes), is_vertical)
+        sh, sj = _render_scene_html_and_gsap(idx, sc, len(scenes), is_vertical, assets_map)
         sections_html.append(sh)
         scenes_js.append(sj)
         op = "" if idx == 0 else "opacity:0;"
-        short_hd = (sc.get("heading") or f"مشهد {idx + 1}")[:26]
+        short_hd = (sc.get("heading") or f"مشهد {idx + 1}")
+        if len(short_hd) > 26:
+            short_hd = short_hd[:26].rsplit(" ", 1)[0] + "…"
         hud_chapters.append(f'<div class="hud-chapter" id="hc{idx + 1}" style="position:absolute;left:0;top:0;white-space:nowrap;{op}">{idx + 1} / {len(scenes)} · {_esc(short_hd)}</div>')
-        narr_txt = (sc.get("narration") or sc.get("heading") or "").strip()[:145]
-        sub_pills.append(f'<span class="sub-pill" id="sub{idx + 1}" style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);max-width:92%;{op}">{_esc(narr_txt)}</span>')
+        narr_txt = (sc.get("narration") or sc.get("heading") or "").strip()
+        if len(narr_txt) > 92:
+            narr_txt = narr_txt[:92].rsplit(" ", 1)[0].rstrip("،.؛:") + "…"
+        sub_pills.append(f'<span class="sub-pill" id="sub{idx + 1}" style="position:absolute;left:50%;bottom:0;transform:translateX(-50%);white-space:nowrap;max-width:94%;overflow:hidden;text-overflow:ellipsis;{op}">{_esc(narr_txt)}</span>')
 
     audio_tags = []
     if has_narration:
@@ -777,6 +1174,22 @@ def build_hyperframes_project(
   .pillar-st-grid {{ display: grid; gap: 26px; width: {"980px" if is_vertical else "1660px"}; }}
   .pillar-st-card {{ background: var(--card); border: 2px solid var(--gold-dim); border-radius: 28px; padding: 30px 26px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 14px; }}
   .pillar-st-num {{ width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 34px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
+  .pillar-st-ico {{ width: 88px; height: 88px; border-radius: 24px; background: var(--card-dark); border: 2px solid var(--gold); padding: 12px; display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 30px rgba(0,0,0,0.34); }}
+  .pillar-st-ico svg, .seal-core svg {{ width: 100%; height: 100%; display: block; }}
+  .hero-ai-bg {{ position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; opacity: 0; pointer-events: none; z-index: 1; filter: saturate(1.08) contrast(1.04); }}
+  .map-stage {{ width: {"980px" if is_vertical else "1660px"}; border-radius: 28px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.48); }}
+  .map-svg {{ width: 100%; height: {"420px" if is_vertical else "435px"}; display: block; }}
+  .lm-strip {{ display: grid; gap: 12px; width: {"980px" if is_vertical else "1660px"}; margin-top: 12px; }}
+  .lm-card {{ background: var(--card); border: 1.8px solid var(--gold-dim); border-radius: 16px; padding: 9px 11px; display: flex; align-items: center; gap: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.34); }}
+  .lm-photo {{ flex: 0 0 60px; width: 60px; height: 60px; border-radius: 13px; object-fit: cover; border: 2px solid var(--gold); }}
+  .lm-ico {{ flex: 0 0 54px; width: 54px; height: 54px; border-radius: 13px; background: var(--card-dark); border: 1.8px solid var(--gold); padding: 6px; display: flex; align-items: center; justify-content: center; }}
+  .lm-ico svg {{ width: 100%; height: 100%; display: block; }}
+  .lm-body {{ min-width: 0; flex: 1; text-align: right; }}
+  .lm-top {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 19px; font-weight: 900; color: var(--gold); }}
+  .lm-yr {{ font-size: 13.5px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--emerald-soft); color: var(--emerald); white-space: nowrap; }}
+  .lm-role {{ font-size: 15px; font-weight: 700; color: var(--text); line-height: 1.3; margin-top: 3px; }}
+  .map-stats-bar {{ display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }}
+  .map-stat {{ padding: 5px 16px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold); color: var(--gold); font-size: 17px; font-weight: 800; }}
   .pillar-st-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); }}
   .pillar-st-card p {{ font-size: 23px; line-height: 1.5; font-weight: 600; }}
   .outro-card {{ width: {"980px" if is_vertical else "1560px"}; border-radius: 40px; padding: 54px 66px; background: var(--card); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 28px; }}
@@ -789,8 +1202,8 @@ def build_hyperframes_project(
   .outro-sum {{ font-size: 27px; color: var(--muted); font-weight: 700; max-width: 1180px; }}
   .outro-srcs {{ display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }}
   .src-chip {{ padding: 10px 24px; border-radius: 999px; font-size: 22px; font-weight: 800; background: var(--card-dark); border: 1.5px solid var(--gold-dim); color: var(--muted); }}
-  .sub-bar {{ position: absolute; bottom: 26px; left: 70px; right: 70px; z-index: 45; height: 64px; text-align: center; pointer-events: none; }}
-  .sub-pill {{ display: inline-block; padding: 11px 30px; border-radius: 999px; background: rgba(2, 12, 10, 0.84); border: 1.5px solid var(--gold-dim); font-size: {"22px" if is_vertical else "25px"}; font-weight: 800; color: #f8fafc; }}
+  .sub-bar {{ position: absolute; bottom: 18px; left: 60px; right: 60px; z-index: 45; height: 52px; text-align: center; pointer-events: none; }}
+  .sub-pill {{ display: inline-block; padding: 9px 26px; border-radius: 999px; background: rgba(2, 12, 10, 0.86); border: 1.5px solid var(--gold-dim); font-size: {"20px" if is_vertical else "22px"}; font-weight: 800; color: #f8fafc; }}
   #wipeRing {{ position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; border: 4px solid var(--gold); opacity: 0; pointer-events: none; z-index: 35; }}
 """
 

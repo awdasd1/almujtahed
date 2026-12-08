@@ -15441,7 +15441,19 @@ function openMotionGraphicsModal(idx, btn) {
         </label>
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="mgSfxChk" checked />
-          <span>🔔 تفعيل المؤثرات الصوتية الإنفوجرافية (انتقالات وفقاعات وأسهم — تُدمج في MP4)</span>
+          <span>🔔 تفعيل المؤثرات الصوتية الإنفوجرافية (انتقالات وفقاعات ودبابيس وأسهم)</span>
+        </label>
+        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+          <input type="checkbox" id="mgAiImgChk" checked />
+          <span>🎨 توليد صور الخلفية ومعالم المدن بالذكاء الاصطناعي (OpenRouter)</span>
+        </label>
+        <label id="mgImgModelWrap" style="display:flex;flex-direction:column;gap:5px;">
+          <strong>نموذج توليد الصور (OpenRouter):</strong>
+          <select id="mgImgModelSel" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
+            <option value="gpt54">GPT-5.4 Image 2 (الأدق للمعالم والخلفيات)</option>
+            <option value="gemini">Gemini 3 Pro Image (سريع وتفاصيل غنية)</option>
+            <option value="gpt">GPT Image 2.6 Sunburst</option>
+          </select>
         </label>
       </div>
       <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
@@ -15455,14 +15467,19 @@ function openMotionGraphicsModal(idx, btn) {
   overlay.querySelector('#mgCloseBtn').onclick = close;
   overlay.querySelector('#mgCancelBtn').onclick = close;
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
+  const imgChk = overlay.querySelector('#mgAiImgChk');
+  const imgWrap = overlay.querySelector('#mgImgModelWrap');
+  if (imgChk && imgWrap) imgChk.onchange = () => { imgWrap.style.display = imgChk.checked ? 'flex' : 'none'; };
   overlay.querySelector('#mgStartBtn').onclick = () => {
     const engine = overlay.querySelector('#mgEngineSel').value || 'hyperframes_studio';
     const aspect = overlay.querySelector('#mgAspectSel').value || '16:9';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!overlay.querySelector('#mgSfxChk').checked;
+    const withAiImages = !!(imgChk && imgChk.checked);
+    const imageModel = overlay.querySelector('#mgImgModelSel')?.value || 'gpt54';
     close();
-    runGenerateMotionGraphics(idx, btn, { engine, aspect, theme, withAudio, withSfx });
+    runGenerateMotionGraphics(idx, btn, { engine, aspect, theme, withAudio, withSfx, withAiImages, imageModel });
   };
 }
 
@@ -15489,6 +15506,8 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         theme: opts.theme || 'emerald_gold',
         with_audio: opts.withAudio !== false,
         with_sfx: opts.withSfx !== false,
+        with_ai_images: !!opts.withAiImages,
+        image_model: opts.imageModel || 'gpt54',
         api_key: apiKey,
       }),
     });
