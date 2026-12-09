@@ -2583,6 +2583,7 @@ function renderSessionMessages(sessionId, options) {
             : '';
           return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي والمقارنة النقدية">🧭 تقرير وتدقيق البحث ${_pill}</button>${_ccBtn}`;
         })()}
+        ${typeof renderResearchCompareButtons === 'function' ? renderResearchCompareButtons(msg, idx, session) : ''}
         ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
         <button type="button" class="btn-msg-export btn-msg-delete" onclick="deleteChatMessage(${idx})" title="حذف هذه الإجابة" aria-label="حذف هذه الإجابة">
           <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M3 6h18"/><path d="M8 6V4h8v2"/><path d="M19 6l-1 14H6L5 6"/><path d="M10 11v6M14 11v6"/></svg>
