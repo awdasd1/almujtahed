@@ -4290,11 +4290,17 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             r"[،,]?\s*(?:[-–—]\s*)?(?<![\u0600-\u06FF])(?:ط|ن|ت)\s+[^،,؛(]+$",
             "", _key_for_ident,
         ).strip(" ،,-–—")
-        # تجريد واو العطف البادئة قبل «ال» («والتوحيد لابن خزيمة» ← «التوحيد لابن خزيمة») قبل بوابة الهوية (v1.15.30):
-        # يمنع تطابق «والتوحيد» مع كتب معاصرة تحوي «الصحيح والتوحيد» في عنوانها كـ «المسالك القويمة» (#8574)!
-        if _key_for_ident.startswith("وال") and len(_key_for_ident) >= 6:
+        # تجريد واو العطف البادئة قبل «ال» أو مطالع الكتب المشهورة («والتوحيد لابن خزيمة»، «وشرح السنة للبغوي») قبل بوابة الهوية (v1.15.30 / v1.15.34)
+        _WAW_BOOK_RE = re.compile(
+            r"^و(?=(?:ال|شرح|صحيح|سنن|مسند|تفسير|مجموع|فتح|معجم|طبقات|ديوان|كتاب|تاريخ|سير|"
+            r"حاشية|مختصر|بداية|نهاية|بدائع|مواهب|روضة|تحفة|إرواء|تلخيص|عون|معالم|بذل|مغني|"
+            r"موطأ|مصنف|أصول|قواعد|فروع|أحكام|إعلام|بيان|درء|منهاج|جامع|لسان|تاج|تهذيب|"
+            r"خزانة|عمدة|جمهرة|يتيمة|زهر|عيون|أمالي|أدب|فحولة|مجمع|شذرات|حلية|صفة|شعب|"
+            r"لطائف|مدارج|زاد|إحياء|قوت|نظم|غريب|مفردات|مقاييس|أساس|مصباح|صحاح|قاموس|دلائل|أسرار|إيضاح|مفتاح|فروق|كشاف|تأويل|مشكل|نفائس))"
+        )
+        if _WAW_BOOK_RE.match(_key_for_ident) and len(_key_for_ident) >= 6:
             _key_for_ident = _key_for_ident[1:]
-        elif not _key_for_ident and key.startswith("وال") and len(key) >= 6:
+        elif not _key_for_ident and _WAW_BOOK_RE.match(key) and len(key) >= 6:
             _key_for_ident = key[1:]
         try:
             _idc = _book_identity_resolve(_key_for_ident or key)
@@ -4454,6 +4460,13 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             elif (_idc.get("status") == "resolved" and _idc.get("book_ids")
                     and float(_idc.get("confidence") or 0) >= 0.95):
                 _r = None
+                _GENERIC_BOOK_HEADS = {"كتاب", "شرح", "مختصر", "حاشية", "تفسير", "مسند", "سنن", "صحيح", "جامع", "مجموع", "ديوان", "معجم", "طبقات", "تاريخ"}
+                _q_sub_words = {
+                    w for w in _fold_book_text(_key_for_ident or key).split()
+                    if len(w) >= 3 and w not in _GENERIC_BOOK_HEADS
+                    and not (w.startswith("ال") and w[2:] in _GENERIC_BOOK_HEADS)
+                }
+                _q_sub_bare = {w[2:] if (w.startswith("ال") and len(w) >= 5) else w for w in _q_sub_words}
                 for _rbid in (_idc["book_ids"] or [])[:5]:
                     _cand_r = shamela_local_mcp.resolve_book(f"#{int(_rbid)}")
                     if not (_cand_r and _cand_r.get("status") == "ok" and _cand_r.get("book_id")):
@@ -4462,6 +4475,21 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                         continue
                     if death_max and not _mcp_book_passes_death_max(int(_rbid), int(death_max))[0]:
                         continue
+                    # حارس صدق العنوان (v1.15.34): يمنع قبول هلوسة بوابة الهوية حين تعيد كتابًا مختلفًا تمامًا
+                    # (مثل «شرح المصابيح لابن الملك» #5416 لطلب «شرح السنة للبغوي» #2858!)
+                    if _q_sub_bare:
+                        _rt_all = _fold_book_text((_cand_r.get("title") or "") + " " + (_cand_r.get("author") or ""))
+                        _rt_words = set(_rt_all.split())
+                        _rt_bare = {w[2:] if (w.startswith("ال") and len(w) >= 5) else w for w in _rt_words}
+                        if not (_q_sub_bare & _rt_bare):
+                            continue
+                        # إن صرّح الطلب بمؤلف بلام النسبة («للبغوي» / «لابن خزيمة») فلا يُقبل كتاب لمؤلف متعارض تمامًا بلا اشتراك
+                        _au_m = re.search(r"\s+(?:لل|ل)([\u0600-\u06FF]{3,})(?:\s+[\u0600-\u06FF]{2,})?\s*$", _key_for_ident or key)
+                        if _au_m:
+                            _au_w = _fold_book_text(_au_m.group(1))
+                            _au_w_bare = _au_w[2:] if (_au_w.startswith("ال") and len(_au_w) >= 5) else _au_w
+                            if len(_au_w_bare) >= 4 and _au_w_bare not in _rt_all and _au_w not in _rt_all:
+                                continue
                     _r = _cand_r
                     break
                 if _r:
@@ -4762,6 +4790,22 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                                     continue
                             row = _r
                             title_start = pos + cut + _q.start()
+                            break
+                if not row and re.search(r"[،,]", raw_title):
+                    # فصل ذيل الشرح أو اسم الراوي السابق للكتاب بعد فاصلة مثل:
+                    # «عن جابر ﵁، والنهاية في غريب الحديث والأثر لابن الأثير (3-241)» (v1.15.34)
+                    _comma_idxs = [cm.end() for cm in re.finditer(r"[،,]", raw_title)]
+                    # نجرّب من أقصر ذيل ذي معنى إلى ما قبله (أولًا ما بعد آخر فاصلة، ثم ما بعد قبل الأخيرة لحالة «الكتاب، للمؤلف»)
+                    for _ci in reversed(_comma_idxs[-3:]):
+                        _tail_raw = raw_title[_ci:]
+                        _tail_cand = _stamp_candidate(_tail_raw)
+                        if not _tail_cand or len(_stamp_title_key(_tail_cand)) < 4:
+                            continue
+                        _r_tail = _resolve(_tail_cand)
+                        if _r_tail:
+                            row = _r_tail
+                            _toff = _tail_raw.find(_tail_cand)
+                            title_start = pos + cut + _ci + (_toff if _toff >= 0 else 0)
                             break
             if row and not _part_plausible(row, part):
                 # 1) مدى صفحات في كتاب من مجلد واحد مثل «تأويل مختلف الحديث (319-321)» أو «مشكل الحديث (48-49)» (v1.15.30):
@@ -29786,11 +29830,15 @@ def _verify_and_repair_footnote_context(
             continue
         first_bid, first_part, first_page, first_raw = 0, "", "", ""
         combined_bodies: List[str] = []
+        book_titles_norm: List[str] = []
         for idx_sp, sm in enumerate(spans[:6]):
             attrs = sm.group(1)
             mb = re.search(r'data-book-id="(\d+)"', attrs)
+            mbk = re.search(r'data-book="([^"]*)"', attrs)
             mp = re.search(r'data-part="([^"]*)"', attrs)
             mpg = re.search(r'data-page="([^"]*)"', attrs)
+            if mbk and mbk.group(1).strip():
+                book_titles_norm.append(_fold(html.unescape(mbk.group(1))))
             if not (mb and mpg and mpg.group(1).strip()):
                 continue
             bid = int(mb.group(1))
@@ -29810,6 +29858,7 @@ def _verify_and_repair_footnote_context(
             "page": first_page,
             "body": first_raw,
             "body_norm": _fold(merged_raw) if merged_raw else "",
+            "book_titles_norm": book_titles_norm,
         }
     if not fn_info:
         return text_html, stats
@@ -29829,14 +29878,30 @@ def _verify_and_repair_footnote_context(
         if not info or not info["body_norm"]:
             continue
         before_raw = body_html[max(0, rm.start() - 260):rm.start()]
-        before_plain = re.sub(r"<[^>]+>", " ", before_raw)
+        before_plain = re.sub(r"<[^>]+>", " ", re.sub(r"^[^<>]*>", " ", before_raw))
         tail_seg = before_plain[-200:]
-        quotes = re.findall(r"«([^»]{10,240})»", tail_seg)
-        if not quotes:
-            # حتى بلا اقتباس حرفي «...»: نفحص التطابق الموضوعي الأساسي (v1.15.28)
+        # تصفية أسماء الكتب الموضوعة بين قوسي «...» مثل «في «شرح المعلقات التسع»(٢٢)» أو «في «المصباح لما أعتم من شواهد الإيضاح»(٥٩)»
+        # حتى لا تُفحص عناوين الكتب نفسها كأنها اقتباسات حرفية من متن الصفحة فترفع إنذارات «يحتاج مراجعة» كاذبة! (v1.15.34)
+        _raw_quotes = []
+        for _qm in re.finditer(r"«([^»]{10,240})»", tail_seg):
+            _qtxt = _qm.group(1)
+            _pre_q = tail_seg[max(0, _qm.start() - 24):_qm.start()].strip()
+            _qf = _fold(_qtxt).strip()
+            _is_book_mention = bool(
+                re.search(r"(?:في|كتاب|كتابه|شرح|شرحه|ديوان|ديوانه|معلقة|معلقته|تفسير|تفسيره|صاحب|مؤلف|مصنف|الوارد\s+في)\s*$", _pre_q)
+                or any(
+                    (_bt and (_qf in _bt or _bt in _qf))
+                    for _bt in (info.get("book_titles_norm") or [])
+                )
+            )
+            if not _is_book_mention:
+                _raw_quotes.append((_qm.start(), _qm.end(), _qtxt))
+        if not _raw_quotes:
+            # حتى بلا اقتباس حرفي «...»: نفحص التطابق الموضوعي الأساسي (v1.15.28 / v1.15.34)
             # فإذا خلت الصفحة المحال إليها (وصفحتاها المجاورتان ±1) تمامًا من أي كلمة دالة في الجملة السابقة (0 من ≥5)
-            # فهذا مؤشر قوي على إحالة لكتاب/صفحة خاطئة لا يجوز تمريرها كـ 100% سليمة!
-            clause = re.split(r"[.؟!\n]", tail_seg)[-1].strip()
+            # فهذا مؤشر قوي على إحالة لكتاب/صفحة خاطئة — أمّا إن وُجد تطابق في الصفحة أو الصفحة التالية/السابقة فلا نرفع إنذارًا كاذبًا.
+            # تجنب قصّ الجملة عند ثلاث نقاط «...» (الفاصل الشائع بين شطري البيت الشعري أو علامة الحذف داخل الشاهد) (v1.15.34)
+            clause = re.split(r"(?<!\.)\.(?!\.)|[؟!]\s*|\n{2,}", tail_seg)[-1].strip()
             c_toks = _toks(clause)
             if len(c_toks) >= 5:
                 stats["checked"] += 1
@@ -29849,16 +29914,15 @@ def _verify_and_repair_footnote_context(
                             if int(pg_en0) + delta0 < 1:
                                 continue
                             ab0 = _read_page(info["bid"], info["part"], str(int(pg_en0) + delta0))
-                            if ab0 and _score(_fold(ab0), c_toks)[0] >= 2:
+                            if ab0 and _score(_fold(ab0), c_toks)[0] >= 1:
                                 _adj_hit = True
                                 break
                     if not _adj_hit:
                         mismatch_fns.add(fn_n)
                         stats["mismatches"] += 1
             continue
-        last_q = quotes[-1]
-        q_pos = tail_seg.rfind("«" + last_q + "»")
-        between = tail_seg[q_pos + len(last_q) + 2:]
+        _q_start, _q_end, last_q = _raw_quotes[-1]
+        between = tail_seg[_q_end:]
         if re.search(r"\([0-9٠-٩]+\)", between):
             continue
         q_toks = _toks(last_q)
@@ -29870,10 +29934,18 @@ def _verify_and_repair_footnote_context(
         if hits >= 2 and ratio >= 0.55:
             continue  # مطابقة قوية سليمة
 
+        # فحص الاقتباس الممتد عبر صفحتين متتاليتين (page + page+1) مثل اقتباس يبدأ آخر صفحة 138 ويتمّ أول صفحة 139 (v1.15.34)
+        pg_en = info["page"].translate(_en_d)
+        if pg_en.isdigit() and hits >= 2:
+            _next_b = _read_page(info["bid"], info["part"], str(int(pg_en) + 1))
+            if _next_b:
+                _span_h, _span_r = _score(info["body_norm"] + " " + _fold(_next_b), q_toks)
+                if _span_h >= 3 and _span_r >= 0.50:
+                    continue
+
         # المحاولة 1: فحص الصفحات المجاورة page ± 1 في نفس الكتاب
         # (عندما يكون التطابق الحالي ضعيفًا < 0.35 أو متواضعًا < 0.55 وتتفوّق الصفحة المجاورة بفارق حاسم)
         fixed_shift = False
-        pg_en = info["page"].translate(_en_d)
         if pg_en.isdigit():
             pg_i = int(pg_en)
             best_adj = None
