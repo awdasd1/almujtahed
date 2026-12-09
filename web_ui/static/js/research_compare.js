@@ -192,13 +192,14 @@
   }
 
   function _currentChatId() {
+    if (typeof activeSessionId !== 'undefined' && activeSessionId) return String(activeSessionId);
     if (typeof currentChatId !== 'undefined' && currentChatId) return String(currentChatId);
     if (typeof activeChatId !== 'undefined' && activeChatId) return String(activeChatId);
     return 'active';
   }
 
-  function _getCurrentSession() {
-    const cid = _currentChatId();
+  function _getCurrentSession(explicitChatId) {
+    const cid = explicitChatId ? String(explicitChatId) : _currentChatId();
     if (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions)) {
       return chatSessions.find(s => String(s.id) === cid) || null;
     }
@@ -234,13 +235,13 @@
       : '';
 
     return `<span class="rc-inline-wrap" data-rc-chat="${_esc(cid)}" data-rc-idx="${idx}">`
-      + `<button type="button" class="btn-msg-export btn-msg-compare${isSel ? ' is-selected' : ''}" onclick="toggleResearchCompareSelection(${idx})" title="${_esc(toggleTitle)}">${toggleLabel}</button>`
+      + `<button type="button" class="btn-msg-export btn-msg-compare${isSel ? ' is-selected' : ''}" onclick="toggleResearchCompareSelection(${idx}, '${_esc(cid).replace(/'/g, "\\'")}')" title="${_esc(toggleTitle)}">${toggleLabel}</button>`
       + compareNowBtn
       + `</span>`;
   }
 
-  function _refreshVisibleCompareButtons() {
-    const session = _getCurrentSession();
+  function _refreshVisibleCompareButtons(explicitChatId) {
+    const session = _getCurrentSession(explicitChatId);
     if (!session || !Array.isArray(session.messages)) return;
     document.querySelectorAll('.rc-inline-wrap[data-rc-idx]').forEach(wrap => {
       const idx = Number(wrap.getAttribute('data-rc-idx'));
@@ -306,13 +307,13 @@
     };
   }
 
-  function toggleResearchCompareSelection(idx) {
-    const session = _getCurrentSession();
+  function toggleResearchCompareSelection(idx, explicitChatId) {
+    const session = _getCurrentSession(explicitChatId);
     if (!session || !Array.isArray(session.messages) || !session.messages[idx]) return;
     const msg = session.messages[idx];
     if (!isEligibleForResearchCompare(msg, idx, session)) {
       if (typeof showToast === 'function') {
-        showToast('المقارنة مخصصة للإجابات البحثية الكاملة فقط (تُستثنى الاستدراكات والتعليقات المختصرة والمشجرات والجدولة).', 3800);
+        showToast('المقارنة مخصصة للإجابات البحثية الكاملة فقط (تُستثنى المناقشات والاستدراكات والتعليقات المختصرة والمشجرات والجدولة).', 3800);
       }
       return;
     }
@@ -322,7 +323,7 @@
     if (pos !== -1) {
       _rcSelection.splice(pos, 1);
       _saveSelection();
-      _refreshVisibleCompareButtons();
+      _refreshVisibleCompareButtons(cid);
       if (typeof showToast === 'function') {
         showToast(_rcSelection.length === 1
           ? 'تم إلغاء اختيار هذه الإجابة (بقيت إجابة واحدة مختارة — اختر إجابة كاملة ثانية ليظهر زر «قارن الآن»).'
@@ -339,7 +340,7 @@
       _rcSelection[1] = rec;
     }
     _saveSelection();
-    _refreshVisibleCompareButtons();
+    _refreshVisibleCompareButtons(cid);
 
     if (typeof showToast === 'function') {
       if (_rcSelection.length === 1) {
