@@ -2068,6 +2068,8 @@ body:has(#paneChat.active) .main-content {
 }
 
 .chat-timeline-hint i.is-draft { border-color: var(--accent-clay); }
+.chat-timeline-hint i.is-regenerated { border-color: #0f766e; background: #0f766e; }
+.chat-timeline-hint i.is-amendment { border-color: #7c3aed; }
 .chat-timeline-hint i.is-discussion { border-color: #2563eb; }
 .chat-timeline-hint i.is-final { border-color: #15803d; background: #15803d; }
 
@@ -2134,6 +2136,10 @@ body:has(#paneChat.active) .main-content {
 }
 
 .chat-timeline-item.is-draft .chat-timeline-dot { border-color: var(--accent-clay); }
+.chat-timeline-item.is-regenerated .chat-timeline-dot { border-color: #0f766e; background: #0f766e; }
+.chat-timeline-item.is-regenerated .chat-timeline-chip { color: #0f766e; border-color: rgba(15, 118, 110, 0.45); font-weight: 700; }
+.chat-timeline-item.is-amendment .chat-timeline-dot { border-color: #7c3aed; }
+.chat-timeline-item.is-amendment .chat-timeline-chip { color: #7c3aed; }
 .chat-timeline-item.is-answer .chat-timeline-dot { border-color: var(--text-muted); }
 .chat-timeline-item.is-discussion .chat-timeline-dot { border-color: #2563eb; }
 .chat-timeline-item.is-discussion .chat-timeline-chip { color: #2563eb; }

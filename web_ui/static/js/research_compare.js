@@ -109,6 +109,30 @@
     if (!text) return false;
     if (text.startsWith('⚠️ تعذر')) return false;
 
+    // استبعاد المناقشات (المقارنة فقط بين البحث الأصلي والإجابات المعاد توليدها — v1.15.36)
+    if (msg.stage === 'discussion' && !msg.regenerated) return false;
+    if (session && typeof chatAnswerStages === 'function') {
+      const stages = chatAnswerStages(session) || [];
+      const primary = stages.find(s => s && s.idx === idx && !s.anchor);
+      if (primary && !['draft', 'final', 'regenerated'].includes(primary.kind)) {
+        return false;
+      }
+    } else if (session && Array.isArray(session.messages) && !msg.regenerated) {
+      // احتياطي عند غياب chatAnswerStages: إذا سبقت إجابة بحثية رئيسة وسؤال مستخدم لاحق فهي مناقشة لا تُقارن
+      let sawFirstAssistant = false;
+      let sawLaterUser = false;
+      for (let j = 0; j < idx; j++) {
+        const pm = session.messages[j];
+        if (!pm) continue;
+        if (pm.role === 'assistant' && String(pm.content || '').trim() && !pm.selection_research && !pm.is_amendment_reply) {
+          sawFirstAssistant = true;
+        } else if (pm.role === 'user' && sawFirstAssistant) {
+          sawLaterUser = true;
+        }
+      }
+      if (sawFirstAssistant && sawLaterUser && msg.stage !== 'final') return false;
+    }
+
     // استبعاد الاستدراك
     if (msg.is_amendment_reply) return false;
     if (session && Array.isArray(session.messages) && idx > 0) {

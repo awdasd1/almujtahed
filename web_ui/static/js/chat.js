@@ -1477,6 +1477,10 @@ function chatAnswerStages(session) {
       const kind = (typeof SELECTION_RESEARCH_KINDS !== 'undefined')
         ? SELECTION_RESEARCH_KINDS.find((k) => k.id === msg.selection_research) : null;
       out.push({ idx, kind: 'brief', label: 'تعليق مختصر', detail: kind ? kind.label : '' });
+    } else if (msg.is_amendment_reply) {
+      out.push({ idx, kind: 'amendment', label: 'استدراك', detail: heading });
+    } else if (msg.regenerated) {
+      out.push({ idx, kind: 'regenerated', label: 'إجابة معاد توليدها', detail: heading });
     } else if (!mainSeen) {
       // أول إجابة في الجلسة هي المسودة، وما بعدها حوار نصي مع النموذج
       mainSeen = true;
@@ -4581,7 +4585,8 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,
       regenerated: !!options.regenerated,
       stage: (options && options.discussionMode === 'finalize') ? 'final'
-        : (((options && options.discussionMode === 'open') || discussionState(session.id) === 'open') ? 'discussion' : undefined)
+        : ((options && options.regenerated) ? 'regenerated'
+          : (((options && options.discussionMode === 'open') || discussionState(session.id) === 'open') ? 'discussion' : undefined))
     };
     placeChatReply(session, replyMessage, options);
     applyDraftTitle(session, replyMessage);
