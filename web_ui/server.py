@@ -33540,6 +33540,7 @@ def _unified_mcp_hooks() -> Dict[str, Any]:
         "resolve_tavily_key_for_req": _resolve_tavily_key_for_req,
         "inmemory_almoghni_mcp_tools": _inmemory_almoghni_mcp_tools,
         "current_trace_id": _current_trace_id,
+        "with_trace": _with_trace,
         "trace_event": _trace_event,
         "trace_snapshot": _trace_snapshot,
         "mcp_model_loop": _mcp_model_loop,

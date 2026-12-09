@@ -660,9 +660,11 @@ def _dispatch_parallel_mcp_workers(
             }
 
     max_par = max(1, min(len(workers), 6))
+    with_trace_fn = hooks.get("with_trace")
+    _worker_entry = with_trace_fn(_run_one, tid) if (callable(with_trace_fn) and tid) else _run_one
     results: List[Dict[str, Any]] = []
     with concurrent.futures.ThreadPoolExecutor(max_workers=max_par) as ex:
-        futs = [ex.submit(_run_one, (i, ag)) for i, ag in enumerate(workers)]
+        futs = [ex.submit(_worker_entry, (i, ag)) for i, ag in enumerate(workers)]
         for f in futs:
             try:
                 results.append(f.result())

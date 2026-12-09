@@ -1289,6 +1289,87 @@ function arabicDuration(ms) {
   return `${toArabic(seconds)} ث`;
 }
 
+function _formatArabicInt(n) {
+  const num = Math.max(0, Math.round(Number(n) || 0));
+  try {
+    return num.toLocaleString('ar-EG');
+  } catch (_) {
+    const digits = '٠١٢٣٤٥٦٧٨٩';
+    return String(num).replace(/\d/g, (d) => digits[d]);
+  }
+}
+
+function _stripToCleanWords(raw) {
+  const txt = String(raw || '')
+    .replace(/<script[\s\S]*?<\/script>/gi, ' ')
+    .replace(/<style[\s\S]*?<\/style>/gi, ' ')
+    .replace(/<sup\b[^>]*>[\s\S]*?<\/sup>/gi, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;|&#160;/gi, ' ')
+    .replace(/&[a-z#0-9]+;/gi, ' ')
+    .replace(/[#*_`~|>[\](){}«»"“”'‘’؛،,:;.!?؟\-–—\/\\=+]+/g, ' ')
+    .trim();
+  if (!txt) return 0;
+  return txt.split(/\s+/).filter((w) => w && !/^[\d٠-٩۰-۹]+$/.test(w)).length;
+}
+
+function _computeMessageWordCounts(msg) {
+  if (!msg || !msg.content) return { total: 0, prose: 0 };
+  const raw = String(msg.content || '');
+  const total = _stripToCleanWords(raw);
+  const auditProse = Number(msg.research_audit && msg.research_audit.metrics && msg.research_audit.metrics.prose_words);
+  if (auditProse > 0) {
+    return { total: Math.max(total, auditProse), prose: auditProse };
+  }
+  const hasFnList = /<li[^>]*\bid=["']fn\d+["']/i.test(raw);
+  if (hasFnList) {
+    const bodyOnly = raw.replace(/<ol\b[^>]*>[\s\S]*?<li[^>]*\bid=["']fn\d+["'][\s\S]*?<\/ol>/gi, ' ');
+    const prose = _stripToCleanWords(bodyOnly);
+    return { total, prose: prose > 0 ? prose : total };
+  }
+  return { total, prose: total };
+}
+
+function _computeMessageCostInfo(msg) {
+  if (!msg) return null;
+  if (typeof msg.cost_usd === 'number' && msg.cost_usd > 0) {
+    const tots = (msg.request_trace && msg.request_trace.totals) || {};
+    return {
+      usd: msg.cost_usd,
+      estimated: !!(tots && tots.cost_estimated),
+      tokens: Number(tots.total_tokens) || 0,
+    };
+  }
+  if (msg.request_trace && typeof _ltComputeTraceCost === 'function') {
+    const info = _ltComputeTraceCost(msg.request_trace);
+    const tots = msg.request_trace.totals || {};
+    const toks = Number(tots.total_tokens) || 0;
+    if (info && (info.usd > 0 || toks > 0)) {
+      return {
+        usd: Number(info.usd) || 0,
+        estimated: !!info.estimated,
+        tokens: toks,
+      };
+    }
+  }
+  return null;
+}
+
+function _formatResearchCostPill(costInfo) {
+  if (!costInfo) return null;
+  const usd = Number(costInfo.usd) || 0;
+  const sar = usd * 3.75;
+  const usdShort = usd >= 0.01 ? `$${usd.toFixed(2)}` : (usd >= 0.0001 ? `$${usd.toFixed(4)}` : (usd > 0 ? '< $0.0001' : '$0.00'));
+  const sarShort = sar >= 0.01 ? `${sar.toFixed(2)} ر.س` : (sar > 0 ? `${sar.toFixed(4)} ر.س` : '0.00 ر.س');
+  const estSuffix = costInfo.estimated ? ' (تقديري)' : '';
+  const usdFull = usd > 0 ? `$${usd.toFixed(4)}` : '$0.0000';
+  const tokPart = costInfo.tokens > 0 ? ` · ${_formatArabicInt(costInfo.tokens)} توكن` : '';
+  return {
+    text: `${usdShort} (${sarShort})${estSuffix}`,
+    title: `${costInfo.estimated ? 'كلفة تقديرية' : 'الكلفة الفعلية للبحث'}: ${usdFull} · ${sarShort}${tokPart}`,
+  };
+}
+
 function startChatAnswerClock(bubble) {
   const started = Date.now();
   let stopped = false;
@@ -2330,11 +2411,35 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
-    const tagsHtml = (modelTag || agentGroupTag || durationTag) ? `
+    const _msgCostInfo = !isUser ? _computeMessageCostInfo(msg) : null;
+    const _msgCostFmt = _msgCostInfo ? _formatResearchCostPill(_msgCostInfo) : null;
+    const costTag = _msgCostFmt ? `
+      <div class="message-model-tag chat-answer-cost" title="${escapeHtml(_msgCostFmt.title)}">
+        <span>كلفة البحث: ${escapeHtml(_msgCostFmt.text)}</span>
+      </div>
+    ` : '';
+
+    const _msgWords = (!isUser && msg.content) ? _computeMessageWordCounts(msg) : { total: 0, prose: 0 };
+    const _hasFnDiff = _msgWords.total > 0 && _msgWords.prose > 0 && (_msgWords.total - _msgWords.prose) >= 20;
+    const _wordsLabel = _hasFnDiff
+      ? `${_formatArabicInt(_msgWords.total)} كلمة (المتن: ${_formatArabicInt(_msgWords.prose)})`
+      : `${_formatArabicInt(_msgWords.total)} كلمة`;
+    const _wordsTitle = _hasFnDiff
+      ? `إجمالي الكلمات بالحواشي: ${_formatArabicInt(_msgWords.total)} كلمة · المتن الخالص: ${_formatArabicInt(_msgWords.prose)} كلمة · الحواشي: ${_formatArabicInt(_msgWords.total - _msgWords.prose)} كلمة`
+      : `عدد الكلمات في هذه الإجابة: ${_formatArabicInt(_msgWords.total)} كلمة`;
+    const wordsTag = (!isUser && _msgWords.total > 0) ? `
+      <div class="message-model-tag chat-answer-words" title="${escapeHtml(_wordsTitle)}">
+        <span>عدد الكلمات: ${escapeHtml(_wordsLabel)}</span>
+      </div>
+    ` : '';
+
+    const tagsHtml = (modelTag || agentGroupTag || durationTag || costTag || wordsTag) ? `
       <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 6px;">
         ${modelTag}
         ${agentGroupTag}
         ${durationTag}
+        ${costTag}
+        ${wordsTag}
       </div>
     ` : '';
 
@@ -5810,6 +5915,10 @@ async function downloadChatResearchReport(idx) {
       L.push(`| النموذج | ${cell(msg.model)} |`);
       L.push(`| المجموعة | ${cell(msg.agent_group)} |`);
       L.push(`| زمن الإجابة | ${msg.duration_ms ? Math.round(msg.duration_ms / 1000) + ' ثانية' : '—'} |`);
+      const _repCost = _formatResearchCostPill(_computeMessageCostInfo(msg));
+      if (_repCost) L.push(`| كلفة البحث | ${_repCost.text} |`);
+      const _repWords = _computeMessageWordCounts(msg);
+      if (_repWords.total > 0) L.push(`| عدد الكلمات | ${_repWords.total} (المتن: ${_repWords.prose}) |`);
       L.push(`| الشواهد | ${(msg.witnesses || []).length} |`);
     }
   }
@@ -12660,6 +12769,7 @@ async function runSelectionResearch() {
       duration_ms: durationMs,
       thinking_effort: data.thinking_effort || '',
       thinking_label: (typeof thinkingEffortLabel === 'function') ? thinkingEffortLabel(data.thinking_effort) : '',
+      request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
       witnesses: Array.isArray(data.witnesses) ? data.witnesses : []
     });
     saveChatSessions();
