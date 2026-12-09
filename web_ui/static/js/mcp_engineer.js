@@ -14,7 +14,7 @@
     { id: 'aqidah', label: 'عقيدة', icon: '🕌', hint: 'أصول الاعتقاد والفرق والردود' },
     { id: 'usul', label: 'أصول فقه', icon: '🏛️', hint: 'قواعد استنباط ومدارس أصولية' },
     { id: 'qawaid', label: 'قواعد وفروق وأشباه ونظائر ومقاصد', icon: '🧩', hint: 'قواعد كلية وفروق ومقاصد' },
-    { id: 'lugha', label: 'لغة', icon: '🖋️', hint: 'معاجم وغريب ونحو وبلاغة' },
+    { id: 'lugha', label: 'لغة وأدب', icon: '🖋️', hint: 'معاجم وغريب ونحو وبلاغة وأدب ومعلقات وتراجم شعراء' },
     { id: 'tarikh', label: 'تاريخ', icon: '🕰️', hint: 'سيرة وتراجم وطبقات وحوليات' },
     { id: 'fatawa', label: 'فتاوى', icon: '📋', hint: 'نوازل وتكييف فقهي وفتاوى' },
     { id: 'custom', label: 'مخصّص', icon: '✨', hint: 'تحديد حر أو جمع عدة فنون' },
@@ -105,13 +105,15 @@
     },
     lugha: {
       title: 'مسار الدراسة اللغوية',
-      subtitle: 'حدّد مجالات اللغة المستهدفة',
+      subtitle: 'حدّد مجالات اللغة والأدب والشعر المستهدفة',
       multi: true,
       options: [
-        { id: 'lexicon', label: 'المعاجم وتقطيع الجذور والغريب', desc: 'لسان العرب والمصباح والنهاية والمقاييس' },
-        { id: 'nahw', label: 'النحو والصرف والتوجيه الإعرابي', desc: 'أمهات النحو وشواهد العرب' },
-        { id: 'balagha', label: 'البلاغة والبيان والفروق اللغوية', desc: 'المعاني والبيان والفروق لأبي هلال' },
-        { id: 'custom', label: 'مخصّص', desc: 'تحديد مبحث لغوي خاص' },
+        { id: 'lexicon', label: 'المعاجم وتقطيع الجذور والغريب', desc: 'لسان العرب والمصباح والنهاية والمقاييس والعين' },
+        { id: 'adab', label: 'الأدب والشعر والمعلقات وشروحها', desc: 'الأشعار والدواوين والمعلقات وشروحها (الزوزني، ابن الأنباري، التبريزي، الشيباني) وأبرز كتب الأدب والشواهد (البيان والتبيين، الكامل، العقد الفريد، خزانة الأدب، العمدة)' },
+        { id: 'poets_tabaqat', label: 'تراجم الشعراء وطبقاتهم', desc: 'في البحوث المطوّلة: التعريف بالشاعر (نسبه، مولده، طبقته، أهم أحداث حياته، سنة ومكان وفاته) من طبقات فحول الشعراء والشعر والشعراء ومعجم الشعراء ومعجم الأدباء' },
+        { id: 'nahw', label: 'النحو والصرف والتوجيه الإعرابي', desc: 'أمهات النحو وشواهد العرب (سيبويه، الخصائص، مغني اللبيب، ابن عقيل، همع الهوامع)' },
+        { id: 'balagha', label: 'البلاغة والبيان والفروق اللغوية', desc: 'المعاني والبيان والفروق (دلائل الإعجاز، أسرار البلاغة، الإيضاح، الصناعتين، الفروق للعسكري)' },
+        { id: 'custom', label: 'مخصّص', desc: 'تحديد مبحث لغوي أو أدبي خاص' },
       ],
     },
     tarikh: {
@@ -196,6 +198,16 @@
         research_type: 'fatawa', time_scope: 'all', death_max: null, depth: 'medium', pace: 'fast',
         domain_options: ['nawazil', 'majami'], aux_sciences: ['qawaid', 'usul'],
         allow_tarjih: true, issue_mode: 'specific', output_format: 'narrative',
+      },
+    },
+    {
+      id: 'lugha_adab_full',
+      label: '🖋️ دراسة لغوية وأدبية وشعرية محكّمة',
+      desc: 'تراثي ≤1300هـ · معاجم + أدب ومعلقات وشروحها + تراجم الشعراء وطبقاتهم + نحو وبلاغة + متن وحواشٍ',
+      spec: {
+        research_type: 'lugha', time_scope: 'heritage_1300', death_max: 1300, depth: 'detailed', pace: 'balanced',
+        domain_options: ['lexicon', 'adab', 'poets_tabaqat', 'nahw', 'balagha'], aux_sciences: ['none'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'footnotes',
       },
     },
   ];
@@ -1895,7 +1907,7 @@
   window.mcpEngSetType = function (t) {
     st.spec.research_type = t;
     const defOpt = (DOMAIN_OPTIONS_MAP[t] && DOMAIN_OPTIONS_MAP[t].options[0]) ? DOMAIN_OPTIONS_MAP[t].options[0].id : 'comparative';
-    st.spec.domain_options = t === 'fiqh' ? ['comparative'] : [defOpt];
+    st.spec.domain_options = t === 'fiqh' ? ['comparative'] : (t === 'lugha' ? ['lexicon', 'adab', 'poets_tabaqat'] : [defOpt]);
     renderMcpEngineer();
   };
   window.mcpEngSetTime = function (id, dm) {
