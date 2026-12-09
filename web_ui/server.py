@@ -3245,17 +3245,18 @@ def public_chat_witnesses(citations: List[dict], limit: int = 200) -> List[dict]
 _STAMP_GENERIC_WORDS = {"التفسير", "الحديث", "الفقه", "الشرح", "الكتاب", "الصحيح", "السنن", "التاريخ", "مجموع", "شرح", "كتاب", "الرساله", "رساله", "طبعه", "الطبعه", "المسند", "مسند", "المصنف", "المعجم"}
 _STAMP_EDITION_WORDS = {"ط", "ت", "طبعه", "الطبعه", "تحقيق", "بتحقيق"}
 _STAMP_LOCATOR = re.compile(
-    r"(?:\(\s*(?P<part>[0-9٠-٩۰-۹]{1,3})\s*[-–—]\s*(?P<page>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
-    r"|ص\s*\(\s*(?P<only_page>[0-9٠-٩۰-۹]{1,4})\s*\)"
+    r"(?:\(\s*(?P<part>[0-9٠-٩۰-۹]{1,3})\s*[-–—]\s*(?P<page>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
+    r"|(?<![\u0600-\u06FF])ص\s*\(\s*(?P<only_page>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?\s*\)"
     r"|،\s*(?P<comma_part>[0-9٠-٩۰-۹]{1,3})\s*،\s*(?P<comma_page>[0-9٠-٩۰-۹]{1,4})"
-    # صيغ النماذج الشائعة خارج القالب القياسي: «ج2 ص413» و«(٢/٤١٣)»
+    # صيغ النماذج الشائعة خارج القالب القياسي: «ج2 ص413» و«(٢/٤١٣)» ومدى الصفحات «(6-424-426)» و«(1/86-87)»
     # و«ص 837» المجردة ومدى «ص 84-85» و«(الكتاب-174)» لأجزاء الشاملة النصية —
     # كانت تعمى عنها القواعد فتبقى الحاشية صامتة بلا ختم ولا تنبيه ولو حملت رقم الكتاب صريحًا.
     # و«(8/ 30، ترجمة 1805)» حاشية رجال بتعليق داخل القوس كانت تُسقط الختم.
-    r"|ج\s*[:：]?\s*(?P<bpart>[0-9٠-٩۰-۹]{1,3})\s*[،,]?\s*ص\s*[:：]?\s*(?P<bpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?"
-    r"|\(\s*(?P<spart>[0-9٠-٩۰-۹]{1,3})\s*/\s*(?P<spage>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
+    # مع حارس (?<![\u0600-\u06FF]) قبل «ج» و«ص» لمنع التطابق الكاذب مع آخر حرف في أسماء السور («[الإخلاص: 4]»، «[القصص: 15]»، «[الحج: 22]»).
+    r"|(?<![\u0600-\u06FF])ج\s*[:：]?\s*(?P<bpart>[0-9٠-٩۰-۹]{1,3})\s*[،,]?\s*ص\s*[:：]?\s*(?P<bpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?"
+    r"|\(\s*(?P<spart>[0-9٠-٩۰-۹]{1,3})\s*/\s*(?P<spage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
     r"|\(\s*(?:الكتاب|المقدمة|المقدمه|الفهرس|الفهارس|ملحق|الملحق|التمهيد|الرسالة|الرساله|المجلد|الجزء|النص)\s*[-–—/／]\s*(?P<tpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,40})?\s*\)"
-    r"|ص\s*[:：]?\s*(?P<ponly>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?)"
+    r"|(?<![\u0600-\u06FF])ص\s*[:：]?\s*(?P<ponly>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?)"
 )
 _SHAMELA_ID_TOKEN = re.compile(r"\[?#\s*(\d{1,7})\]?")
 
@@ -4042,16 +4043,21 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         if ckey in _editions_cache:
             return _editions_cache[ckey]
         ids: List[int] = [base_bid] if base_bid else []
-        for qtry in (query_hint, head_title):
+        for qtry in (head_title, query_hint):
             if not qtry:
                 continue
+            qtry_clean = str(qtry).strip(" ،,؛:.-")
+            if qtry_clean.startswith("وال") and len(qtry_clean) >= 6:
+                qtry_clean = qtry_clean[1:]
             try:
-                _id = _book_identity_resolve(qtry)
+                _id = _book_identity_resolve(qtry_clean)
                 cand_list = list(_id.get("book_ids") or [])
                 if not cand_list and _id.get("candidates"):
                     cand_list = list(_id["candidates"][0].get("book_ids") or [])
                 for b in cand_list:
                     bi = int(b)
+                    if death_max and not _mcp_book_passes_death_max(bi, int(death_max))[0]:
+                        continue
                     if bi not in ids:
                         ids.append(bi)
             except Exception:
@@ -4070,16 +4076,25 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         if len(ed_ids) <= 1:
             return row
         ed_rows: List[dict] = []
+        _base_au = _fold_book_text(str(row.get("author") or ""))
+        _base_au_toks = {t for t in _base_au.split() if len(t) >= 3 and t not in ("ابن", "ابو", "ابي", "عبد", "الله", "بن")}
         for bid in ed_ids:
             if str(row.get("book_id") or "") == str(bid):
                 er = row
             else:
+                if death_max and not _mcp_book_passes_death_max(int(bid), int(death_max))[0]:
+                    continue
                 try:
                     er = shamela_local_mcp.resolve_book(f"#{bid}")
                 except Exception:
                     er = None
             if not (er and er.get("status") == "ok" and er.get("book_id")):
                 continue
+            if str(er.get("book_id") or "") != str(row.get("book_id") or "") and _base_au_toks:
+                _er_au = _fold_book_text(str(er.get("author") or ""))
+                _er_au_toks = {t for t in _er_au.split() if len(t) >= 3 and t not in ("ابن", "ابو", "ابي", "عبد", "الله", "بن")}
+                if _er_au_toks and not (_base_au_toks & _er_au_toks):
+                    continue
             if _is_unrequested_derivative(query_raw, er.get("title") or ""):
                 continue
             if not _part_plausible(er, part):
@@ -4247,6 +4262,12 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             r"[،,]?\s*(?:[-–—]\s*)?(?<![\u0600-\u06FF])(?:ط|ن|ت)\s+[^،,؛(]+$",
             "", _key_for_ident,
         ).strip(" ،,-–—")
+        # تجريد واو العطف البادئة قبل «ال» («والتوحيد لابن خزيمة» ← «التوحيد لابن خزيمة») قبل بوابة الهوية (v1.15.30):
+        # يمنع تطابق «والتوحيد» مع كتب معاصرة تحوي «الصحيح والتوحيد» في عنوانها كـ «المسالك القويمة» (#8574)!
+        if _key_for_ident.startswith("وال") and len(_key_for_ident) >= 6:
+            _key_for_ident = _key_for_ident[1:]
+        elif not _key_for_ident and key.startswith("وال") and len(key) >= 6:
+            _key_for_ident = key[1:]
         try:
             _idc = _book_identity_resolve(_key_for_ident or key)
             # إذا بدأت الإحالة بواو العطف المتصلة بعد فاصلة منقوطة («؛ ونفائس الأصول...») ولم تُحسم بالواو،
@@ -4353,6 +4374,8 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                     _best_r_sc = -1
                     _key_toks = _key_norm_words
                     for _cbid in _cand_bids[:8]:
+                        if death_max and not _mcp_book_passes_death_max(int(_cbid), int(death_max))[0]:
+                            continue
                         _rr = shamela_local_mcp.resolve_book(f"#{int(_cbid)}")
                         if not (_rr and _rr.get("status") == "ok" and _rr.get("book_id")):
                             continue
@@ -4371,9 +4394,18 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                     return None
             elif (_idc.get("status") == "resolved" and _idc.get("book_ids")
                     and float(_idc.get("confidence") or 0) >= 0.95):
-                _r = shamela_local_mcp.resolve_book(f"#{int(_idc['book_ids'][0])}")
-                if (_r and _r.get("status") == "ok" and _r.get("book_id")
-                        and not _is_unrequested_derivative(_key_for_ident or key, _r.get("title") or "")):
+                _r = None
+                for _rbid in (_idc["book_ids"] or [])[:5]:
+                    _cand_r = shamela_local_mcp.resolve_book(f"#{int(_rbid)}")
+                    if not (_cand_r and _cand_r.get("status") == "ok" and _cand_r.get("book_id")):
+                        continue
+                    if _is_unrequested_derivative(_key_for_ident or key, _cand_r.get("title") or ""):
+                        continue
+                    if death_max and not _mcp_book_passes_death_max(int(_rbid), int(death_max))[0]:
+                        continue
+                    _r = _cand_r
+                    break
+                if _r:
                     _cache[key] = _r
                     return _r
         except Exception:
@@ -4442,6 +4474,8 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                 row = r
                 break
             if _is_unrequested_derivative(_key_for_ident or key, r.get("title") or ""):
+                continue
+            if death_max and not _mcp_book_passes_death_max(int(r["book_id"]), int(death_max))[0]:
                 continue
             cand_key = _stamp_title_key(attempt)
             res_key = _stamp_title_key(r.get("title") or "")
@@ -4635,9 +4669,35 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                             title_start = pos + cut + _q.start()
                             break
             if row and not _part_plausible(row, part):
-                # كتب مطبوعة بآخر كتاب كبير (مثل «اختلاف الحديث - ط الفكر بآخر كتاب الأم» ج8):
+                # 1) مدى صفحات في كتاب من مجلد واحد مثل «تأويل مختلف الحديث (319-321)» أو «مشكل الحديث (48-49)» (v1.15.30):
+                # عندما يكون الكتاب بلا أجزاء (volumes <= 1) ويكون part < page بفارق مدى صفحات معقول (<= 25)
+                # فالمراد صفحات (ص1-ص2) وليس جزءًا مستحيلًا؛ نعيد تأويله إلى part="" وpage=ص1 ليُختم بالصفحة الحقيقية!
+                _r_vols = int(row.get("volumes") or row.get("volume_count") or row.get("volume_count_observed") or 0)
+                if (
+                    _r_vols <= 1
+                    and str(part or "").isdigit()
+                    and str(page or "").isdigit()
+                    and 1 <= int(part) < int(page)
+                    and (int(page) - int(part)) <= 25
+                ):
+                    part, page = "", str(part)
+                # 2) مطابقة مستخرج جزئي من مجلد واحد بدل الكتاب الأصل متعدد الأجزاء (مثل #4890 كرامات الأولياء للالكائي
+                # بدل #3276 شرح أصول اعتقاد أهل السنة والجماعة للالكائي عند طلب (3-470)) — نجرّب رأس العنوان بلا «للمؤلف»
+                elif str(part or "").isdigit() and int(part) >= 2:
+                    _alt_row = None
+                    _cand_head = _stamp_candidate(raw_title) or raw_title
+                    _hm = re.search(r"\s+ل(?=[\u0600-\u06FF])", _cand_head)
+                    if _hm:
+                        _r_head = _resolve(_cand_head[:_hm.start()].strip(" ،,"))
+                        if _r_head and _part_plausible(_r_head, part):
+                            _alt_row = _r_head
+                    if _alt_row:
+                        row = _alt_row
+                    elif not (_page_body_full(row, part, page) or "بآخر كتاب" in str(row.get("title") or "")):
+                        row = None
+                # 3) كتب مطبوعة بآخر كتاب كبير (مثل «اختلاف الحديث - ط الفكر بآخر كتاب الأم» ج8):
                 # يُسجل لها مجلد واحد في الفهرس لكن صفحاتها تحمل رقم الجزء الفعلي (8).
-                if not (_page_body_full(row, part, page) or "بآخر كتاب" in str(row.get("title") or "")):
+                elif not (_page_body_full(row, part, page) or "بآخر كتاب" in str(row.get("title") or "")):
                     row = None
             if row and not id_match:
                 row = _pick_best_edition(row, raw_title, segment, part, page)
@@ -7334,7 +7394,10 @@ def _book_identity_resolve(query: str):
         import book_identity
         if not book_identity.enabled():
             return None
-        return book_identity.resolve_book(str(query or ""), str(DB_INDEX_PATH))
+        q_clean = str(query or "").strip(" ،,؛:.-")
+        if q_clean.startswith("وال") and len(q_clean) >= 6:
+            q_clean = q_clean[1:]
+        return book_identity.resolve_book(q_clean, str(DB_INDEX_PATH))
     except Exception:
         return None
 
@@ -29829,7 +29892,7 @@ def _verify_and_repair_footnote_context(
     return body_html + tail_html, stats
 
 
-def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
+def _mcp_print_finalize(text: str, key: str, *, death_max: Optional[int] = None) -> Tuple[str, int, dict]:
     """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
     (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
     بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
@@ -29877,7 +29940,9 @@ def _mcp_print_finalize(text: str, key: str) -> Tuple[str, int, dict]:
         except Exception:
             pass
     stamped, unresolved = enrich_unstamped_citations(
-        enforce_standard_citations(adjusted))
+        enforce_standard_citations(adjusted),
+        death_max=death_max,
+    )
     swept, stats = _footnote_icon_sweep(stamped)
     out = _validate_citation_stamps(swept)
     out = _mcp_drop_warning_marks(out)

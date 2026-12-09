@@ -3808,7 +3808,11 @@ def _best_book_row(cur, text: str) -> Optional[Dict[str, Any]]:
     تحلّ أسماء الشهرة القصيرة («الصحاح») والأسماء المقيدة بالمؤلف («غريب الحديث
     لأبي عبيد») وأسماء الشهرة ذات العنوان الببليوغرافي المختلف («دقائق أولي النهى»
     = «شرح منتهى الإرادات للبهوتي»)، ولا تسرقها بادئة عنوان كتاب آخر أقل تطابقًا."""
-    q = _tok_stems(re.sub(r"^(?:كتاب|شرح|مختصر|متن)\s+", "", str(text or "").strip()))
+    _txt_clean = str(text or "").strip()
+    # تجريد واو العطف البادئة قبل «ال» («والتوحيد لابن خزيمة» ← «التوحيد لابن خزيمة») منعًا لاختطافها بكتب ثانوية (v1.15.30)
+    if _txt_clean.startswith("وال") and len(_txt_clean) >= 6:
+        _txt_clean = _txt_clean[1:]
+    q = _tok_stems(re.sub(r"^(?:كتاب|شرح|مختصر|متن)\s+", "", _txt_clean))
     if not q:
         return None
     try:
@@ -3816,29 +3820,49 @@ def _best_book_row(cur, text: str) -> Optional[Dict[str, Any]]:
         rows = cur.fetchall()
     except Exception:
         return None
+
+    def _au_matches(tok: str, au_stems: List[str]) -> bool:
+        if tok in au_stems or ("ل" + tok) in au_stems:
+            return True
+        if tok.startswith("لل") and len(tok) >= 5:
+            bare = tok[2:]
+            if bare in au_stems or ("ال" + bare) in au_stems or ("ل" + bare) in au_stems:
+                return True
+        elif tok.startswith("ل") and len(tok) >= 4:
+            if tok[1:] in au_stems:
+                return True
+        return False
+
     scored = []
     for r in rows:
         d = dict(r)
-        tt = _tok_stems(d.get("title_ar"))
+        raw_title_ar = str(d.get("title_ar") or "")
+        tt = _tok_stems(raw_title_ar)
         if not tt:
             continue
         th = sum(1 for t in q if t in tt)
         if th == 0:
             continue
         au = _tok_stems(d.get("main_author_name_ar"))
-        ah = sum(1 for t in q if t in au)
+        ah = sum(1 for t in q if _au_matches(t, au))
         score = 2 * th + ah
         if all(t in tt for t in q):
             score += 3
-        elif all(t in tt or t in au for t in q):
+        elif all(t in tt or _au_matches(t, au) for t in q):
             score += 2
-        # العنوان بعينه صدرُ السؤال وبقيّته مؤلف («غريب الحديث» + «لأبي عبيد»):
-        # الكتاب الأصل لا شرحه ولا إصلاح غلطه.
+        # العنوان بعينه صدرُ السؤال وبقيّته مؤلف («غريب الحديث» + «لأبي عبيد»، «شرح أصول اعتقاد...» + «للالكائي»):
+        # الكتاب الأصل لا شرحه ولا مستخرجه ولا إصلاح غلطه.
         if len(tt) >= 2 and tt == q[:len(tt)]:
             score += 6
+        elif len(tt) >= 2 and len(q) >= len(tt) and tt[1:] == q[:len(tt) - 1]:
+            score += 5
+        # جزاء المستخرجات الجزئية المطبوعة مفردةً بلفظ « - من ...» (مثل «كرامات الأولياء - من شرح أصول اعتقاد...»)
+        if " - من " in raw_title_ar and "من" not in q[:3]:
+            score -= 5
         # جزاء رموز السؤال التي لم تجد لها موضعًا في العنوان ولا المؤلف:
         # يمنع إحلال عناوين مصطنعة على كتب حقيقية بمجرد اشتراك كلمتين.
-        score -= 2 * max(0, len(q) - th - ah)
+        unmatched = sum(1 for t in q if t not in tt and not _au_matches(t, au))
+        score -= 2 * unmatched
         prefix_run = 0
         for a, b in zip(q, tt):
             if a == b:
@@ -3867,7 +3891,7 @@ def _best_book_row(cur, text: str) -> Optional[Dict[str, Any]]:
         # وبوابة رأس العنوان: رموز الاسم قبل عبارة المؤلف يجب أن توجد
         # في عنوان المختار نفسه، فلا يكفي اشتراك المؤلف وحده («الشرح
         # الكبير لابن قدامة» لا يجعل «المغني لابن قدامة» جوابًا).
-        _head = re.split(r"\s+(?:لابن|لأبي|لابي)\s+", str(text or ""))[0]
+        _head = re.split(r"\s+(?:لابن|لأبي|لابي)\s+", _txt_clean)[0]
         _head_stems = [t for t in _tok_stems(_head) if len(t) >= 3]
         if _head_stems:
             _titled = [x for x in scored

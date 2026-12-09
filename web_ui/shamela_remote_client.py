@@ -582,6 +582,9 @@ def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None
             if not is_remote_enabled():
                 return _ORIGINALS["resolve_book"](query, *args, **kwargs)
             qs = str(query or "").strip()
+            # تجريد واو العطف البادئة قبل «ال» («والتوحيد لابن خزيمة» ← «التوحيد لابن خزيمة») حتى مع الخادم البعيد (v1.15.30)
+            if qs.startswith("وال") and len(qs) >= 6:
+                qs = qs[1:]
             now = time.monotonic()
             with _LOCK:
                 hit = _BOOK_CACHE.get(qs)
@@ -590,6 +593,24 @@ def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None
                     return hit[1]
             try:
                 res = _post("/v1/resolve-book", {"query": qs}).get("result")
+                # حارس المستخرجات الجزئية («كرامات الأولياء للالكائي - من شرح أصول اعتقاد...» #4890 بدل الأصل #3276):
+                # إن أعاد الخادم مستخرجًا بلفظ « - من » ولم يطلب الاستعلام ذلك، نعيد الطلب برأس العنوان بلا «للمؤلف»
+                if (
+                    isinstance(res, dict)
+                    and res.get("status") == "ok"
+                    and " - من " in str(res.get("title") or "")
+                    and "من" not in qs.split()[:3]
+                ):
+                    import re as _re_rb
+                    _hm = _re_rb.search(r"\s+ل(?=[\u0600-\u06FF])", qs)
+                    if _hm and len(qs[:_hm.start()].strip()) >= 8:
+                        _res2 = _post("/v1/resolve-book", {"query": qs[:_hm.start()].strip()}).get("result")
+                        if (
+                            isinstance(_res2, dict)
+                            and _res2.get("status") == "ok"
+                            and " - من " not in str(_res2.get("title") or "")
+                        ):
+                            res = _res2
                 with _LOCK:
                     _cache_book_unlocked(qs, res, now)
                 return res
