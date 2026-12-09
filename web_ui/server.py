@@ -2970,6 +2970,20 @@ def _validate_citation_stamps(text: str) -> str:
         if not bid or not _locator_impossible(
                 bid, attrs.get("part"), attrs.get("page")):
             return m.group(0)
+        # حارس التحقق الفعلي (v1.15.32): بعض الكتب المطبوعة بذيل كتاب أكبر (مثل «الجامع - معمر بن راشد» #1897
+        # ج١٠–١١ من مصنف عبد الرزاق، أو «اختلاف الحديث» ج٨ بآخر الأم) يكون عدد مجلداتها المسجل في الفهرس أقل
+        # من رقم الجزء المطبوع، لكن صفحتها موجودة فعليًا ومقرؤة بنصها في الشاملة (data-quote) — لا تُنزل إلى ⚠!
+        if (attrs.get("quote") or "").strip():
+            return m.group(0)
+        try:
+            _pg_s = str(attrs.get("page") or "").strip().translate(_EASTERN_DIGITS)
+            _pt_s = str(attrs.get("part") or "").strip().translate(_EASTERN_DIGITS) or None
+            if _pg_s.isdigit():
+                _chk = shamela_local_mcp.get_page(f"#{bid}", int(_pg_s), part=_pt_s)
+                if isinstance(_chk, dict) and _chk.get("status") == "ok" and (_chk.get("text") or "").strip():
+                    return m.group(0)
+        except Exception:
+            pass
         inner = m.group(2)
         visible = re.sub(r"<[^>]+>", "", inner or "").strip()
         return ('<span class="cit-unresolved" '
@@ -3246,7 +3260,7 @@ _STAMP_GENERIC_WORDS = {"التفسير", "الحديث", "الفقه", "الش�
 _STAMP_EDITION_WORDS = {"ط", "ت", "طبعه", "الطبعه", "تحقيق", "بتحقيق"}
 _STAMP_LOCATOR = re.compile(
     r"(?:\(\s*(?P<part>[0-9٠-٩۰-۹]{1,3})\s*[-–—]\s*(?P<page>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
-    r"|(?<![\u0600-\u06FF])ص\s*\(\s*(?P<only_page>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?\s*\)"
+    r"|(?<![\u0600-\u06FF])(?:و\s*)?ص\s*\(\s*(?P<only_page>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?\s*\)"
     r"|،\s*(?P<comma_part>[0-9٠-٩۰-۹]{1,3})\s*،\s*(?P<comma_page>[0-9٠-٩۰-۹]{1,4})"
     # صيغ النماذج الشائعة خارج القالب القياسي: «ج2 ص413» و«(٢/٤١٣)» ومدى الصفحات «(6-424-426)» و«(1/86-87)»
     # و«ص 837» المجردة ومدى «ص 84-85» و«(الكتاب-174)» لأجزاء الشاملة النصية —
@@ -3256,7 +3270,7 @@ _STAMP_LOCATOR = re.compile(
     r"|(?<![\u0600-\u06FF])ج\s*[:：]?\s*(?P<bpart>[0-9٠-٩۰-۹]{1,3})\s*[،,]?\s*ص\s*[:：]?\s*(?P<bpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?"
     r"|\(\s*(?P<spart>[0-9٠-٩۰-۹]{1,3})\s*/\s*(?P<spage>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?(?:\s*[،,;؛]\s*[^)]{0,60})?\s*\)"
     r"|\(\s*(?:الكتاب|المقدمة|المقدمه|الفهرس|الفهارس|ملحق|الملحق|التمهيد|الرسالة|الرساله|المجلد|الجزء|النص)\s*[-–—/／]\s*(?P<tpage>[0-9٠-٩۰-۹]{1,4})(?:\s*[،,;؛-]\s*[^)]{0,40})?\s*\)"
-    r"|(?<![\u0600-\u06FF])ص\s*[:：]?\s*(?P<ponly>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?)"
+    r"|(?<![\u0600-\u06FF])(?:و\s*)?ص\s*[:：]?\s*(?P<ponly>[0-9٠-٩۰-۹]{1,4})(?:\s*[-–—]\s*[0-9٠-٩۰-۹]{1,4})?)"
 )
 _SHAMELA_ID_TOKEN = re.compile(r"\[?#\s*(\d{1,7})\]?")
 
@@ -3955,7 +3969,8 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
     _DERIVATIVE_HEADS = (
         "مختصر ", "شرح ", "حاشية ", "تكملة ", "تهذيب ", "ملخص ",
         "تخريج ", "مستخرج ", "اختصار ", "نكت ", "النكت ", "فوائد ",
-        "المسند المستخرج ",
+        "المسند المستخرج ", "المدخل إلى ", "المدخل الى ", "موارد ",
+        "معجم الجرح ", "المعاجم العربية ",
     )
 
     def _is_unrequested_derivative(query: str, title: str) -> bool:
@@ -4254,9 +4269,22 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         # بوابة هوية قبل أي ختم: الاسم المشترك بين مؤلفين («فتح الباري»)
         # لا يُختم صامتًا أبدًا — يبقى ⚠. المؤلف المصرّح به أو اسم لا
         # منافس له يمضي إلى الحلّ العادي. فشل الهوية لا يعيق شيئًا.
-        _key_for_ident = re.sub(
-            r"[،,]?\s*(?:حديث|برقم|رقم)\s*\(?\s*[0-9٠-٩]{1,5}\s*\)?",
+        _key_clean_base = re.sub(
+            r"\(\s*(?:ت|توفي|المتوفى|وفاته)\s*[:：]?\s*[0-9٠-٩۰-۹]{2,4}\s*(?:هـ|ه)?\s*\)",
             "", key,
+        ).strip(" ،,-–—")
+        # تجريد ذيول الأبواب والمسائل والأحاديث وأرقامها الملحقة بالكتاب مثل:
+        # «سنن الترمذي - ط الرسالة للترمذي، أبواب النكاح، باب ...، رقم (1159) و(1160)»
+        # «الخلافيات - البيهقي ...، كتاب النكاح، مسألة (438)» (v1.15.32)
+        _sub_m = re.search(
+            r"[،,]\s*(?:كتاب|أبواب|ابواب|باب|فصل|مسألة|مسالة|حديث|ترجمة|أثر|اثر|برقم|رقم)\b.*$",
+            _key_clean_base,
+        )
+        if _sub_m and len(re.findall(r"[\u0600-\u06FF]", _key_clean_base[:_sub_m.start()])) >= 4:
+            _key_clean_base = _key_clean_base[:_sub_m.start()].strip(" ،,-–—")
+        _key_for_ident = re.sub(
+            r"[،,]?\s*(?:حديث|مسألة|مسالة|ترجمة|أثر|اثر|برقم|رقم)\s*(?:\(\s*[0-9٠-٩۰-۹]{1,5}\s*\)|[0-9٠-٩۰-۹]{1,5})(?:\s*[و،,-]\s*\(?\s*[0-9٠-٩۰-۹]{1,5}\s*\)?)*",
+            "", _key_clean_base,
         ).strip(" ،,-–—")
         _key_for_ident = re.sub(
             r"[،,]?\s*(?:[-–—]\s*)?(?<![\u0600-\u06FF])(?:ط|ن|ت)\s+[^،,؛(]+$",
@@ -4339,14 +4367,23 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                         _ibn_m = re.search(r"ابن\s+(\S+)", _ca_full_f)
                         if _ibn_m and f"ابن {_ibn_m.group(1)}" in (_key_fold_full.replace("لابن ", "ابن ")):
                             _ibn_match = True
+                    _ev_list = _cand.get("evidence") or []
+                    _ev_author_ok = any("موافقة مؤلف" in str(_e) for _e in _ev_list)
+                    _any_distinct_match = any(
+                        (t in _key_norm_words or (t.startswith("ال") and len(t) >= 5 and t[2:] in _key_norm_words))
+                        for t in _distinct_toks
+                    )
                     if (
-                        (_ca_f and len(_ca_f) >= 4 and _ca_f in _key_fold_full)
+                        _ev_author_ok
+                        or (_ca_f and len(_ca_f) >= 4 and _ca_f in _key_fold_full)
                         or (_ca_full_f and len(_ca_full_f) >= 4 and _ca_full_f in _key_fold_full)
                         or (_ca_toks and all(t in _key_norm_words for t in _ca_toks))
                         or _ibn_match
                         or (_last_nisba and len(_last_nisba_bare) >= 4 and (_last_nisba in _key_norm_words or _last_nisba_bare in _key_norm_words))
+                        or _any_distinct_match
                     ):
-                        _author_matched_cands.append(_cand)
+                        if not _is_unrequested_derivative(_key_for_ident or key, str(_cand.get("title") or "")):
+                            _author_matched_cands.append(_cand)
                 _picked_cand = None
                 if len(_exact_title_cands) == 1:
                     _picked_cand = _exact_title_cands[0]
@@ -4362,8 +4399,30 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                         ),
                         reverse=True,
                     )
-                    if float(_am_sorted[0].get("confidence") or 0) - float(_am_sorted[1].get("confidence") or 0) >= 0.08:
+                    if float(_am_sorted[0].get("confidence") or 0) - float(_am_sorted[1].get("confidence") or 0) >= 0.05:
                         _picked_cand = _am_sorted[0]
+                # إذا لم يُحسم بعدُ، وكان هناك مرشح وحيد فقط بثقة >= 0.80 (مثل «العين للخليل بن أحمد» ← #1459 العين)
+                # فلا التباس أصلًا — نقبله مباشرة (v1.15.32)
+                if _picked_cand is None:
+                    _non_deriv_cands = [
+                        _c for _c in (_idc.get("candidates") or [])
+                        if not _is_unrequested_derivative(_key_for_ident or key, str(_c.get("title") or ""))
+                    ]
+                    if len(_non_deriv_cands) == 1 and float(_non_deriv_cands[0].get("confidence") or 0) >= 0.80:
+                        _picked_cand = _non_deriv_cands[0]
+                # أو إذا تطابق عنوان إحدى طبعات المرشحين تطابقًا تامًا مع key (مثل «السنن الكبرى - البيهقي - ط العلمية» #2855)
+                if _picked_cand is None and _key_stk:
+                    for _cand in (_idc.get("candidates") or [])[:5]:
+                        for _ebid in list(_cand.get("book_ids") or [_cand.get("book_id")])[:6]:
+                            if not _ebid:
+                                continue
+                            if death_max and not _mcp_book_passes_death_max(int(_ebid), int(death_max))[0]:
+                                continue
+                            _er_chk = shamela_local_mcp.resolve_book(f"#{int(_ebid)}")
+                            if (_er_chk and _er_chk.get("status") == "ok"
+                                    and _stamp_title_key(_er_chk.get("title") or "") in (_key_stk, _kfi_stk)):
+                                _cache[key] = _er_chk
+                                return _er_chk
                 if _picked_cand is not None:
                     _chosen = _picked_cand
                     _cand_bids = list(_chosen.get("book_ids") or [])
@@ -4416,6 +4475,8 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         # وبنزع واو العطف البادئة («والمغني...» ← «المغني...») ولاحقة الطبعة («- ت ...»)
         # ولاحقة رقم الحديث («، رقم (570)»).
         attempts = [key]
+        if _key_clean_base and _key_clean_base != key and _key_clean_base not in attempts:
+            attempts.append(_key_clean_base)
         if _key_for_ident and _key_for_ident != key and _key_for_ident not in attempts:
             attempts.append(_key_for_ident)
         _no_waw = re.sub(r"^[،,\s]*و(?=(?:ال|مجموع|مختصر|كشاف|صحيح|سنن|مسند|فتح|شرح|حاشية|بداية|نهاية|بدائع|مواهب|الأم|البيان|الفروع|مطالب|الجوهر|روضة|تحفة|نصب|إرواء|تلخيص|عون|معالم|بذل|مغني|موطأ|مصنف))", "", key).strip(" ،,")
@@ -4513,24 +4574,36 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
         for match in _STAMP_LOCATOR.finditer(chunk):
             segment = chunk[pos:match.start()]
             cut = max(segment.rfind(mark) for mark in ("\n", "؛", ";", "•", "|", ")")) + 1
-            # إذا كانت آخر «)» تابعةً لقوس رقم الحديث «رقم (570)(2-83)» أو «برقم (1226) (2-68)»
-            # فالقوس ليس نهاية إحالة سابقة؛ نرجع cut إلى ما قبل «رقم (...)» حتى لا يصير raw_title فارغًا.
-            _raqam_tail = re.search(
-                r"[،,]?\s*(?:حديث|برقم|رقم)\s*\(\s*[0-9٠-٩]{1,5}\s*\)\s*$",
-                segment,
+            # ترجيع cut الشامل عن كل الأقواس غير الموضعية التي تسبق (ج-ص) (v1.15.32):
+            # - أقواس سنة الوفاة: «لسيف الدين الآمدي (ت 631هـ)(3-126)»
+            # - أقواس أرقام الأحاديث والمسائل والتراجم المفردة أو المعطوفة: «رقم (1159) و(1160) (2-601)»، «مسألة (438)(6-105)»
+            # - الأقواس التوضيحية القصيرة غير الموضعية (التي ليست (ج-ص) ولا تلي ختماً سابقاً)
+            _NON_LOC_TAIL_RE = re.compile(
+                r"(?:"
+                r"[،,\s]*\(\s*(?:ت|توفي|المتوفى|وفاته)\s*[:：]?\s*[0-9٠-٩۰-۹]{2,4}\s*(?:هـ|ه)?\s*\)"
+                r"|[،,\s]*(?:حديث|مسألة|مسالة|ترجمة|أثر|اثر|برقم|رقم)\s*\(\s*[0-9٠-٩۰-۹]{1,5}\s*\)(?:\s*[و،,-]\s*\(\s*[0-9٠-٩۰-۹]{1,5}\s*\))*"
+                r"|[،,\s]*و\s*\(\s*[0-9٠-٩۰-۹]{1,5}\s*\)"
+                r"|[،,\s]*\(\s*(?:رحمه الله|رضي الله عنه|رضي الله عنها|صلى الله عليه وسلم|بتصرف|بمعناه|مختصرًا|مختصرا)\s*\)"
+                r")\s*$"
             )
-            if _raqam_tail and cut >= _raqam_tail.end() - 1:
-                _before_raqam = segment[:_raqam_tail.start()]
-                cut = max(_before_raqam.rfind(mark) for mark in ("\n", "؛", ";", "•", "|", ")")) + 1
+            _seg_scan = segment
+            for _ in range(6):
+                _tm = _NON_LOC_TAIL_RE.search(_seg_scan)
+                if _tm and cut >= _tm.end() - 1:
+                    _seg_scan = _seg_scan[:_tm.start()]
+                    cut = max(_seg_scan.rfind(mark) for mark in ("\n", "؛", ";", "•", "|", ")")) + 1
+                else:
+                    break
             raw_title = segment[cut:]
             # حارس القوس المفتوح (v1.15.28): إذا فتح قوس «(» داخل المقطع وتلاه اسم كتاب صريح
             # مثل «أخرجه البيهقي وصححه ابن حبان (بلوغ المرام من أدلة الأحكام، لابن حجر، ص (471)»
-            # فلا يجوز عبور القوس لسرقة اسم «ابن حبان» السابق وختم صفحة بلوغ المرام على صحيح ابن حبان!
+            # فلا يجوز عبور القوس لسرقة اسم «ابن حبان» السابق وختم صفحة بلوغ المرام على صحيح ابن ابن!
             _open_p = raw_title.rfind("(")
             _crossed_open_paren = False
             if _open_p >= 0:
                 _after_op = raw_title[_open_p + 1:].strip(" ،,؛:.-")
-                if len(re.findall(r"[\u0600-\u06FF]", _after_op)) >= 5:
+                # لا نعبر قوسًا مغلقًا يخص سنة الوفاة أو رقم الحديث («(ت 631هـ)» / «رقم (1159)»)
+                if ")" not in _after_op and len(re.findall(r"[\u0600-\u06FF]", _after_op)) >= 5:
                     cut = cut + _open_p + 1
                     raw_title = segment[cut:]
                     _crossed_open_paren = True
@@ -4545,17 +4618,39 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
             for _sm in re.finditer(r'<span class="cit-src"[^>]*>', _emitted_so_far):
                 _prior_src = _sm
             _prior_tag = _prior_src.group(0) if _prior_src else (_last_li_cit_tag[0] if _last_li_cit_tag[0] else "")
-            # عطف موضع ثانٍ على نفس الكتاب السابق مباشرة («بدائع الصنائع (1-172) و(1-173)»
-            # أو «المغني (2-407)؛ و(2-418)»): لا يُبحث «و» كاسم كتاب، بل يُختم على الكتاب السابق نفسه.
+            # عطف موضع ثانٍ أو تفصيل داخلي على نفس الكتاب السابق مباشرة (v1.15.32):
+            # - «(1-172) و(1-173)» / «(1-85) إلى (1-86)» / «ص(317)، وينظر: ص(54)»
+            # - «صحيح البخاري (6-94)، وحديث النعمان بن بشير رقم (2587) (2-500)»
+            # - «سنن أبي داود (1-196)، وباب من قال توضأ لكل صلاة، رقم (304) (1-225)»
+            # - «صحيح البخاري ... (5-157)، ورقم (6910) (6-136)»
             _raw_stripped = raw_title.strip(" ،,؛:.-")
+            _SAME_BOOK_CONNECTORS = {
+                "", "و", "أو", "او", "ثم", "إلى", "الى", "حتى",
+                "انظر", "ينظر", "وانظر", "وينظر", "راجع", "وراجع",
+                "فيه", "وفيه", "منه", "ومنه", "نفسه", "ونفسه",
+                "السابق", "والسابق", "المصدر السابق", "والمصدر السابق",
+                "المرجع السابق", "والمرجع السابق", "الموضع نفسه", "والموضع نفسه",
+                "نحوه", "ونحوه", "مثله", "ومثله", "وكذا", "وبعده", "وما بعده", "وما بعدها",
+            }
+            _SAME_BOOK_SUBLOC_RE = re.compile(
+                r"^(?:و\s*)?(?:رقم|برقم|حديث|الحديث|باب|الباب|أبواب|ابواب|فصل|الفصل|"
+                r"مسألة|مسالة|المسألة|ترجمة|أثر|اثر|بلفظ|في\s+رواية|في\s+لفظ|في\s+موضع)\b"
+            )
             _same_line_ok = (
                 ("\n" not in _emitted_so_far[_prior_src.end():] and "</li>" not in _emitted_so_far[_prior_src.end():].lower())
                 if _prior_src
                 else ("\n" not in _emitted_so_far and "</li>" not in _emitted_so_far.lower())
             )
-            if (_prior_tag and not id_match
-                    and _raw_stripped in ("", "و", "أو", "ثم")
-                    and _same_line_ok):
+            _is_same_book_cont = False
+            if _prior_tag and not id_match and _same_line_ok:
+                if _raw_stripped in _SAME_BOOK_CONNECTORS:
+                    _is_same_book_cont = True
+                elif _SAME_BOOK_SUBLOC_RE.match(_raw_stripped):
+                    # نتأكد أنه ليس عنوان كتاب مستقلًا في المكتبة قبل إلحاقه بالكتاب السابق
+                    _cand_probe = _stamp_candidate(raw_title)
+                    if not (_cand_probe and _resolve(_cand_probe)):
+                        _is_same_book_cont = True
+            if _is_same_book_cont:
                 _pattr = {mm.group(1).lower(): html.unescape(mm.group(2))
                           for mm in re.finditer(r'data-([a-z-]+)="([^"]*)"', _prior_tag, re.I)}
                 if _pattr.get("book-id"):
