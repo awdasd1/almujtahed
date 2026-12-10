@@ -5242,7 +5242,7 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("أوبن إيه آي", ar_name)
         self.assertIn("معاينة", ar_name)
 
-        # 15) التحقق من تضمين شعار المغني أعلى تقرير PDF وإصلاح شارة الاكتمال الخضراء وزر النتيجة المدمجة في «دراسة ونقد» (v1.15.83–v1.15.85)
+        # 15) التحقق من تضمين شعار المغني أعلى تقرير PDF وإصلاح شارة الاكتمال الخضراء وزر النتيجة المدمجة وإزالة الخط المتقطع أسفل التحذيرات في «دراسة ونقد» (v1.15.83–v1.15.86)
         self.assertIn("async function _loadBrandLogoDataUrl()", sc_js)
         self.assertIn('class="pdf-brand-logo"', sc_js)
         self.assertIn("/static/brand-mark.png", sc_js)
@@ -5252,6 +5252,15 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("function _syncSynthesizeBtn()", sc_js)
         self.assertIn("نتيجة مدمجة", sc_js)
         self.assertIn(".btn-flat-secondary.is-merged", css_text)
+        self.assertIn(".sc-referee-md .cit-unresolved", css_text)
+        self.assertIn(".cit-unresolved { color: #b45309; text-decoration: none !important; border-bottom: none !important; }", sc_js)
+        self.assertNotIn(
+            "underline dashed",
+            srv._stamp_hrl_markdown_preserving_headings(
+                '- **الانتقائية في معيار التدليس:** احتججت بكتاب تعريف أهل التقديس (ص 21–23)',
+                [],
+            ),
+        )
 
 
 if __name__ == "__main__":

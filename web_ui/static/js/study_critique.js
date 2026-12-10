@@ -115,9 +115,10 @@
     if (!src.trim()) return '';
     // 1) فك backticks التي تلف وسوم cit-src أو cit-unresolved (يُصلح حتى التقارير المحفوظة قديمًا!)
     src = src.replace(/`([^`\n]*<span\b[^`\n]*)`/gi, '$1');
-    // 2) تنظيف وسوم cit-unresolved المكسورة التي تحتوي بداخلها <span أخرى
+    // 2) تنظيف وسوم cit-unresolved المكسورة التي تحتوي بداخلها <span أخرى + إزالة الخط المتقطع أسفل التحذيرات (v1.15.86)
     src = src.replace(/<span\b[^>]*class="[^"]*cit-unresolved[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, (m, inner) => {
-      return inner.includes('<span') ? inner : m;
+      if (inner.includes('<span')) return inner;
+      return m.replace(/;?\s*text-decoration\s*:\s*[^;"']*;?/gi, '');
     });
     // 3) حماية جميع وسوم <span class="cit-src"> و<span class="cit-unresolved"> قبل marked.parse
     const spans = [];
@@ -1640,6 +1641,7 @@
         .sc-decision-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; background: ${acc}; color: #fff; font-size: 11px; font-weight: 800; }
         .sc-reader-box { margin-top: 8px; padding: 8px 10px; border-right: 4px solid ${acc}; background: #f8fafc; font-size: 11.8px; }
         .cit-src { color: ${acc}; font-weight: 600; }
+        .cit-unresolved { color: #b45309; text-decoration: none !important; border-bottom: none !important; }
       </style></head><body>
       <div class="pdf-banner">
         ${logoHtml}

@@ -52814,6 +52814,13 @@ def _stamp_hrl_markdown_preserving_headings(
         # تنظيف أي backtick متبقٍ ملاصق لوسم span
         stamped_ln = re.sub(r"`\s*(?=<span\b)", "", stamped_ln)
         stamped_ln = re.sub(r"(?<=</span>)\s*`", "", stamped_ln)
+        # إزالة الخط المتقطع أسفل نصوص التحذير (⚠ cit-unresolved) في التقرير النهائي (v1.15.86)
+        stamped_ln = re.sub(
+            r'(<span\b[^>]*class="[^"]*cit-unresolved[^"]*"[^>]*style="[^"]*?);?\s*text-decoration\s*:\s*underline\s+dashed\s*;?',
+            r'\1',
+            stamped_ln,
+            flags=re.I,
+        )
         out_lines.append(stamped_ln)
     return "\n".join(out_lines)
 

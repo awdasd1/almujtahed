@@ -16163,6 +16163,11 @@ html[data-visual-lab="on"] .compare-msg {
   overflow-y: auto;
   padding-left: 6px;
 }
+.sc-referee-md .cit-unresolved,
+#scResultBody .cit-unresolved {
+  text-decoration: none !important;
+  border-bottom: none !important;
+}
 .sc-table-wrap {
   overflow-x: auto;
 }
