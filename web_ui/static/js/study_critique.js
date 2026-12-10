@@ -170,14 +170,18 @@
 
   function _themeTokens() {
     const cs = getComputedStyle(document.documentElement);
-    const text = (cs.getPropertyValue('--text-primary') || '').trim() || '#2b241d';
+    const text = (cs.getPropertyValue('--text-main') || cs.getPropertyValue('--text-primary') || '').trim() || '#2b241d';
     const muted = (cs.getPropertyValue('--text-muted') || cs.getPropertyValue('--text-secondary') || '').trim() || '#6b5b4d';
     const border = (cs.getPropertyValue('--border-subtle') || '').trim() || 'rgba(150,130,100,0.28)';
     const surface = (cs.getPropertyValue('--bg-surface') || '').trim() || '#ffffff';
+    const accent = (cs.getPropertyValue('--accent-clay') || '').trim() || '#B56A4C';
+    const accent2 = (cs.getPropertyValue('--accent-emerald') || '').trim() || '#2F6F5E';
+    const accentSubtle = (cs.getPropertyValue('--accent-subtle') || '').trim() || 'rgba(181,106,76,0.16)';
+    const themeName = (document.documentElement.getAttribute('data-theme') || '').toLowerCase();
     const isDark = document.documentElement.classList.contains('dark-theme')
       || document.body.classList.contains('dark-theme')
-      || (document.documentElement.getAttribute('data-theme') || '').toLowerCase().includes('dark');
-    return { text, muted, border, surface, isDark };
+      || themeName === 'dark' || themeName === 'charcoal' || themeName === 'marine';
+    return { text, muted, border, surface, accent, accent2, accentSubtle, isDark };
   }
 
   function _disposeCharts() {
@@ -216,37 +220,282 @@
     }
   }
 
-  function _getModelCatalog() {
+  const DEFAULT_SC_MODEL = 'google/gemini-4-neon';
+
+  const SC_MODEL_DD_MAP = {
+    critique: {
+      wrapperId: 'scCritiqueModelWrapper',
+      triggerTextId: 'scCritiqueModelTriggerText',
+      searchInputId: 'scCritiqueModelSearchInput',
+      searchClearId: 'scCritiqueModelSearchClear',
+      optionsListId: 'scCritiqueModelOptionsList',
+      selectId: 'scCritiqueModelSelect',
+      storageKey: 'almojtahed_scCritiqueModelSelect',
+    },
+    referee: {
+      wrapperId: 'scRefereeModelWrapper',
+      triggerTextId: 'scRefereeModelTriggerText',
+      searchInputId: 'scRefereeModelSearchInput',
+      searchClearId: 'scRefereeModelSearchClear',
+      optionsListId: 'scRefereeModelOptionsList',
+      selectId: 'scRefereeModelSelect',
+      storageKey: 'almojtahed_scRefereeModelSelect',
+    },
+  };
+
+  function _buildScModelGroups() {
     const noFlash25 = (m) => !/gemini-2\.5-flash/.test(String(m && m.id || ''));
-    const live = (window.openrouterModelsList || []).filter(m => m && m.id && noFlash25(m) && (typeof modelOutputKind !== 'function' || modelOutputKind(m) === 'text'));
-    const fallback = window.SUGGESTED_MODELS || [
-      { id: 'google/gemini-4-neon', name: 'Gemini 4 Neon' },
-      { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
-      { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5' },
-      { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5' },
-      { id: 'openai/gpt-5.6-sol', name: 'GPT 5.6 Sol' },
-    ];
-    const base = live.length ? live : fallback;
-    const merged = typeof modelsWithSuggestedFirst === 'function' ? modelsWithSuggestedFirst(base, true) : base;
-    return (merged || fallback).filter(noFlash25);
+    const neonFallback = { id: DEFAULT_SC_MODEL, name: 'Gemini 4 Neon' };
+    const defaultSuggested = (Array.isArray(window.SUGGESTED_MODELS) && window.SUGGESTED_MODELS.length)
+      ? window.SUGGESTED_MODELS.filter(noFlash25)
+      : [
+          neonFallback,
+          { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+          { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5' },
+          { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5' },
+          { id: 'openai/gpt-5.6-sol', name: 'GPT 5.6 Sol' },
+        ];
+
+    const ensureNeonFirst = (arr) => {
+      const list = (arr || []).filter(m => m && m.id && noFlash25(m));
+      const existing = list.find(m => m.id === DEFAULT_SC_MODEL);
+      const rest = list.filter(m => m.id !== DEFAULT_SC_MODEL);
+      return [existing || neonFallback, ...rest];
+    };
+
+    const groups = [];
+    const activeProvider = localStorage.getItem('almojtahed_active_provider') || 'openrouter';
+    const liveList = Array.isArray(window.openrouterModelsList) ? window.openrouterModelsList : [];
+
+    if (activeProvider === 'openrouter') {
+      if (liveList.length > 0) {
+        const parts = (typeof partitionMediaModels === 'function')
+          ? partitionMediaModels(liveList)
+          : { text: liveList.filter(m => m && m.id) };
+        const textModels = (parts.text || liveList).filter(noFlash25);
+        const ordered = (typeof modelsWithSuggestedFirst === 'function')
+          ? modelsWithSuggestedFirst(textModels, true)
+          : textModels;
+        const sugCount = Math.max(defaultSuggested.length, 1);
+        const suggested = ensureNeonFirst(ordered.slice(0, sugCount));
+        const sugIds = new Set(suggested.map(m => m.id));
+        const otherModels = ordered.filter(m => m && m.id && !sugIds.has(m.id) && noFlash25(m));
+        groups.push({ title: '⭐ النماذج المقترحة', models: suggested });
+        if (otherModels.length > 0) {
+          groups.push({ title: `📋 كافة نماذج OpenRouter المتاحة (${otherModels.length} نموذج)`, models: otherModels });
+        }
+      } else {
+        groups.push({ title: '⭐ النماذج المقترحة', models: ensureNeonFirst(defaultSuggested) });
+      }
+    } else {
+      const presets = (window.PROVIDER_MODELS_PRESETS && window.PROVIDER_MODELS_PRESETS[activeProvider]) || [];
+      const providerTitle = (typeof getProviderLabel === 'function') ? getProviderLabel(activeProvider) : activeProvider;
+      groups.push({ title: `نماذج ${providerTitle}`, models: ensureNeonFirst(presets.length ? presets : defaultSuggested) });
+    }
+
+    groups.push({
+      title: 'المحلي (Offline)',
+      models: [{ id: 'local-almojtahed-8b', name: 'Almoghni 8B (المحلي المكمم - بدون إنترنت)' }],
+    });
+    return groups;
+  }
+
+  function _renderSingleScModelPicker(kind, groups) {
+    const cfg = SC_MODEL_DD_MAP[kind];
+    if (!cfg) return;
+    const sel = document.getElementById(cfg.selectId);
+    const listEl = document.getElementById(cfg.optionsListId);
+    const triggerTextEl = document.getElementById(cfg.triggerTextId);
+    if (!sel) return;
+
+    const allModels = [];
+    groups.forEach(g => (g.models || []).forEach(m => allModels.push(m)));
+
+    const saved = sel.value || localStorage.getItem(cfg.storageKey) || DEFAULT_SC_MODEL;
+    let activeModel = allModels.find(m => m.id === saved)
+      || allModels.find(m => m.id === DEFAULT_SC_MODEL)
+      || allModels[0]
+      || { id: DEFAULT_SC_MODEL, name: 'Gemini 4 Neon' };
+
+    let htmlOptions = '';
+    let customListHtml = '';
+    groups.forEach(g => {
+      if (!g.models || !g.models.length) return;
+      htmlOptions += `<optgroup label="${_esc(g.title)}">`;
+      customListHtml += `<div class="model-group-title">${_esc(g.title)}</div>`;
+      g.models.forEach(m => {
+        const isSelected = m.id === activeModel.id;
+        const displayName = m.name || m.id;
+        const tag = (typeof getModelTag === 'function') ? getModelTag(m.id) : '';
+        const safeIdJs = String(m.id).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        const safeNameJs = String(displayName).replace(/\\/g, '\\\\').replace(/'/g, "\\'");
+        htmlOptions += `<option value="${_esc(m.id)}" ${isSelected ? 'selected' : ''}>${_esc(displayName)}</option>`;
+        customListHtml += `
+          <div class="custom-model-item ${isSelected ? 'active' : ''}"
+               data-model-id="${_esc(m.id)}"
+               data-model-name="${_esc(displayName)}"
+               data-model-tag="${_esc(tag)}"
+               onclick="scSelectModel('${kind}', '${safeIdJs}', '${safeNameJs}')">
+            <span class="custom-model-item-name" title="${_esc(m.id)}">${_esc(displayName)}</span>
+            ${tag ? `<span class="custom-model-item-tag">${_esc(tag)}</span>` : ''}
+          </div>
+        `;
+      });
+      htmlOptions += '</optgroup>';
+    });
+
+    sel.innerHTML = htmlOptions;
+    sel.value = activeModel.id;
+    if (listEl) listEl.innerHTML = customListHtml;
+    if (triggerTextEl) {
+      triggerTextEl.textContent = activeModel.name || activeModel.id || 'Gemini 4 Neon';
+      triggerTextEl.title = activeModel.id;
+    }
+
+    const searchInput = document.getElementById(cfg.searchInputId);
+    if (searchInput && searchInput.value) {
+      searchInput.value = '';
+      scFilterModelDropdown(kind, '');
+    }
   }
 
   function scPopulateModelSelects() {
-    const list = _getModelCatalog();
-    ['scCritiqueModelSelect', 'scRefereeModelSelect'].forEach((id) => {
-      const sel = document.getElementById(id);
-      if (!sel) return;
-      const cur = sel.value || localStorage.getItem('almojtahed_' + id) || 'google/gemini-4-neon';
-      sel.innerHTML = list.slice(0, 90).map(m => `<option value="${_esc(m.id)}">${_esc(m.name || m.id)}</option>`).join('');
-      if (list.some(m => m.id === cur)) {
-        sel.value = cur;
-      } else if (list.some(m => m.id === 'google/gemini-4-neon')) {
-        sel.value = 'google/gemini-4-neon';
-      }
-      sel.onchange = () => { try { localStorage.setItem('almojtahed_' + id, sel.value); } catch (_) {} };
-    });
+    const groups = _buildScModelGroups();
+    _renderSingleScModelPicker('critique', groups);
+    _renderSingleScModelPicker('referee', groups);
     _refreshModelsInfoBadges();
   }
+
+  function scCloseModelDropdowns(exceptKind) {
+    Object.keys(SC_MODEL_DD_MAP).forEach(k => {
+      if (k === exceptKind) return;
+      const wrap = document.getElementById(SC_MODEL_DD_MAP[k].wrapperId);
+      if (wrap) wrap.classList.remove('open');
+    });
+    if (!exceptKind && typeof hideModelHoverCard === 'function') {
+      hideModelHoverCard(true);
+    }
+  }
+
+  function scToggleModelDropdown(kind, event) {
+    if (event) event.stopPropagation();
+    const cfg = SC_MODEL_DD_MAP[kind];
+    if (!cfg) return;
+    const wrap = document.getElementById(cfg.wrapperId);
+    if (!wrap) return;
+    const wasOpen = wrap.classList.contains('open');
+    scCloseModelDropdowns(wasOpen ? null : kind);
+    if (wasOpen) {
+      wrap.classList.remove('open');
+      if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
+      return;
+    }
+    wrap.classList.add('open');
+    const inp = document.getElementById(cfg.searchInputId);
+    if (inp) {
+      setTimeout(() => { inp.focus(); inp.select(); }, 45);
+    }
+  }
+
+  function scFilterModelDropdown(kind, query) {
+    const cfg = SC_MODEL_DD_MAP[kind];
+    if (!cfg) return;
+    const container = document.getElementById(cfg.optionsListId);
+    const clearBtn = document.getElementById(cfg.searchClearId);
+    if (!container) return;
+
+    const q = (query || '').trim().toLowerCase();
+    if (clearBtn) clearBtn.style.display = q.length > 0 ? 'inline-block' : 'none';
+
+    const items = container.querySelectorAll('.custom-model-item');
+    const groups = container.querySelectorAll('.model-group-title');
+    const oldEmpty = container.querySelector('.custom-model-empty-msg');
+    if (oldEmpty) oldEmpty.remove();
+
+    let visibleCount = 0;
+    items.forEach(item => {
+      const id = (item.getAttribute('data-model-id') || '').toLowerCase();
+      const name = (item.getAttribute('data-model-name') || '').toLowerCase();
+      const tag = (item.getAttribute('data-model-tag') || '').toLowerCase();
+      const match = !q || id.includes(q) || name.includes(q) || tag.includes(q);
+      item.style.display = match ? 'flex' : 'none';
+      if (match) visibleCount++;
+    });
+
+    groups.forEach(group => {
+      let nextEl = group.nextElementSibling;
+      let hasVis = false;
+      while (nextEl && !nextEl.classList.contains('model-group-title')) {
+        if (nextEl.classList.contains('custom-model-item') && nextEl.style.display !== 'none') {
+          hasVis = true;
+          break;
+        }
+        nextEl = nextEl.nextElementSibling;
+      }
+      group.style.display = (!q || hasVis) ? 'block' : 'none';
+    });
+
+    if (visibleCount === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'custom-model-empty-msg';
+      empty.innerHTML = `لا يوجد نموذج مطابق للبحث "<strong>${_esc(query)}</strong>"`;
+      container.appendChild(empty);
+    }
+  }
+
+  function scClearModelSearch(kind) {
+    const cfg = SC_MODEL_DD_MAP[kind];
+    if (!cfg) return;
+    const inp = document.getElementById(cfg.searchInputId);
+    if (inp) {
+      inp.value = '';
+      scFilterModelDropdown(kind, '');
+      inp.focus();
+    }
+  }
+
+  function scHandleModelSearchKey(kind, event) {
+    if (event.key === 'Escape') {
+      scCloseModelDropdowns();
+      event.preventDefault();
+    } else if (event.key === 'Enter') {
+      const cfg = SC_MODEL_DD_MAP[kind];
+      const container = cfg && document.getElementById(cfg.optionsListId);
+      if (!container) return;
+      const firstVis = Array.from(container.querySelectorAll('.custom-model-item'))
+        .find(el => el.style.display !== 'none');
+      if (firstVis) {
+        firstVis.click();
+        event.preventDefault();
+      }
+    }
+  }
+
+  function scSelectModel(kind, modelId, modelName) {
+    const cfg = SC_MODEL_DD_MAP[kind];
+    if (!cfg || !modelId) return;
+    const sel = document.getElementById(cfg.selectId);
+    if (sel) sel.value = modelId;
+    const triggerText = document.getElementById(cfg.triggerTextId);
+    if (triggerText) {
+      triggerText.textContent = modelName || modelId;
+      triggerText.title = modelId;
+    }
+    const container = document.getElementById(cfg.optionsListId);
+    if (container) {
+      container.querySelectorAll('.custom-model-item').forEach(el => {
+        el.classList.toggle('active', el.getAttribute('data-model-id') === modelId);
+      });
+    }
+    try { localStorage.setItem(cfg.storageKey, modelId); } catch (_) {}
+    scCloseModelDropdowns();
+  }
+
+  document.addEventListener('click', (event) => {
+    if (!event.target || !event.target.closest || !event.target.closest('.sc-model-dd-wrapper')) {
+      scCloseModelDropdowns();
+    }
+  });
 
   function _updateStepper() {
     const hasText = Boolean(_scState.text && _scState.text.length >= 80);
@@ -575,7 +824,7 @@
                 <div class="sc-web-url" dir="ltr">${_esc(it.url)}</div>
                 ${it.snippet ? `<div class="sc-web-snip">${_esc(it.snippet)}</div>` : ''}
               </div>
-              <button type="button" class="btn-secondary-action sc-web-pick-btn" onclick="scWebPickResult(${idx})">⬇️ سحب وتحويل وتضمين</button>
+              <button type="button" class="btn-flat-secondary sc-web-pick-btn" onclick="scWebPickResult(${idx})">⬇️ سحب وتحويل وتضمين</button>
             </div>
           `).join('');
         }
@@ -1159,9 +1408,9 @@
         data: [{
           value: axisVals,
           name: 'تقييم الدراسة',
-          areaStyle: { color: 'rgba(15, 118, 110, 0.24)' },
-          lineStyle: { color: COLOR_TEAL, width: 2.5 },
-          itemStyle: { color: COLOR_TEAL },
+          areaStyle: { color: tk.accentSubtle },
+          lineStyle: { color: tk.accent, width: 2.5 },
+          itemStyle: { color: tk.accent },
         }],
       }],
     });
@@ -1181,11 +1430,11 @@
         type: 'bar',
         barWidth: 16,
         data: [
-          { value: m.overall, itemStyle: { color: COLOR_PURPLE, borderRadius: [4, 4, 4, 4] } },
+          { value: m.overall, itemStyle: { color: tk.accent, borderRadius: [4, 4, 4, 4] } },
           ...axisVals.map(v => ({
             value: v,
             itemStyle: {
-              color: v >= 85 ? COLOR_TEAL : (v >= 70 ? COLOR_BLUE : (v >= 55 ? COLOR_GOLD : COLOR_RED)),
+              color: v >= 85 ? tk.accent : (v >= 70 ? tk.accent2 : (v >= 55 ? COLOR_GOLD : COLOR_RED)),
               borderRadius: [4, 4, 4, 4],
             },
           })),
@@ -1206,7 +1455,7 @@
       itemStyle: { color: CAT_META[k].color },
     })).filter(d => d.value > 0);
     if (!pieData.length) {
-      pieData.push({ name: 'لا توجد ثغرات مرصودة', value: 1, itemStyle: { color: COLOR_TEAL_L } });
+      pieData.push({ name: 'لا توجد ثغرات مرصودة', value: 1, itemStyle: { color: tk.accent } });
     }
     initChart('scChartCats', {
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
@@ -1236,8 +1485,8 @@
         data: [
           { value: m.highCnt, itemStyle: { color: COLOR_RED, borderRadius: [6, 6, 0, 0] } },
           { value: m.medCnt, itemStyle: { color: COLOR_GOLD, borderRadius: [6, 6, 0, 0] } },
-          { value: m.lowCnt, itemStyle: { color: COLOR_TEAL_L, borderRadius: [6, 6, 0, 0] } },
-          { value: Number(ref.draft_citations_verified || 0), itemStyle: { color: COLOR_BLUE, borderRadius: [6, 6, 0, 0] } },
+          { value: m.lowCnt, itemStyle: { color: tk.accent2, borderRadius: [6, 6, 0, 0] } },
+          { value: Number(ref.draft_citations_verified || 0), itemStyle: { color: tk.accent, borderRadius: [6, 6, 0, 0] } },
           { value: Number(ref.sources_checked || 0), itemStyle: { color: COLOR_PURPLE, borderRadius: [6, 6, 0, 0] } },
         ],
         label: { show: true, position: 'top', color: tk.text, fontWeight: 700 },
@@ -1272,18 +1521,20 @@
       }
     });
 
+    const tk = _themeTokens();
+    const acc = tk.accent || '#B56A4C';
     const dateStr = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
     return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
       <title>دراسة ونقد — ${_esc(_scState.title || '')}</title>
       <style>
         @page { size: A4; margin: 14mm; }
         body { font-family: 'Tajawal', 'Amiri', -apple-system, sans-serif; color: #1e293b; background: #fff; line-height: 1.75; font-size: 12.5px; direction: rtl; }
-        .pdf-banner { border-bottom: 3px solid #0f766e; padding-bottom: 10px; margin-bottom: 16px; }
+        .pdf-banner { border-bottom: 3px solid ${acc}; padding-bottom: 10px; margin-bottom: 16px; }
         .pdf-banner h1 { margin: 0 0 4px; font-size: 19px; color: #0f172a; }
         .pdf-banner p { margin: 0; font-size: 11.5px; color: #475569; }
         .sc-verdict-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px; background: #f8fafc; margin-bottom: 14px; }
         .sc-verdict-title { margin: 4px 0 6px; font-size: 16px; color: #0f172a; }
-        .sc-verdict-score-box { min-width: 110px; text-align: center; padding: 10px 14px; border-radius: 12px; background: #0f766e; color: #fff; }
+        .sc-verdict-score-box { min-width: 110px; text-align: center; padding: 10px 14px; border-radius: 12px; background: ${acc}; color: #fff; }
         .sc-score-num { font-size: 24px; font-weight: 800; }
         .sc-score-num span { font-size: 12px; opacity: 0.85; }
         .sc-kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
@@ -1303,12 +1554,12 @@
         .sc-data-table th, .sc-data-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; vertical-align: top; }
         .sc-data-table th { background: #f1f5f9; }
         .sc-cat-chip, .sc-sev-chip, .sc-scope-pill, .sc-src-origin-chip { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; border: 1px solid #cbd5e1; }
-        .sc-synthesis-box { border: 1.5px solid #0f766e; border-radius: 12px; padding: 12px 14px; background: #f0fdfa; margin-bottom: 14px; break-inside: avoid; }
+        .sc-synthesis-box { border: 1.5px solid ${acc}; border-radius: 12px; padding: 12px 14px; background: #f8fafc; margin-bottom: 14px; break-inside: avoid; }
         .sc-synthesis-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
-        .sc-synthesis-head h4 { margin: 0; font-size: 14px; color: #0f766e; }
-        .sc-decision-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #0f766e; color: #fff; font-size: 11px; font-weight: 800; }
-        .sc-reader-box { margin-top: 8px; padding: 8px 10px; border-right: 4px solid #2563eb; background: #eff6ff; font-size: 11.8px; }
-        .cit-src { color: #0f766e; font-weight: 600; }
+        .sc-synthesis-head h4 { margin: 0; font-size: 14px; color: ${acc}; }
+        .sc-decision-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; background: ${acc}; color: #fff; font-size: 11px; font-weight: 800; }
+        .sc-reader-box { margin-top: 8px; padding: 8px 10px; border-right: 4px solid ${acc}; background: #f8fafc; font-size: 11.8px; }
+        .cit-src { color: ${acc}; font-weight: 600; }
       </style></head><body>
       <div class="pdf-banner">
         <h1>📚 تقرير «دراسة ونقد» — المغني</h1>
@@ -1446,9 +1697,9 @@
         <td dir="ltr" style="font-size:11.5px;color:var(--text-muted);">${_esc(dt)}</td>
         <td>
           <div class="sc-row-actions">
-            <button type="button" class="btn-secondary-action sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', false)">👁 عرض</button>
-            <button type="button" class="btn-secondary-action sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', true)">📄 PDF</button>
-            <button type="button" class="btn-secondary-action sc-mini-btn is-danger" onclick="scDeleteSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}')">🗑️</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', false)">👁 عرض</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', true)">📄 PDF</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn is-danger" onclick="scDeleteSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}')">🗑️</button>
           </div>
         </td>
       </tr>`;
@@ -1550,10 +1801,26 @@
     }
   }
 
+  // إعادة رسم الشارتات تلقائيًا عند تبديل النمط اللوني
+  if (typeof MutationObserver !== 'undefined') {
+    const _scThemeObs = new MutationObserver(() => {
+      if (_scCharts.length && (_scState.critique || _scState.referee)) {
+        try { _renderResultDashboard(); } catch (_) {}
+      }
+    });
+    _scThemeObs.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-visual-lab'] });
+  }
+
   // تصدير الواجهة العامة والتوافق مع app.js وproviders.js
   window.initStudyCritiqueTab = initStudyCritiqueTab;
   window.initCompareTab = initStudyCritiqueTab;
   window.refreshCompareModelLists = scPopulateModelSelects;
+  window.scToggleModelDropdown = scToggleModelDropdown;
+  window.scCloseModelDropdowns = scCloseModelDropdowns;
+  window.scFilterModelDropdown = scFilterModelDropdown;
+  window.scClearModelSearch = scClearModelSearch;
+  window.scHandleModelSearchKey = scHandleModelSearchKey;
+  window.scSelectModel = scSelectModel;
   window.scSelectSource = scSelectSource;
   window.scScopeModeChanged = scScopeModeChanged;
   window.scSearchShamela = scSearchShamela;

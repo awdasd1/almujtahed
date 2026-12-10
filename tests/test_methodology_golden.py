@@ -5123,6 +5123,24 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertTrue(syn_ok.get("parsed_ok"))
         self.assertEqual(syn_ok.get("final_score"), 81)
 
+        # 8) التحقق من أزرار وألوان النمط وقائمة اختيار النماذج المستنسخة من المحادثات بافتراضي Gemini 4 Neon (v1.15.75)
+        pane_start = idx_html.index('id="paneCompare"')
+        pane_end = idx_html.index('id="paneArchive"', pane_start)
+        pane_html = idx_html[pane_start:pane_end]
+        self.assertNotIn("btn-primary-gradient", pane_html)
+        self.assertIn("btn-flat-primary sc-primary-btn", pane_html)
+        self.assertIn("scCritiqueModelWrapper", pane_html)
+        self.assertIn("scRefereeModelWrapper", pane_html)
+        self.assertIn("scCritiqueModelSearchInput", pane_html)
+        self.assertIn("scRefereeModelSearchInput", pane_html)
+        self.assertIn("DEFAULT_SC_MODEL = 'google/gemini-4-neon'", sc_js)
+        self.assertIn("scToggleModelDropdown", sc_js)
+        self.assertIn("custom-model-item", sc_js)
+        css_text = Path(ROOT, "web_ui", "static", "css", "claude_theme.css").read_text(encoding="utf-8")
+        sc_css = css_text[css_text.index(".sc-shell {"):]
+        self.assertNotIn("#0f766e", sc_css)
+        self.assertIn("var(--btn-bg, var(--accent-clay))", sc_css)
+
 
 if __name__ == "__main__":
     unittest.main()

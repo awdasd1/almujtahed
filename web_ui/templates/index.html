@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.74">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.75">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.74 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.75 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3112,8 +3112,8 @@
                         <p style="margin:0;color:var(--text-muted);font-size:13.5px;">ادرس أي كتاب أو بحث (من الشاملة أو الشبكة أو ملف محمّل) عبر مسار محكّم: <strong>التحويل والتضمين ← التعقب العلمي ← التحقق والتحكيم عبر الشاملة ← النتيجة البصرية وتصدير PDF</strong>.</p>
                     </div>
                     <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-                        <button type="button" class="btn-secondary-action" onclick="scResetNewStudy()" style="font-weight:700;">➕ دراسة جديدة</button>
-                        <button type="button" class="ra-btn-action" onclick="openModelsAnalyticsDashboard()" title="عرض سجل أداء النماذج التاريخي عبر جميع أبحاثك">📊 سجل أداء النماذج</button>
+                        <button type="button" class="btn-flat-secondary" onclick="scResetNewStudy()" style="font-weight:700;">➕ دراسة جديدة</button>
+                        <button type="button" class="btn-flat-secondary" onclick="openModelsAnalyticsDashboard()" title="عرض سجل أداء النماذج التاريخي عبر جميع أبحاثك">📊 سجل أداء النماذج</button>
                     </div>
                 </div>
 
@@ -3211,7 +3211,7 @@
                         </div>
                         <div class="sc-picked-bar" id="scShamelaPicked" style="display:none;"></div>
                         <div style="margin-top:10px;">
-                            <button type="button" class="btn-primary-gradient" id="scExtractShamelaBtn" onclick="scExtractShamela()" disabled style="padding:9px 18px;font-weight:700;">📥 استحضار النص من الشاملة</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scExtractShamelaBtn" onclick="scExtractShamela()" disabled>📥 استحضار النص من الشاملة</button>
                         </div>
                     </div>
 
@@ -3222,7 +3222,7 @@
                                 <label for="scWebQueryInput">عنوان البحث أو الكتاب في الشبكة (أو الصق رابط PDF / مقال مباشر)</label>
                                 <input type="text" id="scWebQueryInput" placeholder="اكتب عنوان البحث/الكتاب للبحث عنه في الشبكة أو الصق رابطًا مباشرًا https://…" onkeydown="if(event.key==='Enter'){event.preventDefault();scWebSearchOrFetch();}">
                             </div>
-                            <button type="button" class="btn-primary-gradient" id="scWebGoBtn" onclick="scWebSearchOrFetch()" style="padding:10px 18px;font-weight:700;">🌐 بحث / سحب وتحويل وتضمين</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scWebGoBtn" onclick="scWebSearchOrFetch()">🌐 بحث / سحب وتحويل وتضمين</button>
                         </div>
                         <div class="sc-muted-hint" style="margin-top:6px;">عند اختيار نتيجة أو لصق رابط، يسحب المغني النص أو ملف PDF ويحوّله تلقائيًا بـ <strong>نموذج التحويل المحدد</strong> ثم يُضمّنه بـ <strong>نموذج التضمين المحدد</strong>.</div>
                         <div id="scWebResults" class="sc-web-results"></div>
@@ -3235,7 +3235,7 @@
                                 <label for="scUploadFileInput">اختر ملف البحث أو الكتاب (PDF · Word .docx · TXT · صور)</label>
                                 <input type="file" id="scUploadFileInput" multiple accept=".pdf,.docx,.txt,.md,image/*">
                             </div>
-                            <button type="button" class="btn-primary-gradient" id="scUploadGoBtn" onclick="scUploadSelectedFile()" style="padding:10px 18px;font-weight:700;">📤 رفع وتحويل ثم تضمين</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scUploadGoBtn" onclick="scUploadSelectedFile()">📤 رفع وتحويل ثم تضمين</button>
                         </div>
                         <div class="sc-form-row" style="margin-top:10px;">
                             <div class="sc-field" style="flex:1 1 320px;">
@@ -3251,7 +3251,7 @@
 
                     <div id="scSourceReadyCard" class="sc-ready-bar" style="display:none;">
                         <div id="scSourceReadyMeta"></div>
-                        <button type="button" class="btn-primary-gradient" id="scRunAllBtn" onclick="scRunFullPipeline()" style="padding:9px 18px;font-weight:800;white-space:nowrap;">🚀 تشغيل المسار الكامل (التعقب ← التحكيم ← النتيجة)</button>
+                        <button type="button" class="btn-flat-primary sc-primary-btn" id="scRunAllBtn" onclick="scRunFullPipeline()" style="white-space:nowrap;">🚀 تشغيل المسار الكامل (التعقب ← التحكيم ← النتيجة)</button>
                     </div>
                 </div>
 
@@ -3263,11 +3263,36 @@
                         </div>
                         <p class="sc-card-desc">يُجري تعقبًا علميًا موضوعيًا على البحث/الكتاب المحوَّل (نفس منهجية التعقب العلمي في المحادثات)، ويقيس ٦ محاور كمية ويرصد نقاط القوة والفجوات ودقة النسبة وتوصيات الاستدراك.</p>
                         <div class="sc-form-row" style="align-items:flex-end;">
-                            <div class="sc-field" style="flex:1 1 200px;">
-                                <label for="scCritiqueModelSelect">نموذج التعقب العلمي</label>
-                                <select id="scCritiqueModelSelect"></select>
+                            <div class="sc-field" style="flex:1 1 220px;">
+                                <label for="scCritiqueModelTrigger">نموذج التعقب العلمي</label>
+                                <div class="custom-model-dropdown-wrapper sc-model-dd-wrapper" id="scCritiqueModelWrapper">
+                                    <button type="button" class="custom-model-dropdown-trigger sc-model-dd-trigger"
+                                        id="scCritiqueModelTrigger" onclick="scToggleModelDropdown('critique', event)"
+                                        title="انقر لاختيار النموذج أو البحث فيه">
+                                        <span class="custom-model-trigger-text" id="scCritiqueModelTriggerText">Gemini 4 Neon</span>
+                                        <svg class="custom-model-trigger-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                            <path d="m6 9 6 6 6-6" />
+                                        </svg>
+                                    </button>
+                                    <div class="custom-model-dropdown-menu sc-model-dd-menu" id="scCritiqueModelMenu">
+                                        <div class="model-dropdown-search-box">
+                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                                <circle cx="11" cy="11" r="8" />
+                                                <path d="m21 21-4.35-4.35" />
+                                            </svg>
+                                            <input type="text" id="scCritiqueModelSearchInput" class="model-dropdown-search-input"
+                                                placeholder="تصفية سريعة: اكتب الحرف الأول (مثال: g, c, o)..."
+                                                oninput="scFilterModelDropdown('critique', this.value)"
+                                                onkeydown="scHandleModelSearchKey('critique', event)" autocomplete="off" spellcheck="false">
+                                            <button type="button" class="model-dropdown-search-clear" id="scCritiqueModelSearchClear"
+                                                onclick="scClearModelSearch('critique')" title="مسح">×</button>
+                                        </div>
+                                        <div class="custom-model-options-list" id="scCritiqueModelOptionsList"></div>
+                                    </div>
+                                    <select id="scCritiqueModelSelect" style="display:none;"></select>
+                                </div>
                             </div>
-                            <button type="button" class="btn-primary-gradient" id="scRunStep2Btn" onclick="scRunStep2Critique()" disabled style="padding:10px 16px;font-weight:700;">🧠 بدء التعقب العلمي</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scRunStep2Btn" onclick="scRunStep2Critique()" disabled>🧠 بدء التعقب العلمي</button>
                         </div>
                         <div id="scStep2Status" class="sc-progress-box" style="display:none;"></div>
                         <div id="scStep2Preview" style="display:none;margin-top:8px;"></div>
@@ -3279,11 +3304,36 @@
                         </div>
                         <p class="sc-card-desc">يستنسخ منهجية «التحقق والتحكيم» الذكية أمام أمهات الشاملة على البحث/الكتاب المحوَّل، فيفحص إحالاته ومصادره بجولات MCP حيّة لكشف أخطاء النسبة وأضعف الحلقات والافتراضات المستترة.</p>
                         <div class="sc-form-row" style="align-items:flex-end;">
-                            <div class="sc-field" style="flex:1 1 200px;">
-                                <label for="scRefereeModelSelect">نموذج التحقق والتحكيم</label>
-                                <select id="scRefereeModelSelect"></select>
+                            <div class="sc-field" style="flex:1 1 220px;">
+                                <label for="scRefereeModelTrigger">نموذج التحقق والتحكيم</label>
+                                <div class="custom-model-dropdown-wrapper sc-model-dd-wrapper" id="scRefereeModelWrapper">
+                                    <button type="button" class="custom-model-dropdown-trigger sc-model-dd-trigger"
+                                        id="scRefereeModelTrigger" onclick="scToggleModelDropdown('referee', event)"
+                                        title="انقر لاختيار النموذج أو البحث فيه">
+                                        <span class="custom-model-trigger-text" id="scRefereeModelTriggerText">Gemini 4 Neon</span>
+                                        <svg class="custom-model-trigger-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                                            <path d="m6 9 6 6 6-6" />
+                                        </svg>
+                                    </button>
+                                    <div class="custom-model-dropdown-menu sc-model-dd-menu" id="scRefereeModelMenu">
+                                        <div class="model-dropdown-search-box">
+                                            <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                                                <circle cx="11" cy="11" r="8" />
+                                                <path d="m21 21-4.35-4.35" />
+                                            </svg>
+                                            <input type="text" id="scRefereeModelSearchInput" class="model-dropdown-search-input"
+                                                placeholder="تصفية سريعة: اكتب الحرف الأول (مثال: g, c, o)..."
+                                                oninput="scFilterModelDropdown('referee', this.value)"
+                                                onkeydown="scHandleModelSearchKey('referee', event)" autocomplete="off" spellcheck="false">
+                                            <button type="button" class="model-dropdown-search-clear" id="scRefereeModelSearchClear"
+                                                onclick="scClearModelSearch('referee')" title="مسح">×</button>
+                                        </div>
+                                        <div class="custom-model-options-list" id="scRefereeModelOptionsList"></div>
+                                    </div>
+                                    <select id="scRefereeModelSelect" style="display:none;"></select>
+                                </div>
                             </div>
-                            <button type="button" class="btn-primary-gradient" id="scRunStep3Btn" onclick="scRunStep3Referee()" disabled style="padding:10px 16px;font-weight:700;">⚔️ بدء التحقق والتحكيم</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scRunStep3Btn" onclick="scRunStep3Referee()" disabled>⚔️ بدء التحقق والتحكيم</button>
                         </div>
                         <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12.5px;color:var(--text-secondary);cursor:pointer;">
                             <input type="checkbox" id="scRefereeLiveMcp" checked>
@@ -3298,9 +3348,9 @@
                     <div class="sc-card-head">
                         <h3>📊 النتيجة النقدية البصرية والتقرير المحكّم</h3>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
-                            <button type="button" class="btn-secondary-action" id="scSynthesizeBtn" onclick="scRunStep4Synthesize()" style="font-weight:700;">⚖️ دمج التعقب والتحكيم</button>
-                            <button type="button" class="btn-secondary-action" onclick="scSaveCurrentStudy(false)" style="font-weight:700;">💾 حفظ في الجدول</button>
-                            <button type="button" class="btn-primary-gradient" id="scExportPdfBtn" onclick="scExportPdf()" style="padding:8px 16px;font-weight:700;">📄 تصدير PDF</button>
+                            <button type="button" class="btn-flat-secondary" id="scSynthesizeBtn" onclick="scRunStep4Synthesize()">⚖️ دمج التعقب والتحكيم</button>
+                            <button type="button" class="btn-flat-secondary" onclick="scSaveCurrentStudy(false)">💾 حفظ في الجدول</button>
+                            <button type="button" class="btn-flat-primary sc-primary-btn" id="scExportPdfBtn" onclick="scExportPdf()">📄 تصدير PDF</button>
                         </div>
                     </div>
                     <div id="scResultBody"></div>
@@ -8400,7 +8450,7 @@
     <script src="/static/js/manuscripts.js?v=1.15.55"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>
     <script src="/static/js/archive.js?v=1.10.983"></script>
-    <script src="/static/js/study_critique.js?v=1.15.74"></script>
+    <script src="/static/js/study_critique.js?v=1.15.75"></script>
     <script src="/static/js/local_models.js?v=1.10.983"></script>
     <script src="/static/js/changelog.js?v=1.10.983"></script>
 
