@@ -13134,6 +13134,32 @@ html[data-visual-lab="on"] .compare-msg {
   border-bottom: 1px solid var(--border-color, rgba(160, 130, 100, 0.2));
   background: rgba(184, 107, 58, 0.06);
 }
+.mcpe-close-btn {
+  width: 36px;
+  height: 36px;
+  min-width: 36px;
+  min-height: 36px;
+  aspect-ratio: 1 / 1;
+  padding: 0;
+  border-radius: 6px;
+  border: 1px solid var(--border-color, rgba(160, 130, 100, 0.35));
+  background: var(--bg-card, #fff);
+  color: var(--text-main);
+  font-size: 20px;
+  font-weight: 600;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 0.15s ease, border-color 0.15s ease, color 0.15s ease;
+}
+.mcpe-close-btn:hover {
+  background: rgba(185, 28, 28, 0.08);
+  border-color: rgba(185, 28, 28, 0.4);
+  color: #b91c1c;
+}
 .mcpe-head-badge {
   font-size: 12px;
   font-weight: 800;

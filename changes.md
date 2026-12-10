@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.51 (نسخة تجريبية)
+
+- **تحسينات نافذة «مهندس الأبحاث»** (`web_ui/templates/index.html`, `web_ui/static/css/claude_theme.css`):
+  - اختصار عنوان النافذة إلى **«مهندس الأبحاث»** فقط.
+  - تنسيق زر الإغلاق (`.mcpe-close-btn`) ليكون مربعًا متساوي الطول والعرض (`36×36px`).
+  - منع إغلاق النافذة عند النقر خارجها على الخلفية، وحصر الإغلاق في زر الإغلاق حتى لا يفقد الباحث أي خطوة من إعداد مشروعه.
+
 ## 1.15.50 (نسخة تجريبية)
 
 - **إزالة جميع عبارات «البحث الدلالي / دلالي صرف / البحث الهجين» من رسائل التشغيل والواجهات والتقارير** (`web_ui/static/js/chat.js`, `web_ui/static/js/projects.js`, `web_ui/static/js/agents.js`, `web_ui/static/js/search.js`, `web_ui/static/js/compare.js`, `web_ui/static/js/mcp_engineer.js`, `web_ui/templates/index.html`, `web_ui/server.py`):
