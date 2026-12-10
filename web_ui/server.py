@@ -14503,20 +14503,50 @@ def _data_disk_is_persistent():
         return None
 
 @app.get("/api/system/resources")
-async def get_system_resources_endpoint():
-    """مؤشر موارد الخادم الحي: الرام والقرص فقط — لا مخزن متجهات ولا نموذج تضمين"""
+async def get_system_resources_endpoint(force: int = 0):
+    """مؤشر موارد الخادم الحي وحالة الاتصال بسيرفر المغني السحابي."""
     mem = _get_live_memory_usage()
     disk = _get_live_disk_usage()
     if mem["percent"] > 90 or disk["percent"] > 92:
-        health_color, health_label = "red", "حرج - ضغط شديد على الموارد"
+        resources_color, resources_label = "red", "حرج - ضغط شديد على الموارد"
     elif mem["percent"] > 80 or disk["percent"] > 85:
-        health_color, health_label = "yellow", "تنبيه - استهلاك مرتفع للموارد"
+        resources_color, resources_label = "yellow", "تنبيه - استهلاك مرتفع للموارد"
     else:
-        health_color, health_label = "green", "ممتاز - السيرفر يعمل بكفاءة واستقرار تام"
+        resources_color, resources_label = "green", "ممتاز - موارد الجهاز تعمل بكفاءة واستقرار"
+
+    if _shamela_remote_client is not None:
+        cloud_server = await asyncio.to_thread(
+            _shamela_remote_client.get_cloud_server_status,
+            force=bool(force),
+        )
+    else:
+        cloud_server = {
+            "connected": False,
+            "status": "disconnected",
+            "color": "red",
+            "label": "انقطع الاتصال بسيرفر المغني السحابي",
+            "latency_ms": 0.0,
+            "books_indexed": 0,
+            "tools_count": 0,
+            "mode": "off",
+            "mode_label": "محلي فقط (مكتبة الجهاز)",
+            "active": False,
+            "error": "وحدة الربط السحابي غير محمّلة",
+        }
+
+    # الأيقونة العلوية تعكس مباشرة حالة الاتصال بسيرفر المغني السحابي: أخضر إن كان متصلاً وإلا أحمر
+    cloud_connected = bool(cloud_server.get("connected"))
+    health_color = "green" if cloud_connected else "red"
+    health_label = cloud_server.get("label") or (
+        "متصل بسيرفر المغني السحابي" if cloud_connected else "انقطع الاتصال بسيرفر المغني السحابي"
+    )
     return {
         "status": "ok",
         "health_color": health_color,
         "health_label": health_label,
+        "resources_health_color": resources_color,
+        "resources_health_label": resources_label,
+        "cloud_server": cloud_server,
         "memory": mem,
         "disk": disk,
         "gpu": _gpu_status(),

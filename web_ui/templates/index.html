@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.80 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.81 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -32,7 +32,7 @@
                     <i data-lucide="scroll-text" class="icon" aria-hidden="true"></i>
                 </button>
                 <button class="btn-icon server-health-btn" id="serverHealthBtn" onclick="openServerHealthModal()"
-                    title="مؤشر موارد وحالة السيرفر (الذاكرة والقرص)">
+                    title="حالة الاتصال بسيرفر المغني وموارد الجهاز">
                     <span class="status-pulse-dot status-green" id="serverPulseDot"></span>
                     <i data-lucide="activity" class="icon" aria-hidden="true"></i>
                 </button>
@@ -3841,20 +3841,20 @@
                     </div>
                 </div>
 
-                <!-- بطاقة المكتبة الشاملة السحابية البعيدة (Remote Shamela MCP — v1.14.6) -->
+                <!-- بطاقة المكتبة الشاملة السحابية البعيدة (Remote Shamela MCP — عنوان سحابي مدمج ومخفي) -->
                 <div id="remoteShamelaCard" style="background: var(--bg-card); border: 1px solid var(--border-subtle); border-radius: 12px; padding: 18px 20px; margin-bottom: 18px;">
                     <div style="display: flex; align-items: center; gap: 10px; flex-wrap: wrap;">
                         <span style="font-size: 20px;">🌐</span>
                         <h3 style="margin: 0; font-size: 16.5px;">المكتبة الشاملة السحابية السريعة (Remote Shamela MCP)</h3>
-                        <span id="remoteShamelaBadge" style="font-size: 12px; padding: 3px 10px; border-radius: 20px; background: var(--bg-surface-elevated, #eee); color: var(--text-muted);">محلي فقط</span>
+                        <span id="remoteShamelaBadge" style="font-size: 12px; font-weight: 600; padding: 3px 10px; border-radius: 20px; background: #e6f6ee; color: #0b6b43;">متصل بسيرفر المغني ⚡</span>
                         <span style="flex: 1;"></span>
                         <button type="button" class="btn-secondary-action" id="remoteShamelaTestBtn" onclick="testRemoteShamelaConnection()">فحص الاتصال ⚡</button>
                         <button type="button" class="btn-primary-gradient" id="remoteShamelaSaveBtn" onclick="saveRemoteShamelaConfig()" style="padding: 9px 16px; font-size: 13.5px;">حفظ وتفعيل ✅</button>
                     </div>
                     <p style="font-size: 13px; color: var(--text-muted); line-height: 1.8; margin: 10px 0 12px;">
-                        تبقى واجهة «المغني» ومفاتيحك ومحادثاتك ومشاريعك <strong>100% محليًا على جهازك</strong>، بينما تُنفَّذ استعلامات قراءة الشاملة فقط عبر سيرفر سحابي سريع مخصّص (قراءة فقط · صفر تسجيل للاستعلامات · بلا استخراج كسول).
+                        تبقى واجهة «المغني» ومفاتيحك ومحادثاتك ومشاريعك <strong>100% محليًا على جهازك</strong>، بينما تُنفَّذ استعلامات قراءة الشاملة فقط عبر سيرفر المغني السحابي المدمج السريع (قراءة فقط · صفر تسجيل للاستعلامات · بلا استخراج كسول).
                     </p>
-                    <div style="display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 10px; align-items: end;">
+                    <div style="display: grid; grid-template-columns: minmax(240px, 1fr); gap: 10px; align-items: end; max-width: 520px;">
                         <div>
                             <label for="remoteShamelaMode" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">وضع الاتصال</label>
                             <select id="remoteShamelaMode" style="width: 100%; padding: 9px 10px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
@@ -3862,16 +3862,6 @@
                                 <option value="hybrid">هجين — السحابي السريع أولًا + تراجع محلي تلقائي (موصى به)</option>
                                 <option value="remote_only">سحابي فقط (مكتبة السيرفر — بلا حاجة للشاملة محليًا)</option>
                             </select>
-                        </div>
-                        <div>
-                            <label for="remoteShamelaUrl" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">رابط الخادم (HTTPS)</label>
-                            <input id="remoteShamelaUrl" type="url" dir="ltr" placeholder="https://mcp.almoghni.ai"
-                                style="width: 100%; text-align: left; padding: 9px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
-                        </div>
-                        <div>
-                            <label for="remoteShamelaToken" style="font-size: 12.5px; font-weight: 600; display: block; margin-bottom: 5px;">مفتاح الوصول (اختياري)</label>
-                            <input id="remoteShamelaToken" type="password" dir="ltr" autocomplete="off" placeholder="اختياري — اتركه فارغًا للاتصال المباشر"
-                                style="width: 100%; text-align: left; padding: 9px 12px; border: 1px solid var(--border-subtle); border-radius: 8px; background: var(--bg-surface, #fff); color: var(--text-main); font-size: 13px;">
                         </div>
                     </div>
                     <div id="remoteShamelaStatusNote" style="font-size: 12.5px; color: var(--text-muted); line-height: 1.7; margin-top: 10px;"></div>
@@ -7381,6 +7371,36 @@
             <!-- محتوى بطاقات الموارد -->
             <div class="modal-body" style="padding: 20px 22px; overflow-y: auto;">
                 <div class="telemetry-grid">
+                    <!-- 0. بطاقة الاتصال بسيرفر المغني السحابي -->
+                    <div class="telemetry-card telemetry-card-wide" id="cardCloudServer">
+                        <div class="telemetry-card-header">
+                            <div class="telemetry-icon-box" id="cloudServerIconBox" style="background: rgba(16, 185, 129, 0.14); color: #10b981;">
+                                <i data-lucide="cloud" class="icon"></i>
+                            </div>
+                            <span class="telemetry-title">الاتصال بسيرفر المغني السحابي</span>
+                            <span class="telemetry-badge" id="badgeCloudServerStatus" style="color: #10b981; background: rgba(16, 185, 129, 0.15);">جارٍ الفحص…</span>
+                        </div>
+                        <div style="display: flex; align-items: center; justify-content: space-between; gap: 12px; flex-wrap: wrap;">
+                            <div class="telemetry-big-stat" style="font-size: 17.5px; margin: 4px 0;" id="statCloudServerState">جارٍ التحقق من الاتصال بسيرفر المغني…</div>
+                            <button type="button" class="btn-secondary-action" onclick="fetchServerHealth(true)" style="font-size: 12px; padding: 6px 12px;">فحص الاتصال ⚡</button>
+                        </div>
+                        <div class="telemetry-subinfo" style="margin-top: 10px;">
+                            <div class="info-row">
+                                <span class="label">وضع الربط:</span>
+                                <span class="val" id="statCloudServerMode">—</span>
+                            </div>
+                            <div class="info-row">
+                                <span class="label">زمن الاستجابة:</span>
+                                <span class="val" id="statCloudServerLatency">—</span>
+                            </div>
+                            <div class="info-row">
+                                <span class="label">الكتب المفهرسة:</span>
+                                <span class="val" id="statCloudServerBooks">—</span>
+                            </div>
+                        </div>
+                        <div id="statCloudServerError" style="display:none; margin-top: 8px; color: #ef4444; font-size: 0.82rem;"></div>
+                    </div>
+
                     <!-- 1. بطاقة الرام -->
                     <div class="telemetry-card" id="cardRam">
                         <div class="telemetry-card-header">
@@ -8449,7 +8469,7 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=1.15.77"></script>
+    <script src="/static/js/app.js?v=1.15.81"></script>
     <script src="/static/js/theme_design.js?v=1.10.983"></script>
     <script src="/static/js/search.js?v=1.15.50"></script>
     <script src="/static/js/reader.js?v=1.10.983"></script>
@@ -8463,7 +8483,7 @@
     <script src="/static/js/agents.js?v=1.15.54"></script>
     <script src="/static/js/providers.js?v=1.10.983"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
-    <script src="/static/js/shamela_link.js?v=1.14.9"></script>
+    <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>
     <script src="/static/js/harsh_referee_lab.js?v=1.15.74"></script>

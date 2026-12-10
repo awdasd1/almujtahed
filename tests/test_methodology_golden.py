@@ -5202,6 +5202,22 @@ class McpSearchUpgradeTests(unittest.TestCase):
         finally:
             _src._STATE["url"] = orig_url
 
+        # 13) التحقق من دمج وإخفاء رابط سيرفر المغني السحابي وإظهار حالته في صحة الموارد والأيقونة العلوية (v1.15.81)
+        self.assertNotIn('id="remoteShamelaUrl"', idx_html)
+        self.assertNotIn('id="remoteShamelaToken"', idx_html)
+        self.assertIn('id="cardCloudServer"', idx_html)
+        self.assertIn('id="badgeCloudServerStatus"', idx_html)
+        self.assertIn('id="statCloudServerState"', idx_html)
+        self.assertEqual(_src._normalize_managed_url(""), "https://mcp.almoghni.ai")
+        self.assertEqual(_src._normalize_managed_url("https://mcp.khizanat-almaarif.com"), "https://mcp.almoghni.ai")
+        self.assertTrue(callable(getattr(_src, "get_cloud_server_status", None)))
+        app_js = Path(ROOT, "web_ui", "static", "js", "app.js").read_text(encoding="utf-8")
+        link_js = Path(ROOT, "web_ui", "static", "js", "shamela_link.js").read_text(encoding="utf-8")
+        self.assertIn("function renderCloudServerCard", app_js)
+        self.assertIn("_syncRemoteShamelaCloudStatus", link_js)
+        self.assertNotIn("remoteShamelaUrl", link_js)
+        self.assertNotIn("remoteShamelaToken", link_js)
+
 
 if __name__ == "__main__":
     unittest.main()

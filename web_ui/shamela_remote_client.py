@@ -50,6 +50,24 @@ def _default_config_path() -> Path:
     return here / "remote_shamela_config.json"
 
 
+_CLOUD_STATUS_CACHE: Tuple[float, Optional[Dict[str, Any]]] = (0.0, None)
+_CLOUD_STATUS_TTL_SEC = 20.0
+
+_MODE_LABELS: Dict[str, str] = {
+    "off": "محلي فقط (مكتبة الجهاز)",
+    "hybrid": "هجين (السحابي السريع + تراجع محلي)",
+    "remote_only": "سحابي فقط (سيرفر المغني السحابي)",
+}
+
+
+def _normalize_managed_url(raw_url: str) -> str:
+    u = str(raw_url or "").strip().rstrip("/")
+    low = u.lower()
+    if not u or "khizanat-almaarif" in low or low.endswith("/mcp"):
+        return DEFAULT_REMOTE_SHAMELA_URL
+    return u
+
+
 def _load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
     global _CONFIG_PATH
     with _LOCK:
@@ -58,9 +76,10 @@ def _load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
         elif _CONFIG_PATH is None:
             _CONFIG_PATH = _default_config_path()
 
+        env_url = str(os.environ.get("REMOTE_SHAMELA_URL") or "").strip().rstrip("/")
         cfg = {
             "mode": str(os.environ.get("REMOTE_SHAMELA_MODE") or "off").strip().lower(),
-            "url": str(os.environ.get("REMOTE_SHAMELA_URL") or "").strip().rstrip("/"),
+            "url": env_url or DEFAULT_REMOTE_SHAMELA_URL,
             "token": str(os.environ.get("REMOTE_SHAMELA_TOKEN") or "").strip(),
             "timeout_sec": float(os.environ.get("REMOTE_SHAMELA_TIMEOUT") or 30.0),
         }
@@ -70,14 +89,23 @@ def _load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
                 if isinstance(disk, dict):
                     if disk.get("mode"):
                         cfg["mode"] = str(disk["mode"]).strip().lower()
-                    if disk.get("url") is not None:
-                        cfg["url"] = str(disk["url"]).strip().rstrip("/")
-                    if disk.get("token") is not None:
+                    if disk.get("url") is not None and not env_url:
+                        raw_disk_url = str(disk["url"]).strip().rstrip("/")
+                        norm_url = _normalize_managed_url(raw_disk_url)
+                        cfg["url"] = norm_url
+                        # لا نمرّر مفتاح خادم خارجي إلى سيرفر المغني السحابي المدمج
+                        if norm_url == DEFAULT_REMOTE_SHAMELA_URL:
+                            cfg["token"] = ""
+                    if disk.get("token") is not None and cfg["url"] != DEFAULT_REMOTE_SHAMELA_URL:
                         cfg["token"] = str(disk["token"]).strip()
                     if disk.get("timeout_sec"):
                         cfg["timeout_sec"] = float(disk["timeout_sec"])
             except Exception:
                 pass
+        if not cfg["url"]:
+            cfg["url"] = DEFAULT_REMOTE_SHAMELA_URL
+        if cfg["url"] == DEFAULT_REMOTE_SHAMELA_URL:
+            cfg["token"] = ""
         if cfg["mode"] not in ("off", "hybrid", "remote_only"):
             cfg["mode"] = "off"
         _STATE.update(cfg)
@@ -85,7 +113,7 @@ def _load_config(config_path: Optional[Path] = None) -> Dict[str, Any]:
 
 
 def save_config(*, mode: Optional[str] = None, url: Optional[str] = None, token: Optional[str] = None, timeout_sec: Optional[float] = None) -> Dict[str, Any]:
-    global _CLIENT
+    global _CLIENT, _CLOUD_STATUS_CACHE
     with _LOCK:
         cur = _load_config()
         if mode is not None:
@@ -93,10 +121,13 @@ def save_config(*, mode: Optional[str] = None, url: Optional[str] = None, token:
             if m not in ("off", "hybrid", "remote_only"):
                 raise ValueError("الوضع يجب أن يكون: off أو hybrid أو remote_only")
             cur["mode"] = m
-        if url is not None:
-            cur["url"] = str(url).strip().rstrip("/")
-        if token is not None:
-            # تمرير سلسلة غير فارغة يحدّث المفتاح؛ تمرير "" يمسحه؛ None يُبقي الحالي
+        if url is not None and str(url).strip():
+            cur["url"] = _normalize_managed_url(str(url))
+        else:
+            cur["url"] = _normalize_managed_url(cur.get("url") or DEFAULT_REMOTE_SHAMELA_URL)
+        if cur["url"] == DEFAULT_REMOTE_SHAMELA_URL:
+            cur["token"] = ""
+        elif token is not None:
             cur["token"] = str(token).strip()
         if timeout_sec is not None:
             cur["timeout_sec"] = max(5.0, min(120.0, float(timeout_sec)))
@@ -113,6 +144,7 @@ def save_config(*, mode: Optional[str] = None, url: Optional[str] = None, token:
             _CLIENT = None
         _BOOK_CACHE.clear()
         _PAGE_CACHE.clear()
+        _CLOUD_STATUS_CACHE = (0.0, None)
         return public_config()
 
 
@@ -121,8 +153,8 @@ def public_config() -> Dict[str, Any]:
         cur = _load_config()
         return {
             "mode": cur["mode"],
-            "url": cur["url"],
-            "has_token": bool(cur["token"]),
+            "mode_label": _MODE_LABELS.get(cur["mode"], cur["mode"]),
+            "managed_cloud": cur["url"] == DEFAULT_REMOTE_SHAMELA_URL,
             "timeout_sec": cur["timeout_sec"],
             "active": is_remote_enabled(),
         }
@@ -193,25 +225,78 @@ def _post(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     return r.json()
 
 
-def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -> Dict[str, Any]:
-    """فحص الاتصال الحي بخادم الشاملة البعيد وقياس زمن الاستجابة وعدد الكتب."""
+def get_cloud_server_status(force: bool = False) -> Dict[str, Any]:
+    """فحص سريع وخفيف لحالة الاتصال بسيرفر المغني السحابي المدمج مع كاش 20 ثانية."""
+    global _CLOUD_STATUS_CACHE
     cur = _load_config()
-    u = (url if url is not None else cur["url"]).strip().rstrip("/")
-    t = (token if token is not None else cur["token"]).strip()
-    if not u:
-        return {"ok": False, "error": "يرجى إدخال رابط خادم الشاملة البعيد أولًا."}
+    now = time.monotonic()
+    if not force:
+        with _LOCK:
+            ts, cached = _CLOUD_STATUS_CACHE
+            if cached is not None and (now - ts) < _CLOUD_STATUS_TTL_SEC:
+                out = dict(cached)
+                out["mode"] = cur["mode"]
+                out["mode_label"] = _MODE_LABELS.get(cur["mode"], cur["mode"])
+                out["active"] = is_remote_enabled()
+                return out
+
+    u = _normalize_managed_url(cur.get("url") or DEFAULT_REMOTE_SHAMELA_URL)
+    t0 = time.monotonic()
+    connected = False
+    books_indexed = 0
+    tools_count = 0
+    err = ""
+    try:
+        with requests.Session() as cli:
+            h = cli.get(f"{u}/health", timeout=(3.0, 4.5))
+            if h.status_code == 404 and u != DEFAULT_REMOTE_SHAMELA_URL:
+                h = cli.get(f"{DEFAULT_REMOTE_SHAMELA_URL}/health", timeout=(3.0, 4.5))
+            h.raise_for_status()
+            h_data = h.json() if h.content else {}
+            if isinstance(h_data, dict) and str(h_data.get("status") or "").lower() == "ok":
+                connected = True
+                books_indexed = int(h_data.get("books_indexed") or 0)
+                tools_count = int(h_data.get("tools_count") or 0)
+            else:
+                err = "استجابة غير متوقعة من سيرفر المغني السحابي"
+    except Exception as exc:
+        err = str(exc)[:180]
+
+    ms = round((time.monotonic() - t0) * 1000, 1)
+    status_obj: Dict[str, Any] = {
+        "connected": connected,
+        "status": "connected" if connected else "disconnected",
+        "color": "green" if connected else "red",
+        "label": "متصل بسيرفر المغني السحابي" if connected else "انقطع الاتصال بسيرفر المغني السحابي",
+        "latency_ms": ms,
+        "books_indexed": books_indexed,
+        "tools_count": tools_count,
+        "mode": cur["mode"],
+        "mode_label": _MODE_LABELS.get(cur["mode"], cur["mode"]),
+        "active": is_remote_enabled(),
+        "error": err,
+        "checked_at": time.time(),
+    }
+    with _LOCK:
+        _CLOUD_STATUS_CACHE = (time.monotonic(), dict(status_obj))
+    return status_obj
+
+
+def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -> Dict[str, Any]:
+    """فحص الاتصال الحي بسيرفر المغني السحابي المدمج وقياس زمن الاستجابة وعدد الكتب."""
+    global _CLOUD_STATUS_CACHE
+    cur = _load_config()
+    u = _normalize_managed_url(url if (url is not None and str(url).strip()) else (cur["url"] or DEFAULT_REMOTE_SHAMELA_URL))
+    t = "" if u == DEFAULT_REMOTE_SHAMELA_URL else (token if token is not None else cur["token"]).strip()
     t0 = time.monotonic()
     try:
         with requests.Session() as cli:
-            h = cli.get(f"{u}/health", timeout=(6.0, 12.0))
+            h = cli.get(f"{u}/health", timeout=(6.0, 10.0))
             if h.status_code == 404:
                 return {
                     "ok": False,
-                    "error": (
-                        f"الرابط ({u}) لا يطابق واجهة خادم الشاملة السحابي للمغني (/health و /v1/tool). "
-                        f"الخادم السحابي الرسمي هو {DEFAULT_REMOTE_SHAMELA_URL}، "
-                        "أما خوادم MCP الخارجية (مثل خزانة المعارف …/mcp) فتُضاف من قائمة «خوادم MCP»."
-                    ),
+                    "connected": False,
+                    "error": "تعذر التحقق من واجهة سيرفر المغني السحابي (HTTP 404).",
                     "latency_ms": round((time.monotonic() - t0) * 1000, 1),
                 }
             h.raise_for_status()
@@ -223,23 +308,63 @@ def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -
                 f"{u}/v1/tool",
                 headers=req_hdrs,
                 json={"name": "list_books", "args": {"limit": 1}},
-                timeout=(6.0, 12.0),
+                timeout=(6.0, 10.0),
             )
             if tr.status_code == 200:
                 auth_ok = True
             else:
                 auth_err = f"HTTP {tr.status_code}"
         ms = round((time.monotonic() - t0) * 1000, 1)
+        with _LOCK:
+            _CLOUD_STATUS_CACHE = (
+                time.monotonic(),
+                {
+                    "connected": bool(auth_ok),
+                    "status": "connected" if auth_ok else "disconnected",
+                    "color": "green" if auth_ok else "red",
+                    "label": "متصل بسيرفر المغني السحابي" if auth_ok else "انقطع الاتصال بسيرفر المغني السحابي",
+                    "latency_ms": ms,
+                    "books_indexed": int(h_data.get("books_indexed") or 0),
+                    "tools_count": int(h_data.get("tools_count") or 0),
+                    "mode": cur["mode"],
+                    "mode_label": _MODE_LABELS.get(cur["mode"], cur["mode"]),
+                    "active": is_remote_enabled(),
+                    "error": auth_err,
+                    "checked_at": time.time(),
+                },
+            )
         return {
             "ok": auth_ok,
+            "connected": bool(auth_ok),
             "health": h_data,
             "auth_ok": auth_ok,
             "public_access": bool(h_data.get("public_access")),
             "auth_error": auth_err,
             "latency_ms": ms,
+            "mode": cur["mode"],
+            "mode_label": _MODE_LABELS.get(cur["mode"], cur["mode"]),
         }
     except Exception as exc:
-        return {"ok": False, "error": str(exc)[:240], "latency_ms": round((time.monotonic() - t0) * 1000, 1)}
+        ms = round((time.monotonic() - t0) * 1000, 1)
+        with _LOCK:
+            _CLOUD_STATUS_CACHE = (
+                time.monotonic(),
+                {
+                    "connected": False,
+                    "status": "disconnected",
+                    "color": "red",
+                    "label": "انقطع الاتصال بسيرفر المغني السحابي",
+                    "latency_ms": ms,
+                    "books_indexed": 0,
+                    "tools_count": 0,
+                    "mode": cur["mode"],
+                    "mode_label": _MODE_LABELS.get(cur["mode"], cur["mode"]),
+                    "active": is_remote_enabled(),
+                    "error": str(exc)[:180],
+                    "checked_at": time.time(),
+                },
+            )
+        return {"ok": False, "connected": False, "error": str(exc)[:240], "latency_ms": ms}
 
 
 def _cache_book_unlocked(qs: str, res: Any, now: float) -> None:

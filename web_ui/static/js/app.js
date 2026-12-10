@@ -4171,28 +4171,91 @@ function downloadResearchMetricsGuide() {
   URL.revokeObjectURL(a.href);
 }
 
+function renderCloudServerCard(cloud) {
+  const connected = !!(cloud && cloud.connected);
+  const pulseDot = document.getElementById('serverPulseDot');
+  const healthBtn = document.getElementById('serverHealthBtn');
+  const modalLiveDot = document.getElementById('modalLiveDot');
+  const summaryText = document.getElementById('serverHealthSummaryText');
+  const iconBox = document.getElementById('cloudServerIconBox');
+  const badge = document.getElementById('badgeCloudServerStatus');
+  const stateEl = document.getElementById('statCloudServerState');
+  const modeEl = document.getElementById('statCloudServerMode');
+  const latEl = document.getElementById('statCloudServerLatency');
+  const booksEl = document.getElementById('statCloudServerBooks');
+  const errEl = document.getElementById('statCloudServerError');
+
+  // الأيقونة العلوية تعكس مباشرة حالة الاتصال بسيرفر المغني السحابي: أخضر إن كان متصلًا وإلا أحمر
+  if (pulseDot) {
+    pulseDot.className = 'status-pulse-dot ' + (connected ? 'status-green' : 'status-red');
+  }
+  if (healthBtn) {
+    const msPart = connected && cloud.latency_ms ? ` (${cloud.latency_ms}ms)` : '';
+    healthBtn.title = connected
+      ? `متصل بسيرفر المغني السحابي${msPart} — انقر لعرض حالة السيرفر وموارد الجهاز`
+      : 'انقطع الاتصال بسيرفر المغني السحابي — انقر لعرض التفاصيل وموارد الجهاز';
+  }
+  if (modalLiveDot) {
+    modalLiveDot.style.backgroundColor = connected ? '#10b981' : '#ef4444';
+  }
+  if (summaryText) {
+    summaryText.textContent = (cloud && cloud.label) || (connected ? 'متصل بسيرفر المغني السحابي' : 'انقطع الاتصال بسيرفر المغني السحابي');
+  }
+  if (iconBox) {
+    iconBox.style.background = connected ? 'rgba(16, 185, 129, 0.14)' : 'rgba(239, 68, 68, 0.14)';
+    iconBox.style.color = connected ? '#10b981' : '#ef4444';
+  }
+  if (badge) {
+    badge.textContent = connected ? 'متصل ⚡' : 'غير متصل ⚠️';
+    badge.style.color = connected ? '#10b981' : '#ef4444';
+    badge.style.background = connected ? 'rgba(16, 185, 129, 0.15)' : 'rgba(239, 68, 68, 0.14)';
+  }
+  if (stateEl) {
+    stateEl.textContent = connected ? 'متصل بسيرفر المغني السحابي ومستقر' : 'انقطع الاتصال بسيرفر المغني السحابي';
+    stateEl.style.color = connected ? '#10b981' : '#ef4444';
+  }
+  if (modeEl) {
+    modeEl.textContent = (cloud && cloud.mode_label) || '—';
+  }
+  if (latEl) {
+    latEl.textContent = connected && cloud && cloud.latency_ms ? `${cloud.latency_ms} مللي ثانية` : '—';
+  }
+  if (booksEl) {
+    const bks = Number((cloud && cloud.books_indexed) || 0);
+    booksEl.textContent = bks > 0 ? `${bks.toLocaleString('en-US')} كتاب` : '—';
+  }
+  if (errEl) {
+    if (!connected && cloud && cloud.error) {
+      errEl.style.display = 'block';
+      errEl.textContent = `تفاصيل الانقطاع: ${cloud.error}`;
+    } else {
+      errEl.style.display = 'none';
+      errEl.textContent = '';
+    }
+  }
+}
+
+window._applyCloudServerHealthIndicators = renderCloudServerCard;
+
 async function fetchServerHealth(showToast = false) {
   const refreshIcon = document.getElementById('serverRefreshIcon');
   if (refreshIcon) refreshIcon.style.animation = 'spin 0.8s linear infinite';
 
   try {
-    const res = await fetch('/api/system/resources');
+    const url = showToast ? '/api/system/resources?force=1' : '/api/system/resources';
+    const res = await fetch(url);
     if (!res.ok) throw new Error('تعذر جلب قراءات السيرفر');
     const data = await res.json();
 
-    // 1. تحديث النقطة النابضة في الترويسة
-    const pulseDot = document.getElementById('serverPulseDot');
-    const modalLiveDot = document.getElementById('modalLiveDot');
-    const summaryText = document.getElementById('serverHealthSummaryText');
-
-    if (pulseDot) {
-      pulseDot.className = 'status-pulse-dot status-' + (data.health_color || 'green');
-    }
-    if (modalLiveDot) {
-      modalLiveDot.style.backgroundColor = data.health_color === 'red' ? '#ef4444' : (data.health_color === 'yellow' ? '#f59e0b' : '#10b981');
-    }
-    if (summaryText) {
-      summaryText.textContent = data.health_label || 'السيرفر متصل ومستقر';
+    // 1. تحديث حالة الاتصال بسيرفر المغني السحابي والأيقونة العلوية
+    const cloud = data.cloud_server || {
+      connected: data.health_color === 'green',
+      color: data.health_color === 'green' ? 'green' : 'red',
+      label: data.health_label || (data.health_color === 'green' ? 'متصل بسيرفر المغني السحابي' : 'انقطع الاتصال بسيرفر المغني السحابي'),
+    };
+    renderCloudServerCard(cloud);
+    if (typeof window._syncRemoteShamelaCloudStatus === 'function') {
+      window._syncRemoteShamelaCloudStatus(cloud);
     }
 
     // 2. تحديث قراءات الرام (RAM)
@@ -4244,12 +4307,20 @@ async function fetchServerHealth(showToast = false) {
     if (showToast && typeof showAlertDialog === 'function') {
       showAlertDialog({
         title: 'تم تحديث القراءات',
-        message: 'تم جلب وتحديث مؤشرات موارد السيرفر الحية بنجاح.',
-        type: 'success'
+        message: cloud.connected
+          ? 'تم التحقق من الاتصال بسيرفر المغني السحابي وتحديث مؤشرات الموارد الحية بنجاح.'
+          : 'تم تحديث مؤشرات الموارد، لكن تعذر الاتصال بسيرفر المغني السحابي حاليًا.',
+        type: cloud.connected ? 'success' : 'warning'
       });
     }
   } catch (err) {
     console.warn('Server health check notice:', err);
+    renderCloudServerCard({
+      connected: false,
+      color: 'red',
+      label: 'انقطع الاتصال بسيرفر المغني',
+      error: (err && err.message) || 'تعذر الوصول إلى الخادم',
+    });
   } finally {
     if (refreshIcon) refreshIcon.style.animation = '';
   }
