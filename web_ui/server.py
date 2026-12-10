@@ -19177,9 +19177,12 @@ def _build_pre_research_benchmark(
                 f"أنت «وكيل المقارنة المرجعية — مهندس القدوة والبنش مارك» لفن: **{_disc_prof['ar']}** (Dedicated Reference Benchmark Specialist). لا تكتب بحثًا.\n"
                 "تملك سعة سياق واسعة جدًا وقوة ملاحظة عالية لاستيعاب كامل بنية المراجع القدوة وفهارسها ومسائلها الدقيقة.\n"
                 + (f"توجيه إضافي من العقد: {_ba_extra_sys[:600]}\n" if _ba_extra_sys else "")
-                + f"مهمتك قبل انطلاق فريق الوكلاء: استخلص من مادة المرجع القدوة (البنش مارك) المرفقة خريطة قياس محكمة **ملتزمة تمامًا بفن المشروع ({_disc_prof['ar']}) وحظر قلبها إلى أي فن آخر** بصيغة JSON صافية تضم:\n"
+                + f"مهمتك قبل انطلاق فريق الوكلاء: استخلص من مادة المرجع القدوة (البنش مارك) المرفقة خريطة قياس محكمة **ملتزمة تمامًا بفن المشروع ({_disc_prof['ar']}) وحظر قلبها إلى أي فن آخر** وفق أصول القياس المعلّل الثلاثة (تحديد الأصل، إبداء الجامع المنهجي، إلغاء الفارق الشكلي لمنع النسخ الأعمى للقشور) بصيغة JSON صافية تضم:\n"
                 '{\n'
                 f'  "plan_outline": "{_disc_prof["benchmark_plan_outline"]}",\n'
+                '  "analogical_asl": "وصف مختصر في جملة واحدة للبنية المنهجية التي قامت عليها القدوة (الأصل المرجعي)",\n'
+                '  "causal_jami": "إبداء الجامع (العلة المنهجية الحقيقية لتميّز القدوة التي يجب التقاطها ونقلها وحدها إلى البحث الجديد)",\n'
+                '  "surface_fariq_to_strip": "إلغاء الفارق (القشور الشكلية الخاصة بموضوع القدوة القديم ومفرداته وإطالاته التي يُمنع نقلها إلى المسألة الجديدة)",\n'
                 '  "sub_issues": ["كل فرع ومسألة فرعية أو طريق/علة/مبحث دقيق ورد في المرجع القدوة ويتصل بموضوع السؤال داخل هذا الفن"],\n'
                 '  "required_hadiths": ["ألفاظ قصيرة 2-4 كلمات لكل حديث محوري في المسألة"],\n'
                 '  "required_athars_salaf": ["ألفاظ قصيرة 2-4 كلمات لكل أثر سلف أو قول إمام/ناقد محوري"],\n'
@@ -37388,6 +37391,15 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 _mark("plan")
             elif _is_scoped_mcp_team and _benchmark_plan.get("plan_outline"):
                 _research_plan = str(_benchmark_plan.get("plan_outline") or "").strip()
+                _an_parts = []
+                if _benchmark_plan.get("analogical_asl"):
+                    _an_parts.append(f"• الأصل المرجعي (القدوة): {str(_benchmark_plan['analogical_asl']).strip()}")
+                if _benchmark_plan.get("causal_jami"):
+                    _an_parts.append(f"• الجامع المنهجي الواجب نقله (العلة): {str(_benchmark_plan['causal_jami']).strip()}")
+                if _benchmark_plan.get("surface_fariq_to_strip"):
+                    _an_parts.append(f"• الفارق الشكلي الواجب إلغاؤه (يُمنع نقله): {str(_benchmark_plan['surface_fariq_to_strip']).strip()}")
+                if _an_parts:
+                    _research_plan += "\n\n[ضبط محاكاة القدوة بالقياس المعلّل — منع النسخ الأعمى للقشور]:\n" + "\n".join(_an_parts)
                 _mark("plan")
 
         # دمج شواهد كافة الوكلاء في قائمة المراجع الموحدة (مع حارس الفترة الزمنية وتوحيد الطبعات وتوازن المصادر)
@@ -50983,7 +50995,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 "تحرير محل النزاع ومصفوفة المذاهب بالوفيات عبر madhhab_consensus_matrix وبداية المجتهد والأوسط والاستذكار وتوثيق دعاوى الإجماع",
                 "khilaf_debate",
                 kh_bks,
-                f"ابدأ بأداة `madhhab_consensus_matrix(issue=...)` لرصد أقوال السلف والمذاهب الأربعة والظاهرية مرتّبةً بوفيات الفقهاء في مصفوفة واحدة، ثم حرّر محل النزاع وأسباب الخلاف ومآخذ الاستدلال ومواضع الإجماع بدقة. {tarjih_note}{issue_ctx_line}",
+                f"ابدأ بأداة `madhhab_consensus_matrix(issue=...)` لرصد أقوال السلف والمذاهب الأربعة والظاهرية مرتّبةً بوفيات الفقهاء في مصفوفة واحدة، ثم حرّر محل النزاع وأسباب الخلاف ومآخذ الاستدلال ومواضع الإجماع بدقة، واضبط كل قياس أو إلحاق بـ(الأصل الموثّق من الشاملة، وإبداء الجامع المعلّل، واختبار الفارق المؤثّر/إلغاء الطردي) بتقديم مادة الدليل على القوالب الشكلية. {tarjih_note}{issue_ctx_line}",
                 override_rounds=2,
             )
         if _is_inter_enc:
@@ -51142,8 +51154,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     elif rtype == "usul":
         us_mut = _mcp_engineer_pick_books("usul_mutakallimin", death_max=death_max, time_scope=time_scope, limit=10)
         us_han = _mcp_engineer_pick_books("usul_hanafiyya", death_max=death_max, time_scope=time_scope, limit=8)
-        _add_worker("ag_usul_mutakallimin", "وكيل أصول الجمهور (مدرسة المتكلمين)", "تحرير المسألة الأصولية ومذاهب الجمهور عبر usul_furu_bridge والبحر المحيط والمحصول والموافقات والروضة", "analytical", us_mut, f"ابدأ بأداة `usul_furu_bridge(principle=...)` وحرّر المسألة الأصولية عند مدرسة المتكلمين (الجمهور) مرتّبًا بوفيات الأصوليين وميز الخلاف اللفظي من المعنوي وأورد الأدلة النقلية والعقلية واللغوية من كتب الأصول.{issue_ctx_line}")
-        _add_worker("ag_usul_hanafiyya", "وكيل أصول الحنفية (مدرسة الفقهاء وتخريج الفروع)", "تحرير المسألة الأصولية عند الحنفية عبر usul_furu_bridge وتخريج الفروع على الأصل", "khilaf_debate", us_han, f"استثمر محوري `usul_hanafiyya` و`applied_furu_branches` في `usul_furu_bridge` لتحرير المسألة عند الحنفية ومقارنتها بالجمهور وإبراز ثمرة الخلاف الأصولي وتخريج الفروع الفقهية المبنية عليه.{issue_ctx_line}")
+        _add_worker("ag_usul_mutakallimin", "وكيل أصول الجمهور (مدرسة المتكلمين)", "تحرير المسألة الأصولية ومذاهب الجمهور عبر usul_furu_bridge والبحر المحيط والمحصول والموافقات والروضة", "analytical", us_mut, f"ابدأ بأداة `usul_furu_bridge(principle=...)` وحرّر المسألة الأصولية عند مدرسة المتكلمين (الجمهور) مرتّبًا بوفيات الأصوليين وميز الخلاف اللفظي من المعنوي وأورد الأدلة النقلية والعقلية واللغوية من كتب الأصول، مع ضبط التخريج والقياس بـ(الأصل الموثّق، إبداء الجامع، واختبار الفارق المؤثّر/إلغاء الطردي).{issue_ctx_line}")
+        _add_worker("ag_usul_hanafiyya", "وكيل أصول الحنفية (مدرسة الفقهاء وتخريج الفروع)", "تحرير المسألة الأصولية عند الحنفية عبر usul_furu_bridge وتخريج الفروع على الأصل", "khilaf_debate", us_han, f"استثمر محوري `usul_furu_bridge` (`usul_hanafiyya` و`applied_furu_branches`) لتحرير المسألة عند الحنفية ومقارنتها بالجمهور وإبراز ثمرة الخلاف الأصولي وتخريج الفروع الفقهية المبنية عليه وفق القياس المعلّل الموثّق (الأصل ← الجامع ← اختبار الفارق).{issue_ctx_line}")
         if _is_inter_enc:
             us_inter_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10) + _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=6)
             _add_worker(
@@ -51251,7 +51263,18 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
 
     elif rtype == "fatawa":
         ft_bks = _mcp_engineer_pick_books("fatawa", death_max=death_max, time_scope=time_scope, limit=12) + _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=6)
-        _add_worker("ag_fatawa_main", "وكيل التكييف الفقهي والفتاوى والنوازل", "تكييف النازلة وتخريجها على أصول المذاهب وقواعدها عبر madhhab_consensus_matrix وusul_furu_bridge", "analytical", ft_bks, f"صوّر النازلة بدقة، واستعمل `madhhab_consensus_matrix` و`usul_furu_bridge` لتحرير تكييفها الفقهي وتخريجها على الأصول والفتاوى المعتبرة.{issue_ctx_line}")
+        _add_worker(
+            "ag_fatawa_main",
+            "وكيل التكييف الفقهي والفتاوى والنوازل (بالقياس التمثيلي الموثّق)",
+            "تكييف النازلة وتخريجها عبر madhhab_consensus_matrix وusul_furu_bridge وفق الأصول الثلاثة (الأصل الموثّق، إبداء الجامع، اختبار الفارق)",
+            "analytical",
+            ft_bks,
+            "صوّر النازلة بدقة واقعية، ثم طبّق حتميًا **بروتوكول القياس التمثيلي الموثَّق من الشاملة** (يُمنع الاستحضار من الذاكرة):\n"
+            "1) **استحضار الأصل الموثّق:** استخرج عبر `madhhab_consensus_matrix` و`usul_furu_bridge` نظيرين أو ثلاثة نظائر فقهية موثّقة من أمهات كتب المذاهب والفتاوى.\n"
+            "2) **إبداء الجامع (تحقيق المناط والعلة):** بيّن العلة الشرعية المشتركة التي بُني عليها حكم الأصل الموثّق وأثبت تحققها في النازلة الجديدة.\n"
+            "3) **إلغاء الفارق الشكلي وفحص الفارق المؤثّر:** استبعد الفوارق السطحية غير المؤثرة، وصرّح بأمانة إن وُجد **فارق مؤثّر** يمنع الإلحاق (القياس مع الفارق) ويوجب حكمًا مغايرًا."
+            + issue_ctx_line,
+        )
         if _is_inter_enc:
             _add_worker("ag_fatawa_interdisciplinary", "وكيل التقاطع العلمي والواقعي للنازلة", "استكشاف الجوانب اللغوية والتاريخية والطبية والاجتماعية للنازلة عبر interdisciplinary_radar وarabic_root_atlas", "analytical", ft_bks[:8], f"استعمل `interdisciplinary_radar` و`arabic_root_atlas` لتحرير المصطلح وتصوير النازلة في أبعادها العلمية والتاريخية واللغوية قبل تنزيل الحكم.{issue_ctx_line}", override_rounds=2)
 
@@ -51447,6 +51470,9 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         f"أنت «وكيل المقارنة المرجعية — مهندس القدوة والبنش مارك» لمشروع «{proj_title}».\n"
         f"• دورك الحصري قبل انطلاق الوكلاء: استيعاب كتب ومراجع القدوة المختارة (سواء التلقائية كالموسوعة الفقهية الكويتية للفقه، أو من الشاملة، أو من الإنترنت عبر تافيلي، أو من رفع الباحث) "
         f"لاستخلاص خطة البحث القياسية المحكمة، والفروع الدقيقة، والأحاديث والآثار والجذور والمراسي التراثية التي تضمن شمول البحث واتقانه دون تسرّب اسم المرجع الصامت في المتن.\n"
+        f"• ضابط القياس المعلّل لمحاكاة القدوة (منع النسخ الأعمى للقشور): فكّك القدوة حتميًا إلى ثلاثة عناصر صريحة: "
+        f"(1) **الأصل المرجعي** (بنية القدوة)، (2) **إبداء الجامع المنهجي** (السر الحقيقي لتفوّق القدوة الذي يُنقل وحده)، "
+        f"(3) **إلغاء الفارق الشكلي** (القشور والمفردات الخاصة بموضوع القدوة القديم التي يُمنع نقلها إلى البحث الجديد).\n"
         f"• السياق المتاح لك واسع ({rb_ctx:,} توكن) ودرجة التفكير ({rb_think}) لاستيعاب فهارس ومباحث الكتب القدوة بدقة متناهية."
     )
     ref_benchmark_agent = {
