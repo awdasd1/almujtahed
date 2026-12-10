@@ -305,19 +305,66 @@ class LibraryIndex:
             ids = [int(b) for b in book_ids][:2000]
             in_clause = f" AND book_id IN ({','.join('?' * len(ids))})"
             params_extra = ids
-        snip = f"snippet({table},0,'[',']','…',20)" if table == "pages_fts" else "text"
-        sql = (f"SELECT book_id, page_id, part, page_num, {snip}, bm25({table}) FROM {table} "
+        snip = f"snippet({table},0,'[',']','…',64)" if table == "pages_fts" else "text"
+        sql = (f"SELECT book_id, page_id, part, page_num, {snip}, bm25({table}), rowid FROM {table} "
                f"WHERE {table} MATCH ?{in_clause} ORDER BY bm25({table}) LIMIT ?") if table == "pages_fts" else \
               (f"SELECT book_id, page_id, NULL, NULL, text, bm25({table}) FROM {table} "
                f"WHERE {table} MATCH ?{in_clause} ORDER BY bm25({table}) LIMIT ?")
         hits = []
-        for con in self._cons():
+        for si, con in enumerate(self._cons()):
             try:
-                hits.extend(con.execute(sql, [match] + params_extra + [fetch]).fetchall())
+                rows = con.execute(sql, [match] + params_extra + [fetch]).fetchall()
+                if table == "pages_fts":
+                    hits.extend((*r[:6], si, r[6]) for r in rows)
+                else:
+                    hits.extend(rows)
             except Exception:
                 continue
         hits.sort(key=lambda r: r[5])
         return hits
+
+    def _expand_fts_snippet(self, full_txt: Optional[str], raw_snip: str, *, full_cap: int = 1400, win_before: int = 450, win_after: int = 750) -> str:
+        """توسيع مقتطف FTS5 من صف الفهرس نفسه بـ O(1) rowid بلا مسح جدول ولا فتح ملفات صفحات (v1.15.64):
+        إن كانت الصفحة قصيرة/متوسطة (≤ 1400 حرف) تُعاد كاملةً بلا بتر أبدًا (لئلا يُحذف عنوان الباب أو رقم الطبقة)،
+        وإن طالت تُؤخذ نافذة سياقية واسعة (1200 حرف) متمركزة حول موضع المطابقة."""
+        fallback = (raw_snip or "")[:1200]
+        if not full_txt:
+            return fallback
+        clean_full = re.sub(r"\s+", " ", full_txt).strip()
+        if len(clean_full) <= full_cap:
+            return clean_full
+        # تحديد موضع المطابقة داخل النص الكامل عبر أول قطعة صالحة من raw_snip
+        anchor_pos = -1
+        for frag in re.split(r"…+", raw_snip or ""):
+            frag_c = re.sub(r"[\[\]]", "", frag).strip()
+            frag_c = re.sub(r"\s+", " ", frag_c)
+            if len(frag_c) >= 8:
+                probe = frag_c[:40]
+                p = clean_full.find(probe)
+                if p >= 0:
+                    anchor_pos = p
+                    break
+                m_br = re.search(r"\[([^\]]{2,30})\]", frag)
+                if m_br:
+                    p2 = clean_full.find(m_br.group(1))
+                    if p2 >= 0:
+                        anchor_pos = p2
+                        break
+        if anchor_pos < 0:
+            return clean_full[: full_cap] + "…"
+        st = max(0, anchor_pos - win_before)
+        en = min(len(clean_full), anchor_pos + win_after)
+        if st > 0:
+            sp = clean_full.find(" ", st)
+            if 0 < sp - st < 25:
+                st = sp + 1
+        if en < len(clean_full):
+            sp = clean_full.rfind(" ", st, en)
+            if sp > st + 200:
+                en = sp
+        prefix = "…" if st > 0 else ""
+        suffix = "…" if en < len(clean_full) else ""
+        return f"{prefix}{clean_full[st:en].strip()}{suffix}"
 
     def _shape(self, rows, limit, death_max, death_min, categories, include_alive, boost_fn=None):
         out, seen = [], set()
@@ -329,17 +376,34 @@ class LibraryIndex:
             score = r[5] - (boost_fn(r) if boost_fn else 0.0)
             adj.append((score, r))
         adj.sort(key=lambda x: x[0])
+        cons = self._cons()
         for score, r in adj:
             key = (r[0], r[1])
             if key in seen:
                 continue
             seen.add(key)
             m = self.meta.get(r[0], {})
+            raw_s = r[4] or ""
+            full_txt = None
+            if len(r) >= 8 and r[6] is not None and r[7] is not None:
+                try:
+                    _row = cons[int(r[6])].execute(
+                        "SELECT text FROM pages_fts WHERE rowid=?", (int(r[7]),)
+                    ).fetchone()
+                    if _row:
+                        full_txt = _row[0]
+                except Exception:
+                    full_txt = None
+            snip_out = (
+                self._expand_fts_snippet(full_txt, raw_s)
+                if full_txt is not None
+                else raw_s[:1200]
+            )
             out.append({
                 "book_id": r[0], "title": m.get("title"), "author": m.get("author"),
                 "author_death_hijri": m.get("death"), "category": m.get("category"),
                 "part": r[2], "page_num": r[3], "page_id": r[1],
-                "snippet": (r[4] or "")[:400], "score": round(score, 3),
+                "snippet": snip_out, "score": round(score, 3),
             })
             if len(out) >= limit:
                 break

@@ -503,12 +503,14 @@ def _index_hit(entry, body, clean_q, q_words):
     if not matched:
         return None
     clean_plain = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", body)).strip()
-    snippet = clean_plain[:350]
-    if q_words:
+    snippet = clean_plain if len(clean_plain) <= 1400 else clean_plain[:1200]
+    if len(clean_plain) > 1400 and q_words:
         flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
         m = re.search(flex, clean_plain)
         if m:
-            snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+            st = max(0, m.start() - 450)
+            en = min(len(clean_plain), m.start() + 750)
+            snippet = ("…" if st > 0 else "") + clean_plain[st:en] + ("…" if en < len(clean_plain) else "")
     return {"part": entry["part"], "page_num": entry["page_num"],
             "seq": entry["seq"], "snippet": snippet}
 
@@ -2657,13 +2659,15 @@ def search_in_book(book: Any, query: str, limit: int = 10) -> Dict[str, Any]:
             return None
         clean_plain = re.sub(r"<[^>]+>", " ", body)
         clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
-        # مقتطف متمركز حول أول مطابقة (بتجاوز التشكيل) لا من أول الصفحة
-        snippet = clean_plain[:350]
-        if q_words:
+        # مقتطف واسع غير مبتور (كامل الصفحة إن كانت ≤ 1400 حرف، أو نافذة 1200 حرف متمركزة حول المطابقة — v1.15.64)
+        snippet = clean_plain if len(clean_plain) <= 1400 else clean_plain[:1200]
+        if len(clean_plain) > 1400 and q_words:
             flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
             m = re.search(flex, clean_plain)
             if m:
-                snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+                st = max(0, m.start() - 450)
+                en = min(len(clean_plain), m.start() + 750)
+                snippet = ("…" if st > 0 else "") + clean_plain[st:en] + ("…" if en < len(clean_plain) else "")
         return _enrich_hit(
             {"part": entry["part"], "page_num": entry["page_num"], "seq": entry["seq"], "snippet": snippet},
             entry,
@@ -2750,12 +2754,14 @@ def search_in_book_all_parts(book: Any, query: str, limit_per_part: int = 16, li
             return None
         clean_plain = re.sub(r"<[^>]+>", " ", body)
         clean_plain = re.sub(r"\s+", " ", clean_plain).strip()
-        snippet = clean_plain[:350]
-        if q_words:
+        snippet = clean_plain if len(clean_plain) <= 1400 else clean_plain[:1200]
+        if len(clean_plain) > 1400 and q_words:
             flex = "".join(re.escape(ch) + r"[ـً-ٰ]*" for ch in q_words[0] if not ch.isspace())
             m = re.search(flex, clean_plain)
             if m:
-                snippet = clean_plain[max(0, m.start() - 130): m.start() + 240]
+                st = max(0, m.start() - 450)
+                en = min(len(clean_plain), m.start() + 750)
+                snippet = ("…" if st > 0 else "") + clean_plain[st:en] + ("…" if en < len(clean_plain) else "")
         return {"part": entry.get("part"), "page_num": entry.get("page_num"),
                 "seq": entry.get("seq"), "snippet": snippet}
 
@@ -5487,7 +5493,7 @@ def search_toc_across_books(
                 "page_num": pnum_v,
                 "page_id": pid_v,
                 "score": sc,
-                "snippet": body_plain[:280],
+                "snippet": body_plain if len(body_plain) <= 1400 else (body_plain[:1200] + "…"),
                 "citation": cite_s,
             })
         return hits_out
