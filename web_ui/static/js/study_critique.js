@@ -1599,20 +1599,31 @@
 
     const tk = _themeTokens();
     const acc = tk.accent || '#B56A4C';
-    const dateStr = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    const now = new Date();
+    const dateStr = now.toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    let hijriStr = '';
+    try {
+      hijriStr = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', { day: 'numeric', month: 'long', year: 'numeric' }).format(now);
+    } catch (_) {
+      try {
+        hijriStr = new Intl.DateTimeFormat('ar-SA-u-ca-islamic', { day: 'numeric', month: 'long', year: 'numeric' }).format(now);
+      } catch (__) {}
+    }
+    const fullDateStr = hijriStr ? `${hijriStr} · الموافق ${dateStr}` : dateStr;
     const logoHtml = logoDataUrl
       ? `<div class="pdf-logo-wrap"><img class="pdf-brand-logo" src="${logoDataUrl}" alt="شعار المغني" /></div>`
       : '';
     return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
-      <title>دراسة ونقد — ${_esc(_scState.title || '')}</title>
+      <title>تقرير «دراسة ونقد» — ${_esc(_scState.title || '')}</title>
       <style>
         @page { size: A4; margin: 14mm; }
         body { font-family: 'Tajawal', 'Amiri', -apple-system, sans-serif; color: #1e293b; background: #fff; line-height: 1.75; font-size: 12.5px; direction: rtl; }
-        .pdf-banner { border-bottom: 3px solid ${acc}; padding-bottom: 12px; margin-bottom: 16px; text-align: center; }
-        .pdf-logo-wrap { display: flex; justify-content: center; align-items: center; margin-bottom: 8px; }
-        .pdf-brand-logo { height: 58px; max-width: 220px; width: auto; object-fit: contain; display: block; }
-        .pdf-banner h1 { margin: 0 0 5px; font-size: 19px; color: #0f172a; }
-        .pdf-banner p { margin: 0; font-size: 11.5px; color: #475569; }
+        .pdf-banner { display: flex; align-items: center; justify-content: flex-start; gap: 18px; border-bottom: 3px solid ${acc}; padding-bottom: 12px; margin-bottom: 16px; text-align: right; }
+        .pdf-logo-wrap { display: flex; align-items: center; justify-content: flex-start; flex-shrink: 0; }
+        .pdf-brand-logo { height: 76px; max-width: 260px; width: auto; object-fit: contain; display: block; }
+        .pdf-banner-text { flex: 1; min-width: 0; text-align: right; }
+        .pdf-banner h1 { margin: 0 0 5px; font-size: 20px; color: #0f172a; }
+        .pdf-banner p { margin: 0; font-size: 11.5px; color: #475569; line-height: 1.7; }
         .sc-verdict-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px; background: #f8fafc; margin-bottom: 14px; }
         .sc-verdict-title { margin: 4px 0 6px; font-size: 16px; color: #0f172a; }
         .sc-verdict-score-box { min-width: 110px; text-align: center; padding: 10px 14px; border-radius: 12px; background: ${acc}; color: #fff; }
@@ -1645,8 +1656,10 @@
       </style></head><body>
       <div class="pdf-banner">
         ${logoHtml}
-        <h1>تقرير «دراسة ونقد» — المغني</h1>
-        <p>${_esc(_scState.title || '')} · النطاق: ${_esc(_scState.scopeLabel || 'البحث كاملًا')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(dateStr)}</p>
+        <div class="pdf-banner-text">
+          <h1>تقرير «دراسة ونقد»</h1>
+          <p>${_esc(_scState.title || '')} · النطاق: ${_esc(_scState.scopeLabel || 'البحث كاملًا')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(fullDateStr)}</p>
+        </div>
       </div>
       ${clone.innerHTML}
     </body></html>`;

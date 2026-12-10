@@ -5261,11 +5261,16 @@ class McpSearchUpgradeTests(unittest.TestCase):
                 [],
             ),
         )
-        # 16) التحقق من تخطيط نافذة تحديثات تطبيق المغني الأفقي وانحناء 6px لحاوية الحالة (v1.15.87)
+        # 16) التحقق من تخطيط نافذة تحديثات تطبيق المغني الأفقي وانحناء 6px لحاوية الحالة + ترويسة تقرير PDF (v1.15.87–v1.15.88)
         self.assertIn(".modal-window.upd-modal-window", css_text)
         self.assertIn("#appUpdateModal .modal-body", css_text)
         self.assertIn("border-radius: 6px;", css_text)
         self.assertIn("flex-direction: row;", css_text)
+        self.assertIn("<h1>تقرير «دراسة ونقد»</h1>", sc_js)
+        self.assertNotIn("<h1>تقرير «دراسة ونقد» — المغني</h1>", sc_js)
+        self.assertIn("ar-SA-u-ca-islamic-umalqura", sc_js)
+        self.assertIn("height: 76px;", sc_js)
+        self.assertIn("pdf-banner-text", sc_js)
 
 
 if __name__ == "__main__":
