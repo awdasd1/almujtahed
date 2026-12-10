@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.77">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.82">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,10 +24,18 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.81 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.82 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
+                <button class="btn-icon header-notif-btn" id="appUpdateHeaderBtn" type="button" onclick="openAppUpdateModal()" title="التحقق من وجود نسخة جديدة للمغني" aria-label="تحديثات تطبيق المغني">
+                    <span class="header-notif-badge header-notif-badge-update" id="appUpdateBadge" hidden>جديد</span>
+                    <i data-lucide="download-cloud" class="icon" aria-hidden="true"></i>
+                </button>
+                <button class="btn-icon header-notif-btn" id="newModelsHeaderBtn" type="button" onclick="openNewModelsModal()" title="رادار النماذج الجديدة في OpenRouter" aria-label="النماذج الجديدة في OpenRouter">
+                    <span class="header-notif-badge header-notif-badge-models" id="newModelsBadge" hidden>0</span>
+                    <i data-lucide="sparkles" class="icon" aria-hidden="true"></i>
+                </button>
                 <button class="btn-icon" id="changelogBtn" type="button" onclick="openChangelogModal()" title="سجل التحديثات" aria-label="سجل التحديثات">
                     <i data-lucide="scroll-text" class="icon" aria-hidden="true"></i>
                 </button>
@@ -8469,6 +8477,107 @@
         </div>
     </div>
 
+    <!-- =======================================================================
+       نافذة تحديث تطبيق المغني (النسخة الحالية · النسخة الجديدة · التنزيل)
+       ======================================================================= -->
+    <div class="modal-overlay" id="appUpdateModal" onclick="if(event.target===this) closeAppUpdateModal()">
+        <div class="modal-window upd-modal-window" style="max-width: 540px; width: 94vw;">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-subtle); padding: 14px 20px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <div class="upd-modal-icon-box">
+                        <i data-lucide="download-cloud" class="icon" aria-hidden="true"></i>
+                    </div>
+                    <div>
+                        <div class="modal-title" style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-main);">تحديثات تطبيق المغني</div>
+                        <div style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">التحقق من أحدث إصدار على السيرفر الرسمي</div>
+                    </div>
+                </div>
+                <button class="btn-icon" type="button" onclick="closeAppUpdateModal()" title="إغلاق">
+                    <i data-lucide="x" class="icon" aria-hidden="true"></i>
+                </button>
+            </div>
+            <div class="modal-body" style="padding: 18px 20px 20px;">
+                <div style="text-align: center; margin-bottom: 14px;">
+                    <span class="upd-status-pill is-current" id="appUpdateStatusPill">جارٍ التحقق من السيرفر…</span>
+                </div>
+                <div class="upd-versions-grid">
+                    <div class="upd-version-card">
+                        <span class="upd-version-label">النسخة الحالية</span>
+                        <strong class="upd-version-num" id="appUpdateCurrentVer">—</strong>
+                    </div>
+                    <div class="upd-version-card is-latest">
+                        <span class="upd-version-label">النسخة الجديدة على السيرفر</span>
+                        <strong class="upd-version-num" id="appUpdateLatestVer">—</strong>
+                    </div>
+                </div>
+                <div class="upd-meta-line" id="appUpdateMetaLine"></div>
+
+                <div class="upd-actions-row">
+                    <button type="button" class="btn-secondary-action upd-action-btn" id="appUpdateChangelogLinkBtn" onclick="openAppUpdateChangelogPage()">
+                        <i data-lucide="external-link" class="icon" style="width:16px;height:16px;"></i>
+                        <span>التحديثات</span>
+                    </button>
+                    <button type="button" class="btn-flat-primary upd-action-btn" id="appUpdateDownloadBtn" onclick="startAppUpdateDownload()">
+                        <i data-lucide="download" class="icon" style="width:16px;height:16px;"></i>
+                        <span>تنزيل آخر نسخة</span>
+                    </button>
+                </div>
+
+                <!-- شريط تقدم التنزيل -->
+                <div class="upd-progress-wrap" id="appUpdateProgressWrap" hidden>
+                    <div class="upd-progress-head">
+                        <span id="appUpdateProgressText">⏳ جارٍ التنزيل…</span>
+                        <span id="appUpdateProgressSpeed" dir="ltr"></span>
+                    </div>
+                    <div class="upd-progress-track">
+                        <div class="upd-progress-bar" id="appUpdateProgressBar" style="width: 0%;"></div>
+                    </div>
+                </div>
+
+                <!-- طلب إعادة تشغيل التطبيق لتثبيت النسخة الجديدة -->
+                <div class="upd-restart-box" id="appUpdateRestartBox" hidden>
+                    <div class="upd-restart-title">🎉 النسخة الجديدة جاهزة للتثبيت</div>
+                    <p class="upd-restart-msg" id="appUpdateRestartMsg">يرجى إعادة تشغيل التطبيق الآن لتثبيت النسخة الجديدة وتفعيلها فورًا.</p>
+                    <button type="button" class="btn-flat-primary upd-restart-btn" id="appUpdateRestartBtn" onclick="applyAppUpdateAndRestart()">
+                        <i data-lucide="rotate-cw" class="icon" style="width:16px;height:16px;"></i>
+                        <span>إعادة تشغيل التطبيق لتحديث النسخة الجديدة</span>
+                    </button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <!-- =======================================================================
+       نافذة النماذج الجديدة في OpenRouter (بطاقات عمل النموذج قابلة للانزلاق)
+       ======================================================================= -->
+    <div class="modal-overlay" id="newModelsModal" onclick="if(event.target===this) closeNewModelsModal()">
+        <div class="modal-window new-models-modal-window" style="max-width: 680px; width: 95vw; max-height: 88vh; display: flex; flex-direction: column;">
+            <div class="modal-header" style="display: flex; justify-content: space-between; align-items: center; border-bottom: 1px solid var(--border-subtle); padding: 14px 20px;">
+                <div style="display: flex; align-items: center; gap: 10px;">
+                    <div class="upd-modal-icon-box">
+                        <i data-lucide="sparkles" class="icon" aria-hidden="true"></i>
+                    </div>
+                    <div>
+                        <div class="modal-title" style="margin: 0; font-size: 16px; font-weight: 700; color: var(--text-main);">النماذج الجديدة في OpenRouter</div>
+                        <div id="newModelsSubtitle" style="font-size: 12px; color: var(--text-muted); margin-top: 2px;">فحص تلقائي عند كل تشغيل وكل ساعتين</div>
+                    </div>
+                </div>
+                <div style="display: flex; align-items: center; gap: 8px;">
+                    <button type="button" class="btn-secondary-action" onclick="refreshNewModelsNow()" style="font-size: 12px; padding: 6px 11px; display: flex; align-items: center; gap: 5px;">
+                        <i data-lucide="refresh-cw" class="icon" id="newModelsRefreshIcon" style="width: 14px; height: 14px;"></i>
+                        <span>فحص الآن</span>
+                    </button>
+                    <button class="btn-icon" type="button" onclick="closeNewModelsModal()" title="إغلاق">
+                        <i data-lucide="x" class="icon" aria-hidden="true"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="modal-body" style="padding: 16px 20px; overflow: hidden; display: flex; flex-direction: column;">
+                <div class="new-models-scroll-list" id="newModelsScrollList"></div>
+            </div>
+        </div>
+    </div>
+
     <script src="/static/js/app.js?v=1.15.81"></script>
     <script src="/static/js/theme_design.js?v=1.10.983"></script>
     <script src="/static/js/search.js?v=1.15.50"></script>
@@ -8494,6 +8603,7 @@
     <script src="/static/js/study_critique.js?v=1.15.78"></script>
     <script src="/static/js/local_models.js?v=1.10.983"></script>
     <script src="/static/js/changelog.js?v=1.10.983"></script>
+    <script src="/static/js/updates_radar.js?v=1.15.82"></script>
 
     <script>
         window.refreshLucideIcons = function () {

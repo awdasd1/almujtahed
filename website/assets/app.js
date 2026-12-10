@@ -376,6 +376,13 @@
     initContactForm();
     renderInstallers();
     renderCounts();
+    var initTab = (location.hash || "").replace(/^#/, "").trim();
+    if (!initTab && typeof URLSearchParams !== "undefined") {
+      initTab = new URLSearchParams(location.search).get("tab") || "";
+    }
+    if (initTab === "downloads" || initTab === "about" || initTab === "news") {
+      showTab(initTab);
+    }
   }).catch(function () {
     if ($("whatsNew")) $("whatsNew").innerHTML = "<p class='muted'>تعذّر تحميل بيانات الموقع.</p>";
   });

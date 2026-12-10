@@ -14589,6 +14589,612 @@ async def test_remote_shamela_connection(payload: Dict[str, Any] = Body(default=
     )
 
 
+# =============================================================================
+# رادار تحديثات تطبيق المغني وتنزيل آخر نسخة (ماك / ويندوز) + إعادة التشغيل
+# =============================================================================
+ALMOGHNI_SITE_BASE = "https://almoghni.ai"
+ALMOGHNI_CATALOG_URL = f"{ALMOGHNI_SITE_BASE}/data/catalog.json"
+ALMOGHNI_DOWNLOADS_PAGE_URL = f"{ALMOGHNI_SITE_BASE}/#downloads"
+
+_APP_UPDATE_LOCK = threading.RLock()
+_APP_CATALOG_CACHE: Dict[str, Any] = {"ts": 0.0, "data": None}
+_APP_UPDATE_JOB: Dict[str, Any] = {
+    "status": "idle",  # idle | downloading | ready | error
+    "platform": "",
+    "version": "",
+    "download_url": "",
+    "filename": "",
+    "saved_path": "",
+    "downloaded_bytes": 0,
+    "total_bytes": 0,
+    "percent": 0.0,
+    "speed_mbps": 0.0,
+    "error": "",
+    "started_at": 0.0,
+    "finished_at": 0.0,
+}
+
+
+def _current_app_version() -> str:
+    """استخراج رقم النسخة الحالية من changes.md."""
+    try:
+        path = PACKAGE_ROOT / "changes.md"
+        if path.is_file():
+            txt = path.read_text(encoding="utf-8", errors="ignore")
+            m = re.search(r"^##\s+(\d+\.\d+(?:\.\d+)?)", txt, re.M)
+            if m:
+                return m.group(1).strip()
+    except Exception:
+        pass
+    return "1.0.0"
+
+
+def _parse_semver(v: str) -> Tuple[int, ...]:
+    nums = re.findall(r"\d+", str(v or ""))
+    if not nums:
+        return (0,)
+    return tuple(int(x) for x in nums[:4])
+
+
+def _detect_app_platform() -> Tuple[str, str]:
+    import platform as _plat
+    sys_name = (_plat.system() or "").lower()
+    if "darwin" in sys_name or "mac" in sys_name:
+        return "mac", "ماك (macOS)"
+    if "win" in sys_name:
+        return "win", "ويندوز (Windows)"
+    return "mac", "ماك (macOS)"
+
+
+def _fetch_remote_app_catalog(force: bool = False) -> Dict[str, Any]:
+    import requests as _req
+    now = time.monotonic()
+    with _APP_UPDATE_LOCK:
+        if not force and _APP_CATALOG_CACHE["data"] and (now - _APP_CATALOG_CACHE["ts"]) < 900.0:
+            return dict(_APP_CATALOG_CACHE["data"])
+    resp = _req.get(ALMOGHNI_CATALOG_URL, timeout=(4.0, 8.0))
+    resp.raise_for_status()
+    data = resp.json() if resp.content else {}
+    if not isinstance(data, dict):
+        data = {}
+    with _APP_UPDATE_LOCK:
+        _APP_CATALOG_CACHE["ts"] = time.monotonic()
+        _APP_CATALOG_CACHE["data"] = dict(data)
+    return data
+
+
+def _app_update_job_snapshot() -> Dict[str, Any]:
+    with _APP_UPDATE_LOCK:
+        j = dict(_APP_UPDATE_JOB)
+    j["downloaded_mb"] = round(float(j.get("downloaded_bytes") or 0) / (1024 * 1024), 2)
+    j["total_mb"] = round(float(j.get("total_bytes") or 0) / (1024 * 1024), 2)
+    return j
+
+
+def _check_app_update_sync(force: bool = False) -> Dict[str, Any]:
+    cur_ver = _current_app_version()
+    plat_key, plat_label = _detect_app_platform()
+    try:
+        catalog = _fetch_remote_app_catalog(force=force)
+    except Exception as exc:
+        return {
+            "ok": False,
+            "current_version": cur_ver,
+            "latest_version": cur_ver,
+            "has_update": False,
+            "platform": plat_key,
+            "platform_label": plat_label,
+            "downloads_page_url": ALMOGHNI_DOWNLOADS_PAGE_URL,
+            "download_job": _app_update_job_snapshot(),
+            "error": str(exc)[:200],
+        }
+    installers = catalog.get("installers") or []
+    picked = None
+    for it in installers:
+        if isinstance(it, dict) and str(it.get("key") or "").lower() == plat_key:
+            picked = it
+            break
+    if not picked and installers and isinstance(installers[0], dict):
+        picked = installers[0]
+    latest_ver = str((picked or {}).get("version") or cur_ver).strip()
+    rel_file = str((picked or {}).get("file") or (
+        "files/downloads/almoghni.dmg" if plat_key == "mac" else "files/downloads/almoghni.exe"
+    )).lstrip("/")
+    dl_url = rel_file if rel_file.startswith("http") else f"{ALMOGHNI_SITE_BASE}/{rel_file}"
+    has_update = _parse_semver(latest_ver) > _parse_semver(cur_ver)
+    return {
+        "ok": True,
+        "current_version": cur_ver,
+        "latest_version": latest_ver,
+        "has_update": has_update,
+        "platform": plat_key,
+        "platform_label": plat_label,
+        "installer_name": str((picked or {}).get("name") or ("المغني لماك" if plat_key == "mac" else "المغني لويندوز")),
+        "installer_file": Path(rel_file).name,
+        "download_url": dl_url,
+        "downloads_page_url": ALMOGHNI_DOWNLOADS_PAGE_URL,
+        "size": str((picked or {}).get("size") or ""),
+        "date": str((picked or {}).get("date") or ""),
+        "download_job": _app_update_job_snapshot(),
+    }
+
+
+def _app_update_download_worker(url: str, dest_path: Path, plat_key: str, version: str) -> None:
+    import requests as _req
+    tmp_path = dest_path.with_suffix(dest_path.suffix + ".part")
+    t0 = time.monotonic()
+    try:
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        with _req.get(url, stream=True, timeout=(10.0, 60.0)) as r:
+            r.raise_for_status()
+            total = int(r.headers.get("Content-Length") or 0)
+            with _APP_UPDATE_LOCK:
+                _APP_UPDATE_JOB["total_bytes"] = total
+            downloaded = 0
+            with open(tmp_path, "wb") as fh:
+                for chunk in r.iter_content(chunk_size=256 * 1024):
+                    if not chunk:
+                        continue
+                    fh.write(chunk)
+                    downloaded += len(chunk)
+                    elapsed = max(0.05, time.monotonic() - t0)
+                    pct = round((downloaded / total) * 100.0, 1) if total > 0 else 0.0
+                    speed = round((downloaded / (1024 * 1024)) / elapsed, 2)
+                    with _APP_UPDATE_LOCK:
+                        _APP_UPDATE_JOB["downloaded_bytes"] = downloaded
+                        _APP_UPDATE_JOB["percent"] = min(99.5, pct) if total > 0 else 0.0
+                        _APP_UPDATE_JOB["speed_mbps"] = speed
+        tmp_path.replace(dest_path)
+        with _APP_UPDATE_LOCK:
+            _APP_UPDATE_JOB["status"] = "ready"
+            _APP_UPDATE_JOB["percent"] = 100.0
+            _APP_UPDATE_JOB["saved_path"] = str(dest_path)
+            _APP_UPDATE_JOB["finished_at"] = time.time()
+            _APP_UPDATE_JOB["error"] = ""
+    except Exception as exc:
+        try:
+            if tmp_path.exists():
+                tmp_path.unlink()
+        except Exception:
+            pass
+        with _APP_UPDATE_LOCK:
+            _APP_UPDATE_JOB["status"] = "error"
+            _APP_UPDATE_JOB["error"] = f"تعذر تنزيل التحديث: {str(exc)[:200]}"
+            _APP_UPDATE_JOB["finished_at"] = time.time()
+
+
+@app.get("/api/app-update/check")
+async def api_app_update_check(force: int = 0):
+    """فحص توفر نسخة جديدة للمغني على السيرفر الرسمي ومقارنتها بالنسخة الحالية."""
+    return await asyncio.to_thread(_check_app_update_sync, force=bool(force))
+
+
+@app.post("/api/app-update/download")
+async def api_app_update_download():
+    """بدء تنزيل آخر نسخة متوافقة تلقائيًا مع نظام التشغيل (ماك أو ويندوز)."""
+    with _APP_UPDATE_LOCK:
+        if _APP_UPDATE_JOB.get("status") == "downloading":
+            return {"ok": True, "already_running": True, "download": _app_update_job_snapshot()}
+    info = await asyncio.to_thread(_check_app_update_sync, force=True)
+    if not info.get("ok") or not info.get("download_url"):
+        raise HTTPException(status_code=502, detail=info.get("error") or "تعذر تحديد رابط تنزيل أحدث نسخة.")
+    plat_key = info["platform"]
+    filename = info.get("installer_file") or ("almoghni.dmg" if plat_key == "mac" else "almoghni.exe")
+    downloads_dir = Path.home() / "Downloads"
+    dest_path = downloads_dir / filename
+    with _APP_UPDATE_LOCK:
+        _APP_UPDATE_JOB.update({
+            "status": "downloading",
+            "platform": plat_key,
+            "version": info.get("latest_version") or "",
+            "download_url": info["download_url"],
+            "filename": filename,
+            "saved_path": str(dest_path),
+            "downloaded_bytes": 0,
+            "total_bytes": 0,
+            "percent": 0.0,
+            "speed_mbps": 0.0,
+            "error": "",
+            "started_at": time.time(),
+            "finished_at": 0.0,
+        })
+    threading.Thread(
+        target=_app_update_download_worker,
+        args=(info["download_url"], dest_path, plat_key, info.get("latest_version") or ""),
+        name="almoghni-app-update-download",
+        daemon=True,
+    ).start()
+    return {"ok": True, "download": _app_update_job_snapshot()}
+
+
+@app.get("/api/app-update/download-status")
+async def api_app_update_download_status():
+    """متابعة شريط تقدم تنزيل آخر نسخة للمغني."""
+    return {"ok": True, "download": _app_update_job_snapshot()}
+
+
+@app.post("/api/app-update/apply-restart")
+async def api_app_update_apply_restart():
+    """تثبيت النسخة المنزّلة وإعادة تشغيل تطبيق المغني."""
+    import shlex as _shlex
+    import subprocess as _sp
+    snap = _app_update_job_snapshot()
+    saved = Path(snap.get("saved_path") or "")
+    plat_key = snap.get("platform") or _detect_app_platform()[0]
+    if snap.get("status") != "ready" or not saved.is_file():
+        raise HTTPException(status_code=400, detail="لم يكتمل تنزيل ملف التحديث بعد.")
+
+    cur_pid = os.getpid()
+    if plat_key == "mac":
+        # سكربت مستقل يركّب الحزمة الجديدة من DMG إلى /Applications ثم يعيد تشغيل المغني
+        script = f"""#!/bin/bash
+sleep 1.2
+DMG={_shlex.quote(str(saved))}
+MNT="$(mktemp -d /tmp/almoghni_upd_XXXXXX)"
+if hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$DMG"; then
+  APP_SRC="$(find "$MNT" -maxdepth 2 -name '*.app' -print -quit)"
+  if [ -n "$APP_SRC" ] && [ -w "/Applications" ]; then
+    rm -rf "/Applications/almoghni.app"
+    ditto "$APP_SRC" "/Applications/almoghni.app"
+    hdiutil detach -quiet "$MNT" || true
+    rmdir "$MNT" 2>/dev/null || true
+    kill -TERM {cur_pid} 2>/dev/null || true
+    sleep 1.5
+    open -n "/Applications/almoghni.app"
+    exit 0
+  fi
+  hdiutil detach -quiet "$MNT" || true
+fi
+rmdir "$MNT" 2>/dev/null || true
+open "$DMG"
+"""
+        upd_sh = Path("/tmp") / f"almoghni_apply_update_{cur_pid}.sh"
+        upd_sh.write_text(script, encoding="utf-8")
+        upd_sh.chmod(0o755)
+        _sp.Popen(["/bin/bash", str(upd_sh)], start_new_session=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        return {
+            "ok": True,
+            "platform": "mac",
+            "message": "جارٍ تثبيت النسخة الجديدة وإعادة تشغيل تطبيق المغني…",
+        }
+
+    # ويندوز: إطلاق المثبّت ثم إغلاق الخادم الحالي بأمان بعد 1.5 ثانية
+    creationflags = getattr(_sp, "DETACHED_PROCESS", 0) | getattr(_sp, "CREATE_NEW_PROCESS_GROUP", 0)
+    _sp.Popen([str(saved)], creationflags=creationflags, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+
+    def _delayed_exit():
+        time.sleep(1.5)
+        os._exit(0)
+
+    threading.Thread(target=_delayed_exit, daemon=True).start()
+    return {
+        "ok": True,
+        "platform": "win",
+        "message": "تم تشغيل مثبّت النسخة الجديدة وجارٍ إغلاق النسخة الحالية لإتمام التحديث…",
+    }
+
+
+# =============================================================================
+# رادار النماذج الجديدة في OpenRouter (فحص عند كل تشغيل وكل ساعتين)
+# =============================================================================
+OPENROUTER_SEEN_MODELS_PATH = BASE_DIR / "openrouter_seen_models.json"
+_NEW_MODELS_LOCK = threading.RLock()
+_NEW_MODELS_LAST_NET_CHECK: float = 0.0
+_NEW_MODELS_MIN_NET_GAP_SEC = 180.0  # منع تكرار نداء الشبكة في أقل من 3 دقائق إلا عند force=1
+
+_AR_PROVIDER_MAP: Dict[str, str] = {
+    "openai": "أوبن إيه آي",
+    "anthropic": "أنثروبيك",
+    "google": "جوجل",
+    "x-ai": "إكس إيه آي",
+    "xai": "إكس إيه آي",
+    "deepseek": "ديب سيك",
+    "meta-llama": "ميتا",
+    "meta": "ميتا",
+    "qwen": "كوين (علي بابا)",
+    "mistralai": "ميسترال",
+    "cohere": "كوهير",
+    "perplexity": "بيربلكسيتي",
+    "nvidia": "إنفيديا",
+    "moonshotai": "مون شوت",
+    "z-ai": "زيبو",
+    "zhipu": "زيبو",
+    "minimax": "ميني ماكس",
+    "xiaomi": "شاومي",
+    "bytedance": "بايت دانس",
+    "bytedance-seed": "بايت دانس",
+    "amazon": "أمازون",
+    "microsoft": "مايكروسوفت",
+    "alibaba": "علي بابا",
+    "stepfun": "ستيب فن",
+    "baidu": "بايدو",
+    "tencent": "تينسنت",
+    "ai21": "إيه آي 21",
+    "nousresearch": "نوس ريسيرش",
+    "allenai": "معهد ألين",
+    "ibm-granite": "آي بي إم",
+    "liquid": "ليكويد",
+    "arcee-ai": "آرسي",
+    "inception": "إنسبشن",
+    "rekaai": "ريكا",
+    "inflection": "إنفليكشن",
+    "openrouter": "أوبن راوتر",
+}
+
+_AR_QUALIFIER_MAP: List[Tuple[str, str]] = [
+    (r"\bPreview\b", "معاينة"),
+    (r"\bExperimental\b", "تجريبي"),
+    (r"\bThinking\b", "تفكير"),
+    (r"\bReasoning\b", "استدلال"),
+    (r"\bInstruct\b", "تعليمات"),
+    (r"\bCoder\b", "برمجة"),
+    (r"\bVision\b", "بصري"),
+    (r"\bFree\b", "مجاني"),
+    (r"\bFast\b", "سريع"),
+    (r"\bLite\b", "خفيف"),
+    (r"\bFlash\b", "فلاش"),
+    (r"\bMini\b", "ميني"),
+    (r"\bNano\b", "نانو"),
+    (r"\bPro\b", "برو"),
+    (r"\bMax\b", "ماكس"),
+    (r"\bUltra\b", "ألترا"),
+    (r"\bTurbo\b", "تيربو"),
+    (r"\bChat\b", "محادثة"),
+    (r"\bAudio\b", "صوتي"),
+    (r"\bImage\b", "صور"),
+    (r"\bVideo\b", "فيديو"),
+    (r"\bDeep Research\b", "بحث عميق"),
+]
+
+
+def _arabic_model_display_name(raw_name: str, model_id: str) -> str:
+    """توليد اسم عربي واضح ومقروء للنموذج من اسم المزود والنموذج."""
+    mid = str(model_id or "").strip()
+    prov_slug = mid.split("/", 1)[0].lower() if "/" in mid else ""
+    prov_ar = _AR_PROVIDER_MAP.get(prov_slug, "")
+    clean = str(raw_name or mid).strip()
+    # إذا كان الاسم يبدأ بـ «Provider: Model» نستبدل بادئة المزود بالعربية
+    if ":" in clean:
+        left, right = clean.split(":", 1)
+        left_low = left.strip().lower().replace(" ", "")
+        for k, v in _AR_PROVIDER_MAP.items():
+            if left_low == k.replace("-", "") or left.strip().lower() == k:
+                prov_ar = v
+                clean = right.strip()
+                break
+        else:
+            if prov_ar:
+                clean = right.strip()
+    for pat, repl in _AR_QUALIFIER_MAP:
+        clean = re.sub(pat, repl, clean, flags=re.I)
+    clean = re.sub(r"\s*\(مجاني\)\s*", " (مجاني)", clean).strip()
+    if prov_ar:
+        return f"نموذج {prov_ar} — {clean}"
+    return f"نموذج {clean}"
+
+
+def _load_seen_openrouter_state() -> Dict[str, Any]:
+    default = {
+        "initialized_at": 0.0,
+        "last_checked_at": 0.0,
+        "seen_ids": [],
+        "unseen_models": [],
+        "recent_models": [],
+    }
+    if not OPENROUTER_SEEN_MODELS_PATH.is_file():
+        return default
+    try:
+        data = json.loads(OPENROUTER_SEEN_MODELS_PATH.read_text(encoding="utf-8"))
+        if isinstance(data, dict):
+            default.update(data)
+    except Exception:
+        pass
+    return default
+
+
+def _save_seen_openrouter_state(state: Dict[str, Any]) -> None:
+    try:
+        OPENROUTER_SEEN_MODELS_PATH.parent.mkdir(parents=True, exist_ok=True)
+        OPENROUTER_SEEN_MODELS_PATH.write_text(
+            json.dumps(state, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as exc:
+        print(f"Could not save OpenRouter seen models state: {exc}")
+
+
+def _pack_openrouter_new_model(raw: Dict[str, Any], is_unseen: bool = True) -> Dict[str, Any]:
+    mid = str(raw.get("id") or "").strip()
+    name = str(raw.get("name") or mid).strip()
+    pricing = raw.get("pricing") or {}
+    try:
+        prompt_1m = round(float(pricing.get("prompt") or 0.0) * 1_000_000, 4)
+    except Exception:
+        prompt_1m = 0.0
+    try:
+        comp_1m = round(float(pricing.get("completion") or 0.0) * 1_000_000, 4)
+    except Exception:
+        comp_1m = 0.0
+    created_ts = int(raw.get("created") or 0)
+    arch = raw.get("architecture") or {}
+    return {
+        "id": mid,
+        "name": name,
+        "arabic_name": _arabic_model_display_name(name, mid),
+        "description_en": str(raw.get("description") or "").strip(),
+        "description_ar": str(openrouter_about_cache.get(mid) or "").strip(),
+        "context_length": int(raw.get("context_length") or 0),
+        "pricing": {
+            "prompt_per_1m": prompt_1m,
+            "completion_per_1m": comp_1m,
+        },
+        "input_modalities": list(arch.get("input_modalities") or ["text"]),
+        "output_modalities": list(arch.get("output_modalities") or ["text"]),
+        "created": created_ts,
+        "is_new": bool(is_unseen),
+        "detected_at": time.time(),
+    }
+
+
+def _check_openrouter_new_models_sync(api_key: str = "", force: bool = False) -> Dict[str, Any]:
+    """فحص قائمة OpenRouter الحية لاكتشاف النماذج الجديدة وحفظها بلا تكرار."""
+    global _NEW_MODELS_LAST_NET_CHECK
+    import requests as _req
+
+    with _NEW_MODELS_LOCK:
+        state = _load_seen_openrouter_state()
+        now_m = time.monotonic()
+        skip_net = (
+            not force
+            and bool(state.get("seen_ids"))
+            and _NEW_MODELS_LAST_NET_CHECK > 0
+            and (now_m - _NEW_MODELS_LAST_NET_CHECK) < _NEW_MODELS_MIN_NET_GAP_SEC
+        )
+
+    if skip_net:
+        # تحديث الوصف العربي المخبأ إن وُجد
+        for arr_key in ("unseen_models", "recent_models"):
+            for item in (state.get(arr_key) or []):
+                mid = item.get("id") or ""
+                if mid and not item.get("description_ar") and openrouter_about_cache.get(mid):
+                    item["description_ar"] = openrouter_about_cache[mid]
+        return {
+            "ok": True,
+            "unseen_count": len(state.get("unseen_models") or []),
+            "unseen_models": list(state.get("unseen_models") or []),
+            "recent_models": list(state.get("recent_models") or []),
+            "total_models": len(state.get("seen_ids") or []) + len(state.get("unseen_models") or []),
+            "last_checked_at": state.get("last_checked_at") or 0.0,
+            "check_interval_hours": 2,
+        }
+
+    headers = {
+        "Accept": "application/json",
+        "HTTP-Referer": "http://localhost:8085",
+        "X-Title": "Almoghni Sharia Engine",
+    }
+    if api_key:
+        headers["Authorization"] = f"Bearer {api_key}"
+
+    try:
+        resp = _req.get("https://openrouter.ai/api/v1/models", headers=headers, timeout=(6.0, 14.0))
+        resp.raise_for_status()
+        payload = resp.json() if resp.content else {}
+        raw_models = payload.get("data") if isinstance(payload, dict) else []
+        if not isinstance(raw_models, list):
+            raw_models = []
+    except Exception as exc:
+        with _NEW_MODELS_LOCK:
+            state = _load_seen_openrouter_state()
+        return {
+            "ok": False,
+            "error": f"تعذر فحص نماذج OpenRouter: {str(exc)[:180]}",
+            "unseen_count": len(state.get("unseen_models") or []),
+            "unseen_models": list(state.get("unseen_models") or []),
+            "recent_models": list(state.get("recent_models") or []),
+            "last_checked_at": state.get("last_checked_at") or 0.0,
+            "check_interval_hours": 2,
+        }
+
+    raw_by_id: Dict[str, Dict[str, Any]] = {}
+    for m in raw_models:
+        if isinstance(m, dict) and str(m.get("id") or "").strip():
+            raw_by_id[str(m["id"]).strip()] = m
+
+    now_ts = time.time()
+    with _NEW_MODELS_LOCK:
+        state = _load_seen_openrouter_state()
+        seen_set = set(str(x) for x in (state.get("seen_ids") or []) if x)
+        unseen_list: List[Dict[str, Any]] = [
+            x for x in (state.get("unseen_models") or []) if isinstance(x, dict) and x.get("id")
+        ]
+        unseen_ids = {str(x["id"]) for x in unseen_list}
+        recent_list: List[Dict[str, Any]] = [
+            x for x in (state.get("recent_models") or []) if isinstance(x, dict) and x.get("id")
+        ]
+
+        if not seen_set:
+            # التهيئة الأولى: تسجيل النماذج الحالية كأساس دون إغراق المستخدم بمئات الإشعارات،
+            # وحفظ أحدث 8 نماذج مضافة مؤخرًا في قائمة «أحدث النماذج»
+            seen_set = set(raw_by_id.keys())
+            sorted_latest = sorted(
+                raw_by_id.values(),
+                key=lambda x: int(x.get("created") or 0),
+                reverse=True,
+            )[:8]
+            recent_list = [_pack_openrouter_new_model(m, is_unseen=False) for m in sorted_latest]
+            state["initialized_at"] = now_ts
+        else:
+            newly_found: List[Dict[str, Any]] = []
+            for mid, raw_m in raw_by_id.items():
+                if mid not in seen_set and mid not in unseen_ids:
+                    newly_found.append(_pack_openrouter_new_model(raw_m, is_unseen=True))
+            if newly_found:
+                newly_found.sort(key=lambda x: int(x.get("created") or 0), reverse=True)
+                unseen_list = newly_found + unseen_list
+                # تحديث أحدث النماذج لتشمل المكتشفة حديثًا في المقدمة
+                existing_recent_ids = {str(x["id"]) for x in newly_found}
+                recent_list = newly_found + [r for r in recent_list if str(r.get("id")) not in existing_recent_ids]
+                recent_list = recent_list[:20]
+
+        # تحديث الوصف العربي المخبأ لكل عنصر
+        for arr in (unseen_list, recent_list):
+            for item in arr:
+                mid = str(item.get("id") or "")
+                if mid and openrouter_about_cache.get(mid):
+                    item["description_ar"] = openrouter_about_cache[mid]
+                if mid and not item.get("arabic_name"):
+                    item["arabic_name"] = _arabic_model_display_name(item.get("name") or mid, mid)
+
+        state["seen_ids"] = sorted(seen_set)
+        state["unseen_models"] = unseen_list[:40]
+        state["recent_models"] = recent_list[:20]
+        state["last_checked_at"] = now_ts
+        _save_seen_openrouter_state(state)
+        _NEW_MODELS_LAST_NET_CHECK = time.monotonic()
+
+    return {
+        "ok": True,
+        "unseen_count": len(state["unseen_models"]),
+        "unseen_models": list(state["unseen_models"]),
+        "recent_models": list(state["recent_models"]),
+        "total_models": len(raw_by_id),
+        "last_checked_at": now_ts,
+        "check_interval_hours": 2,
+    }
+
+
+@app.get("/api/openrouter/new-models")
+async def api_openrouter_new_models(request: Request, force: int = 0):
+    """فحص النماذج الجديدة في OpenRouter (عند كل تشغيل وكل ساعتين)."""
+    key = owner_openrouter_key(request, None) or ""
+    return await asyncio.to_thread(_check_openrouter_new_models_sync, key, bool(force))
+
+
+@app.post("/api/openrouter/new-models/mark-seen")
+async def api_openrouter_new_models_mark_seen():
+    """تعليم النماذج الجديدة كمقروءة فور ضغط الأيقونة وإخفاء شارة العدد مع إبقاء البطاقات للعرض."""
+    with _NEW_MODELS_LOCK:
+        state = _load_seen_openrouter_state()
+        seen_set = set(str(x) for x in (state.get("seen_ids") or []) if x)
+        unseen = [x for x in (state.get("unseen_models") or []) if isinstance(x, dict) and x.get("id")]
+        recent = [x for x in (state.get("recent_models") or []) if isinstance(x, dict) and x.get("id")]
+        moved_ids = set()
+        for item in unseen:
+            mid = str(item["id"])
+            seen_set.add(mid)
+            moved_ids.add(mid)
+        if unseen:
+            # إبقاء النماذج التي كانت جديدة في أعلى recent_models مع وسمها ليشاهدها المستخدم داخل النافذة
+            recent = unseen + [r for r in recent if str(r.get("id")) not in moved_ids]
+            recent = recent[:20]
+        state["seen_ids"] = sorted(seen_set)
+        state["unseen_models"] = []
+        state["recent_models"] = recent
+        _save_seen_openrouter_state(state)
+    return {"ok": True, "unseen_count": 0, "marked_count": len(unseen)}
+
+
 @app.post("/api/system/optimize")
 async def optimize_system_resources_endpoint():
     """تنظيف الكاش والذاكرة العشوائية لإنعاش السيرفر بعد ساعات العمل والبحث الطويل"""

@@ -47,6 +47,8 @@ rsync -a \
   --exclude 'web_ui/uploads/' \
   --exclude 'web_ui/app_memory.db' \
   --exclude 'web_ui/remote_shamela_config.json' \
+  --exclude 'web_ui/openrouter_seen_models.json' \
+  --exclude 'web_ui/model_about_ar_cache.json' \
   --exclude 'web_ui/bootstrap_status.json' \
   --exclude 'web_ui/init.log' \
   --exclude '__pycache__/' \

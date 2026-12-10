@@ -16348,3 +16348,250 @@ html[data-visual-lab="on"] .sc-stepper {
   border-style: solid;
   border-color: var(--lab-light-border);
 }
+
+/* ============================================================================
+   أيقونتا تحديثات المغني ورادار النماذج الجديدة في OpenRouter (v1.15.82)
+   ============================================================================ */
+.header-notif-btn {
+  position: relative !important;
+}
+.header-notif-badge {
+  position: absolute;
+  top: -3px;
+  right: -4px;
+  min-width: 18px;
+  height: 18px;
+  padding: 0 5px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 800;
+  line-height: 18px;
+  text-align: center;
+  color: #fff;
+  background: #dc2626;
+  box-shadow: 0 2px 6px rgba(220, 38, 38, 0.45);
+  pointer-events: none;
+  z-index: 2;
+}
+.header-notif-badge[hidden] {
+  display: none !important;
+}
+.header-notif-badge-update {
+  background: var(--accent-clay, #b85d3b);
+  box-shadow: 0 0 0 0 rgba(184, 93, 59, 0.55);
+  animation: pulse-notif-badge 2s infinite ease-in-out;
+}
+@keyframes pulse-notif-badge {
+  0% { transform: scale(0.95); }
+  50% { transform: scale(1.08); }
+  100% { transform: scale(0.95); }
+}
+
+.upd-modal-icon-box {
+  width: 38px;
+  height: 38px;
+  border-radius: 10px;
+  background: var(--accent-subtle, rgba(184, 93, 59, 0.12));
+  color: var(--accent-clay, #b85d3b);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+}
+.upd-status-pill {
+  display: inline-block;
+  padding: 5px 14px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.upd-status-pill.is-available {
+  background: var(--accent-subtle, rgba(184, 93, 59, 0.14));
+  color: var(--accent-clay, #b85d3b);
+  border: 1px solid var(--accent-clay, #b85d3b);
+}
+.upd-status-pill.is-current {
+  background: rgba(16, 185, 129, 0.13);
+  color: #0b6b43;
+}
+.upd-status-pill.is-warn {
+  background: rgba(239, 68, 68, 0.12);
+  color: #b42318;
+}
+.upd-versions-grid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 12px;
+  margin-bottom: 12px;
+}
+.upd-version-card {
+  background: var(--bg-card, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+  padding: 14px 12px;
+  text-align: center;
+}
+.upd-version-card.is-latest {
+  border-color: var(--accent-clay, #b85d3b);
+  background: var(--accent-subtle, rgba(184, 93, 59, 0.06));
+}
+.upd-version-label {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted);
+  margin-bottom: 6px;
+}
+.upd-version-num {
+  display: block;
+  font-size: 20px;
+  font-weight: 800;
+  color: var(--text-main);
+  direction: ltr;
+}
+.upd-meta-line {
+  font-size: 12px;
+  color: var(--text-muted);
+  text-align: center;
+  margin-bottom: 16px;
+  line-height: 1.7;
+}
+.upd-actions-row {
+  display: grid;
+  grid-template-columns: 1fr 1.35fr;
+  gap: 10px;
+}
+.upd-action-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 14px;
+  font-size: 13.5px;
+  font-weight: 700;
+  border-radius: var(--radius-md, 10px);
+}
+.upd-progress-wrap {
+  margin-top: 16px;
+  padding: 12px 14px;
+  background: var(--bg-card, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 10px);
+}
+.upd-progress-wrap[hidden] { display: none !important; }
+.upd-progress-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 8px;
+  font-size: 12.5px;
+  color: var(--text-main);
+  margin-bottom: 8px;
+}
+.upd-progress-track {
+  width: 100%;
+  height: 9px;
+  border-radius: 999px;
+  background: var(--bg-surface-elevated, rgba(0, 0, 0, 0.08));
+  overflow: hidden;
+}
+.upd-progress-bar {
+  height: 100%;
+  border-radius: 999px;
+  background: var(--btn-bg, var(--accent-clay, #b85d3b));
+  transition: width 0.25s ease;
+}
+.upd-restart-box {
+  margin-top: 14px;
+  padding: 14px 16px;
+  border-radius: var(--radius-md, 10px);
+  border: 1px solid rgba(16, 185, 129, 0.35);
+  background: rgba(16, 185, 129, 0.08);
+  text-align: center;
+}
+.upd-restart-box[hidden] { display: none !important; }
+.upd-restart-title {
+  font-size: 14px;
+  font-weight: 800;
+  color: #0b6b43;
+  margin-bottom: 5px;
+}
+.upd-restart-msg {
+  font-size: 12.5px;
+  color: var(--text-main);
+  margin: 0 0 12px;
+  line-height: 1.7;
+}
+.upd-restart-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 7px;
+  padding: 10px 18px;
+  font-size: 13.5px;
+  font-weight: 700;
+}
+
+/* نافذة بطاقات النماذج الجديدة (منزلقة للأسفل، مستنسخة من بطاقة عمل النموذج) */
+.new-models-scroll-list {
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  max-height: 68vh;
+  overflow-y: auto;
+  padding: 2px 4px 6px;
+  scrollbar-width: thin;
+  scrollbar-color: var(--accent-clay) transparent;
+}
+.new-models-scroll-list::-webkit-scrollbar { width: 6px; }
+.new-models-scroll-list::-webkit-scrollbar-thumb {
+  background: var(--accent-clay);
+  border-radius: 3px;
+}
+.new-model-work-card {
+  background-color: var(--bg-surface);
+  background-image: linear-gradient(var(--bg-canvas), var(--bg-canvas));
+  border: 1px solid var(--border-subtle);
+  border-radius: var(--radius-md, 12px);
+  padding: 15px 16px 13px;
+  box-shadow: 0 4px 16px rgba(28, 22, 16, 0.07);
+  text-align: right;
+  flex-shrink: 0;
+}
+.new-model-card-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 4px;
+}
+.new-model-card-tags {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+.new-model-fresh-tag {
+  font-size: 11px;
+  font-weight: 800;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--btn-bg, var(--accent-clay));
+  color: var(--btn-text, #fff);
+}
+.new-model-recent-tag {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--accent-subtle);
+  color: var(--accent-clay);
+}
+.new-model-date-tag {
+  font-size: 11px;
+  color: var(--text-muted);
+}
+.new-models-empty {
+  text-align: center;
+  padding: 28px 14px;
+  color: var(--text-muted);
+  font-size: 13.5px;
+}
