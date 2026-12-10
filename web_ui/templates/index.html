@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.73">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.74">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.73 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.74 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3169,6 +3169,29 @@
                         </div>
                     </div>
 
+                    <!-- نطاق الصفحات الموحد لجميع المصادر (البحث كاملًا / صفحة محددة / مدى من ص إلى ص) -->
+                    <div class="sc-scope-bar">
+                        <span class="sc-scope-title">📑 نطاق الدراسة والنقد:</span>
+                        <label class="sc-scope-opt">
+                            <input type="radio" name="scScopeMode" value="all" checked onchange="scScopeModeChanged()">
+                            <span>البحث/الكتاب كاملًا</span>
+                        </label>
+                        <label class="sc-scope-opt">
+                            <input type="radio" name="scScopeMode" value="page" onchange="scScopeModeChanged()">
+                            <span>صفحة محددة</span>
+                        </label>
+                        <label class="sc-scope-opt">
+                            <input type="radio" name="scScopeMode" value="range" onchange="scScopeModeChanged()">
+                            <span>مدى محدد (من ص إلى ص)</span>
+                        </label>
+                        <div class="sc-scope-inputs" id="scScopeInputsWrap" style="display:none;">
+                            <input type="number" id="scScopePageInput" min="1" placeholder="رقم الصفحة" style="display:none;width:115px;">
+                            <input type="number" id="scScopeFromInput" min="1" placeholder="من ص" style="display:none;width:95px;">
+                            <input type="number" id="scScopeToInput" min="1" placeholder="إلى ص" style="display:none;width:95px;">
+                            <input type="text" id="scScopeVolumeInput" placeholder="الجزء (اختياري)" style="width:115px;">
+                        </div>
+                    </div>
+
                     <div class="sc-src-switcher">
                         <button type="button" class="sc-src-pill is-active" data-src="shamela" onclick="scSelectSource('shamela')">📚 الشاملة (بحث عن الكتاب)</button>
                         <button type="button" class="sc-src-pill" data-src="web" onclick="scSelectSource('web')">🌐 الشبكة (عنوان البحث أو الكتاب)</button>
@@ -3178,21 +3201,9 @@
                     <!-- مصدر 1: الشاملة -->
                     <div class="sc-src-panel" id="scSourceBox_shamela">
                         <div class="sc-form-row">
-                            <div class="sc-field" style="flex:2 1 300px;">
+                            <div class="sc-field" style="flex:1 1 360px;">
                                 <label for="scShamelaSearchInput">ابحث في أمهات كتب الشاملة (بالاسم أو المؤلف أو #الرقم)</label>
                                 <input type="text" id="scShamelaSearchInput" placeholder="مثال: المغني، لسان العرب، شرح المعلقات، #1462…" oninput="scSearchShamela(this.value)">
-                            </div>
-                            <div class="sc-field" style="flex:0 1 95px;">
-                                <label for="scShamelaPart">الجزء (اختياري)</label>
-                                <input type="text" id="scShamelaPart" placeholder="1">
-                            </div>
-                            <div class="sc-field" style="flex:0 1 105px;">
-                                <label for="scShamelaFrom">من ص (اختياري)</label>
-                                <input type="number" id="scShamelaFrom" min="1" placeholder="1">
-                            </div>
-                            <div class="sc-field" style="flex:0 1 105px;">
-                                <label for="scShamelaTo">إلى ص (اختياري)</label>
-                                <input type="number" id="scShamelaTo" min="1" placeholder="90">
                             </div>
                         </div>
                         <div class="sc-shamela-results" id="scShamelaResults">
@@ -3287,6 +3298,7 @@
                     <div class="sc-card-head">
                         <h3>📊 النتيجة النقدية البصرية والتقرير المحكّم</h3>
                         <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                            <button type="button" class="btn-secondary-action" id="scSynthesizeBtn" onclick="scRunStep4Synthesize()" style="font-weight:700;">⚖️ دمج التعقب والتحكيم</button>
                             <button type="button" class="btn-secondary-action" onclick="scSaveCurrentStudy(false)" style="font-weight:700;">💾 حفظ في الجدول</button>
                             <button type="button" class="btn-primary-gradient" id="scExportPdfBtn" onclick="scExportPdf()" style="padding:8px 16px;font-weight:700;">📄 تصدير PDF</button>
                         </div>
@@ -3304,18 +3316,19 @@
                         <table class="sc-data-table">
                             <thead>
                                 <tr>
-                                    <th style="width:42px;">#</th>
+                                    <th style="width:40px;">#</th>
                                     <th>اسم البحث أو الكتاب</th>
-                                    <th style="width:115px;">المصدر</th>
-                                    <th style="width:130px;">التقييم الكلي</th>
-                                    <th style="width:105px;">التعقب العلمي</th>
-                                    <th style="width:115px;">التحكيم (الشاملة)</th>
-                                    <th style="width:125px;">التاريخ</th>
-                                    <th style="width:170px;">إجراءات</th>
+                                    <th style="width:105px;">المصدر</th>
+                                    <th style="width:118px;">النطاق</th>
+                                    <th style="width:128px;">التقييم النهائي</th>
+                                    <th style="width:92px;">التعقب</th>
+                                    <th style="width:110px;">التحكيم</th>
+                                    <th style="width:118px;">التاريخ</th>
+                                    <th style="width:165px;">إجراءات</th>
                                 </tr>
                             </thead>
                             <tbody id="scSavedTableBody">
-                                <tr><td colspan="8" class="sc-empty-cell">جارٍ تحميل الدراسات المحفوظة…</td></tr>
+                                <tr><td colspan="9" class="sc-empty-cell">جارٍ تحميل الدراسات المحفوظة…</td></tr>
                             </tbody>
                         </table>
                     </div>
@@ -8382,12 +8395,12 @@
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>
-    <script src="/static/js/harsh_referee_lab.js?v=1.15.71"></script>
+    <script src="/static/js/harsh_referee_lab.js?v=1.15.74"></script>
     <script src="/static/js/manuscript_engineer.js?v=1.15.55"></script>
     <script src="/static/js/manuscripts.js?v=1.15.55"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>
     <script src="/static/js/archive.js?v=1.10.983"></script>
-    <script src="/static/js/study_critique.js?v=1.15.73"></script>
+    <script src="/static/js/study_critique.js?v=1.15.74"></script>
     <script src="/static/js/local_models.js?v=1.10.983"></script>
     <script src="/static/js/changelog.js?v=1.10.983"></script>
 

@@ -55,6 +55,8 @@
       sourceType: 'shamela',
       sourceLabel: '',
       sourceMeta: {},
+      scopeMode: 'all',
+      scopeLabel: 'البحث كاملًا',
       discipline: 'auto',
       text: '',
       words: 0,
@@ -64,10 +66,78 @@
       webResults: [],
       critique: null,
       referee: null,
+      synthesis: null,
       overallScore: 0,
       grade: '',
       createdAt: null,
     };
+  }
+
+  function scScopeModeChanged() {
+    const mode = document.querySelector('input[name="scScopeMode"]:checked')?.value || 'all';
+    const wrap = document.getElementById('scScopeInputsWrap');
+    const pInp = document.getElementById('scScopePageInput');
+    const fInp = document.getElementById('scScopeFromInput');
+    const tInp = document.getElementById('scScopeToInput');
+    if (wrap) wrap.style.display = (mode === 'all') ? 'none' : 'inline-flex';
+    if (pInp) pInp.style.display = (mode === 'page') ? 'inline-block' : 'none';
+    if (fInp) fInp.style.display = (mode === 'range') ? 'inline-block' : 'none';
+    if (tInp) tInp.style.display = (mode === 'range') ? 'inline-block' : 'none';
+  }
+
+  function _readScopePayload() {
+    const mode = document.querySelector('input[name="scScopeMode"]:checked')?.value || 'all';
+    const volRaw = (document.getElementById('scScopeVolumeInput')?.value || '').trim();
+    const volNum = parseInt(volRaw, 10) || null;
+    const volPfx = volRaw ? `ج${volRaw} · ` : '';
+    if (mode === 'page') {
+      const pg = parseInt(document.getElementById('scScopePageInput')?.value || '', 10) || null;
+      if (!pg || pg < 1) {
+        return { mode: 'all', scope_page: null, scope_from: null, scope_to: null, scope_volume: volNum, part: volRaw || null, label: 'البحث كاملًا', invalid: 'يرجى إدخال رقم الصفحة المطلوبة.' };
+      }
+      return { mode: 'page', scope_page: pg, scope_from: pg, scope_to: pg, scope_volume: volNum, part: volRaw || null, label: `${volPfx}ص ${pg}` };
+    }
+    if (mode === 'range') {
+      const f = parseInt(document.getElementById('scScopeFromInput')?.value || '', 10) || null;
+      const t = parseInt(document.getElementById('scScopeToInput')?.value || '', 10) || null;
+      if (!f || f < 1) {
+        return { mode: 'all', scope_page: null, scope_from: null, scope_to: null, scope_volume: volNum, part: volRaw || null, label: 'البحث كاملًا', invalid: 'يرجى إدخال رقم صفحة البداية (من ص).' };
+      }
+      const hi = (t && t >= f) ? t : f;
+      const lbl = hi === f ? `${volPfx}ص ${f}` : `${volPfx}ص ${f}–${hi}`;
+      return { mode: 'range', scope_page: null, scope_from: f, scope_to: hi, scope_volume: volNum, part: volRaw || null, label: lbl };
+    }
+    return { mode: 'all', scope_page: null, scope_from: null, scope_to: null, scope_volume: null, part: null, label: 'البحث كاملًا' };
+  }
+
+  function _renderStampedMarkdownSafe(md) {
+    let src = String(md || '');
+    if (!src.trim()) return '';
+    // 1) فك backticks التي تلف وسوم cit-src أو cit-unresolved (يُصلح حتى التقارير المحفوظة قديمًا!)
+    src = src.replace(/`([^`\n]*<span\b[^`\n]*)`/gi, '$1');
+    // 2) تنظيف وسوم cit-unresolved المكسورة التي تحتوي بداخلها <span أخرى
+    src = src.replace(/<span\b[^>]*class="[^"]*cit-unresolved[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, (m, inner) => {
+      return inner.includes('<span') ? inner : m;
+    });
+    // 3) حماية جميع وسوم <span class="cit-src"> و<span class="cit-unresolved"> قبل marked.parse
+    const spans = [];
+    src = src.replace(/<span\b[^>]*class="[^"]*(?:cit-src|cit-unresolved)[^"]*"[^>]*>[\s\S]*?<\/span>/gi, (m) => {
+      const idx = spans.length;
+      spans.push(m);
+      return `@@SC_SPAN_${idx}@@`;
+    });
+    // 4) تنظيف أي بقايا وسوم span يتيمة أو مفتوحة بلا إغلاق
+    src = src.replace(/<\/?span\b[^>]*>/gi, '');
+    let out = '';
+    try {
+      if (typeof window.marked !== 'undefined' && typeof window.marked.parse === 'function') {
+        out = window.marked.parse(src);
+      }
+    } catch (_) {}
+    if (!out) {
+      out = `<div style="white-space:pre-wrap;line-height:1.9;">${_esc(src)}</div>`;
+    }
+    return out.replace(/@@SC_SPAN_(\d+)@@/g, (_, i) => spans[Number(i)] || '');
   }
 
   function _esc(s) {
@@ -211,7 +281,7 @@
           const ragTxt = _scState.sourceMeta && _scState.sourceMeta.rag_status === 'done'
             ? ` · 🧠 مضمّن دلاليًا (${_fmtInt(_scState.sourceMeta.rag_chunks || 0)} مقطعًا)`
             : (_scState.sourceType === 'shamela' ? ' · 📚 مباشر من الشاملة' : '');
-          metaEl.innerHTML = `<strong>${_esc(_scState.title || 'بدون عنوان')}</strong> · ${SOURCE_LABELS[_scState.sourceType] || ''} · ${_fmtInt(_scState.words)} كلمة${_scState.pages ? ` · ${_fmtInt(_scState.pages)} صفحة` : ''}${ragTxt}`;
+          metaEl.innerHTML = `<strong>${_esc(_scState.title || 'بدون عنوان')}</strong> · ${SOURCE_LABELS[_scState.sourceType] || ''} · <span class="sc-scope-pill">${_esc(_scState.scopeLabel || 'البحث كاملًا')}</span> · ${_fmtInt(_scState.words)} كلمة${_scState.pages ? ` · ${_fmtInt(_scState.pages)} صفحة` : ''}${ragTxt}`;
         }
       } else {
         readyCard.style.display = 'none';
@@ -296,26 +366,27 @@
       _toast('اختر كتابًا من نتائج بحث الشاملة أولًا.');
       return;
     }
+    const sc = _readScopePayload();
+    if (sc.invalid) { _toast(sc.invalid); return; }
     const btn = document.getElementById('scExtractShamelaBtn');
     const prog = document.getElementById('scStep1Progress');
     if (btn) btn.disabled = true;
     if (prog) {
       prog.style.display = 'block';
-      prog.innerHTML = '⏳ جارٍ استحضار فهرس الكتاب وصفحاته من المكتبة الشاملة…';
+      prog.innerHTML = `⏳ جارٍ استحضار فهرس الكتاب وصفحاته (${_esc(sc.label)}) من المكتبة الشاملة…`;
     }
     try {
-      const scopeFrom = parseInt(document.getElementById('scShamelaFrom')?.value || '', 10) || 0;
-      const scopeTo = parseInt(document.getElementById('scShamelaTo')?.value || '', 10) || 0;
-      const part = (document.getElementById('scShamelaPart')?.value || '').trim();
       const res = await fetch('/api/study-critique/extract-shamela', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           book_id: _scState.shamelaBook.book_id,
           title: _scState.shamelaBook.title,
-          scope_from: scopeFrom || null,
-          scope_to: scopeTo || null,
-          part: part || null,
+          scope_mode: sc.mode,
+          scope_page: sc.scope_page,
+          scope_from: sc.scope_from,
+          scope_to: sc.scope_to,
+          part: sc.part,
         }),
       });
       const data = await res.json();
@@ -324,6 +395,8 @@
       _scState.title = customTitle || data.title || _scState.shamelaBook.title;
       _scState.sourceType = 'shamela';
       _scState.sourceLabel = `${data.title} (#${data.book_id})`;
+      _scState.scopeMode = data.scope_mode || sc.mode;
+      _scState.scopeLabel = data.scope_label || sc.label;
       _scState.sourceMeta = {
         book_id: data.book_id,
         author: data.author || '',
@@ -336,7 +409,7 @@
       _scState.words = data.words || 0;
       _scState.pages = data.pages_read || 0;
       if (prog) {
-        prog.innerHTML = `✅ تم استحضار <strong>${_esc(data.title)}</strong> (${_fmtInt(data.pages_read)} صفحة · ${_fmtInt(data.words)} كلمة). جاهز للخطوة الثانية!`;
+        prog.innerHTML = `✅ تم استحضار <strong>${_esc(data.title)}</strong> · النطاق: <strong>${_esc(_scState.scopeLabel)}</strong> (${_fmtInt(data.pages_read)} صفحة · ${_fmtInt(data.words)} كلمة). جاهز للخطوة الثانية!`;
       }
       _updateStepper();
       _toast('📚 اكتمل استحضار الكتاب من الشاملة');
@@ -349,15 +422,16 @@
   }
 
   // ===================== التحويل التلقائي + التضمين الدلالي (للشبكة والتحميل) =====================
-  async function _pollConvertAndEmbed(docId, displayName) {
+  async function _pollConvertAndEmbed(docId, displayName, scopeOpt) {
     const prog = document.getElementById('scStep1Progress');
     const cfg = _getConversionConfig();
+    const sc = scopeOpt || _readScopePayload();
     const setProg = (html) => {
       if (prog) { prog.style.display = 'block'; prog.innerHTML = html; }
     };
 
     // 1) متابعة التحويل إلى نص عبر نموذج التحويل المحدد
-    setProg(`⏳ [1/2] جارٍ تحويل «${_esc(displayName)}» إلى نص (${cfg.ocrEngine === 'openrouter' && cfg.ocrModel ? _esc(_modelTitle(cfg.ocrModel)) : 'المحرك المحلي'})…`);
+    setProg(`⏳ [1/2] جارٍ تحويل «${_esc(displayName)}» (${_esc(sc.label || 'البحث كاملًا')}) إلى نص (${cfg.ocrEngine === 'openrouter' && cfg.ocrModel ? _esc(_modelTitle(cfg.ocrModel)) : 'المحرك المحلي'})…`);
     let meta = null;
     for (let i = 0; i < 600; i++) {
       await new Promise(r => setTimeout(r, 1200));
@@ -401,18 +475,25 @@
           setProg(`🧠 [2/2] جارٍ التضمين الدلالي: ${_fmtInt(rd)}${rt ? ` / ${_fmtInt(rt)} مقطعًا` : ''}…`);
         }
       }
-    } catch (_) {
-      // في حال عدم تفعيل التضمين نكمل بالنص المحوَّل دون تعطيل الباحث
-    }
+    } catch (_) {}
 
-    // 3) قراءة النص المحوَّل النهائي
-    const txtRes = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}`);
+    // 3) قراءة النص المحوَّل النهائي (مقصوصًا بالنطاق إن كان محددًا)
+    const qs = new URLSearchParams();
+    if (sc && sc.mode && sc.mode !== 'all') {
+      qs.set('scope_mode', sc.mode);
+      if (sc.scope_from) qs.set('scope_from', String(sc.scope_from));
+      if (sc.scope_to) qs.set('scope_to', String(sc.scope_to));
+      if (sc.scope_volume) qs.set('scope_volume', String(sc.scope_volume));
+    }
+    const txtRes = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}${qs.toString() ? '?' + qs.toString() : ''}`);
     const txtData = await txtRes.json();
     if (!txtRes.ok) throw new Error(txtData.detail || 'تعذر قراءة النص المحوَّل');
 
     const customTitle = (document.getElementById('scStudyTitleInput')?.value || '').trim();
     _scState.docId = docId;
     _scState.title = customTitle || txtData.name || displayName;
+    _scState.scopeMode = txtData.scope_mode || sc.mode || 'all';
+    _scState.scopeLabel = txtData.scope_label || sc.label || 'البحث كاملًا';
     _scState.text = txtData.text || '';
     _scState.words = txtData.words || 0;
     _scState.pages = txtData.pages || 0;
@@ -428,7 +509,7 @@
     const ragSummary = txtData.rag_status === 'done'
       ? ` + تم التضمين الدلالي (${_fmtInt(txtData.rag_chunks)} مقطعًا)`
       : ' (النص المحوَّل جاهز)';
-    setProg(`✅ اكتمل التحويل (${_fmtInt(txtData.pages)} صفحة · ${_fmtInt(txtData.words)} كلمة)${ragSummary}. جاهز للخطوة الثانية!`);
+    setProg(`✅ اكتمل التحويل · النطاق: <strong>${_esc(_scState.scopeLabel)}</strong> (${_fmtInt(txtData.pages)} صفحة · ${_fmtInt(txtData.words)} كلمة)${ragSummary}. جاهز للخطوة الثانية!`);
     _updateStepper();
   }
 
@@ -453,6 +534,8 @@
         : '🔎 جارٍ البحث في الشبكة عن البحث/الكتاب…';
     }
     try {
+      const sc = _readScopePayload();
+      if (sc.invalid) { _toast(sc.invalid); if (btn) btn.disabled = false; return; }
       const customName = (document.getElementById('scStudyTitleInput')?.value || '').trim();
       const res = await fetch('/api/study-critique/web-acquire', {
         method: 'POST',
@@ -462,6 +545,10 @@
           name: customName,
           ocr_engine: cfg.ocrEngine,
           ocr_model: cfg.ocrModel,
+          scope_mode: sc.mode,
+          scope_from: sc.scope_from,
+          scope_to: sc.scope_to,
+          scope_volume: sc.scope_volume,
         }),
       });
       const data = await res.json();
@@ -470,7 +557,7 @@
       if (data.mode === 'doc' && data.id) {
         _scState.sourceType = 'web';
         _scState.sourceLabel = q.slice(0, 120);
-        await _pollConvertAndEmbed(data.id, data.name || customName || 'مصدر شبكي');
+        await _pollConvertAndEmbed(data.id, data.name || customName || 'مصدر شبكي', sc);
         _toast('🌐 اكتمل سحب المصدر الشبكي وتحويله وتضمينه');
       } else {
         const items = data.results || [];
@@ -530,10 +617,19 @@
 
   async function scPickExistingDoc(docId) {
     if (!docId) return;
+    const sc = _readScopePayload();
+    if (sc.invalid) { _toast(sc.invalid); return; }
     const prog = document.getElementById('scStep1Progress');
     try {
-      if (prog) { prog.style.display = 'block'; prog.innerHTML = '⏳ جارٍ تحميل النص المحوَّل للوثيقة المختارة…'; }
-      const res = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}`);
+      if (prog) { prog.style.display = 'block'; prog.innerHTML = `⏳ جارٍ تحميل النص المحوَّل للوثيقة (${_esc(sc.label)})…`; }
+      const qs = new URLSearchParams();
+      if (sc.mode !== 'all') {
+        qs.set('scope_mode', sc.mode);
+        if (sc.scope_from) qs.set('scope_from', String(sc.scope_from));
+        if (sc.scope_to) qs.set('scope_to', String(sc.scope_to));
+        if (sc.scope_volume) qs.set('scope_volume', String(sc.scope_volume));
+      }
+      const res = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}${qs.toString() ? '?' + qs.toString() : ''}`);
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'تعذر قراءة الوثيقة');
       const titleInp = document.getElementById('scStudyTitleInput');
@@ -542,6 +638,8 @@
       _scState.title = (titleInp?.value || '').trim() || data.name || 'وثيقة محفوظة';
       _scState.sourceType = 'upload';
       _scState.sourceLabel = data.name || 'وثيقة محفوظة';
+      _scState.scopeMode = data.scope_mode || sc.mode;
+      _scState.scopeLabel = data.scope_label || sc.label;
       _scState.text = data.text || '';
       _scState.words = data.words || 0;
       _scState.pages = data.pages || 0;
@@ -553,11 +651,10 @@
         rag_chunks: data.rag_chunks,
         rag_model: data.rag_model,
       };
-      // إن لم تكن الوثيقة مضمّنة بعد نُشغّل التضمين تلقائيًا
       if (data.rag_status !== 'done') {
-        await _pollConvertAndEmbed(docId, _scState.title);
+        await _pollConvertAndEmbed(docId, _scState.title, sc);
       } else {
-        if (prog) prog.innerHTML = `✅ الوثيقة جاهزة (${_fmtInt(data.pages)} صفحة · ${_fmtInt(data.words)} كلمة · 🧠 مضمّنة دلاليًا بـ ${_fmtInt(data.rag_chunks)} مقطعًا).`;
+        if (prog) prog.innerHTML = `✅ الوثيقة جاهزة · النطاق: <strong>${_esc(_scState.scopeLabel)}</strong> (${_fmtInt(data.pages)} صفحة · ${_fmtInt(data.words)} كلمة · 🧠 مضمّنة دلاليًا بـ ${_fmtInt(data.rag_chunks)} مقطعًا).`;
         _updateStepper();
       }
       _toast('📄 تم ربط الوثيقة بنجاح');
@@ -573,11 +670,13 @@
       _toast('اختر ملفًا واحدًا على الأقل (PDF أو Word أو TXT أو صور).');
       return;
     }
+    const sc = _readScopePayload();
+    if (sc.invalid) { _toast(sc.invalid); return; }
     const btn = document.getElementById('scUploadGoBtn');
     const prog = document.getElementById('scStep1Progress');
     const cfg = _getConversionConfig();
     if (btn) btn.disabled = true;
-    if (prog) { prog.style.display = 'block'; prog.innerHTML = '📤 جارٍ رفع الملف وبدء التحويل…'; }
+    if (prog) { prog.style.display = 'block'; prog.innerHTML = `📤 جارٍ رفع الملف وبدء التحويل (${_esc(sc.label)})…`; }
     try {
       const form = new FormData();
       files.forEach(f => form.append('files', f));
@@ -586,6 +685,10 @@
       form.append('dpi', '150');
       form.append('ocr_engine', cfg.ocrEngine);
       if (cfg.ocrModel) form.append('ocr_model', cfg.ocrModel);
+      form.append('scope_mode', sc.mode);
+      if (sc.scope_volume) form.append('scope_volume', String(sc.scope_volume));
+      if (sc.scope_from) form.append('scope_from', String(sc.scope_from));
+      if (sc.scope_to) form.append('scope_to', String(sc.scope_to));
 
       const res = await fetch('/api/study-critique/upload', { method: 'POST', body: form });
       const data = await res.json();
@@ -595,7 +698,7 @@
       if (!customTitle && document.getElementById('scStudyTitleInput')) {
         document.getElementById('scStudyTitleInput').value = data.name || '';
       }
-      await _pollConvertAndEmbed(data.id, data.name || files[0].name);
+      await _pollConvertAndEmbed(data.id, data.name || files[0].name, sc);
       _loadExistingDocsSelect();
       _toast('✅ اكتمل الرفع والتحويل والتضمين الدلالي');
     } catch (err) {
@@ -710,10 +813,15 @@
       if (statusEl) {
         statusEl.innerHTML = `✅ اكتمل التحقق والتحكيم في ${_esc(data.elapsed_sec)}ث · فُحصت ${_fmtInt(data.draft_citations_verified || 0)} صفحة محالة + ${_fmtInt(data.sources_checked || 0)} شاهدًا · ${_arNum(data.mcp_rounds || 0)} جولات MCP · ${_arNum((data.actionable_items || []).length)} بندًا نقديًا`;
       }
-      _renderResultDashboard();
-      await scSaveCurrentStudy(true);
+      if (_scState.critique) {
+        if (statusEl) statusEl.innerHTML += '<br>⚖️ جارٍ دمج التعقب العلمي والتحقق والتحكيم في النتيجة النهائية الموحدة…';
+        await scRunStep4Synthesize(true);
+      } else {
+        _renderResultDashboard();
+        await scSaveCurrentStudy(true);
+      }
       scGoToStep(4);
-      _toast('⚔️ اكتملت الخطوة الثالثة وحُفظت الدراسة في الجدول!');
+      _toast('⚔️ اكتمل التحقق والتحكيم وصيغت النتيجة النهائية المدمجة وحُفظت في الجدول!');
       return true;
     } catch (err) {
       if (statusEl) statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
@@ -732,23 +840,64 @@
     await scRunStep3Referee();
   }
 
+  async function scRunStep4Synthesize(silent) {
+    if (!_scState.critique && !_scState.referee) {
+      if (!silent) _toast('شغّل التعقب العلمي والتحقق والتحكيم أولًا.');
+      return false;
+    }
+    const btn = document.getElementById('scSynthesizeBtn');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ دمج النتيجة النهائية…'; }
+    try {
+      const model = document.getElementById('scRefereeModelSelect')?.value
+        || document.getElementById('scCritiqueModelSelect')?.value
+        || 'google/gemini-4-neon';
+      const res = await fetch('/api/study-critique/synthesize', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: _scState.title,
+          scope_label: _scState.scopeLabel || 'البحث كاملًا',
+          source_label: _scState.sourceLabel || '',
+          critique: _scState.critique || {},
+          referee: _scState.referee || {},
+          model,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'تعذر دمج النتيجة النهائية');
+      _scState.synthesis = data;
+      _renderResultDashboard();
+      await scSaveCurrentStudy(true);
+      if (!silent) _toast('🏆 تم توليد النتيجة النهائية المدمجة وحفظها');
+      return true;
+    } catch (err) {
+      if (!silent) _toast(err.message || 'تعذر دمج النتيجة النهائية');
+      return false;
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig || '⚖️ دمج التعقب والتحكيم'; }
+    }
+  }
+
   // ===================== حساب الدرجة المدمجة وبناء لوحة النتيجة البصرية =====================
   function _computeCombinedMetrics() {
     const crit = _scState.critique;
     const ref = _scState.referee;
+    const syn = _scState.synthesis;
     const critScore = crit ? Number(crit.scientific_score || 0) : null;
     const items = (ref && Array.isArray(ref.actionable_items)) ? ref.actionable_items : [];
     const highCnt = items.filter(x => String(x.severity || '').includes('عالي')).length;
     const medCnt = items.filter(x => String(x.severity || '').includes('متوسط')).length;
     const lowCnt = Math.max(0, items.length - highCnt - medCnt);
 
-    // درجة سلامة التحكيم أمام الشاملة (100 ناقصًا خصمًا عادلًا على الأخطاء الحرجة والمتوسطة)
     const refScore = ref
       ? Math.max(25, Math.min(100, 100 - highCnt * 8 - medCnt * 3 - lowCnt * 1))
       : null;
 
     let overall = 0;
-    if (critScore != null && refScore != null) {
+    if (syn && Number.isFinite(Number(syn.final_score)) && Number(syn.final_score) > 0) {
+      overall = Math.round(Number(syn.final_score));
+    } else if (critScore != null && refScore != null) {
       overall = Math.round(critScore * 0.62 + refScore * 0.38);
     } else if (critScore != null) {
       overall = critScore;
@@ -786,41 +935,88 @@
       ? `<ul class="sc-bullet-list ${cls || ''}">${arr.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`
       : '<div class="sc-muted-hint">لا توجد عناصر مسجّلة في هذا المحور.</div>';
 
-    // تقرير التحقق والتحكيم بالماركداون المختوم
-    let refHtml = '';
-    if (ref.report_markdown) {
-      try {
-        refHtml = (typeof marked !== 'undefined' && typeof marked.parse === 'function')
-          ? marked.parse(ref.report_markdown)
-          : `<pre style="white-space:pre-wrap;">${_esc(ref.report_markdown)}</pre>`;
-      } catch (_) {
-        refHtml = `<pre style="white-space:pre-wrap;">${_esc(ref.report_markdown)}</pre>`;
-      }
+    // تقرير التحقق والتحكيم بالماركداون المختوم (مع حماية وسوم cit-src من marked.parse)
+    const refHtml = ref.report_markdown ? _renderStampedMarkdownSafe(ref.report_markdown) : '';
+
+    // لوحة النتيجة النهائية المدمجة (التعقب العلمي + التحقق والتحكيم)
+    const syn = _scState.synthesis || null;
+    let synthesisHtml = '';
+    if (syn && (syn.integrated_summary || syn.final_decision)) {
+      const decCls = m.overall >= 78 ? '' : (m.overall >= 60 ? 'is-mid' : 'is-weak');
+      const fixRows = (syn.priority_fixes || []).map((fx, i) => {
+        const scCls = String(fx.priority || '').includes('عالي') ? 'is-high' : (String(fx.priority || '').includes('متوسط') ? 'is-med' : 'is-low');
+        return `<tr>
+          <td>${_arNum(i + 1)}</td>
+          <td><span class="sc-sev-chip ${scCls}">${_esc(fx.priority || 'عالي')}</span></td>
+          <td><span class="sc-src-origin-chip">${_esc(fx.source_tag || 'التعقب + الشاملة')}</span></td>
+          <td><strong>${_esc(fx.area || '')}:</strong> ${_esc(fx.action || '')}</td>
+        </tr>`;
+      }).join('');
+      synthesisHtml = `
+      <div class="sc-synthesis-box">
+        <div class="sc-synthesis-head">
+          <h4>🏆 النتيجة النهائية المدمجة (دمج التعقب العلمي + التحقق والتحكيم أمام الشاملة)</h4>
+          ${syn.final_decision ? `<span class="sc-decision-pill ${decCls}">${_esc(syn.final_decision)}</span>` : ''}
+        </div>
+        ${syn.integrated_summary ? `<p class="sc-synthesis-summary">${_esc(syn.integrated_summary)}</p>` : ''}
+        <div class="sc-detail-grid" style="margin-bottom:10px;">
+          <div class="sc-detail-card is-attr">
+            <h4>🤝 مواضع التوافق المؤكَّدة بين التعقب وفحص الشاملة</h4>
+            ${bulletsHtml(syn.convergence_points)}
+          </div>
+          <div class="sc-detail-card is-strength">
+            <h4>🌟 المزايا العلمية الثابتة بعد المحاكمة المزدوجة</h4>
+            ${bulletsHtml(syn.preserved_merits)}
+          </div>
+        </div>
+        ${fixRows ? `
+        <div style="margin-top:8px;">
+          <div style="font-weight:800;font-size:13px;margin-bottom:6px;">🎯 خارطة أولويات الإصلاح الموحّدة (مرتّبة بالأخطر أولًا بلا تكرار)</div>
+          <div class="sc-table-wrap">
+            <table class="sc-data-table">
+              <thead>
+                <tr>
+                  <th style="width:40px;">#</th>
+                  <th style="width:80px;">الأولوية</th>
+                  <th style="width:140px;">المصدر</th>
+                  <th>الإجراء التصويبي المطلوب</th>
+                </tr>
+              </thead>
+              <tbody>${fixRows}</tbody>
+            </table>
+          </div>
+        </div>` : ''}
+        ${syn.verdict_for_reader ? `<div class="sc-reader-box"><strong>📌 التوصية النهائية للقارئ والباحث:</strong> ${_esc(syn.verdict_for_reader)}</div>` : ''}
+      </div>`;
     }
 
     const itemsRows = (m.items || []).map((it, idx) => {
       const cm = CAT_META[it.category] || { label: it.category || 'ملاحظة', color: COLOR_SLATE };
       const sevCls = String(it.severity || '').includes('عالي') ? 'is-high' : (String(it.severity || '').includes('متوسط') ? 'is-med' : 'is-low');
+      const cleanTitle = String(it.title || '').replace(/`/g, '').replace(/\*\*/g, '');
+      const cleanDir = String(it.directive || '').replace(/`/g, '').replace(/\*\*/g, '');
       return `<tr>
         <td>${_arNum(idx + 1)}</td>
         <td><span class="sc-cat-chip" style="background:${cm.color}18;color:${cm.color};border-color:${cm.color}44;">${_esc(cm.label)}</span></td>
         <td><span class="sc-sev-chip ${sevCls}">${_esc(it.severity || 'متوسط')}</span></td>
-        <td><strong>${_esc(it.title || '')}</strong><div class="sc-item-dir">${_esc(it.directive || '')}</div></td>
+        <td><strong>${_esc(cleanTitle)}</strong><div class="sc-item-dir">${_esc(cleanDir)}</div></td>
       </tr>`;
     }).join('');
 
     body.innerHTML = `
       <div class="sc-verdict-hero">
         <div class="sc-verdict-left">
-          <div class="sc-verdict-kicker">${SOURCE_LABELS[_scState.sourceType] || '📚 دراسة'} · ${_esc(_scState.sourceLabel || '')}</div>
+          <div class="sc-verdict-kicker">${SOURCE_LABELS[_scState.sourceType] || '📚 دراسة'} · ${_esc(_scState.sourceLabel || '')} · <span class="sc-scope-pill">${_esc(_scState.scopeLabel || 'البحث كاملًا')}</span></div>
           <h3 class="sc-verdict-title">${_esc(_scState.title || 'دراسة ونقد')}</h3>
-          <p class="sc-verdict-text">${_esc(crit.summary_executive || crit.verdict || 'اكتمل التحكيم النقدي والفحص أمام أمهات الشاملة.')}</p>
+          <p class="sc-verdict-text">${_esc((syn && syn.verdict_for_reader) || crit.summary_executive || crit.verdict || 'اكتمل التحكيم النقدي والفحص أمام أمهات الشاملة.')}</p>
         </div>
         <div class="sc-verdict-score-box ${gradeCls}">
           <div class="sc-score-num">${_arNum(m.overall)}<span>/١٠٠</span></div>
-          <div class="sc-score-grade">${_esc(m.grade)}</div>
+          <div class="sc-score-grade">${_esc((syn && syn.final_decision) || m.grade)}</div>
         </div>
       </div>
+
+      ${synthesisHtml}
 
       <div class="sc-kpi-grid">
         <div class="sc-kpi-card">
@@ -1106,12 +1302,17 @@
         .sc-data-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
         .sc-data-table th, .sc-data-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; vertical-align: top; }
         .sc-data-table th { background: #f1f5f9; }
-        .sc-cat-chip, .sc-sev-chip { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; border: 1px solid #cbd5e1; }
+        .sc-cat-chip, .sc-sev-chip, .sc-scope-pill, .sc-src-origin-chip { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; border: 1px solid #cbd5e1; }
+        .sc-synthesis-box { border: 1.5px solid #0f766e; border-radius: 12px; padding: 12px 14px; background: #f0fdfa; margin-bottom: 14px; break-inside: avoid; }
+        .sc-synthesis-head { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+        .sc-synthesis-head h4 { margin: 0; font-size: 14px; color: #0f766e; }
+        .sc-decision-pill { display: inline-block; padding: 3px 10px; border-radius: 999px; background: #0f766e; color: #fff; font-size: 11px; font-weight: 800; }
+        .sc-reader-box { margin-top: 8px; padding: 8px 10px; border-right: 4px solid #2563eb; background: #eff6ff; font-size: 11.8px; }
         .cit-src { color: #0f766e; font-weight: 600; }
       </style></head><body>
       <div class="pdf-banner">
         <h1>📚 تقرير «دراسة ونقد» — المغني</h1>
-        <p>${_esc(_scState.title || '')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(dateStr)}</p>
+        <p>${_esc(_scState.title || '')} · النطاق: ${_esc(_scState.scopeLabel || 'البحث كاملًا')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(dateStr)}</p>
       </div>
       ${clone.innerHTML}
     </body></html>`;
@@ -1174,6 +1375,8 @@
           source_type: _scState.sourceType,
           source_label: _scState.sourceLabel,
           source_meta: _scState.sourceMeta,
+          scope_mode: _scState.scopeMode || 'all',
+          scope_label: _scState.scopeLabel || 'البحث كاملًا',
           discipline: _scState.discipline,
           words: _scState.words,
           pages: _scState.pages,
@@ -1181,6 +1384,7 @@
           grade: _scState.grade,
           critique: _scState.critique,
           referee: _scState.referee,
+          synthesis: _scState.synthesis,
           created_at: _scState.createdAt || undefined,
         }),
       });
@@ -1213,11 +1417,11 @@
     if (!tbody) return;
     const rows = _scSavedList.filter(it => {
       if (!q) return true;
-      return `${it.title || ''} ${it.source_label || ''} ${it.grade || ''}`.toLowerCase().includes(q);
+      return `${it.title || ''} ${it.source_label || ''} ${it.scope_label || ''} ${it.grade || ''}`.toLowerCase().includes(q);
     });
     if (countEl) countEl.textContent = _arNum(_scSavedList.length);
     if (!rows.length) {
-      tbody.innerHTML = `<tr><td colspan="7" class="sc-empty-cell">${_scSavedList.length ? 'لا توجد دراسة مطابقة للبحث.' : 'لا توجد دراسات محفوظة بعد. ابدأ بدراسة بحث أو كتاب أعلاه وسيُحفظ هنا تلقائيًا للرجوع إليه.'}</td></tr>`;
+      tbody.innerHTML = `<tr><td colspan="9" class="sc-empty-cell">${_scSavedList.length ? 'لا توجد دراسة مطابقة للبحث.' : 'لا توجد دراسات محفوظة بعد. ابدأ بدراسة بحث أو كتاب أعلاه وسيُحفظ هنا تلقائيًا للرجوع إليه.'}</td></tr>`;
       return;
     }
     tbody.innerHTML = rows.map((it, idx) => {
@@ -1227,6 +1431,7 @@
       const dt = String(it.updated_at || it.created_at || '').replace('T', ' ').slice(0, 16);
       const ov = Number(it.overall_score || 0);
       const ovCls = ov >= 85 ? 'is-excellent' : (ov >= 70 ? 'is-good' : (ov >= 55 ? 'is-mid' : 'is-weak'));
+      const scopeLbl = it.scope_label || 'البحث كاملًا';
       return `<tr>
         <td>${_arNum(idx + 1)}</td>
         <td>
@@ -1234,6 +1439,7 @@
           <div class="sc-tbl-sub">${_esc(it.source_label || '')}${it.words ? ` · ${_fmtInt(it.words)} كلمة` : ''}</div>
         </td>
         <td><span class="sc-src-tag">${SOURCE_LABELS[it.source_type] || _esc(it.source_type || '')}</span></td>
+        <td><span class="sc-scope-pill">${_esc(scopeLbl)}</span></td>
         <td><span class="sc-score-pill ${ovCls}">${_arNum(ov)}/١٠٠ · ${_esc(it.grade || '')}</span></td>
         <td>${critSc != null ? `${_arNum(critSc)}/١٠٠` : '—'}</td>
         <td>${refItems.length ? `<span style="color:${COLOR_RED};font-weight:700;">${_arNum(highCnt)} حرجة</span> / ${_arNum(refItems.length)}` : '—'}</td>
@@ -1262,6 +1468,8 @@
       sourceType: it.source_type || 'upload',
       sourceLabel: it.source_label || '',
       sourceMeta: it.source_meta || {},
+      scopeMode: it.scope_mode || 'all',
+      scopeLabel: it.scope_label || 'البحث كاملًا',
       discipline: it.discipline || 'auto',
       text: '',
       words: it.words || 0,
@@ -1271,6 +1479,7 @@
       webResults: [],
       critique: it.critique || null,
       referee: it.referee || null,
+      synthesis: it.synthesis || null,
       overallScore: it.overall_score || 0,
       grade: it.grade || '',
       createdAt: it.created_at || null,
@@ -1303,9 +1512,13 @@
     const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
     setVal('scStudyTitleInput', '');
     setVal('scShamelaSearchInput', '');
-    setVal('scShamelaFrom', '');
-    setVal('scShamelaTo', '');
-    setVal('scShamelaPart', '');
+    setVal('scScopePageInput', '');
+    setVal('scScopeFromInput', '');
+    setVal('scScopeToInput', '');
+    setVal('scScopeVolumeInput', '');
+    const rAll = document.querySelector('input[name="scScopeMode"][value="all"]');
+    if (rAll) rAll.checked = true;
+    scScopeModeChanged();
     setVal('scWebQueryInput', '');
     setVal('scUploadFileInput', '');
     setVal('scDisciplineSelect', 'auto');
@@ -1342,6 +1555,7 @@
   window.initCompareTab = initStudyCritiqueTab;
   window.refreshCompareModelLists = scPopulateModelSelects;
   window.scSelectSource = scSelectSource;
+  window.scScopeModeChanged = scScopeModeChanged;
   window.scSearchShamela = scSearchShamela;
   window.scPickShamelaBook = scPickShamelaBook;
   window.scExtractShamela = scExtractShamela;
@@ -1351,6 +1565,7 @@
   window.scPickExistingDoc = scPickExistingDoc;
   window.scRunStep2Critique = scRunStep2Critique;
   window.scRunStep3Referee = scRunStep3Referee;
+  window.scRunStep4Synthesize = scRunStep4Synthesize;
   window.scRunFullPipeline = scRunFullPipeline;
   window.scExportPdf = scExportPdf;
   window.scSaveCurrentStudy = scSaveCurrentStudy;

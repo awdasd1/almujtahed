@@ -52052,8 +52052,8 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
                 for idx, obj in enumerate(parsed, 1):
                     if not isinstance(obj, dict):
                         continue
-                    title = str(obj.get("title") or "").strip()
-                    directive = str(obj.get("directive") or obj.get("action") or title).strip()
+                    title = _strip_almoghni_md_links_for_print(str(obj.get("title") or "")).replace("`", "").replace("**", "").strip()
+                    directive = _strip_almoghni_md_links_for_print(str(obj.get("directive") or obj.get("action") or title)).replace("`", "").replace("**", "").strip()
                     if len(directive) < 8:
                         continue
                     cat = str(obj.get("category") or "weakest_link").strip().lower()
@@ -52088,7 +52088,7 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
             if in_sec:
                 m_bul = re.match(r"^(?:[-*•]|\d+[.)])\s+(.+)$", s)
                 if m_bul:
-                    body = re.sub(r"\*\*", "", m_bul.group(1)).strip()
+                    body = _strip_almoghni_md_links_for_print(re.sub(r"\*\*", "", m_bul.group(1))).replace("`", "").strip()
                     if len(body) >= 24:
                         title_part = body.split(":", 1)[0][:120] if ":" in body[:120] else body[:95]
                         sig = re.sub(r"\s+", " ", title_part[:40])
@@ -52141,10 +52141,12 @@ def _stamp_hrl_markdown_preserving_headings(
     death_max: Optional[int] = None,
 ) -> str:
     """يختم الإحالات داخل تقرير «التحقق والتحكيم» سطرًا بسطر مع حماية تامة لعناوين الماركداون
-    (#..######) وكتل الكود حتى لا تلتهم تعابير الإحالات عناوين الأقسام مثل «### ١.» و«### ٢.» (v1.15.72)."""
+    (#..######) وكتل الكود، وإزالة علامات الكود المضمنة (`...`) حول الإحالات العربية قبل الختم
+    حتى لا تتحول وسوم <span class="cit-src"> إلى نص HTML خام داخل <code> (v1.15.74)."""
     lines = str(md_text or "").splitlines()
     out_lines: List[str] = []
     in_fence = False
+    _ar_backtick_re = re.compile(r"`([^`\n]{2,200})`")
     for ln in lines:
         s = ln.strip()
         if s.startswith("```"):
@@ -52154,10 +52156,18 @@ def _stamp_hrl_markdown_preserving_headings(
         if in_fence or not s or re.match(r"^\s*#{1,6}\s+", ln):
             out_lines.append(ln)
             continue
+        # فك backticks حول الإحالات والمصطلحات العربية قبل الختم منعًا لتهريب <span class="cit-src">
+        clean_ln = _ar_backtick_re.sub(
+            lambda m: m.group(1) if re.search(r"[\u0600-\u06FF]", m.group(1)) else m.group(0),
+            ln,
+        )
         stamped_ln, _ = enrich_unstamped_citations(
-            stamp_citation_sources(enforce_standard_citations(ln), witnesses),
+            stamp_citation_sources(enforce_standard_citations(clean_ln), witnesses),
             death_max=death_max,
         )
+        # تنظيف أي backtick متبقٍ ملاصق لوسم span
+        stamped_ln = re.sub(r"`\s*(?=<span\b)", "", stamped_ln)
+        stamped_ln = re.sub(r"(?<=</span>)\s*`", "", stamped_ln)
         out_lines.append(stamped_ln)
     return "\n".join(out_lines)
 
@@ -53043,16 +53053,104 @@ def _sc_parse_critique_json(raw: str) -> Dict[str, Any]:
         return {"parsed_ok": False}
 
 
+def _sc_format_scope_label(
+    scope_mode: str = "all",
+    scope_from: Optional[int] = None,
+    scope_to: Optional[int] = None,
+    scope_volume: Optional[Any] = None,
+) -> str:
+    """تسمية عربية واضحة لنطاق الصفحات (البحث كاملًا / ص X / ص X–Y)."""
+    mode = str(scope_mode or "all").strip().lower()
+    vol_s = str(scope_volume or "").strip()
+    vol_pfx = f"ج{vol_s} · " if vol_s and vol_s not in ("0", "None") else ""
+    if mode == "page" and scope_from and int(scope_from) >= 1:
+        return f"{vol_pfx}ص {int(scope_from)}"
+    if mode == "range" and scope_from and int(scope_from) >= 1:
+        if scope_to and int(scope_to) >= int(scope_from):
+            if int(scope_to) == int(scope_from):
+                return f"{vol_pfx}ص {int(scope_from)}"
+            return f"{vol_pfx}ص {int(scope_from)}–{int(scope_to)}"
+        return f"{vol_pfx}من ص {int(scope_from)}"
+    return f"{vol_pfx}البحث كاملًا" if vol_pfx else "البحث كاملًا"
+
+
+def _sc_parse_synthesis_json(raw: str) -> Dict[str, Any]:
+    """استخلاص JSON النتيجة النهائية المدمجة بين التعقب العلمي والتحقق والتحكيم (v1.15.74)."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return {"parsed_ok": False}
+    m_code = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, flags=re.I)
+    cand = m_code.group(1).strip() if m_code else ""
+    if not cand:
+        i0, i1 = txt.find("{"), txt.rfind("}")
+        if i0 != -1 and i1 > i0:
+            cand = txt[i0:i1 + 1]
+    if not cand:
+        return {"parsed_ok": False}
+    try:
+        cand = re.sub(r",\s*([}\]])", r"\1", cand)
+        obj = json.loads(cand)
+        if not isinstance(obj, dict):
+            return {"parsed_ok": False}
+        score = max(0, min(100, int(round(float(obj.get("final_score") or 70)))))
+
+        def _slist(v: Any) -> List[str]:
+            if not isinstance(v, list):
+                return []
+            return [str(x).replace("`", "").strip() for x in v if str(x).strip()][:10]
+
+        p_fixes: List[Dict[str, str]] = []
+        for fx in (obj.get("priority_fixes") or []):
+            if isinstance(fx, dict):
+                act = str(fx.get("action") or fx.get("title") or "").replace("`", "").strip()
+                if not act:
+                    continue
+                p_fixes.append({
+                    "priority": str(fx.get("priority") or "عالي").strip(),
+                    "area": str(fx.get("area") or "تحرير وتوثيق").strip()[:90],
+                    "source_tag": str(fx.get("source_tag") or "التعقب + الشاملة").strip()[:40],
+                    "action": act[:500],
+                })
+            elif isinstance(fx, str) and fx.strip():
+                p_fixes.append({
+                    "priority": "متوسط",
+                    "area": "تصويب علمي",
+                    "source_tag": "التعقب + الشاملة",
+                    "action": fx.replace("`", "").strip()[:500],
+                })
+
+        return {
+            "parsed_ok": True,
+            "final_score": score,
+            "final_decision": str(obj.get("final_decision") or "").strip()[:140],
+            "integrated_summary": str(obj.get("integrated_summary") or "").replace("`", "").strip(),
+            "convergence_points": _slist(obj.get("convergence_points")),
+            "priority_fixes": p_fixes[:12],
+            "preserved_merits": _slist(obj.get("preserved_merits")),
+            "verdict_for_reader": str(obj.get("verdict_for_reader") or "").replace("`", "").strip(),
+        }
+    except Exception:
+        return {"parsed_ok": False}
+
+
 @app.post("/api/study-critique/extract-shamela")
 async def api_study_critique_extract_shamela(request: Request, payload: Dict[str, Any] = Body(...)):
-    """الخطوة 1 (مصدر الشاملة): استحضار متن كتاب أو نطاق صفحات منه من الشاملة المحلية/السحابية."""
+    """الخطوة 1 (مصدر الشاملة): استحضار متن كتاب كامل أو صفحة محددة أو مدى صفحات منه."""
     p = payload or {}
     book_id = int(p.get("book_id") or 0)
     if book_id <= 0:
         raise HTTPException(status_code=400, detail="يرجى اختيار كتاب صحيح من الشاملة أولًا.")
+    scope_mode = str(p.get("scope_mode") or "all").strip().lower()
+    scope_page = int(p.get("scope_page") or 0) or None
     scope_from = int(p.get("scope_from") or 0) or None
     scope_to = int(p.get("scope_to") or 0) or None
-    part_req = str(p.get("part") or "").strip() or None
+    if scope_mode == "page" and scope_page:
+        scope_from = scope_page
+        scope_to = scope_page
+    elif scope_mode == "all" and scope_from:
+        scope_mode = "range" if (scope_to and scope_to != scope_from) else "page"
+    part_req = str(p.get("part") or p.get("scope_volume") or "").strip() or None
+    scope_label = _sc_format_scope_label(scope_mode, scope_from, scope_to, part_req)
     max_chars = max(20000, min(160000, int(p.get("max_chars") or 135000)))
 
     def _run():
@@ -53164,6 +53262,8 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
             "chars": len(full_text),
             "words": words,
             "toc_count": len(entries),
+            "scope_mode": scope_mode,
+            "scope_label": scope_label,
             "text": full_text,
         }
 
@@ -53181,8 +53281,12 @@ async def api_study_critique_upload(
     dpi: int = Form(150),
     ocr_engine: str = Form("local"),
     ocr_model: str = Form(""),
+    scope_mode: str = Form("all"),
+    scope_volume: Optional[int] = Form(None),
+    scope_from: Optional[int] = Form(None),
+    scope_to: Optional[int] = Form(None),
 ):
-    """الخطوة 1 (مصدر تحميل): رفع PDF / DOCX / TXT / صور وتحويلها بنموذج التحويل المحدد."""
+    """الخطوة 1 (مصدر تحميل): رفع PDF / DOCX / TXT / صور وتحويلها بنموذج التحويل المحدد (مع دعم نطاق الصفحات)."""
     import doc_convert
     owner_id = current_owner_id(request)
     folder = UPLOADS_BUCKET_DIR / owner_id / "documents"
@@ -53212,8 +53316,12 @@ async def api_study_critique_upload(
     if not saved:
         raise HTTPException(status_code=400, detail="اختر ملفًا واحدًا على الأقل.")
     doc_name = (name or "").strip() or Path((files[0].filename or "بحث")).stem
+    s_mode = str(scope_mode or "all").strip().lower()
+    s_from = scope_from
+    s_to = scope_from if (s_mode == "page" and scope_from) else scope_to
+    scope_obj = _scope_payload(s_mode, scope_volume, s_from, s_to)
     meta = doc_convert.register_document(
-        owner_id, doc_name, saved, dpi, None,
+        owner_id, doc_name, saved, dpi, scope_obj,
         _ocr_payload(request, ocr_engine, ocr_model),
     )
     return {
@@ -53223,6 +53331,8 @@ async def api_study_critique_upload(
         "status": meta["status"],
         "ocr_engine": meta.get("ocr_engine"),
         "ocr_model": meta.get("ocr_model"),
+        "scope_mode": s_mode,
+        "scope_label": _sc_format_scope_label(s_mode, s_from, s_to, scope_volume),
     }
 
 
@@ -53239,7 +53349,13 @@ async def api_study_critique_web_acquire(request: Request, payload: Dict[str, An
     if not q_or_url:
         raise HTTPException(status_code=400, detail="أدخل عنوان البحث أو الكتاب أو رابطه المباشر على الشبكة.")
 
-    # الحالة أ: رابط مباشر -> سحب الملف/الصفحة وتحويلها عبر doc_convert
+    # الحالة أ: رابط مباشر -> سحب الملف/الصفحة وتحويلها عبر doc_convert (مع دعم نطاق الصفحات)
+    s_mode = str(p.get("scope_mode") or "all").strip().lower()
+    s_from = int(p.get("scope_from") or 0) or None
+    s_to = s_from if (s_mode == "page" and s_from) else (int(p.get("scope_to") or 0) or None)
+    s_vol = int(p.get("scope_volume") or 0) or None
+    scope_obj = _scope_payload(s_mode, s_vol, s_from, s_to)
+    scope_lbl = _sc_format_scope_label(s_mode, s_from, s_to, s_vol)
     if q_or_url.lower().startswith(("http://", "https://")):
         ocr_cfg = _ocr_payload(request, ocr_engine, ocr_model)
 
@@ -53291,7 +53407,7 @@ async def api_study_critique_web_acquire(request: Request, payload: Dict[str, An
                 dest.write_text(body_txt, encoding="utf-8")
                 title = custom_name or pg_title or url_stem or "بحث شبكي"
 
-            meta = doc_convert.register_document(owner_id, title[:180], [dest], 150, None, ocr_cfg)
+            meta = doc_convert.register_document(owner_id, title[:180], [dest], 150, scope_obj if is_pdf else None, ocr_cfg)
             return {
                 "ok": True,
                 "mode": "doc",
@@ -53300,6 +53416,8 @@ async def api_study_critique_web_acquire(request: Request, payload: Dict[str, An
                 "status": meta["status"],
                 "is_pdf": is_pdf,
                 "url": q_or_url,
+                "scope_mode": s_mode if is_pdf else "all",
+                "scope_label": scope_lbl if is_pdf else "البحث كاملًا",
             }
 
         try:
@@ -53357,8 +53475,16 @@ async def api_study_critique_web_acquire(request: Request, payload: Dict[str, An
 
 
 @app.get("/api/study-critique/doc-text/{doc_id}")
-async def api_study_critique_doc_text(request: Request, doc_id: str, max_chars: int = 155000):
-    """جلب النص المحوَّل وبيانات التضمين الدلالي لوثيقة جاهزة لتشغيل الخطوتين 2 و3."""
+async def api_study_critique_doc_text(
+    request: Request,
+    doc_id: str,
+    max_chars: int = 155000,
+    scope_mode: str = "all",
+    scope_from: Optional[int] = None,
+    scope_to: Optional[int] = None,
+    scope_volume: Optional[int] = None,
+):
+    """جلب النص المحوَّل وبيانات التضمين الدلالي لوثيقة جاهزة (مع دعم قصّ صفحة محددة أو مدى صفحات)."""
     import doc_convert
     owner_id = current_owner_id(request)
     meta = doc_convert.get_doc(doc_id, owner_id)
@@ -53370,8 +53496,37 @@ async def api_study_critique_doc_text(request: Request, doc_id: str, max_chars: 
         full_txt = Path(meta["text_path"]).read_text(encoding="utf-8", errors="replace")
     except Exception:
         raise HTTPException(status_code=404, detail="تعذر قراءة ملف النص المحوَّل")
+
+    s_mode = str(scope_mode or "all").strip().lower()
+    s_from = int(scope_from or 0) or None
+    s_to = s_from if (s_mode == "page" and s_from) else (int(scope_to or 0) or None)
+    s_vol = int(scope_volume or 0) or None
+    doc_scope = meta.get("scope") if isinstance(meta.get("scope"), dict) else None
+    if s_mode in ("page", "range") and s_from:
+        segs = doc_convert._page_segments(full_txt)
+        if segs:
+            hi = s_to if (s_to and s_to >= s_from) else s_from
+            picked = []
+            for (v, pg), body in sorted(segs.items()):
+                if s_vol and v != s_vol:
+                    continue
+                if s_from <= pg <= hi and body:
+                    picked.append(f"--- [الجزء {v} · صفحة {pg}] ---\n{body}")
+            if picked:
+                full_txt = "\n\n".join(picked)
+        scope_label = _sc_format_scope_label(s_mode, s_from, s_to, s_vol)
+    elif doc_scope:
+        scope_label = _sc_format_scope_label(
+            doc_scope.get("mode") or "all",
+            doc_scope.get("from"),
+            doc_scope.get("to"),
+            doc_scope.get("volume"),
+        )
+        s_mode = str(doc_scope.get("mode") or "all")
+    else:
+        scope_label = "البحث كاملًا"
+
     cap = max(20000, min(160000, int(max_chars or 155000)))
-    # إن كان النص أطول من السقف نأخذ الصدر (65%) + عينات وسطية (20%) + الخاتمة والحواشي (15%)
     if len(full_txt) > cap:
         n1 = int(cap * 0.65)
         n2 = int(cap * 0.20)
@@ -53400,6 +53555,8 @@ async def api_study_critique_doc_text(request: Request, doc_id: str, max_chars: 
         "rag_status": meta.get("rag_status") or "",
         "rag_chunks": meta.get("rag_chunks") or 0,
         "rag_model": meta.get("rag_model") or "",
+        "scope_mode": s_mode,
+        "scope_label": scope_label,
         "text": sampled,
     }
 
@@ -53493,6 +53650,138 @@ async def api_study_critique_step_critique(request: Request, payload: Dict[str, 
         raise HTTPException(status_code=502, detail=f"تعذر إتمام التعقب العلمي: {str(exc)[:260]}")
 
 
+@app.post("/api/study-critique/synthesize")
+async def api_study_critique_synthesize(request: Request, payload: Dict[str, Any] = Body(...)):
+    """النتيجة النهائية المدمجة (v1.15.74): توحيد خلاصة التعقب العلمي ونتائج التحقق والتحكيم أمام الشاملة
+    في قرار تحكيمي نهائي واحد وخارطة أولويات إصلاح غير مكررة."""
+    p = payload or {}
+    key = owner_openrouter_key(request, p.get("api_key"))
+    title = str(p.get("title") or "دراسة ونقد").strip()[:300]
+    scope_label = str(p.get("scope_label") or "البحث كاملًا").strip()[:120]
+    source_label = str(p.get("source_label") or "").strip()[:260]
+    crit = p.get("critique") if isinstance(p.get("critique"), dict) else {}
+    ref = p.get("referee") if isinstance(p.get("referee"), dict) else {}
+    if not crit and not ref:
+        raise HTTPException(status_code=400, detail="يلزم وجود نتيجة التعقب العلمي أو التحقق والتحكيم قبل التوحيد.")
+    model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
+
+    # احتياطي حتمي منظم في حال تعذر الاستدعاء
+    def _fallback_synthesis() -> Dict[str, Any]:
+        c_sc = int(crit.get("scientific_score") or 75) if crit else None
+        items = list(ref.get("actionable_items") or []) if ref else []
+        hi = sum(1 for x in items if "عالي" in str(x.get("severity") or ""))
+        med = sum(1 for x in items if "متوسط" in str(x.get("severity") or ""))
+        r_sc = max(25, min(100, 100 - hi * 8 - med * 3)) if ref else None
+        f_sc = round(c_sc * 0.6 + r_sc * 0.4) if (c_sc is not None and r_sc is not None) else (c_sc if c_sc is not None else (r_sc or 70))
+        dec = (
+            "صالح للنشر والاعتماد كما هو" if f_sc >= 90 else
+            "صالح للنشر بعد تعديلات يسيرة" if f_sc >= 78 else
+            "يحتاج مراجعة علمية وتوثيقية جوهرية" if f_sc >= 60 else
+            "مرفوض بصيغته الحالية — يحتاج إعادة بناء وتوثيق"
+        )
+        fixes = []
+        for it in items[:6]:
+            fixes.append({
+                "priority": str(it.get("severity") or "عالي"),
+                "area": str(it.get("title") or "تصويب توثيقي")[:80],
+                "source_tag": "التحقق أمام الشاملة",
+                "action": str(it.get("directive") or it.get("title") or "")[:360],
+            })
+        for st in (crit.get("actionable_steps") or [])[:4]:
+            fixes.append({
+                "priority": "متوسط",
+                "area": "استدراك منهجي وعلمي",
+                "source_tag": "التعقب العلمي",
+                "action": str(st)[:360],
+            })
+        return {
+            "parsed_ok": True,
+            "final_score": f_sc,
+            "final_decision": dec,
+            "integrated_summary": str(crit.get("summary_executive") or crit.get("verdict") or "اكتمل التحكيم المزدوج عبر التعقب العلمي والتحقق أمام أمهات الشاملة."),
+            "convergence_points": list(crit.get("gaps") or [])[:4],
+            "priority_fixes": fixes[:10],
+            "preserved_merits": list(crit.get("strengths") or [])[:5],
+            "verdict_for_reader": f"القرار الموحّد للعمل ({title} — {scope_label}): {dec}، بدرجة مدمجة {f_sc}/100 مع مراعاة أولويات التصويب المرفقة.",
+            "model": "deterministic-fallback",
+            "elapsed_sec": 0.1,
+            "created_at": datetime.now().isoformat(timespec="seconds"),
+        }
+
+    if not key:
+        return _fallback_synthesis()
+
+    # تجهيز موجز مركز للتقريرين
+    ref_items_txt = "\n".join(
+        f"- [{it.get('category')}|{it.get('severity')}] {it.get('title')}: {str(it.get('directive') or '')[:220]}"
+        for it in (ref.get("actionable_items") or [])[:18]
+    )
+    ref_plain = re.sub(r"<[^>]+>", " ", str(ref.get("report_markdown") or ""))
+    ref_plain = re.sub(r"\s+", " ", ref_plain).strip()[:14000]
+
+    sys_prompt = (
+        "أنت رئيس لجنة التحكيم الأكاديمي النهائية في منظومة المغني. وصلتك نتيجتا محاكمتين مستقلتين للعمل نفسه:\n"
+        "1) «التعقب العلمي المحكّم» (تقييم البناء والمنهجية والاستدلال والشمول والأصالة).\n"
+        "2) «التحقق والتحكيم أمام أمهات الشاملة» (فحص النقول والحواشي والنسب والأسانيد على نصوص الشاملة الحيّة).\n"
+        "مهمتك صياغة **النتيجة النهائية المدمجة** التي تدمج التقريرين بلا تكرار وتُصدر قرارًا تحكيميًا نهائيًا حاسمًا.\n"
+        "أخرج JSON صالحًا فقط بهذه المفاتيح بالضبط (وبلا أي backticks أو وسوم HTML داخل النصوص):\n"
+        "{\n"
+        '  "final_score": رقم 0..100 يوازن بإنصاف بين عمق العمل وبين ما ثبت من أخطاء الشاملة,\n'
+        '  "final_decision": واحد واضح مثل ("صالح للنشر والاعتماد كما هو" / "صالح للنشر بعد تعديلات يسيرة" / "يحتاج مراجعة وتصويبًا جوهريًا" / "مرفوض بصيغته الحالية — يحتاج إعادة بناء"),\n'
+        '  "integrated_summary": "فقرتان تحكيميتان مدمجتان توحّدان بين نتائج التعقب العلمي وبراهين التحقق أمام الشاملة وتبيّنان ما اتفق عليه المساران وما انفرد به فحص الشاملة",\n'
+        '  "convergence_points": ["موضع اتفاق مؤكد بين التعقب العلمي وفحص الشاملة أو أخطر حقيقة ثبتت بالمحاكمة المزدوجة", ...],\n'
+        '  "priority_fixes": [\n'
+        '    {"priority": "عالي|متوسط|منخفض", "area": "اسم المحور المختصر", "source_tag": "التعقب + الشاملة|التحقق أمام الشاملة|التعقب العلمي", "action": "إجراء تصويبي محدد وعملي غير مكرر"}\n'
+        "  ],\n"
+        '  "preserved_merits": ["ميزة علمية ثابتة للعمل بعد المحاكمة المزدوجة", ...],\n'
+        '  "verdict_for_reader": "توصية نهائية صريحة للباحث والقارئ حول مدى الاعتماد على هذا العمل وحدود الإفادة منه"\n'
+        "}"
+    )
+    user_prompt = (
+        f"العنوان: {title}\n"
+        f"النطاق المدروس: {scope_label}\n"
+        f"المصدر: {source_label}\n\n"
+        f"=== 1) نتائج التعقب العلمي ===\n"
+        f"الدرجة العلمية: {crit.get('scientific_score')} | المحاور: {json.dumps(crit.get('axes_scores') or {}, ensure_ascii=False)}\n"
+        f"الحكم: {crit.get('verdict')}\n"
+        f"نقاط القوة: {json.dumps(crit.get('strengths') or [], ensure_ascii=False)}\n"
+        f"الفجوات: {json.dumps(crit.get('gaps') or [], ensure_ascii=False)}\n"
+        f"ملاحظات النسبة: {json.dumps(crit.get('attribution_notes') or [], ensure_ascii=False)}\n"
+        f"التوصيات: {json.dumps(crit.get('actionable_steps') or [], ensure_ascii=False)}\n\n"
+        f"=== 2) نتائج التحقق والتحكيم أمام الشاملة ===\n"
+        f"الصفحات المحققة: {ref.get('draft_citations_verified', 0)} | الشواهد: {ref.get('sources_checked', 0)} | جولات MCP: {ref.get('mcp_rounds', 0)}\n"
+        f"البنود المرصودة:\n{ref_items_txt or '—'}\n\n"
+        f"خلاصة تقرير الشاملة:\n{ref_plain}"
+    )
+
+    def _run():
+        t0 = time.monotonic()
+        raw = call_openrouter_raw(
+            model_id=model_id,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_prompt},
+            ],
+            api_key=key,
+            temperature=0.18,
+            max_tokens=min(resolve_model_max_output_tokens(model_id), 8192),
+            timeout=120,
+            thinking_level="low",
+        )
+        parsed = _sc_parse_synthesis_json(raw or "")
+        if not parsed.get("parsed_ok"):
+            return _fallback_synthesis()
+        parsed["model"] = model_id
+        parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
+        parsed["created_at"] = datetime.now().isoformat(timespec="seconds")
+        return parsed
+
+    try:
+        return await asyncio.to_thread(_run)
+    except Exception:
+        return _fallback_synthesis()
+
+
 @app.get("/api/study-critiques")
 async def api_study_critiques_list(request: Request):
     """جلب جدول الدراسات والنقد المحفوظة للمستخدم."""
@@ -53517,6 +53806,8 @@ async def api_study_critiques_save(request: Request, payload: Dict[str, Any] = B
         "source_type": str(p.get("source_type") or "upload").strip(),
         "source_label": str(p.get("source_label") or "").strip()[:260],
         "source_meta": p.get("source_meta") if isinstance(p.get("source_meta"), dict) else {},
+        "scope_mode": str(p.get("scope_mode") or "all").strip(),
+        "scope_label": str(p.get("scope_label") or "البحث كاملًا").strip()[:120],
         "discipline": str(p.get("discipline") or "auto").strip(),
         "words": int(p.get("words") or 0),
         "pages": int(p.get("pages") or 0),
@@ -53524,6 +53815,7 @@ async def api_study_critiques_save(request: Request, payload: Dict[str, Any] = B
         "grade": str(p.get("grade") or "").strip(),
         "critique": p.get("critique") if isinstance(p.get("critique"), dict) else None,
         "referee": p.get("referee") if isinstance(p.get("referee"), dict) else None,
+        "synthesis": p.get("synthesis") if isinstance(p.get("synthesis"), dict) else None,
         "created_at": str(p.get("created_at") or now_iso),
         "updated_at": now_iso,
     }

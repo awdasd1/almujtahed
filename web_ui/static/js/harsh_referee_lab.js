@@ -47,15 +47,32 @@
   }
 
   function _renderMarkdownSafe(md) {
+    let src = String(md || '');
+    // فك backticks حول وسوم cit-src / cit-unresolved وحماية الـ spans قبل marked.parse (v1.15.74)
+    src = src.replace(/`([^`\n]*<span\b[^`\n]*)`/gi, '$1');
+    src = src.replace(/<span\b[^>]*class="[^"]*cit-unresolved[^"]*"[^>]*>([\s\S]*?)<\/span>/gi, (m, inner) => {
+      return inner.includes('<span') ? inner : m;
+    });
+    const spans = [];
+    src = src.replace(/<span\b[^>]*class="[^"]*(?:cit-src|cit-unresolved)[^"]*"[^>]*>[\s\S]*?<\/span>/gi, (m) => {
+      const idx = spans.length;
+      spans.push(m);
+      return `@@HRL_SPAN_${idx}@@`;
+    });
+    // تنظيف أي بقايا span مفتوحة أو مغلقة يتيمة
+    src = src.replace(/<\/?span\b[^>]*>/gi, '');
+    let htmlOut = '';
     try {
       if (typeof window.renderChatMarkdown === 'function') {
-        return window.renderChatMarkdown(md);
-      }
-      if (typeof window.marked !== 'undefined' && typeof window.marked.parse === 'function') {
-        return window.marked.parse(md);
+        htmlOut = window.renderChatMarkdown(src);
+      } else if (typeof window.marked !== 'undefined' && typeof window.marked.parse === 'function') {
+        htmlOut = window.marked.parse(src);
       }
     } catch (e) {}
-    return '<div style="white-space:pre-wrap;line-height:1.9;">' + _esc(md) + '</div>';
+    if (!htmlOut) {
+      htmlOut = '<div style="white-space:pre-wrap;line-height:1.9;">' + _esc(src) + '</div>';
+    }
+    return htmlOut.replace(/@@HRL_SPAN_(\d+)@@/g, (_, i) => spans[Number(i)] || '');
   }
 
   function _htmlToReadableText(raw) {

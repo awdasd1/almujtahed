@@ -5104,6 +5104,25 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertEqual(parsed_sc.get("scientific_score"), 88)
         self.assertEqual(parsed_sc["axes_scores"]["documentation"], 92)
 
+        # 7) التحقق من نطاق الصفحات والنتيجة النهائية المدمجة ومنع تسرب <span داخل backticks (v1.15.74)
+        self.assertEqual(srv._sc_format_scope_label("all"), "البحث كاملًا")
+        self.assertEqual(srv._sc_format_scope_label("page", 15), "ص 15")
+        self.assertEqual(srv._sc_format_scope_label("range", 20, 35, 2), "ج2 · ص 20–35")
+        self.assertIn("scScopeMode", idx_html)
+        self.assertIn("scRunStep4Synthesize", sc_js)
+        self.assertIn("_renderStampedMarkdownSafe", sc_js)
+        cleaned_bt = srv._stamp_hrl_markdown_preserving_headings(
+            "- راجع `مجموع الفتاوى (20-211)` في المسألة.",
+            [],
+        )
+        self.assertNotIn("`<span", cleaned_bt)
+        self.assertNotIn("</span>`", cleaned_bt)
+        syn_ok = srv._sc_parse_synthesis_json(
+            '```json\n{"final_score": 81, "final_decision": "صالح للنشر بعد تعديلات يسيرة", "integrated_summary": "خلاصة مدمجة.", "convergence_points": ["اتفاق 1"], "priority_fixes": [{"priority": "عالي", "area": "التوثيق", "source_tag": "التعقب + الشاملة", "action": "صحح الإحالة."}], "preserved_merits": ["ميزة"], "verdict_for_reader": "توصية."}\n```'
+        )
+        self.assertTrue(syn_ok.get("parsed_ok"))
+        self.assertEqual(syn_ok.get("final_score"), 81)
+
 
 if __name__ == "__main__":
     unittest.main()
