@@ -24,6 +24,10 @@
   let _rcPickerProvider = 'all';
   let _rcPickerQuery = '';
   let _rcLastReport = null;
+  let _rcLastPairKeys = null;
+  let _rcMergeModel = 'anthropic/claude-opus-5.5';
+  let _rcMergeProvider = 'all';
+  let _rcMergeQuery = '';
 
   function _loadSavedReports() {
     try {
@@ -895,6 +899,7 @@
             </div>
           </div>
           <div class="rc-head-actions">
+            <button type="button" class="rc-head-btn rc-head-btn-merge" id="rcOpenMergeBtn" onclick="openResearchMergeModal()" title="دمج البحثين وفق توصية التحكيم وإنتاج نسخة محكمة موثّقة في المحادثة">✨ دمج البحثين</button>
             <button type="button" class="rc-head-btn" id="rcCopyReportBtn" onclick="copyResearchCompareReport()" title="نسخ ملخص التقرير التحكيمي">📋 نسخ</button>
             <button type="button" class="rc-head-btn rc-head-btn-pdf" id="rcExportPdfBtn" onclick="exportResearchComparePdf()" title="تصدير تقرير المقارنة الكامل ورسومه البيانية بصيغة PDF">📄 تصدير PDF</button>
             <button type="button" class="rc-close-btn" onclick="closeResearchCompareResultsModal()" aria-label="إغلاق" title="إغلاق">✕</button>
@@ -976,6 +981,7 @@
         throw new Error(data.detail || 'تعذر إتمام المقارنة بين البحثين.');
       }
       _rcLastReport = data;
+      _rcLastPairKeys = { keyA: a.key, keyB: b.key };
       _saveCompareReport(a, b, data);
       _refreshVisibleCompareButtons(a && a.chatId);
       _renderCompareReport(data);
@@ -1293,11 +1299,23 @@
         </div>
 
         ${Array.isArray(an.arbitration_recommendations) && an.arbitration_recommendations.length ? `
-          <div class="rc-card" style="margin-top:14px;">
+          <div class="rc-card rc-rec-card" style="margin-top:14px;">
             <div class="rc-card-title">💡 توصيات التحكيم للاستفادة القصوى من البحثين</div>
             ${_bulletListHtml(an.arbitration_recommendations, '')}
+            <div class="rc-rec-action-bar">
+              <button type="button" class="rc-btn-merge-cta" onclick="openResearchMergeModal()">
+                <span>✨ تطبيق التوصية ودمج البحثين الآن (جمع الحسنيين)</span>
+              </button>
+              <span class="rc-rec-action-hint">يدمج البحثين بنموذج تحريري متقدم (يُوصى بـ Claude Opus 5.5) مع استعادة جميع أختام الشاملة وتدقيقها آليًا دون اختلاق أي إحالة</span>
+            </div>
           </div>
-        ` : ''}
+        ` : `
+          <div class="rc-rec-action-bar" style="margin-top:14px;">
+            <button type="button" class="rc-btn-merge-cta" onclick="openResearchMergeModal()">
+              <span>✨ دمج البحثين وإنتاج النسخة المحكمة الآن</span>
+            </button>
+          </div>
+        `}
       </section>
     `;
 
@@ -1695,6 +1713,7 @@
         .rc-when-card h5 { margin: 0 0 4px; font-size: 12.5px; color: #0f172a; }
         .rc-when-card p { margin: 0; font-size: 11.8px; }
         .rc-matrix-note { font-size: 10.5px; color: #64748b; margin-top: 3px; }
+        .rc-rec-action-bar { display: none !important; }
       </style></head><body>
       <div class="pdf-banner">
         <h1>⚖️ تقرير المقارنة والتحكيم العلمي بين البحثين — المغني</h1>
@@ -1765,7 +1784,355 @@
     const overlay = _ensureResultsModalEl();
     overlay.style.display = 'flex';
     _rcLastReport = entry.data;
+    _rcLastPairKeys = { keyA: entry.keyA, keyB: entry.keyB };
     _renderCompareReport(entry.data);
+  }
+
+  // -------------------------------------------------------------------------
+  // 7) دمج البحثين وفق توصية التحكيم وإنتاج النسخة المحكمة (v1.15.40)
+  // -------------------------------------------------------------------------
+  function _resolveAnswerRecordByKey(msgKey) {
+    if (!msgKey) return null;
+    const fromSel = _rcSelection.find(x => x && x.key === msgKey);
+    if (fromSel && fromSel.content) return fromSel;
+    const parts = String(msgKey).split('::');
+    if (parts.length < 2) return null;
+    const cid = parts[0];
+    const idx = Number(parts[1]);
+    if (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions)) {
+      const sess = chatSessions.find(s => String(s.id) === cid);
+      if (sess && Array.isArray(sess.messages) && sess.messages[idx]) {
+        return _buildSelectionRecord(sess, idx);
+      }
+    }
+    return null;
+  }
+
+  function _resolveCurrentComparePair() {
+    if (_rcLastPairKeys && _rcLastPairKeys.keyA && _rcLastPairKeys.keyB) {
+      const a = _resolveAnswerRecordByKey(_rcLastPairKeys.keyA);
+      const b = _resolveAnswerRecordByKey(_rcLastPairKeys.keyB);
+      if (a && b) return [a, b];
+    }
+    if (_rcSelection.length >= 2) return [_rcSelection[0], _rcSelection[1]];
+    return null;
+  }
+
+  const MERGE_PRESET_MODELS = [
+    { id: 'anthropic/claude-opus-5.5', badge: '🏆 موصى به #١', label: 'Claude Opus 5.5', note: 'الأدق تحريرًا وضبطًا لغويًا وتوثيقيًا' },
+    { id: 'google/gemini-4-carbon', badge: '📚 سعة 200K', label: 'Gemini 4 Carbon', note: 'الأضخم استيعابًا للبحوث المطوّلة جدًا' },
+    { id: 'openai/gpt-6.2-astra-pro', badge: '🧠 هيكلة صارمة', label: 'GPT-6.2 Astra Pro', note: 'أقوى تركيب منطقي وهيكلة تحكيمية' },
+    { id: 'anthropic/claude-sonnet-5.5', badge: '⚡ متوازن', label: 'Claude Sonnet 5.5', note: 'توازن ممتاز بين الجودة والكلفة' },
+  ];
+
+  function _ensureMergeModalEl() {
+    let overlay = document.getElementById('rcMergeModalOverlay');
+    if (overlay) return overlay;
+    overlay = document.createElement('div');
+    overlay.id = 'rcMergeModalOverlay';
+    overlay.className = 'modal-overlay rc-modal-overlay';
+    overlay.style.display = 'none';
+    overlay.style.zIndex = '104000';
+    overlay.innerHTML = `
+      <div class="rc-picker-box rc-merge-box" role="dialog" aria-modal="true" aria-label="دمج البحثين وفق توصية التحكيم">
+        <div class="rc-modal-head">
+          <div class="rc-head-title-wrap">
+            <span class="rc-head-icon">✨</span>
+            <div>
+              <h3>دمج البحثين وفق توصية التحكيم (جمع الحسنيين)</h3>
+              <p>يُنتج بحثًا واحدًا محكمًا يجمع مزايا البحثين ويسدّ فجواتهما، مع استعادة أختام الشاملة وتدقيقها آليًا دون اختلاق</p>
+            </div>
+          </div>
+          <button type="button" class="rc-close-btn" onclick="closeResearchMergeModal()" aria-label="إغلاق" title="إغلاق">✕</button>
+        </div>
+
+        <div class="rc-picker-body" id="rcMergeModalBody">
+          <div class="rc-merge-presets-wrap">
+            <label class="rc-field-label">النماذج الموصى بها للدمج والتحرير المحكم (اختيار سريع):</label>
+            <div class="rc-merge-presets" id="rcMergePresetChips">
+              ${MERGE_PRESET_MODELS.map(m => `
+                <button type="button" class="rc-preset-chip" data-mid="${_esc(m.id)}" onclick="rcSelectMergeModel('${_esc(m.id)}')">
+                  <span class="rc-preset-badge">${_esc(m.badge)}</span>
+                  <strong>${_esc(m.label)}</strong>
+                  <small>${_esc(m.note)}</small>
+                </button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="rc-picker-grid" style="margin-top:14px;">
+            <div class="rc-picker-col">
+              <label class="rc-field-label">أو اختر أي نموذج آخر من القائمة:</label>
+              <div class="custom-model-dropdown-wrapper rc-model-dd-wrapper" id="rcMergeModelWrapper">
+                <button type="button" class="custom-model-dropdown-trigger rc-model-trigger" onclick="rcToggleMergeModelDropdown(event)">
+                  <span class="custom-model-trigger-text" id="rcMergeModelTriggerText">Claude Opus 5.5</span>
+                  <svg class="custom-model-trigger-arrow" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5">
+                    <path d="m6 9 6 6 6-6" />
+                  </svg>
+                </button>
+                <div class="custom-model-dropdown-menu rc-model-menu" id="rcMergeModelMenu">
+                  <div class="model-dropdown-search-box">
+                    <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2">
+                      <circle cx="11" cy="11" r="8" /><path d="m21 21-4.35-4.35" />
+                    </svg>
+                    <input type="text" id="rcMergeModelSearchInput" class="model-dropdown-search-input"
+                      placeholder="تصفية سريعة باسم النموذج أو المزود..." autocomplete="off" spellcheck="false">
+                    <button type="button" class="model-dropdown-search-clear" id="rcMergeModelSearchClear" title="مسح">×</button>
+                  </div>
+                  <div class="mcpe-mp-chips rc-mp-chips" id="rcMergeProviderChips">
+                    <button type="button" class="mcpe-mp-chip is-active" data-prov="all">الكل</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="anthropic">Anthropic</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="google">Google</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="openai">OpenAI</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="deepseek">DeepSeek</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="x-ai">xAI</button>
+                    <button type="button" class="mcpe-mp-chip" data-prov="qwen">Qwen</button>
+                  </div>
+                  <div class="custom-model-options-list rc-model-options-list" id="rcMergeModelOptionsList"></div>
+                </div>
+              </div>
+            </div>
+
+            <div class="rc-picker-col">
+              <label class="rc-field-label">توصيات وتوجيهات الدمج (قابلة للتعديل أو الإضافة):</label>
+              <textarea id="rcMergeCustomNote" class="rc-merge-textarea" rows="4"
+                placeholder="تُدرج توصية التحكيم تلقائيًا ويمكنك إضافة أي توجيه خاص هنا..."></textarea>
+            </div>
+          </div>
+
+          <div id="rcMergeProgressBox" style="display:none;margin-top:16px;"></div>
+        </div>
+
+        <div class="rc-picker-footer" id="rcMergeModalFooter">
+          <button type="button" class="rc-btn-primary" id="rcRunMergeBtn" onclick="runResearchMerge()">
+            <span>✨ ابدأ الدمج المحكم الآن</span>
+          </button>
+          <button type="button" class="rc-btn-secondary" onclick="closeResearchMergeModal()">إلغاء</button>
+        </div>
+      </div>
+    `;
+    overlay.addEventListener('click', (ev) => {
+      if (ev.target === overlay && !document.getElementById('rcRunMergeBtn')?.disabled) {
+        closeResearchMergeModal();
+      }
+    });
+    document.body.appendChild(overlay);
+
+    const inp = overlay.querySelector('#rcMergeModelSearchInput');
+    const clr = overlay.querySelector('#rcMergeModelSearchClear');
+    inp.addEventListener('input', () => {
+      _rcMergeQuery = inp.value || '';
+      clr.style.display = _rcMergeQuery.trim() ? 'inline-block' : 'none';
+      _renderMergeModelsList();
+    });
+    clr.addEventListener('click', () => {
+      inp.value = '';
+      _rcMergeQuery = '';
+      clr.style.display = 'none';
+      _renderMergeModelsList();
+      inp.focus();
+    });
+    overlay.querySelectorAll('#rcMergeProviderChips .mcpe-mp-chip').forEach(btn => {
+      btn.addEventListener('click', (ev) => {
+        ev.stopPropagation();
+        _rcMergeProvider = btn.dataset.prov || 'all';
+        overlay.querySelectorAll('#rcMergeProviderChips .mcpe-mp-chip').forEach(b => b.classList.toggle('is-active', b === btn));
+        _renderMergeModelsList();
+      });
+    });
+    overlay.querySelector('.rc-merge-box').addEventListener('click', (ev) => {
+      const wrap = document.getElementById('rcMergeModelWrapper');
+      if (wrap && wrap.classList.contains('open') && !wrap.contains(ev.target)) {
+        wrap.classList.remove('open');
+        if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
+      }
+    });
+    return overlay;
+  }
+
+  function rcToggleMergeModelDropdown(event) {
+    if (event) event.stopPropagation();
+    const wrap = document.getElementById('rcMergeModelWrapper');
+    if (!wrap) return;
+    const isOpen = wrap.classList.toggle('open');
+    if (isOpen) {
+      _renderMergeModelsList();
+      const inp = document.getElementById('rcMergeModelSearchInput');
+      if (inp) setTimeout(() => { inp.focus(); inp.select(); }, 40);
+    } else if (typeof hideModelHoverCard === 'function') {
+      hideModelHoverCard(true);
+    }
+  }
+
+  async function _renderMergeModelsList() {
+    const listEl = document.getElementById('rcMergeModelOptionsList');
+    if (!listEl) return;
+    if (!_rcModelsCache) _rcModelsCache = await _getAllAvailableModels();
+    const q = (_rcMergeQuery || '').trim().toLowerCase();
+    const prov = _rcMergeProvider || 'all';
+    const filtered = _rcModelsCache.filter(m => {
+      const idLow = String(m.id || '').toLowerCase();
+      const nameLow = String(m.name || '').toLowerCase();
+      if (prov !== 'all' && !idLow.startsWith(prov + '/') && !idLow.includes(prov)) return false;
+      if (q && !idLow.includes(q) && !nameLow.includes(q)) return false;
+      return true;
+    });
+    if (!filtered.length) {
+      listEl.innerHTML = `<div class="custom-model-empty-msg">لا يوجد نموذج مطابق للبحث "${_esc(_rcMergeQuery)}"</div>`;
+      return;
+    }
+    const groups = new Map();
+    filtered.slice(0, 120).forEach(m => {
+      const g = m.isLocal ? 'نماذج محلية' : (m.id.includes('/') ? m.id.split('/')[0].toUpperCase() : 'نماذج');
+      if (!groups.has(g)) groups.set(g, []);
+      groups.get(g).push(m);
+    });
+    let html = '';
+    groups.forEach((items, gName) => {
+      html += `<div class="model-group-title">${_esc(gName)}</div>`;
+      items.forEach(m => {
+        const active = m.id === _rcMergeModel;
+        html += `<div class="custom-model-item${active ? ' active' : ''}" data-model-id="${_esc(m.id)}" data-model-name="${_esc(m.name)}" onclick="rcSelectMergeModel('${_esc(m.id).replace(/'/g, "\\'")}')"><span class="custom-model-item-name">${_esc(m.name)}</span></div>`;
+      });
+    });
+    listEl.innerHTML = html;
+  }
+
+  function rcSelectMergeModel(modelId) {
+    _rcMergeModel = String(modelId || 'anthropic/claude-opus-5.5').trim();
+    try { localStorage.setItem('almoghni_rc_merge_model', _rcMergeModel); } catch (_) {}
+    const trig = document.getElementById('rcMergeModelTriggerText');
+    if (trig) trig.textContent = _modelTitle(_rcMergeModel);
+    document.querySelectorAll('#rcMergePresetChips .rc-preset-chip').forEach(ch => {
+      ch.classList.toggle('is-active', ch.getAttribute('data-mid') === _rcMergeModel);
+    });
+    const wrap = document.getElementById('rcMergeModelWrapper');
+    if (wrap) wrap.classList.remove('open');
+    if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
+    _renderMergeModelsList();
+  }
+
+  async function openResearchMergeModal() {
+    const pair = _resolveCurrentComparePair();
+    if (!pair) {
+      if (typeof showToast === 'function') showToast('تعذر العثور على نصّي البحثين لإجراء الدمج — أعد تحديدهما من المحادثة.', 3500);
+      return;
+    }
+    const overlay = _ensureMergeModalEl();
+    _rcModelsCache = await _getAllAvailableModels();
+    const savedM = (() => { try { return localStorage.getItem('almoghni_rc_merge_model') || ''; } catch (_) { return ''; } })();
+    _rcMergeModel = savedM || 'anthropic/claude-opus-5.5';
+    rcSelectMergeModel(_rcMergeModel);
+
+    const an = (_rcLastReport && _rcLastReport.analysis) || {};
+    const recs = Array.isArray(an.arbitration_recommendations) ? an.arbitration_recommendations : [];
+    const noteEl = document.getElementById('rcMergeCustomNote');
+    if (noteEl) {
+      noteEl.value = recs.length ? recs.map(r => `- ${r}`).join('\n') : '';
+    }
+    const prog = document.getElementById('rcMergeProgressBox');
+    if (prog) { prog.style.display = 'none'; prog.innerHTML = ''; }
+    const btn = document.getElementById('rcRunMergeBtn');
+    if (btn) { btn.disabled = false; btn.innerHTML = '<span>✨ ابدأ الدمج المحكم الآن</span>'; }
+    overlay.style.display = 'flex';
+  }
+
+  function closeResearchMergeModal() {
+    const overlay = document.getElementById('rcMergeModalOverlay');
+    if (overlay) overlay.style.display = 'none';
+    if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
+  }
+
+  async function runResearchMerge() {
+    const pair = _resolveCurrentComparePair();
+    if (!pair) return;
+    const [a, b] = pair;
+    const btn = document.getElementById('rcRunMergeBtn');
+    const prog = document.getElementById('rcMergeProgressBox');
+    const customNote = (document.getElementById('rcMergeCustomNote')?.value || '').trim();
+    const modelId = _rcMergeModel || 'anthropic/claude-opus-5.5';
+
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '<span>⏳ جارٍ الدمج والتدقيق الحتمي…</span>';
+    }
+    if (prog) {
+      prog.style.display = 'block';
+      prog.innerHTML = `
+        <div class="rc-merge-progress">
+          <div class="rc-spinner" style="width:32px;height:32px;margin:0;border-width:3px;flex-shrink:0;"></div>
+          <div>
+            <strong>جارٍ دمج البحثين بنموذج ${_esc(_modelTitle(modelId))}…</strong>
+            <p>يجمع النموذج مزايا «أ» و«ب» وفق توصية التحكيم، ثم تستعيد بوابة «المغني» جميع أختام الشاملة وتتحقق من كل حاشية حتميًا (قد يستغرق ١-٣ دقائق للبحوث المطوّلة).</p>
+          </div>
+        </div>
+      `;
+    }
+
+    try {
+      const resp = await fetch('/api/research/merge', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          merge_model: modelId,
+          answer_a: a,
+          answer_b: b,
+          analysis: (_rcLastReport && _rcLastReport.analysis) || {},
+          custom_note: customNote,
+        }),
+      });
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.status !== 'ok' || !data.reply) {
+        throw new Error(data.detail || 'تعذر إتمام دمج البحثين.');
+      }
+
+      // إدراج النسخة المدمجة المحكمة مباشرة في الجلسة النشطة
+      const session = _getCurrentSession(a.chatId) || _getCurrentSession();
+      if (session && Array.isArray(session.messages)) {
+        const mergedMsg = {
+          role: 'assistant',
+          content: data.reply,
+          model: data.model || modelId,
+          provider: (data.model || modelId).includes('/') ? 'openrouter' : 'local',
+          agent_group: '✨ دمج البحثين وفق توصية التحكيم',
+          duration_ms: Number(data.duration_ms || 0),
+          stage: 'final',
+          merged_from_compare: true,
+          merged_from: data.merged_from || { a: a.model_display, b: b.model_display },
+          research_audit: data.research_audit || undefined,
+          merge_integrity: data.merge_integrity || undefined,
+        };
+        session.messages.push(mergedMsg);
+        const newIdx = session.messages.length - 1;
+        if (typeof saveChatSessions === 'function') saveChatSessions();
+        if (typeof renderSessionMessages === 'function') renderSessionMessages(session.id);
+
+        closeResearchMergeModal();
+        closeResearchCompareResultsModal();
+
+        setTimeout(() => {
+          if (typeof scrollToChatAnswer === 'function') scrollToChatAnswer(newIdx);
+        }, 120);
+
+        const au = data.research_audit || {};
+        const sc = (au.scores && au.scores.overall != null) ? ` · جودة التدقيق: ${au.scores.overall}%` : '';
+        const fns = (au.metrics && au.metrics.footnotes != null) ? ` · ${au.metrics.footnotes} حاشية` : '';
+        if (typeof showToast === 'function') {
+          showToast(`✨ تم دمج البحثين بنجاح عبر ${_modelTitle(data.model || modelId)}${fns}${sc}`, 5500);
+        }
+      } else {
+        throw new Error('تم الدمج لكن تعذر العثور على الجلسة النشطة لحفظ النتيجة.');
+      }
+    } catch (err) {
+      if (prog) {
+        prog.style.display = 'block';
+        prog.innerHTML = `<div class="rc-merge-error">⚠️ ${_esc(err.message || 'تعذر إتمام الدمج — جرّب نموذجًا آخر مثل Claude Opus 5.5 أو Gemini 4 Carbon.')}</div>`;
+      }
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = '<span>✨ إعادة محاولة الدمج</span>';
+      }
+    }
   }
 
   // تعريض الدوال عالميًا للاستدعاء من chat.js والواجهة
@@ -1780,6 +2147,11 @@
   window.rcSelectJudgeModel = rcSelectJudgeModel;
   window.runResearchComparison = runResearchComparison;
   window.openSavedResearchComparison = openSavedResearchComparison;
+  window.openResearchMergeModal = openResearchMergeModal;
+  window.closeResearchMergeModal = closeResearchMergeModal;
+  window.rcToggleMergeModelDropdown = rcToggleMergeModelDropdown;
+  window.rcSelectMergeModel = rcSelectMergeModel;
+  window.runResearchMerge = runResearchMerge;
   window.closeResearchCompareResultsModal = closeResearchCompareResultsModal;
   window.rcSwitchReportTab = rcSwitchReportTab;
   window.copyResearchCompareReport = copyResearchCompareReport;

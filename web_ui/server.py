@@ -32457,6 +32457,271 @@ async def api_research_compare(request: Request, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=502, detail=f"تعذر إتمام المقارنة بين البحثين: {str(exc)[:260]}")
 
 
+@app.post("/api/research/merge")
+async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(...)):
+    """دمج بحثين كاملين وفق توصيات التحكيم لإنتاج نسخة محكمة تجمع الحسنيين (v1.15.40):
+    - يُلزم النموذج الدامج بالأخذ من مزايا البحثين وسد فجوات كل منهما من الآخر وحذف التكرار والحشو.
+    - يحظر اختلاق أي إحالة من الذاكرة (خزان إحالات مغلق من البحث «أ» والبحث «ب» فقط).
+    - يستعيد أختام الشاملة الأصلية حتميًا ويمرّر الناتج على بوابة التوثيق والتحقق الحتمي."""
+    p = payload or {}
+    ans_a = p.get("answer_a") if isinstance(p.get("answer_a"), dict) else {}
+    ans_b = p.get("answer_b") if isinstance(p.get("answer_b"), dict) else {}
+    raw_a = str(ans_a.get("content") or "").strip()
+    raw_b = str(ans_b.get("content") or "").strip()
+    if not raw_a or not raw_b:
+        raise HTTPException(status_code=400, detail="يلزم توفر نصي البحثين كاملين لإجراء الدمج المحكم.")
+
+    primary_model = normalize_model_id(str(p.get("merge_model") or p.get("model") or "anthropic/claude-opus-5.5").strip())
+    is_local_model = ("/" not in primary_model)
+    key = owner_openrouter_key(request, p.get("api_key"))
+    if not key and not is_local_model:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في حسابك لتشغيل دمج البحثين.")
+
+    analysis = p.get("analysis") if isinstance(p.get("analysis"), dict) else {}
+    custom_note = str(p.get("custom_note") or "").strip()[:3000]
+    question = str(ans_a.get("question") or ans_b.get("question") or "").strip()[:1500]
+    model_a_name = str(ans_a.get("model_display") or ans_a.get("model") or "البحث أ").strip()
+    model_b_name = str(ans_b.get("model_display") or ans_b.get("model") or "البحث ب").strip()
+
+    def _strip_stamps_for_merge(src_html: str) -> str:
+        t = re.sub(r'<span\s+class="cit-src"[^>]*>([\s\S]*?)</span>', r'\1', str(src_html or ""), flags=re.I)
+        t = re.sub(r'<span\s+class="cit-warn"[^>]*>[\s\S]*?</span>', "", t, flags=re.I)
+        t = re.sub(r'<span\s+class="cit-unresolved"[^>]*>([\s\S]*?)</span>', r'\1', t, flags=re.I)
+        return t.strip()
+
+    clean_a = _strip_stamps_for_merge(raw_a)
+    clean_b = _strip_stamps_for_merge(raw_b)
+
+    ca = analysis.get("critique_a") if isinstance(analysis.get("critique_a"), dict) else {}
+    cb = analysis.get("critique_b") if isinstance(analysis.get("critique_b"), dict) else {}
+    recs = analysis.get("arbitration_recommendations") if isinstance(analysis.get("arbitration_recommendations"), list) else []
+
+    def _fmt_bullets(lst: Any) -> str:
+        if not isinstance(lst, list) or not lst:
+            return "—"
+        return "؛ ".join(str(x).strip() for x in lst[:8] if str(x).strip()) or "—"
+
+    guidance_block = (
+        f"### توصيات التحكيم المعتمدة للدمج:\n"
+        f"- الخلاصة التحكيمية: {str(analysis.get('executive_summary') or '—')}\n"
+        f"- توصيات الدمج: {_fmt_bullets(recs)}\n"
+        f"- ما يُؤخذ من البحث «أ» ({model_a_name}):\n"
+        f"  • الإيجابيات: {_fmt_bullets(ca.get('positives'))}\n"
+        f"  • المزايا الفريدة: {_fmt_bullets(ca.get('distinctions'))}\n"
+        f"- ما يُتلافى أو يُسدّ من قصور البحث «أ»: الفجوات ({_fmt_bullets(ca.get('gaps'))}) | السلبيات والانحرافات ({_fmt_bullets(ca.get('negatives'))}؛ {_fmt_bullets(ca.get('deviations'))})\n"
+        f"- ما يُؤخذ من البحث «ب» ({model_b_name}):\n"
+        f"  • الإيجابيات: {_fmt_bullets(cb.get('positives'))}\n"
+        f"  • المزايا الفريدة: {_fmt_bullets(cb.get('distinctions'))}\n"
+        f"- ما يُتلافى أو يُسدّ من قصور البحث «ب»: الفجوات ({_fmt_bullets(cb.get('gaps'))}) | السلبيات والانحرافات ({_fmt_bullets(cb.get('negatives'))}؛ {_fmt_bullets(cb.get('deviations'))})\n"
+    )
+    if custom_note:
+        guidance_block += f"- توجيهات الباحث الإضافية (ملزمة): {custom_note}\n"
+
+    sys_prompt = (
+        "أنت محرّر علمي رفيع ومحكّم بحوث عربية وشرعية ولغوية على أعلى مستوى أكاديمي.\n"
+        "مهمتك الآن **دمج بحثين كاملين (البحث «أ» والبحث «ب») دمجًا تحريريًا محكمًا** وفق توصيات التحكيم المرفقة، "
+        "لإخراج **بحث واحد مثالي متماسك يجمع الحسنيين** ويحذف التكرار والحشو والانحراف.\n\n"
+        "الضوابط الملزمة بصرامة تامة:\n"
+        "1. **خزان إحالات مغلق (Zero Hallucination):** يُمنع منعًا باتًا اختلاق أي كتاب أو رقم جزء أو رقم صفحة أو رقم حديث أو اقتباس من ذاكرتك. "
+        "كل شاهد وإحالة في البحث المدمج يجب أن تكون مأخوذة حرفيًا من البحث «أ» أو البحث «ب» بصيغتها التوثيقية `اسم الكتاب للمؤلف (ج-ص)`.\n"
+        "2. **الجمع المنهجي بين الحسنيين:** التزم حرفيًا بتوصيات التحكيم المرفقة وتوجيهات الباحث؛ خذ كل ميزة علمية أو تحليل أو موازنة أو شاهد فريد من «أ» ومن «ب»، "
+        "وسدّ فجوات كل منهما من الآخر، مع استبعاد أي استطراد مقحم أو انحراف رصده التحكيم، وتفادي التكرار بين الفقرات.\n"
+        "3. **التنسيق الإخراجي الأكاديمي (HTML نظيف):**\n"
+        "   - اكتب المتن مباشرةً بـ HTML نظيف: عناوين المباحث بـ `<p><b>أولًا: ...</b></p>`، والفقرات بـ `<p style=\"text-indent:30px\">...</p>`.\n"
+        "   - لا تكتب أي مقدمات إجرائية مثل «تم دمج البحثين» أو «بناءً على التوصية» — ابدأ مباشرةً بالبحث المحكم.\n"
+        "   - ضع أرقام الحواشي في المتن متسلسلةً من `(١)` هكذا `<sup><small>(١)</small></sup>`، "
+        "واجمع جميع الحواشي الموحّدة والمرقّمة بالتسلسل في الذيل بعد `<hr>` داخل `<ol>` بصيغة `<li id=\"fn1\"><sup><small>(١)</small></sup> ...</li>` دون أي وسوم `cit-src` (فبوابة التوثيق ستختمها آليًا).\n"
+        "   - احرص على إتمام آخر حاشية وإغلاق `</ol>` بالكامل دون بتر."
+    )
+
+    user_prompt = (
+        f"سؤال البحث الأصلي:\n{question or '(غير محدد)'}\n\n"
+        f"{guidance_block}\n"
+        f"====================\n"
+        f"البحث «أ» ({model_a_name}):\n"
+        f"====================\n{clean_a}\n\n"
+        f"====================\n"
+        f"البحث «ب» ({model_b_name}):\n"
+        f"====================\n{clean_b}\n\n"
+        "أخرج الآن **البحث المدمج المحكم النهائي كاملًا** بمتنه الموحّد وحواشيه المرقّمة كاملةً دون بتر."
+    )
+
+    def _run_merge():
+        t0 = time.monotonic()
+        msgs = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        # سلسلة نماذج آمنة: النموذج المختار أولًا ثم احتياطي قوي إن تعثّر
+        model_chain = [primary_model]
+        if not is_local_model:
+            for fb in ("anthropic/claude-opus-5.5", "google/gemini-4-carbon", "anthropic/claude-sonnet-5.5"):
+                if fb not in model_chain:
+                    model_chain.append(fb)
+
+        src_has_footnotes = bool(re.search(r'<li\s+id="fn\d+"', raw_a + raw_b, re.I))
+        best_res = None
+        last_err = None
+
+        for idx_m, cand_model in enumerate(model_chain):
+            out_max_tok = resolve_model_max_output_tokens(cand_model)
+            try:
+                if "/" not in cand_model and callable(globals().get("call_local_llm_raw")):
+                    merged = call_local_llm_raw(model_id=cand_model, messages=msgs, temperature=0.18, max_tokens=min(out_max_tok, 32000))
+                else:
+                    merged = call_openrouter_raw(
+                        model_id=cand_model,
+                        messages=msgs,
+                        api_key=key,
+                        temperature=0.18,
+                        max_tokens=out_max_tok,
+                        timeout=300,
+                        thinking_level="medium",
+                    )
+                if not (merged or "").strip():
+                    raise RuntimeError(f"لم يُخرج النموذج ({cand_model}) نصًا عند دمج البحثين.")
+
+                # استكمال الحواشي المبتورة تلقائيًا حتى 3 جولات للأبحاث المطوّلة جدًا
+                cont_rounds = 0
+                for _ in range(3):
+                    pre_chk = _consolidate_check_completeness(merged)
+                    needs_cont = (
+                        (not pre_chk["complete"])
+                        and (pre_chk["missing_fn_nums"] or pre_chk["unclosed_ol"] or pre_chk["truncated_tail"])
+                    )
+                    if not needs_cont or ("/" not in cand_model):
+                        break
+                    try:
+                        clean_prefix = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip()
+                        clean_prefix = re.sub(r"</ol>\s*$", "", clean_prefix, flags=re.I).rstrip()
+                        missing_str = "، ".join(str(n) for n in pre_chk["missing_fn_nums"])
+                        cont_msgs = list(msgs) + [
+                            {"role": "assistant", "content": clean_prefix},
+                            {
+                                "role": "user",
+                                "content": (
+                                    "انقطع إخراجك قبل إتمام قائمة الحواشي في الذيل. "
+                                    f"أكمل الآن **الحواشي الناقصة فقط** للأرقام ({missing_str or 'المتبقية'}) "
+                                    "ابتداءً مباشرةً من `<li id=\"fn...\">` من مصادر البحث «أ» و«ب» فقط ثم أغلق بـ `</ol>`."
+                                ),
+                            },
+                        ]
+                        cont_part = call_openrouter_raw(
+                            model_id=cand_model,
+                            messages=cont_msgs,
+                            api_key=key,
+                            temperature=0.1,
+                            max_tokens=out_max_tok,
+                            timeout=240,
+                            thinking_level="low",
+                        )
+                        if not (cont_part and "<li" in cont_part.lower()):
+                            break
+                        li_start = re.search(r"<li\b", cont_part, flags=re.I)
+                        tail_add = cont_part[li_start.start():] if li_start else cont_part
+                        if not re.search(r"<hr\b[^>]*>\s*<ol\b", clean_prefix, flags=re.I):
+                            merged = clean_prefix + "\n<hr>\n<ol>\n" + tail_add
+                        else:
+                            merged = clean_prefix + "\n" + tail_add
+                        cont_rounds += 1
+                    except Exception:
+                        break
+
+                if re.search(r"<ol\b", merged, flags=re.I) and not re.search(r"</ol>", merged, flags=re.I):
+                    merged = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip() + "\n</ol>"
+
+                reply_text = _strip_procedural_meta_sections(merged)
+                # 1) استعادة الأختام الموثقة الأصلية من البحث «أ» والبحث «ب» حتميًا
+                reply_text, restored_stamps = _restore_source_cit_stamps(raw_a, [raw_b], reply_text)
+                # 2) تمرير المدمج على بوابة التوثيق والختم والتحقق الحتمي الكاملة
+                unres, pstats = 0, {}
+                if reply_text:
+                    try:
+                        reply_text, unres, pstats = _mcp_print_finalize(reply_text, key)
+                    except Exception as exc:
+                        print(f"🖨 [Merge] تعذر الختم الطباعي ({exc}) — أُبقي النص المدمج", flush=True)
+                pstats = dict(pstats or {})
+                pstats["restored_source_stamps"] = restored_stamps
+                final_chk = _consolidate_check_completeness(reply_text)
+                fn_defs = int(pstats.get("defs", 0) or final_chk.get("footnote_count", 0))
+                cand_res = {
+                    "reply_text": reply_text,
+                    "model": cand_model,
+                    "unres": unres,
+                    "pstats": pstats,
+                    "final_chk": final_chk,
+                    "cont_rounds": cont_rounds,
+                }
+                if src_has_footnotes and fn_defs == 0 and idx_m + 1 < len(model_chain):
+                    best_res = cand_res
+                    continue
+                best_res = cand_res
+                break
+            except Exception as exc:
+                last_err = exc
+                print(f"⚠️ [Research Merge] تعثر النموذج {cand_model}: {exc}", flush=True)
+                continue
+
+        if best_res is None:
+            raise last_err or RuntimeError("تعذر إتمام دمج البحثين.")
+
+        elapsed = round(time.monotonic() - t0, 1)
+        reply_text = best_res["reply_text"]
+        used_model = best_res["model"]
+        audit_obj = _build_research_audit(
+            reply_text,
+            round_log=[{
+                "round": 1,
+                "tools": ["دمج البحثين وفق توصية التحكيم", "استعادة الأختام", "التدقيق الحتمي"],
+                "tool_errors": 0,
+                "round_sec": elapsed,
+                "elapsed_sec": elapsed,
+            }],
+            print_stats=best_res["pstats"],
+            unresolved=best_res["unres"],
+            duration_sec=elapsed,
+            model=used_model,
+            stages=["دمج البحثين", "تدقيق الأختام", "النسخة المحكمة"],
+        )
+        merge_integrity = _audit_consolidation_integrity(
+            base_answer=raw_a,
+            amendments=[raw_b],
+            merged_html=reply_text,
+            merged_audit=audit_obj,
+        )
+        if merge_integrity.get("hallucinated_citations"):
+            audit_obj.setdefault("warnings", []).insert(0, {
+                "level": "error",
+                "title": f"إحالة خارج مصادر البحثين ({len(merge_integrity['hallucinated_citations'])})",
+                "detail": "، ".join(f"{c['book']} {c['loc']}".strip() for c in merge_integrity["hallucinated_citations"][:5]),
+            })
+        elif merge_integrity.get("status") == "ok":
+            audit_obj.setdefault("successes", []).insert(0, {
+                "title": "دمج موثّق خالٍ من الاختلاق: جميع الإحالات مستمدة من خزان البحثين «أ» و«ب»",
+                "detail": f"حُفظت مراجع «أ» ({merge_integrity.get('base_preserved', 0)}/{merge_integrity.get('base_total', 0)}) وأُدرجت {merge_integrity.get('amend_new_included', 0)} إحالة إضافية من «ب».",
+            })
+
+        return {
+            "status": "ok",
+            "reply": reply_text,
+            "model": used_model,
+            "fallback_used": used_model != primary_model,
+            "elapsed_sec": elapsed,
+            "duration_ms": int(elapsed * 1000),
+            "unresolved": best_res["unres"],
+            "print_stats": best_res["pstats"],
+            "completeness": best_res["final_chk"],
+            "merge_integrity": merge_integrity,
+            "research_audit": audit_obj,
+            "merged_from": {"a": model_a_name, "b": model_b_name},
+        }
+
+    try:
+        return await asyncio.to_thread(_run_merge)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام دمج البحثين: {str(exc)[:260]}")
+
+
 def _scan_research_critical_metrics(raw_html: str) -> Dict[str, Any]:
     """فحص حتمي تمهيدي لنص البحث المكتمل قبل المقارنة النقدية (1.12.5):
     يرصد مؤشرات موضوعية: النقول الطويلة من كتاب محدد، الإفراط في مصدر واحد،

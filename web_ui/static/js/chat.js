@@ -2614,6 +2614,11 @@ function renderSessionMessages(sessionId, options) {
       <div class="message-bubble ${isUser ? 'user' : 'assistant'}${msg.selection_research ? ' brief-comment' : ''}" id="chatMsg${idx}">
         <div class="message-avatar">${avatar}</div>
         <div class="message-content">
+          ${(!isUser && msg.merged_from_compare) ? `
+            <div class="chat-closed-badge" style="background:linear-gradient(135deg,rgba(15,118,110,0.14),rgba(217,119,6,0.14));border-color:rgba(217,119,6,0.45);color:#92400e;" title="نسخة محكمة ناتجة عن دمج بحثين وفق توصيات التحكيم مع استعادة الأختام والتدقيق الحتمي">
+              <span>✨ نسخة مدمجة محكّمة (جمع الحسنيين)${msg.merged_from ? ` — دمج «${escapeHtml(msg.merged_from.a || 'أ')}» و«${escapeHtml(msg.merged_from.b || 'ب')}»` : ''}</span>
+            </div>
+          ` : ''}
           ${(!isUser && msg.regenerated) ? `
             <div class="chat-regenerated-badge" title="إجابة أُعيد توليدها مع الإبقاء على الإجابة السابقة">
               <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.3"><path d="M21.5 2v6h-6M2.5 22v-6h6M2 11.5a10 10 0 0 1 18.8-4.3M22 12.5a10 10 0 0 1-18.8 4.2"/></svg>
