@@ -67,6 +67,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "أصول الفقه",
         "shamela_category": "أصول الفقه",
         "dossier_tool": "usul_dossier",
+        "companion_dossier_tools": ["usul_furu_bridge", "interdisciplinary_radar"],
         "keywords": (
             "أصول الفقه", "الأصولي", "النسخ", "الأمر", "النهي", "العموم", "الخصوص",
             "المطلق", "المقيد", "المجمل", "المبين", "القياس", "الاستحسان", "الاستصحاب",
@@ -91,6 +92,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "الفقه المقارن",
         "shamela_category": "الفقه",
         "dossier_tool": "fiqh_dossier",
+        "companion_dossier_tools": ["madhhab_consensus_matrix", "usul_furu_bridge", "interdisciplinary_radar"],
         "keywords": (
             "فقه", "الفقه", "المذاهب الأربعة", "الحكم الشرعي", "حكم ", "الصلاة",
             "الزكاة", "الصيام", "الحج", "البيوع", "النكاح", "الطلاق", "الوقف",
@@ -114,7 +116,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "الحديث وعلله",
         "shamela_category": "الحديث",
         "dossier_tool": "hadith_dossier",
-        "companion_dossier_tools": ["hadith_sciences_dossier"],
+        "companion_dossier_tools": ["hadith_sciences_dossier", "hadith_isnad_compass", "interdisciplinary_radar"],
         "keywords": (
             "حديث", "الحديث", "علل الحديث", "إسناد", "الإسناد", "تخريج",
             "روايات", "شواهد", "متابعات", "الجرح والتعديل", "الدارقطني",
@@ -136,6 +138,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "العقيدة والفرق",
         "shamela_category": "العقيدة",
         "dossier_tool": "aqeedah_dossier",
+        "companion_dossier_tools": ["aqidah_trajectory_map", "interdisciplinary_radar"],
         "keywords": (
             "عقيدة", "العقيدة", "التوحيد", "الصفات", "القدر", "الإيمان", "الفرق",
             "الأشاعرة", "المعتزلة", "الماتريدية", "الجهمية", "الخوارج", "الشيعة",
@@ -157,7 +160,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "التفسير وعلوم القرآن",
         "shamela_category": "التفسير",
         "dossier_tool": "tafsir_dossier",
-        "companion_dossier_tools": ["ayah_dossier"],
+        "companion_dossier_tools": ["ayah_dossier", "ayah_sciences_panorama", "interdisciplinary_radar"],
         "keywords": (
             "تفسير", "التفسير", "الآية", "قوله تعالى", "سورة",
             "أسباب النزول", "القراءات", "إعراب القرآن", "أحكام القرآن",
@@ -177,6 +180,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "التاريخ والحوليات والتراجم",
         "shamela_category": "التاريخ",
         "dossier_tool": "tarikh_dossier",
+        "companion_dossier_tools": ["annals_event_triangulator", "interdisciplinary_radar"],
         "keywords": (
             "تاريخ", "التاريخ", "حوليات", "حوادث", "كسوف", "خسوف", "زلزال",
             "وباء", "طاعون", "غزوة", "خليفة", "تراجم", "السيرة", "القرن", "من سنة",
@@ -196,6 +200,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "القواعد الفقهية والمقاصد",
         "shamela_category": "القواعد الفقهية",
         "dossier_tool": "qawaid_dossier",
+        "companion_dossier_tools": ["usul_furu_bridge", "madhhab_consensus_matrix", "interdisciplinary_radar"],
         "keywords": ("قاعدة", "القواعد الفقهية", "الأشباه والنظائر", "المقاصد", "الفروق", "الضوابط الفقهية"),
         "baskets": (
             "أمهات القواعد: الأشباه والنظائر للسيوطي، الأشباه والنظائر لابن نجيم، الفروق للقرافي، قواعد الأحكام للعز بن عبد السلام، القواعد لابن رجب، المنثور في القواعد للزركشي، الموافقات للشاطبي."
@@ -212,7 +217,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "اللغة والأدب والشعر والمعلقات والنحو والبلاغة وتراجم الشعراء",
         "shamela_category": "اللغة والأدب",
         "dossier_tool": "lugha_dossier",
-        "companion_dossier_tools": ["word_dossier"],
+        "companion_dossier_tools": ["word_dossier", "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar"],
         "keywords": (
             "لغة", "معجم", "الجذر", "النحو", "الصرف", "البلاغة", "الاشتقاق", "دلالة لفظ", "لسان العرب",
             "الأدب", "أدب", "شعر", "الشعر", "بيت", "البيت", "معلقة", "المعلقات", "ديوان", "الدواوين",
@@ -238,6 +243,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "النوازل الفقهية",
         "shamela_category": "الفقه",
         "dossier_tool": "nawazil_dossier",
+        "companion_dossier_tools": ["madhhab_consensus_matrix", "usul_furu_bridge", "interdisciplinary_radar"],
         "keywords": ("نازلة", "النوازل", "معاصرة", "المعاملات المالية المعاصرة", "البنوك", "التأمين", "العملات الرقمية", "الذكاء الاصطناعي"),
         "baskets": "أصول التكييف والتخريج في المذاهب الأربعة، القواعد الفقهية والمقاصد، والمجامع الفقهية.",
         "methodology": (
@@ -251,7 +257,7 @@ UNIFIED_DISCIPLINE_PROFILES: Dict[str, Dict[str, Any]] = {
         "label": "القراءات والتجويد ورسم المصحف",
         "shamela_category": "التجويد والقراءات",
         "dossier_tool": "qiraat_dossier",
-        "companion_dossier_tools": ["ayah_dossier"],
+        "companion_dossier_tools": ["ayah_dossier", "ayah_sciences_panorama"],
         "keywords": ("قراءات", "القراءات", "القراءة", "الشاطبية", "الطيبة", "النشر", "التجويد", "الوقف والابتداء", "رسم المصحف", "القراءات الشاذة", "السبعة", "العشر"),
         "baskets": (
             "أمهات القراءات والتوجيه: النشر لابن الجزري، السبعة لابن مجاهد، التيسير للداني، الحجة للفارسي وابن خالويه وأبي زرعة، الكشف لمكي، إبراز المعاني، لطائف الإشارات، إتحاف فضلاء البشر، المحتسب لابن جني.\n"
@@ -439,30 +445,66 @@ def _format_grouped_shelf(workers: List[Dict[str, Any]], seed_books: List[str]) 
     return ""
 
 
+_EXCLUSIVE_DISCIPLINE_TOOLS: Tuple[str, ...] = (
+    "madhhab_consensus_matrix",
+    "ayah_sciences_panorama",
+    "aqidah_trajectory_map",
+    "usul_furu_bridge",
+    "hadith_isnad_compass",
+    "annals_event_triangulator",
+    "bayt_panorama",
+    "arabic_root_atlas",
+    "interdisciplinary_radar",
+)
+
+
 def _worker_tools_for_agent(ag: Dict[str, Any], depth_norm: str) -> List[str]:
-    """تحديد أدوات MCP الرشيقة المناسبة لاختصاص كل وكيل دون تضخيم السياق."""
+    """تحديد أدوات MCP الرشيقة المناسبة لاختصاص كل وكيل دون تضخيم السياق
+    مع ربط حتمي بجميع أدوات المغني التسع الحصرية متى نصّ عليها توجيه الوكيل أو اختصاصه (v1.15.62)."""
     ag_name = str(ag.get("name") or "")
     ag_id = str(ag.get("id") or "").lower()
-    want = ["search_library", "search_toc_across_books", "search_in_book", "get_book_toc", "read_pages_batch"]
-    is_turuq = any(k in ag_name for k in ("طرق", "أطراف", "تخريج", "اعتبار", "متابعات", "شواهد", "حديث")) or any(k in ag_id for k in ("hadith", "turuq", "takhrij"))
+    ag_prompt = str(ag.get("system_prompt") or ag.get("systemPrompt") or ag.get("instructions") or "")
+    ag_blob = f"{ag_name} {ag_id} {ag_prompt}".lower()
+    want = ["search_library", "search_toc_across_books", "search_in_book", "get_book_toc", "read_pages_batch", "verify_batch"]
+
+    # 1) أي أداة حصرية ورد اسمها صراحةً في توجيه الوكيل تُفعَّل فورًا
+    for _ext in _EXCLUSIVE_DISCIPLINE_TOOLS:
+        if _ext in ag_blob:
+            want.append(_ext)
+
+    # 2) مطابقة تخصصية احتياطية بحسب اسم الوكيل ومعرّفه
+    is_inter = any(k in ag_blob for k in ("تقاطع", "بيني", "عابر للعلوم", "interdisciplinary", "نبات", "بلدان", "طب", "موسوعي"))
+    is_adab_bayt = any(k in ag_name for k in ("أدب", "الأدب", "شعر", "الشعر", "معلقات", "بانوراما", "شواهد")) or "adab" in ag_id
+    is_lex = any(k in ag_name for k in ("معاجم", "جذور", "أطلس", "غريب", "لغة", "اللغة")) or any(k in ag_id for k in ("lugha_main", "lexicon", "lang"))
+    is_turuq = any(k in ag_name for k in ("طرق", "أطراف", "تخريج", "اعتبار", "متابعات", "حديث")) or any(k in ag_id for k in ("hadith", "turuq", "takhrij"))
     is_ilal_rijal = any(k in ag_name for k in ("علل", "تدليس", "رجال", "الجرح", "التعديل", "مصطلح")) or any(k in ag_id for k in ("ilal", "rijal", "mustalah"))
-    is_lang = any(k in ag_name for k in ("لغة", "اللغة", "غريب", "معاجم", "أدب", "الأدب", "شعر", "الشعر", "معلقات", "شعراء", "نحو", "بلاغة")) or any(k in ag_id for k in ("lugha", "lang", "adab", "poet"))
-    is_annals = any(k in ag_name for k in ("حوليات", "الحوليات", "الوقائع")) or "tarikh_annals" in ag_id
-    if is_turuq:
-        want.extend(["hadith_loci", "trace_hadith"])
+    is_fiqh = any(k in ag_name for k in ("فقه", "خلاف", "مذاهب", "نوازل", "فتاوى")) or any(k in ag_id for k in ("fiqh", "khilaf", "fatawa", "nawazil"))
+    is_tafsir = any(k in ag_name for k in ("تفسير", "قرآن", "آية", "قراءات")) or any(k in ag_id for k in ("tafsir", "qiraat"))
+    is_aqidah = any(k in ag_name for k in ("عقيدة", "فرق", "ملل", "سلف")) or any(k in ag_id for k in ("aqidah", "aqeedah"))
+    is_usul = any(k in ag_name for k in ("أصول", "قواعد", "مقاصد")) or any(k in ag_id for k in ("usul", "qawaid"))
+    is_annals = any(k in ag_name for k in ("حوليات", "الحوليات", "الوقائع", "تاريخ", "بلدان", "جغرافيا")) or "tarikh" in ag_id
+
+    if is_inter:
+        want.extend(["interdisciplinary_radar", "arabic_root_atlas"])
+        return list(dict.fromkeys(want))
+    if is_adab_bayt:
+        want.extend(["bayt_panorama", "lugha_search"])
+    if is_lex:
+        want.extend(["arabic_root_atlas", "word_dossier", "lugha_search"])
+    if is_turuq or is_ilal_rijal:
+        want.extend(["hadith_isnad_compass", "hadith_loci", "trace_hadith"])
         if depth_norm == "detailed":
-            want.append("hadith_dossier")
-    if is_ilal_rijal:
-        if "trace_hadith" not in want:
-            want.append("trace_hadith")
-        if depth_norm == "detailed":
-            want.append("hadith_sciences_dossier")
-    if is_lang:
-        want.append("lugha_search")
-        if depth_norm == "detailed":
-            want.append("word_dossier")
+            want.append("hadith_dossier" if is_turuq else "hadith_sciences_dossier")
+    if is_fiqh:
+        want.append("madhhab_consensus_matrix")
+    if is_tafsir:
+        want.append("ayah_sciences_panorama")
+    if is_aqidah:
+        want.append("aqidah_trajectory_map")
+    if is_usul:
+        want.append("usul_furu_bridge")
     if is_annals:
-        want.append("scan_books_exhaustive")
+        want.extend(["annals_event_triangulator", "scan_books_exhaustive"])
     return list(dict.fromkeys(want))
 
 
@@ -928,6 +970,7 @@ def silent_pre_display_critique(
     depth_norm: str = "medium",
     aux_sciences: Optional[List[str]] = None,
     prose_words: Optional[int] = None,
+    output_format: str = "footnotes",
 ) -> Dict[str, Any]:
     """تعقّب علمي صامت قبل عرض البحث عبر Gemini 4 Neon (حتى 160 ألف حرف بلا بتر)."""
     t0 = time.monotonic()
@@ -956,6 +999,13 @@ def silent_pre_display_critique(
         constraints.append(
             "التخريج والحكم على الأحاديث (مُفعّل إلزاميًا في العقد): يُلزم تخريج كل حديث وأثر من دواوين السنة المسندة الأصيلة مباشرةً (البخاري، مسلم، أبي داود، الترمذي، النسائي، ابن ماجه، مسند أحمد، الموطأ، المصنفات، صحيح ابن حبان...) مع بيان درجة الحديث وعلته وتمييز المتصل من المعلّق والمرسل. يُعدّ الاكتفاء بكتب الجمع والواسطة (مشكاة المصابيح، كنز العمال، جامع الأصول، إتحاف المهرة، بلوغ المرام، التلخيص الحبير) خللًا منهجيًا يستوجب الإصلاح فورًا."
         )
+    if str(output_format or "").strip().lower() == "academic_refereed":
+        constraints.append(
+            "أسلوب الإخراج: **مشروع بحثي أكاديمي محكّم (`academic_refereed`)** — يُلزم التحقق من وجود: (1) القسم المنهجي الافتتاحي (عنوان + 3 بدائل + إشكالية وتساؤلات + جدول الخارطة الهيكلية)، (2) جداول HTML مقارنة (`<table>`) منظّمة، (3) خاتمة مصنّفة وتوصيات، (4) ثبت المصادر والمراجع بوفيات المؤلفين هجريًا قبل الحواشي."
+        )
+    constraints.append(
+        "حظر الفقرات الاستنباطية العارية من الذاكرة: أي فقرة تسوق معلومات علمية أو نباتية أو طبية أو جغرافية أو تاريخية أو ثقافية/أنثروبولوجية دون إحالات موثّقة من الشاملة (ولو تذرّعت بعبارات مثل «وبالنظر الاستنباطي الجامع…») تُعدّ خللًا توثيقيًا جسيمًا يجب رصده في attribution_notes وإلزام توثيقه من الشاملة أو حذفه."
+    )
     cons_txt = "\n".join(f"- {c}" for c in constraints)
 
     sys_prompt = (
@@ -1255,7 +1305,13 @@ def run_unified_mcp_research(
     depth_norm = normalize_depth(req.research_depth or mcp_contract.get("depth") or "medium") or "medium"
     allow_tarjih = bool(mcp_contract.get("allow_tarjih", True))
     output_format = str(mcp_contract.get("output_format") or ("footnotes" if req.print_format else "narrative")).strip().lower()
+    is_academic_refereed = (output_format == "academic_refereed")
     want_print = (output_format != "narrative")
+    want_harsh_referee = bool(
+        getattr(req, "harsh_referee", False)
+        or mcp_contract.get("harsh_referee")
+        or grp.get("harsh_referee")
+    )
 
     _sc_flag = mcp_contract.get("silent_pre_critic")
     if _sc_flag is None:
@@ -1565,10 +1621,11 @@ def run_unified_mcp_research(
         )
     )
     attribution_mandate = (
-        "5. **قاعدة التمييز الصارم بين المنقول والتحرير (منع الشرح العاري المبهم):**\n"
-        "   - **كل قولٍ أو تعريفٍ أو تقسيمٍ أو وجه استدلالٍ أو قاعدةٍ أو توجيهٍ لأثرٍ منقولٍ عن إمامٍ أو كتاب** يجب نسبته صراحةً إلى صاحبه بحاشيةٍ فوريةٍ موثّقة من الشاملة (نقل حرفي بين «...» أو نقل بالمعنى مع عزو مباشر: ينظر: ...).\n"
-        "   - **يُمنع منعًا باتًا** سرد فقراتٍ أو وجوهِ ردٍّ أو قواعدَ أصوليةٍ/عقديةٍ عاريةً بلا عزوٍ تلتبس على القارئ أهي من كلام الأئمة أم من إنشاء النموذج!\n"
-        "   - وما كان من **جمعٍ أو تحريرٍ أو ربطٍ استنباطي من الباحث** بعد إيراد النصوص، فيُصرّح بكونه استنتاجًا مبنيًا على النصوص المذكورة بعبارةٍ كاشفةٍ واضحة (مثل: «وبالنظر إلى مجموع ما قرّره ابن القيم وابن حجر في النقول السابقة يتبيّن...»)، مع تجنب ضمير المتكلم المفرد «يظهر لي» في البحث الأكاديمي المحكّم.\n"
+        "5. **قاعدة التمييز الصارم بين المنقول والتحرير وحظر الاستنباط المرسَل من الذاكرة (منع الشرح العاري المبهم):**\n"
+        "   - **كل قولٍ أو تعريفٍ أو تقسيمٍ أو وجه استدلالٍ أو معلومة نباتية/طبية/جغرافية/تاريخية/حضارية أو قاعدةٍ أو توجيهٍ لأثر** يجب نسبته صراحةً إلى صاحبه بحاشيةٍ فوريةٍ موثّقة من الشاملة (نقل حرفي بين «...» أو نقل بالمعنى مع عزو مباشر: ينظر: ...).\n"
+        "   - **يُمنع منعًا باتًا** سرد فقراتٍ أو أبعادٍ بينيةٍ (مثل علم النبات والبيئة، أو الطب والصيدلة، أو البلدان، أو أنثروبولوجيا الحليّ والعادات، أو وجوه ردٍّ وقواعدَ أصولية/عقدية) من الذاكرة العامة بلا عزوٍ موثّقٍ من الشاملة! ولا يجوز أبدًا التستّر على المعلومات المرسَلة من الذاكرة بعبارات مموّهة مثل «وبالنظر الاستنباطي الجامع…».\n"
+        "   - إن أردت تحرير مبحث بينيّ (نبات، طب، بلدان، فقه، حديث، حليّ) ولم تسعفك بطاقات الفريق، فاستدعِ فورًا `interdisciplinary_radar` و`search_library` و`read_pages_batch` لجلب النصوص التراثية الأصيلة (كـ*كتاب النبات* للدينوري، و*الحاوي* للرازي، و*معجم البلدان* لياقوت، و*المخصص* لابن سيده، و*أخبار مكة* للفاكهي...)؛ فإن لم يثبت شاهد تراثي لمعنى بعينه فاحذفه ولا تختلق فقرة من الذاكرة!\n"
+        "   - وما كان من **جمعٍ أو تحريرٍ أو موازنةٍ استنباطية خالصة من الباحث** بعد إيراد النصوص، فليقتصر على الموازنة والتحليل لما سبق توثيقه حرفيًا دون إقحام أي معلومة خارجية جديدة بلا حاشية، مع تجنب ضمير المتكلم المفرد «يظهر لي» في البحث الأكاديمي المحكّم.\n"
         "   - **توحيد صيغة الحواشي:** كل إحالة مصدرية تكون داخل حاشيةٍ مرقّمة في ذيل البحث (`<sup><small>(١)</small></sup>` ← `<li id=\"fn1\">...</li>`)؛ ويُمنع إدراج إحالات قوسية عارية مثل `(فتح الباري 10/195)` داخل فقرات المتن.\n"
     )
 
@@ -1617,7 +1674,17 @@ def run_unified_mcp_research(
         f"{blueprint_block}"
         f"{workers_dossiers_block}"
     )
-    if want_print and mcp_print_rule:
+    if is_academic_refereed:
+        unified_guidance += (
+            "\n\n══ ضبط الإخراج الأكاديمي المحكّم الموسوعي مع الحواشي المختومة (`academic_refereed` — ملزم بحروفه) ══\n"
+            "أخرج البحث جاهزًا للنشر في مجلة علمية محكّمة بوسوم HTML نظيفة:\n"
+            "١- **القسم الأول — البناء المنهجي والهيكلي الافتتاحي (إلزامي):** ابدأ بعنوان بحثي رئيس + **3 عناوين بديلة محكّمة**، ثم: إشكالية البحث وتساؤلاته، الأهمية والأهداف والمنهج، الدراسات السابقة والفجوة العلمية، ثم **جدول HTML للخارطة الهيكلية** (`<table class=\"academic-table\"><thead><tr><th>المبحث</th><th>محوره</th><th>أبرز المصادر التراثية</th></tr></thead><tbody>...</tbody></table>`).\n"
+            "٢- **القسم الثاني — المباحث التحليلية الكثيفة والجداول المقارنة (إلزامي):** حرّر المباحث بفقرات HTML (`<p style=\"text-indent:30px\">...`) مرتّبة بوفيات المؤلفين، وأدرج **جداول HTML مقارنة منظّمة** (`<table class=\"academic-table\">`) حيثما اقتضى المقام (التقطيع العروضي وموسيقى البيت، فروق الروايات، التدرج المعجمي بوفيات اللغويين، مصفوفة المذاهب والأدلة، أو مقارنة طرق الحديث وفروق ألفاظه). يُسمح بوسم `<table>` هنا ويُطلب صراحةً.\n"
+            "٣- **الحواشي المرقّمة المختومة في الذيل (ملزم لربط بطاقات الشاملة):** استعمل `<sup><small>(١)</small></sup>` في المتن بعد كل نقل أو معلومة نباتية أو تاريخية أو لغوية أو فقهية، وضع قائمة الحواشي في ختام الجواب تمامًا بعد `<hr><ol><li id=\"fn1\"><sup><small>(١)</small></sup> انظر: اسم الكتاب - الطبعة (الجزء-الصفحة).</li></ol>` بأرقام لاتينية `(ج-ص)` أو `ص (ص)`.\n"
+            "٤- **الخاتمة المصنّفة والتوصيات + ثبت المصادر والمراجع (إلزامي):** اختم بنتائج مرقّمة مصنّفة بالمحاور وتوصيات بحثية، ثم أدرج قبل `<hr><ol>` قسم **`<b>ثبت المصادر والمراجع</b>`** مرتّبًا بوفيات المؤلفين أو ألفبائيًا مع **إثبات سنة الوفاة الهجرية (`ت ... هـ`) لكل مؤلف** للمصادر التي استُقي منها فعلًا في الحواشي فقط.\n"
+            "٥- **حظر مطلق للفقرات غير الموثّقة:** لا تكتب أي فقرة (بينية أو نباتية أو طبية أو جغرافية أو أنثروبولوجية أو تاريخية) من الذاكرة بلا إحالة لشاهدٍ حقيقيٍّ من الشاملة!"
+        )
+    elif want_print and mcp_print_rule:
         unified_guidance += "\n\n" + mcp_print_rule
     if getattr(req, "is_amendment", False) and amendment_rule:
         unified_guidance += "\n\n" + amendment_rule
@@ -1752,6 +1819,7 @@ def run_unified_mcp_research(
                 depth_norm=depth_norm,
                 aux_sciences=_aux_opts,
                 prose_words=_prose_word_count(reply_text),
+                output_format=output_format,
             )
             if crit.get("parsed_ok"):
                 _c_score = int(crit.get("scientific_score") or 0)
@@ -1923,13 +1991,150 @@ def run_unified_mcp_research(
         except Exception as exc:
             print(f"🛡️ [Silent Pre-Critic] تعذر التعقب الصامت ({exc}) — استمرار بالمسودة الأصلية", flush=True)
 
+    # ── ⚔️ بوابة «المحكّم الأكاديمي القاسي قبل التسليم» داخل المحرك الموحد (v1.15.62) ──
+    # تفحص أضعف 3 حلقات + محاكمة المسودة أمام شواهد الشاملة الكاملة + كشف الفقرات العارية غير الموثّقة
+    # (كالاستنباطات النباتية/التاريخية/الأنثروبولوجية المرسَلة بلا مرجع) + استيفاء أركان الإخراج الأكاديمي المحكّم،
+    # ثم تمكّن القائد من استدعاء أدوات الشاملة (حتى 3 جولات) لتوثيق كل دعوى أو حذف ما لا شاهد له قبل التسليم.
+    harsh_referee_meta: Optional[Dict[str, Any]] = None
+    if (
+        want_harsh_referee
+        and reply_text
+        and len(reply_text) >= 800
+        and not getattr(req, "is_amendment", False)
+    ):
+        try:
+            _t_hr0 = time.monotonic()
+            _hr_model = normalize_model_id(str(silent_critic_model or "google/gemini-4-neon").strip())
+            if tid:
+                trace_event(
+                    tid, stage="critic", action="harsh_referee_start",
+                    label=f"⚔️ المحكّم القاسي يفحص أضعف 3 حلقات والفقرات غير الموثّقة أمام نصوص الشاملة ({_hr_model})",
+                    model=_hr_model,
+                )
+            _wit_lines: List[str] = []
+            for _wi, _w in enumerate((cits_collected or [])[:28], 1):
+                if not isinstance(_w, dict):
+                    continue
+                _wt = str(_w.get("title") or _w.get("book_title") or "مصدر").strip()
+                _wp = str(_w.get("part") or "").strip()
+                _wpg = str(_w.get("page") or _w.get("page_num") or "").strip()
+                _wsn = str(_w.get("snippet") or _w.get("quote") or _w.get("body") or _w.get("text") or "").strip()[:650]
+                if _wsn:
+                    _wit_lines.append(f"[{_wi}] {_wt} ({_wp}-{_wpg}): {_wsn}")
+            _wit_blob = "\n".join(_wit_lines) or "لا توجد شواهد إضافية مرفقة."
+            _hr_sys = (
+                "أنت «المحكّم الأكاديمي القاسي» (Oxford Adversarial Referee). مهمتك هدم نقاط الضعف في مسودة البحث لا مجاملتها.\n"
+                "افحص المسودة أمام نصوص الشاملة المرفقة وأجب في نقاط حادة ومحددة عن أربع مراحل إلزامية:\n"
+                "1) **أضعف 3 حلقات استدلالية:** أين ينهار الاستدلال أو يقفز الترجيح أو يرد على أضعف قول للمخالف بدل أقواه؟\n"
+                "2) **محاكمة المسودة أمام نصوص الشاملة المرفقة:** في أي موضع اقتُطع كلام إمام من سياقه أو نُسب إليه قول حكاه عن مخالف أو أُهمل قيد/استثناء؟\n"
+                "3) **الفقرات العارية والمعلومات المرسَلة من الذاكرة (تشديد حاسم):** حدّد بالاقتباس الحرفي كل فقرة أو جملة ساقت معلومات نباتية أو طبية أو جغرافية أو تاريخية أو حضارية/أنثروبولوجية أو لغوية بلا حاشية موثّقة من الشاملة (خاصة ما يتستّر بعبارات مثل «وبالنظر الاستنباطي الجامع…» أو «علم النبات / أنثروبولوجيا الحليّ») واذكر هل يلزم توثيقها فورًا من أمهات الشاملة أو حذفها تمامًا!\n"
+                "4) **الافتراضات المستترة واستيفاء الإخراج:** ما الافتراضات الضمنية غير المبرَّرة؟"
+                + (
+                    " وهل استوفى البحث أركان «الإخراج الأكاديمي المحكّم» (القسم المنهجي الافتتاحي بالبدائل والتساؤلات وجدول الخارطة الهيكلية، والجداول التحليلية HTML `<table>`، والخاتمة المصنّفة، وثبت المصادر بوفيات المؤلفين هجريًا)؟"
+                    if is_academic_refereed else ""
+                )
+                + "\nكن موجزًا وحاسمًا ومحددًا بالمواضع دون إنشائيات."
+            )
+            _hr_report = call_openrouter_raw(
+                model_id=_hr_model,
+                messages=[
+                    {"role": "system", "content": _hr_sys},
+                    {"role": "user", "content": f"موضوع البحث: {_effective_q}\n\n=== مسودة البحث ===\n{reply_text[:45000]}\n\n=== نصوص الشاملة المعتمدة ===\n{_wit_blob[:28000]}"},
+                ],
+                api_key=api_key,
+                temperature=0.15,
+                max_tokens=4096,
+                timeout=90,
+                thinking_level="medium",
+            ) or ""
+            _hr_report = _hr_report.strip()
+            if len(_hr_report) >= 120:
+                if tid:
+                    trace_event(
+                        tid, stage="critic", action="harsh_referee_fortify_start",
+                        label=f"🛡️ القائد يُحصّن البحث ويوثّق الفقرات العارية عبر الشاملة ({leader_model})",
+                        model=leader_model,
+                        detail=_hr_report[:180],
+                    )
+                _hr_fortify_prompt = (
+                    "وصلتك ملاحظات «المحكّم الأكاديمي القاسي» (Adversarial Referee) على مسودتك السابقة.\n"
+                    "أعِد إخراج **النسخة النهائية الكاملة المحصَّنة من البحث** الآن بعد تنفيذ ما يلي بصرامة مطلقة:\n"
+                    "1. **عالج كل فقرة عارية أو معلومة مرسَلة من الذاكرة كشفها المحكّم:** استعمل أدوات الشاملة المتاحة لك الآن (`interdisciplinary_radar`, `bayt_panorama`, `arabic_root_atlas`, `search_library`, `read_pages_batch`...) حتى 3 جولات لجلب النصوص الأصلية من الشاملة وتوثيق كل معلومة بحاشية قياسية مختومة؛ وما لم تجد له شاهدًا حقيقيًا في الشاملة **فاحذفه تمامًا ولا تبقِ أي فقرة عارية بلا مرجع!**\n"
+                    "2. **أغلق أضعف 3 حلقات استدلالية** وصحّح أي اقتطاع أو تبسيط لسياق أقوال الأئمة.\n"
+                    "3. **حافظ على كامل العمق والحواشي الصحيحة**، "
+                    + (
+                        "واستوفِ جميع أركان الإخراج الأكاديمي المحكّم (`academic_refereed`: القسم المنهجي الافتتاحي ببدائل العنوان والتساؤلات وجدول الخارطة الهيكلية `<table class=\"academic-table\">`، والجداول التحليلية المقارنة في المباحث، والخاتمة المصنّفة والتوصيات، وثبت المصادر بوفيات المؤلفين `ت ... هـ` قبل `<hr><ol>` للحواشي).\n"
+                        if is_academic_refereed else
+                        "والتزم ببنية HTML الأكاديمية والحواشي المرقّمة `<hr><ol><li id=\"fn1\">...</li></ol>`.\n"
+                    )
+                    + "4. **يُمنع ذكر المحكّم أو المسودة أو أي كلام إجرائي** في النص النهائي.\n\n"
+                    f"=== تقرير المحكّم القاسي ===\n{_hr_report[:9000]}"
+                )
+                _hr_msgs = list(dialog_msgs) + [
+                    {"role": "assistant", "content": reply_text},
+                    {"role": "user", "content": _hr_fortify_prompt},
+                ]
+                _hr_out = mcp_model_loop(
+                    key=api_key,
+                    model=leader_model,
+                    request=request,
+                    messages=_hr_msgs,
+                    tools=tools,
+                    mapping=mapping,
+                    thinking_level="medium",
+                    guidance=unified_guidance,
+                    max_rounds=3,
+                    temperature=0.15,
+                    enforced_death_min=death_min,
+                    enforced_death_max=death_max,
+                    research_depth=depth_norm,
+                    tavily_key=tavily_key or None,
+                    collect_citations=True,
+                    seed_citations=cits_collected,
+                )
+                _hr_fixed = strip_meta(_hr_out.get("text") or "")
+                _hr_sec = round(time.monotonic() - _t_hr0, 1)
+                if _hr_fixed and len(_hr_fixed) >= int(len(reply_text) * 0.72):
+                    reply_text = _hr_fixed
+                    cits_collected = list(_hr_out.get("citations") or cits_collected)
+                    _base_hr = len(combined_round_log)
+                    for _rr in (_hr_out.get("round_log") or []):
+                        _rc = dict(_rr)
+                        _rc["round"] = _base_hr + int(_rr.get("round") or 1)
+                        _rc["tools"] = [f"تحصين المحكّم القاسي: {t}" if t == "كتابة الجواب" else t for t in (_rr.get("tools") or [])]
+                        combined_round_log.append(_rc)
+                    harsh_referee_meta = {
+                        "enabled": True,
+                        "fortified": True,
+                        "model": _hr_model,
+                        "elapsed_sec": _hr_sec,
+                        "rounds": int(_hr_out.get("rounds") or 0),
+                        "report_excerpt": _hr_report[:500],
+                    }
+                    stages_used.append(f"تحصين المحكّم القاسي ({_hr_sec}ث)")
+                    if tid:
+                        trace_event(
+                            tid, stage="critic", action="harsh_referee_done",
+                            label=f"⚔️ اكتمل تحصين المحكّم القاسي في {_hr_sec}ث ({harsh_referee_meta['rounds']} جولات شاملة)",
+                            model=leader_model,
+                        )
+                    print(f"⚔️ [Unified Harsh Referee] اكتمل التحصين بنجاح في {_hr_sec}ث ({harsh_referee_meta['rounds']} جولات)", flush=True)
+                else:
+                    harsh_referee_meta = {"enabled": True, "fortified": False, "model": _hr_model, "elapsed_sec": _hr_sec}
+                    print(f"⚔️ [Unified Harsh Referee] أُبقيت المسودة أمانًا لقصر النص المحصَّن", flush=True)
+        except Exception as _hr_err:
+            print(f"⚔️ [Unified Harsh Referee] تعذر التحكيم القاسي ({_hr_err}) — استمرار بالمسودة", flush=True)
+
     _unres, _pstats = 0, {}
     if want_print and reply_text:
         try:
             try:
-                reply_text, _unres, _pstats = print_finalize(reply_text, api_key, death_max=death_max)
+                reply_text, _unres, _pstats = print_finalize(reply_text, api_key, death_max=death_max, allow_tables=is_academic_refereed)
             except TypeError:
-                reply_text, _unres, _pstats = print_finalize(reply_text, api_key)
+                try:
+                    reply_text, _unres, _pstats = print_finalize(reply_text, api_key, death_max=death_max)
+                except TypeError:
+                    reply_text, _unres, _pstats = print_finalize(reply_text, api_key)
             print(
                 f"🖨 [Unified MCP Print] {group_name}: {_pstats.get('defs', 0)} حاشية، "
                 f"{_pstats.get('with_icon', 0)} مختومة بزر تصفح، {_unres} لم تُحلّ",
@@ -2059,7 +2264,15 @@ def run_unified_mcp_research(
         requested_depth=depth_norm,
         aux_sciences=_aux_opts,
         scientific_score=(pre_critic_meta.get("draft_score") if isinstance(pre_critic_meta, dict) and not pre_critic_meta.get("repaired") else None),
+        allow_tables=is_academic_refereed,
     )
+    if harsh_referee_meta:
+        audit_obj["harsh_referee"] = harsh_referee_meta
+        if harsh_referee_meta.get("fortified"):
+            audit_obj.setdefault("successes", []).insert(0, {
+                "title": f"تحصين «المحكّم القاسي قبل التسليم» ({harsh_referee_meta['elapsed_sec']}ث · {harsh_referee_meta.get('rounds', 0)} جولات شاملة)",
+                "detail": "فحص المحكّم القاسي أضعف 3 حلقات استدلالية والفقرات غير الموثّقة وسياق نصوص الشاملة، وحصّن القائد المسودة قبل العرض النهائي.",
+            })
     if subagents_meta:
         audit_obj["parallel_workers"] = {
             "count": len(subagents_meta),

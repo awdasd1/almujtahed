@@ -29238,7 +29238,50 @@ def _mcp_plan_to_html(plan_text: str) -> str:
     return "\n".join(parts)
 
 
-def _normalize_scholarly_footnotes_html(text: str) -> str:
+def _md_tables_to_html_tables(text: str) -> str:
+    """يحوّل جداول ماركداون (| col | col |) إلى جداول HTML منظّمة (<table class="academic-table">)
+    عند تفعيل الإخراج الأكاديمي المحكّم (`academic_refereed` — v1.15.62)."""
+    if not text or "|" not in text:
+        return text
+    lines = text.splitlines()
+    out_lines: List[str] = []
+    i = 0
+    sep_re = re.compile(r"^\s*\|?(?:\s*:?-{3,}:?\s*\|)+\s*:?-{3,}:?\s*\|?\s*$")
+
+    def _split_row(ln: str) -> List[str]:
+        s = ln.strip()
+        if s.startswith("|"):
+            s = s[1:]
+        if s.endswith("|"):
+            s = s[:-1]
+        return [c.strip() for c in s.split("|")]
+
+    while i < len(lines):
+        if i + 1 < len(lines) and "|" in lines[i] and sep_re.match(lines[i + 1]):
+            headers = _split_row(lines[i])
+            i += 2
+            rows_cells: List[List[str]] = []
+            while i < len(lines) and "|" in lines[i] and lines[i].strip():
+                rows_cells.append(_split_row(lines[i]))
+                i += 1
+            if headers and rows_cells:
+                th_html = "".join(f"<th>{h}</th>" for h in headers)
+                body_rows = []
+                for rc in rows_cells:
+                    tds = "".join(f"<td>{c}</td>" for c in rc)
+                    body_rows.append(f"<tr>{tds}</tr>")
+                out_lines.append(
+                    '<table class="academic-table" style="width:100%;border-collapse:collapse;margin:14px 0;font-size:0.93em;">'
+                    f"<thead><tr>{th_html}</tr></thead>"
+                    f"<tbody>{''.join(body_rows)}</tbody></table>"
+                )
+                continue
+        out_lines.append(lines[i])
+        i += 1
+    return "\n".join(out_lines)
+
+
+def _normalize_scholarly_footnotes_html(text: str, *, allow_tables: bool = False) -> str:
     """حارس حتمي لبنية الطباعة الأكاديمية (حادثة 2026-12-01 18:33):
     يضمن وجود <sup><small>(١)</small></sup> في المتن وقائمة
     <hr><ol><li id="fn1"><sup><small>(١)</small></sup> ...</li></ol>
@@ -29246,7 +29289,10 @@ def _normalize_scholarly_footnotes_html(text: str) -> str:
     وattachFootnoteHover) إلى روابط انتقال متبادل ونوافذ إحالات في المتن."""
     if not text:
         return text
-    text = _strip_tables_to_prose(text)
+    if allow_tables:
+        text = _md_tables_to_html_tables(text)
+    else:
+        text = _strip_tables_to_prose(text)
     # 1) تطبيع أي <sup>(١)</sup> أو <sup><small>(1)</small></sup> إلى <sup><small>(١)</small></sup> بأرقام هندية
     text = re.sub(
         r"<sup>\s*(?:<small>\s*)?\(\s*([٠-٩۰-۹0-9]{1,3})\s*\)(?:\s*</small>)?\s*</sup>",
@@ -30107,7 +30153,7 @@ def _verify_and_repair_footnote_context(
     return body_html + tail_html, stats
 
 
-def _mcp_print_finalize(text: str, key: str, *, death_max: Optional[int] = None) -> Tuple[str, int, dict]:
+def _mcp_print_finalize(text: str, key: str, *, death_max: Optional[int] = None, allow_tables: bool = False) -> Tuple[str, int, dict]:
     """ختم طباعة المغني لجواب MCP: تطبيع البنية الأكاديمية HTML
     (<sup><small>(١)</small></sup> + <ol><li id="fn1">)، ضبط الصدور
     بوكيل الطباعة، توحيد الإحالات وختمها من قاعدة الشاملة أختام
@@ -30122,7 +30168,7 @@ def _mcp_print_finalize(text: str, key: str, *, death_max: Optional[int] = None)
             label="دخول بوابة الطباعة والتوثيق والختم الآلي للحواشي",
         )
     cleaned = _strip_almoghni_md_links_for_print(_strip_procedural_meta_sections(text))
-    structured = _normalize_scholarly_footnotes_html(cleaned)
+    structured = _normalize_scholarly_footnotes_html(cleaned, allow_tables=allow_tables)
     adjusted, leads = _mcp_print_leads_adjust(structured, key)
     # تسخين كاش الكتب والصفحات دفعة واحدة قبل الختم عند تفعيل الخادم السحابي (v1.14.8)
     if _shamela_remote_client and _shamela_remote_client.is_remote_enabled():
@@ -30197,6 +30243,7 @@ def _build_research_audit(
     requested_depth: Optional[str] = None,
     aux_sciences: Optional[List[str]] = None,
     scientific_score: Optional[int] = None,
+    allow_tables: bool = False,
 ) -> Dict[str, Any]:
     """لوحة تدقيق البحث الحتمية (1.10.956): تحلّل في <15ms خط سير الجولات والحواشي
     والأختام والمصوّرات PDF والطبعات وتنوّع الأمهات وتنتج مؤشرات القيجات والرسوم
@@ -30832,12 +30879,16 @@ def _build_research_audit(
             "title": f"تعذر تنفيذ {tool_errors} استدعاء أداة أثناء البحث",
             "detail": "حدث خطأ في إحدى أدوات MCP خلال الحلقات؛ راجع الخط الزمني للجولات أدناه.",
         })
-    if not has_table and md_links_left == 0 and dup_in_fn == 0 and total_stamps > 0:
+    if (allow_tables or not has_table) and md_links_left == 0 and dup_in_fn == 0 and total_stamps > 0:
         successes.append({
             "title": "انضباط تام لقواعد الطباعة الأكاديمية",
-            "detail": "خلوّ كامل من الجداول غير المطلوبة، وروابط ماركداون المتبقية، وتكرار المرجع داخل الحاشية.",
+            "detail": (
+                "التزام كامل ببنية الإخراج الأكاديمي المحكّم والجداول التحليلية والحواشي المختومة."
+                if (allow_tables and has_table)
+                else "خلوّ كامل من الجداول غير المطلوبة، وروابط ماركداون المتبقية، وتكرار المرجع داخل الحاشية."
+            ),
         })
-    if has_table:
+    if has_table and not allow_tables:
         warnings.append({
             "level": "warn",
             "title": "وجود جدول <table> داخل المتن المطبوع",
