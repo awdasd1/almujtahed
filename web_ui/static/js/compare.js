@@ -568,7 +568,7 @@ function cmpMcpToolsChosen(slot, mcp) {
 }
 
 const CMP_RESEARCH_OPTIONS = [
-  ['anchors', 'مراسي البحث والبحث الدلالي'],
+  ['anchors', 'مراسي البحث'],
   ['print', 'طباعة منسقة مع الحواشي'],
   ['plan', 'رسم خطة البحث وفهارسها'],
   ['tools', 'مدير الأدوات — جامع الشواهد الموثقة']

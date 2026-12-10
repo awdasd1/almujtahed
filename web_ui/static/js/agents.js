@@ -757,7 +757,7 @@ function renderAgentsGrid() {
             ⚡ عدسة MCP المغني${Array.isArray(agent.mcp_tools) && agent.mcp_tools.length ? ` (${agent.mcp_tools.length} أدوات)` : ''}
           </span>` : `
           <span class="param-badge" style="color: var(--accent-clay); border-color: var(--accent-clay);">
-            استرجاع دلالي مباشر (${agent.topK ?? agent.top_k ?? 40} نص)
+            استرجاع مباشر (${agent.topK ?? agent.top_k ?? 40} نص)
           </span>`}
         </div>
 

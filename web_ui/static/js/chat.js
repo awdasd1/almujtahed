@@ -709,15 +709,11 @@ function initChatHybridToggleState() {
 }
 
 function toggleChatHybridSearchMode() {
-  isChatHybridSearchEnabled = !isChatHybridSearchEnabled;
-  localStorage.setItem('almojtahed_chat_hybrid_search', isChatHybridSearchEnabled);
+  isChatHybridSearchEnabled = true;
+  localStorage.setItem('almojtahed_chat_hybrid_search', 'true');
   updateChatHybridToggleUI();
   if (typeof showToast === 'function') {
-    if (isChatHybridSearchEnabled) {
-      showToast('الشات الذكي: تم تفعيل استرجاع النصوص بالبحث الهجين (دلالي + لفظي) ⚡');
-    } else {
-      showToast('الشات الذكي: تم تفعيل استرجاع النصوص بالبحث الدلالي الصرف (Dense Only) 🧠');
-    }
+    showToast('استرجاع الشواهد يعمل بالبحث النصي المضبوط في فهرس المكتبة');
   }
 }
 
@@ -726,19 +722,11 @@ function updateChatHybridToggleUI() {
   const label = document.getElementById('labelChatHybridToggle');
   if (!btn || !label) return;
 
-  if (isChatHybridSearchEnabled) {
-    btn.classList.add('is-active');
-    btn.classList.remove('is-disabled');
-    btn.setAttribute('aria-pressed', 'true');
-    btn.title = 'البحث الهجين في الشات مفعّل: استرجاع الشواهد التراثية بالدمج بين التضمين الدلالي والتطابق اللفظي BM25. انقر للتعطيل.';
-    label.textContent = 'بحث هجين';
-  } else {
-    btn.classList.remove('is-active');
-    btn.classList.add('is-disabled');
-    btn.setAttribute('aria-pressed', 'false');
-    btn.title = 'البحث الدلالي في الشات مفعّل. انقر لتفعيل البحث الهجين.';
-    label.textContent = 'بحث دلالي';
-  }
+  btn.classList.add('is-active');
+  btn.classList.remove('is-disabled');
+  btn.setAttribute('aria-pressed', 'true');
+  btn.title = 'البحث النصي المضبوط في فهرس المكتبة الشاملة مفعّل.';
+  label.textContent = 'بحث نصي';
 }
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -4433,11 +4421,10 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   typingBubble.className = 'message-bubble assistant';
   typingBubble.id = 'typingBubbleIndicator';
 
-  const hybridModeName = isChatHybridSearchEnabled ? 'بحث هجين' : 'دلالي صرف';
   const thinkingPhrase = (typeof describeThinking === 'function')
     ? describeThinking(executionModel, executionThinking)
     : (executionThinking === 'high' ? 'عالي · أعمق · أعلى تكلفة' : 'متوسط · متزن · متوسط التكلفة');
-  let typingMessage = `جارٍ الاستدلال واستدعاء نصوص الشاملة عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» (${escapeHtml(thinkingPhrase)} · ${hybridModeName})...`;
+  let typingMessage = `جارٍ الاستدلال واستدعاء نصوص الشاملة عبر «<strong>${escapeHtml(modelDisplayName)}</strong>» (${escapeHtml(thinkingPhrase)})...`;
   if (useMcpDirect) {
     const mcpGrpNames = (mcpDirectInfo.groupNames && mcpDirectInfo.groupNames.length)
       ? ` — مجموعة «<strong>${escapeHtml(mcpDirectInfo.groupNames.join('، '))}</strong>»`
@@ -4446,9 +4433,9 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
   } else if (soloShamelaRaw) {
     typingMessage = `🔌 MCP خام مباشر: «<strong>${escapeHtml(modelDisplayName)}</strong>» يقود أدوات الشاملة بنفسه — بلا وكلاء ولا استرجاع مسبق...`;
   } else if (assignedGroupPayload && activeAgent) {
-    typingMessage = `جارٍ تشغيل وكيل «<strong>${escapeHtml(activeAgent.name)}</strong>» عبر نموذج «<strong>${escapeHtml(cleanModelDisplayName(executionModel))}</strong>» والبحث في نطاق كتبه المحدد (${hybridModeName})...`;
+    typingMessage = `جارٍ تشغيل وكيل «<strong>${escapeHtml(activeAgent.name)}</strong>» عبر نموذج «<strong>${escapeHtml(cleanModelDisplayName(executionModel))}</strong>» والبحث في نطاق كتبه المحدد...`;
   } else if (assignedGroupPayload) {
-    typingMessage = `جارٍ إرسال وتوجيه الطلب حصراً إلى وكلاء «<strong>${escapeHtml(assignedGroupPayload.name)}</strong>» لاستخراج البيانات التراثية ومعالجتها (${hybridModeName})...`;
+    typingMessage = `جارٍ إرسال وتوجيه الطلب حصراً إلى وكلاء «<strong>${escapeHtml(assignedGroupPayload.name)}</strong>» لاستخراج البيانات التراثية ومعالجتها...`;
   } else if (mcpPayload.length) {
     typingMessage = `جارٍ ربط خوادم MCP: «<strong>${escapeHtml(mcpPayload.map(item => item.name).join('، '))}</strong>» مع «<strong>${escapeHtml(modelDisplayName)}</strong>»...`;
   }

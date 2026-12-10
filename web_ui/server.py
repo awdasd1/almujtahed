@@ -36755,7 +36755,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             if _tr_l:
                 _trace_event(
                     _tr_l, stage="agent", action="scoped_mcp_start",
-                    label=f"انطلاق وكيل {'عميق هجين' if (_hybrid_prefed and _deep_mode_ag) else ('هجين' if _hybrid_prefed else 'MCP')}: {ag_name_l}",
+                    label=f"انطلاق وكيل {'عميق ممهّد' if (_hybrid_prefed and _deep_mode_ag) else ('ممهّد' if _hybrid_prefed else 'MCP')}: {ag_name_l}",
                     model=ag_m,
                     detail=f"{len(_pre_cits)} شاهدًا مسبقًا | {len(tools)} أداة | سقف {max_rnds} جولات",
                 )
@@ -36808,7 +36808,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             if _tr_l:
                 _trace_event(
                     _tr_l, stage="agent", action="scoped_mcp_done",
-                    label=f"اكتمال وكيل {'هجين' if _hybrid_prefed else 'MCP'}: {ag_name_l} ({out.get('rounds', 0)} جولات، {len(_cits_l)} شاهدًا)",
+                    label=f"اكتمال وكيل {'ممهّد' if _hybrid_prefed else 'MCP'}: {ag_name_l} ({out.get('rounds', 0)} جولات، {len(_cits_l)} شاهدًا)",
                     model=ag_m,
                     latency_ms=(time.monotonic() - _t0_l) * 1000.0,
                     detail="، ".join((out.get("trace") or [])[:6]) or "تحرير مباشر من الشواهد المسبقة",
@@ -39306,8 +39306,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                     try:
                         _sem_wit = sum(1 for _c in (included_citations or []) if isinstance(_c, dict) and _c.get("channel") == "semantic")
                         _gate_stats["semantic_witnesses"] = _sem_wit
-                        _audit_record_text += (f"\nقناة البحث الدلالي المعزّز (مخزن المتجهات): {locals().get('_sem_label') or 'غير محددة'}"
-                                               + (f"؛ شواهد وصلت عبرها ودخلت الحزمة: {_sem_wit}." if locals().get("_sem_state") == "active" else "."))
+                        if locals().get("_sem_state") == "active" and _sem_wit:
+                            _audit_record_text += f"\nشواهد إضافية دخلت الحزمة: {_sem_wit}."
                     except Exception:
                         pass
                     if _failed_agents:
@@ -44609,9 +44609,9 @@ async def test_subagent_endpoint(req: SubagentTestRequest, request: Request):
     directive = (req.system_prompt or "استخرج نصوص المسألة بدقة مع أرقام الأجزاء والصفحات والمذاهب والأدلة.").strip()
     user_query = (req.user_prompt or "ما تحرير المسألة وخلاف الفقهاء فيها بإيجاز مع التوثيق؟").strip()
     
-    # 1. استخراج حقيقي لنصوص الشاملة من كتب الوكيل المحددة باستخدام نمط البحث المعتمد للمشروع (هجين أو دلالي)
+    # 1. استخراج حقيقي لنصوص الشاملة من كتب الوكيل المحددة بالبحث النصي المضبوط
     cits = []
-    search_mode_str = "بحث هجين (دلالي + لفظي) ⚡" if req.use_hybrid else "بحث دلالي صرف (Dense Only) 🧠"
+    search_mode_str = "بحث نصي مضبوط في فهرس الشاملة"
     target_books = [str(b).strip() for b in (req.books_scope or []) if str(b).strip()]
     test_limit = min(max(int(req.scanned_texts or 10), 3), 20)
     
@@ -44836,12 +44836,11 @@ async def system_diagnose_endpoint():
                 has_issues = True
 
     # 4. حالة محرك الاستدلال والبحث
-    col_name = app_state.get("collection_name", "shamela_almojtahed_8b_dense")
     checks.append({
         "category": "محرك النظام والاستدلال",
-        "item": "محرك البحث الدلالي والمجموعات المضمنة",
+        "item": "محرك البحث النصي المضبوط في المكتبة الشاملة",
         "status": "ok",
-        "message": f"المجموعة النشطة: {col_name} (دقة التضمين 8B جاهزة ومفعلة)"
+        "message": "فهرس المكتبة الشاملة النصي (Lucene FTS) جاهز ومفعّل"
     })
 
     book_index = _book_index_status()

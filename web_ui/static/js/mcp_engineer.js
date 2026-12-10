@@ -1323,7 +1323,6 @@
     const refAg = cs.ref_benchmark_agent_preview || null;
     const critAg = cs.crit_compare_agent_preview || null;
     const thinkAr = (t) => t === 'high' ? 'عالي' : (t === 'low' ? 'منخفض' : (t === 'max' ? 'أقصى' : 'متوسط'));
-    const modeAr = (m) => m === 'semantic' ? 'دلالي' : 'هجين';
     const ctxAr = (n) => Number(n) >= 1000000 ? '1M توكن' : (Number(n) >= 200000 ? '200K توكن' : `${n || 'واسع'}`);
     return `
       <div class="mcpe-contract-card">

@@ -15,21 +15,17 @@ let isProjectHybridSearchEnabled = true;
 // =============================================================================
 
 function toggleProjectHybridSearchMode() {
-  isProjectHybridSearchEnabled = !isProjectHybridSearchEnabled;
+  isProjectHybridSearchEnabled = true;
   if (activeProjectId) {
     const p = projectsList.find(item => item.id === activeProjectId);
     if (p) {
-      p.use_hybrid = isProjectHybridSearchEnabled;
+      p.use_hybrid = true;
       saveCurrentProjectWorkspaceState();
     }
   }
   updateProjectHybridToggleUI();
   if (typeof showToast === 'function') {
-    if (isProjectHybridSearchEnabled) {
-      showToast('المشاريع البحثية: تم تفعيل استرجاع النصوص بالبحث الهجين (دلالي + لفظي) ⚡');
-    } else {
-      showToast('المشاريع البحثية: تم تفعيل استرجاع النصوص بالبحث الدلالي الصرف (Dense Only) 🧠');
-    }
+    showToast('المشاريع البحثية: البحث النصي المضبوط في فهرس المكتبة مفعّل');
   }
 }
 
@@ -39,21 +35,12 @@ function updateProjectHybridToggleUI() {
   const icon = document.getElementById('iconProjectHybridToggle');
   if (!btn || !label) return;
 
-  if (isProjectHybridSearchEnabled) {
-    btn.classList.add('is-active');
-    btn.classList.remove('is-disabled');
-    btn.setAttribute('aria-pressed', 'true');
-    btn.title = 'البحث الهجين في المشروع مفعّل: استرجاع الشواهد التراثية بالدمج بين التضمين الدلالي والتطابق اللفظي BM25. انقر للتعطيل.';
-    label.textContent = 'بحث هجين مفعّل (دلالي + لفظي)';
-    if (icon) icon.setAttribute('data-lucide', 'layers');
-  } else {
-    btn.classList.remove('is-active');
-    btn.classList.add('is-disabled');
-    btn.setAttribute('aria-pressed', 'false');
-    btn.title = 'البحث الدلالي الصرف في المشروع مفعّل: استرجاع الشواهد التراثية بنموذج المتجهات فقط. انقر لتفعيل البحث الهجين.';
-    label.textContent = 'بحث دلالي صرف (Dense Only)';
-    if (icon) icon.setAttribute('data-lucide', 'brain');
-  }
+  btn.classList.add('is-active');
+  btn.classList.remove('is-disabled');
+  btn.setAttribute('aria-pressed', 'true');
+  btn.title = 'البحث النصي المضبوط في فهرس المكتبة الشاملة مفعّل.';
+  label.textContent = 'بحث نصي مضبوط';
+  if (icon) icon.setAttribute('data-lucide', 'layers');
   if (window.lucide && typeof window.lucide.createIcons === 'function') {
     window.lucide.createIcons();
   }
@@ -1491,11 +1478,11 @@ async function runProjectSubagentTestLive() {
     testBtn.innerHTML = '<span>جارٍ مسح كتب الوكيل واستخراج الشواهد... ⏳</span>';
   }
   if (statusEl) {
-    statusEl.innerHTML = `<span style="color: var(--accent-clay);">جارٍ استخراج الشواهد الحية بالـ (${useHybrid ? 'هجين ⚡' : 'دلالي 🧠'}) وتطبيق التوجيه...</span>`;
+    statusEl.innerHTML = `<span style="color: var(--accent-clay);">جارٍ استخراج الشواهد الحية من كتب الوكيل وتطبيق التوجيه...</span>`;
   }
   if (resultBox) {
     resultBox.style.display = 'block';
-    resultBox.innerHTML = '<span style="color: var(--text-muted);">جارٍ مسح متجهات الشاملة وتوليد الاستجابة الحية من النموذج...</span>';
+    resultBox.innerHTML = '<span style="color: var(--text-muted);">جارٍ مسح نصوص الشاملة وتوليد الاستجابة الحية من النموذج...</span>';
   }
 
   try {
@@ -1550,7 +1537,7 @@ async function runProjectSubagentTestLive() {
       resultBox.innerHTML = `
         <div style="margin-bottom: 8px; padding-bottom: 6px; border-bottom: 1px dashed var(--border-subtle); font-size: 11.5px; color: var(--text-muted); display: flex; justify-content: space-between; flex-wrap: wrap; gap: 6px;">
           <span>🤖 النموذج: <strong>${escapeHtml(data.model)}</strong></span>
-          <span>🔍 النمط: <strong style="color: var(--accent-clay);">${escapeHtml(data.search_mode || (useHybrid ? 'هجين ⚡' : 'دلالي 🧠'))}</strong></span>
+          <span>🔍 النمط: <strong style="color: var(--accent-clay);">${escapeHtml(data.search_mode || 'بحث نصي مضبوط')}</strong></span>
           <span>🌡️ حرارة: <strong>${temp}</strong> | 🎯 Top-P: <strong>${topP}</strong> | 🚫 عقوبة: <strong>${freqPen}</strong></span>
         </div>
         <div style="margin-bottom: 8px; font-size: 11.5px; background: var(--bg-canvas); padding: 6px 10px; border-radius: 5px; border: 1px dotted var(--border-subtle); color: var(--text-secondary); line-height: 1.5; font-family: var(--font-amiri);">
@@ -2570,7 +2557,7 @@ function renderStudioCardsPreview(bp) {
       </div>
       <div class="scp-body">
         <strong>${escapeHtml(bp.director?.name || 'مدير المشروع')}</strong><br>
-        <span style="color: var(--text-muted); font-size: 11.5px;">${escapeHtml(bp.director?.model || '')} · تفكير ${escapeHtml(bp.director?.thinking || 'medium')} · ${escapeHtml(bp.director?.search_mode || 'hybrid')} · ${bp.director?.extract_count || bp.extraction_capacity || 150} نصاً</span><br>
+        <span style="color: var(--text-muted); font-size: 11.5px;">${escapeHtml(bp.director?.model || '')} · تفكير ${escapeHtml(bp.director?.thinking || 'medium')} · ${bp.director?.extract_count || bp.extraction_capacity || 150} نصاً</span><br>
         <span style="color: var(--text-muted); font-size: 11.5px;">التوجيه القيادي التخصصي:</span>
         <div style="background: var(--bg-muted); padding: 6px 8px; border-radius: 4px; margin-top: 4px; font-size: 11.5px; line-height: 1.5;">
           ${escapeHtml(bp.director?.system_prompt || '')}
@@ -2590,7 +2577,7 @@ function renderStudioCardsPreview(bp) {
         <div style="display: flex; flex-direction: column; gap: 6px; margin-top: 8px;">
           ${(bp.subagents_group?.agents || []).map((ag, idx) => `
             <div style="background: var(--bg-muted); padding: 6px 10px; border-radius: 4px; border: 1px solid var(--border-subtle); font-size: 12px;">
-              <strong>${idx + 1}. ${escapeHtml(ag.name)}:</strong> ${escapeHtml(ag.model || '')} · تفكير ${escapeHtml(ag.thinking || 'medium')} · ${escapeHtml(ag.search_mode || 'hybrid')} · ${ag.extract_count || ag.top_k || 150} نصاً
+              <strong>${idx + 1}. ${escapeHtml(ag.name)}:</strong> ${escapeHtml(ag.model || '')} · تفكير ${escapeHtml(ag.thinking || 'medium')} · ${ag.extract_count || ag.top_k || 150} نصاً
               <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">${(ag.books || []).join('، ') || 'أمهات كتب التراث'}</div>
               <div style="font-size: 11px; color: var(--text-muted); margin-top: 2px;">💬 ${escapeHtml(ag.desc || ag.system_prompt || '')}</div>
             </div>

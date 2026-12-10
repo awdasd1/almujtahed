@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.50 (نسخة تجريبية)
+
+- **إزالة جميع عبارات «البحث الدلالي / دلالي صرف / البحث الهجين» من رسائل التشغيل والواجهات والتقارير** (`web_ui/static/js/chat.js`, `web_ui/static/js/projects.js`, `web_ui/static/js/agents.js`, `web_ui/static/js/search.js`, `web_ui/static/js/compare.js`, `web_ui/static/js/mcp_engineer.js`, `web_ui/templates/index.html`, `web_ui/server.py`):
+  - حذف عبارة `(دلالي صرف)` و`(بحث هجين)` من رسائل مؤشر التشغيل الحي للوكلاء والمحادثات (مثل: `جارٍ تشغيل وكيل «...» عبر نموذج «...» والبحث في نطاق كتبه المحدد...`).
+  - تنظيف أوصاف خيارات المراسي والمجموعات ونطاق البحث واختبار الوكلاء وبطاقات المخطط ومسار التتبع الحي وفحص النظام لتقتصر على البحث النصي المضبوط في فهرس المكتبة الشاملة فقط.
+
 ## 1.15.49 (نسخة تجريبية)
 
 - **إضافة خطوة «🎯 الضبط النهائي للمشروع» قبل اعتماد العقد البحثي في مهندس المشروع** (`web_ui/static/js/mcp_engineer.js`, `web_ui/server.py`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

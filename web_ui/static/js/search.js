@@ -209,9 +209,7 @@ function renderSearchResults(results, query, duration, rawData = {}) {
   // تسمية صادقة لمصدر النتائج: المصدر يأتي من الخادم ولا يُخترع هنا.
   const src = String(rawData.source || '');
   let modeLabel;
-  if (rawData.is_reranked || rawData.is_hybrid) modeLabel = ' (هجين: دلالي + لفظي)';
-  else if (/فهرس المكتبة|المراسي|لفظي/.test(src)) modeLabel = ' (بحث لفظي في فهرس المكتبة)';
-  else if (/متجهات|دلالي/.test(src)) modeLabel = ' (دلالي متجهات صرف)';
+  if (/فهرس المكتبة|المراسي|لفظي/.test(src)) modeLabel = ' (بحث نصي في فهرس المكتبة)';
   else modeLabel = src ? ` (${src})` : '';
   window._lastSearchQuery = query || '';
   countText.textContent = `تم العثور على ${results.length} نصاً محققاً ومطابقاً${modeLabel}`;
