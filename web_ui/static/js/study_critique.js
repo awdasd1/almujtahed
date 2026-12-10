@@ -1504,7 +1504,26 @@
   }
 
   // ===================== تصدير التقرير والشارتات بصيغة PDF =====================
-  function _buildPdfHtml() {
+  async function _loadBrandLogoDataUrl() {
+    try {
+      const domImg = document.querySelector('.brand-mark');
+      const src = (domImg && (domImg.currentSrc || domImg.getAttribute('src'))) || '/static/brand-mark.png';
+      if (src.startsWith('data:image/')) return src;
+      const resp = await fetch(src, { cache: 'force-cache' });
+      if (!resp.ok) throw new Error('logo fetch failed');
+      const blob = await resp.blob();
+      return await new Promise((resolve) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(typeof reader.result === 'string' ? reader.result : '');
+        reader.onerror = () => resolve('');
+        reader.readAsDataURL(blob);
+      });
+    } catch (_) {
+      return '';
+    }
+  }
+
+  function _buildPdfHtml(logoDataUrl) {
     const body = document.getElementById('scResultBody');
     if (!body) return '';
     const clone = body.cloneNode(true);
@@ -1527,13 +1546,18 @@
     const tk = _themeTokens();
     const acc = tk.accent || '#B56A4C';
     const dateStr = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    const logoHtml = logoDataUrl
+      ? `<div class="pdf-logo-wrap"><img class="pdf-brand-logo" src="${logoDataUrl}" alt="شعار المغني" /></div>`
+      : '';
     return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
       <title>دراسة ونقد — ${_esc(_scState.title || '')}</title>
       <style>
         @page { size: A4; margin: 14mm; }
         body { font-family: 'Tajawal', 'Amiri', -apple-system, sans-serif; color: #1e293b; background: #fff; line-height: 1.75; font-size: 12.5px; direction: rtl; }
-        .pdf-banner { border-bottom: 3px solid ${acc}; padding-bottom: 10px; margin-bottom: 16px; }
-        .pdf-banner h1 { margin: 0 0 4px; font-size: 19px; color: #0f172a; }
+        .pdf-banner { border-bottom: 3px solid ${acc}; padding-bottom: 12px; margin-bottom: 16px; text-align: center; }
+        .pdf-logo-wrap { display: flex; justify-content: center; align-items: center; margin-bottom: 8px; }
+        .pdf-brand-logo { height: 58px; max-width: 220px; width: auto; object-fit: contain; display: block; }
+        .pdf-banner h1 { margin: 0 0 5px; font-size: 19px; color: #0f172a; }
         .pdf-banner p { margin: 0; font-size: 11.5px; color: #475569; }
         .sc-verdict-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px; background: #f8fafc; margin-bottom: 14px; }
         .sc-verdict-title { margin: 4px 0 6px; font-size: 16px; color: #0f172a; }
@@ -1565,7 +1589,8 @@
         .cit-src { color: ${acc}; font-weight: 600; }
       </style></head><body>
       <div class="pdf-banner">
-        <h1>📚 تقرير «دراسة ونقد» — المغني</h1>
+        ${logoHtml}
+        <h1>تقرير «دراسة ونقد» — المغني</h1>
         <p>${_esc(_scState.title || '')} · النطاق: ${_esc(_scState.scopeLabel || 'البحث كاملًا')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(dateStr)}</p>
       </div>
       ${clone.innerHTML}
@@ -1573,7 +1598,8 @@
   }
 
   async function scExportPdf() {
-    const html = _buildPdfHtml();
+    const logoDataUrl = await _loadBrandLogoDataUrl();
+    const html = _buildPdfHtml(logoDataUrl);
     if (!html) {
       _toast('لا يوجد تقرير جاهز للتصدير بعد.');
       return;
