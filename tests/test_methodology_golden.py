@@ -5285,8 +5285,13 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("Object.assign({ animation: false }, option)", sc_js)
         self.assertIn("el.setAttribute('dir', 'ltr')", sc_js)
         self.assertIn("inst.setOption({ animation: false })", sc_js)
-        # 19) التحقق من تطابق حاوية «هندسة المخطوطات» مع حاوية «هندسة الأبحاث الجديدة» (v1.15.92)
+        # 19) التحقق من تطابق حاوية «هندسة المخطوطات» مع حاوية «هندسة الأبحاث الجديدة» وإصلاح إعادة التشغيل التلقائي للتحديث (v1.15.92–v1.15.93)
         self.assertIn('<div class="gateway-pillar-card is-primary" onclick="openManuscriptEngineer()">', idx_html)
+        srv_text = Path(ROOT, "web_ui", "server.py").read_text(encoding="utf-8")
+        self.assertIn("hdiutil attach -nobrowse -noverify -noautoopen", srv_text)
+        self.assertIn("/almoghni\\\\.app/Contents/MacOS/almoghni", srv_text)
+        self.assertIn("update_apply.log", srv_text)
+        self.assertIn("pollReconnect", radar_js)
 
 
 if __name__ == "__main__":

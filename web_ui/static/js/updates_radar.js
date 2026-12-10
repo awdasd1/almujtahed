@@ -243,6 +243,7 @@
   async function applyAppUpdateAndRestart() {
     const btn = document.getElementById('appUpdateRestartBtn');
     const msgEl = document.getElementById('appUpdateRestartMsg');
+    const prevVer = (_appUpdateInfo && _appUpdateInfo.current_version) || '';
     if (btn) btn.disabled = true;
     if (msgEl) msgEl.textContent = '⏳ جارٍ تثبيت النسخة الجديدة وإعادة تشغيل تطبيق المغني…';
     try {
@@ -252,8 +253,33 @@
       if (msgEl) {
         msgEl.textContent = `✅ ${data.message || 'جارٍ إعادة تشغيل تطبيق المغني بالنسخة الجديدة…'}`;
       }
-      // إعادة تحميل الصفحة تلقائيًا بعد 8 ثوانٍ عند عودة التطبيق الجديد للعمل
-      setTimeout(() => { window.location.reload(); }, 8000);
+      // مراقبة عودة الخادم بالنسخة الجديدة وإعادة تحميل الصفحة تلقائيًا (في حال الفتح عبر المتصفح)
+      let sawDown = false;
+      let tries = 0;
+      const pollReconnect = async () => {
+        tries += 1;
+        try {
+          const chk = await fetch(`/api/app-update/check?force=0&_t=${Date.now()}`, { cache: 'no-store' });
+          if (chk.ok) {
+            const info = await chk.json();
+            const cur = (info && info.current_version) || '';
+            if (sawDown || (cur && prevVer && cur !== prevVer)) {
+              window.location.replace(`${window.location.pathname}?updated=${Date.now()}`);
+              return;
+            }
+          } else {
+            sawDown = true;
+          }
+        } catch (_) {
+          sawDown = true;
+        }
+        if (tries < 45) {
+          setTimeout(pollReconnect, 1500);
+        } else {
+          window.location.reload();
+        }
+      };
+      setTimeout(pollReconnect, 3000);
     } catch (err) {
       if (btn) btn.disabled = false;
       if (msgEl) msgEl.textContent = `❌ ${err.message || err}`;

@@ -14826,44 +14826,125 @@ async def api_app_update_apply_restart():
 
     cur_pid = os.getpid()
     if plat_key == "mac":
-        # سكربت مستقل يركّب الحزمة الجديدة من DMG إلى /Applications ثم يعيد تشغيل المغني
+        # سكربت مستقل ومعزول يركّب الحزمة الجديدة من DMG ذريًا، يغلق نافذة almoghni.app وخادم 8085،
+        # يزامن مجلد runtime، ثم يطلق النسخة الجديدة فورًا في المقدمة (v1.15.93)
         script = f"""#!/bin/bash
-sleep 1.2
+set -u
+export PATH="/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+LOG="$HOME/Library/Logs/Almoghni/update_apply.log"
+mkdir -p "$(dirname "$LOG")"
+exec >>"$LOG" 2>&1
+echo "=== [$(date)] بدء تثبيت تحديث المغني (pid={cur_pid}) ==="
+sleep 0.8
 DMG={_shlex.quote(str(saved))}
+TARGET_APP="/Applications/almoghni.app"
+RUNTIME="$HOME/Library/Application Support/Almoghni/runtime"
 MNT="$(mktemp -d /tmp/almoghni_upd_XXXXXX)"
-if hdiutil attach -nobrowse -quiet -mountpoint "$MNT" "$DMG"; then
-  APP_SRC="$(find "$MNT" -maxdepth 2 -name '*.app' -print -quit)"
-  if [ -n "$APP_SRC" ] && [ -w "/Applications" ]; then
-    rm -rf "/Applications/almoghni.app"
-    ditto "$APP_SRC" "/Applications/almoghni.app"
-    hdiutil detach -quiet "$MNT" || true
-    rmdir "$MNT" 2>/dev/null || true
-    kill -TERM {cur_pid} 2>/dev/null || true
-    sleep 1.5
-    open -n "/Applications/almoghni.app"
-    exit 0
-  fi
-  hdiutil detach -quiet "$MNT" || true
+cleanup() {{
+  hdiutil detach -force -quiet "$MNT" 2>/dev/null || true
+  rmdir "$MNT" 2>/dev/null || true
+}}
+trap cleanup EXIT
+
+if ! hdiutil attach -nobrowse -noverify -noautoopen -readonly -mountpoint "$MNT" "$DMG"; then
+  echo "❌ فشل hdiutil attach — فتح ملف DMG مباشرة"
+  open "$DMG"
+  exit 1
 fi
-rmdir "$MNT" 2>/dev/null || true
-open "$DMG"
+
+APP_SRC="$(find "$MNT" -maxdepth 2 -name '*.app' -print -quit)"
+if [ -z "$APP_SRC" ] || [ ! -d "$APP_SRC" ]; then
+  echo "❌ لم يُعثر على حزمة .app داخل DMG"
+  open "$DMG"
+  exit 1
+fi
+echo "✓ حزمة التحديث: $APP_SRC"
+
+if [ -w "/Applications" ]; then
+  STAGE_APP="/Applications/.almoghni.app.updating.$$"
+else
+  TARGET_APP="$HOME/Applications/almoghni.app"
+  mkdir -p "$HOME/Applications"
+  STAGE_APP="$HOME/Applications/.almoghni.app.updating.$$"
+fi
+rm -rf "$STAGE_APP"
+if ! ditto "$APP_SRC" "$STAGE_APP"; then
+  echo "❌ فشل ditto إلى $STAGE_APP"
+  rm -rf "$STAGE_APP"
+  open "$DMG"
+  exit 1
+fi
+xattr -dr com.apple.quarantine "$STAGE_APP" 2>/dev/null || true
+
+# إغلاق تطبيق المغني الحالي (الواجهة + الخادم المحلي 8085) بنظافة قبل التبديل الذري
+echo "↳ إغلاق تطبيق المغني الحالي وخادم 8085…"
+pkill -TERM -f "/almoghni\\.app/Contents/MacOS/almoghni" 2>/dev/null || true
+kill -TERM {cur_pid} 2>/dev/null || true
+sleep 1.0
+PIDS="$(lsof -ti :8085 2>/dev/null || true)"
+if [ -n "$PIDS" ]; then
+  kill -9 $PIDS 2>/dev/null || true
+fi
+pkill -9 -f "/almoghni\\.app/Contents/MacOS/almoghni" 2>/dev/null || true
+sleep 0.5
+
+# التبديل الذري للحزمة ومزامنة مجلد runtime مع الإبقاء على بيانات المستخدم وقواعده
+rm -rf "$TARGET_APP"
+mv "$STAGE_APP" "$TARGET_APP"
+xattr -dr com.apple.quarantine "$TARGET_APP" 2>/dev/null || true
+if [ -d "$RUNTIME" ] && [ -d "$TARGET_APP/Contents/Resources/source" ]; then
+  rsync -a \
+    --exclude='.venv/' \
+    --exclude='__pycache__/' \
+    --exclude='*.db' \
+    --exclude='*.sqlite' \
+    --exclude='shamela4_data/' \
+    --exclude='models/' \
+    --exclude='uploads/' \
+    --exclude='remote_shamela_config.json' \
+    --exclude='openrouter_seen_models.json' \
+    --exclude='model_about_ar_cache.json' \
+    "$TARGET_APP/Contents/Resources/source/" "$RUNTIME/" 2>/dev/null || true
+fi
+
+cleanup
+trap - EXIT
+echo "🚀 إطلاق النسخة الجديدة: $TARGET_APP"
+open -n "$TARGET_APP" || open -a "$TARGET_APP" || open "$TARGET_APP"
+echo "✅ اكتمل تثبيت التحديث وإعادة تشغيل المغني"
 """
         upd_sh = Path("/tmp") / f"almoghni_apply_update_{cur_pid}.sh"
         upd_sh.write_text(script, encoding="utf-8")
         upd_sh.chmod(0o755)
-        _sp.Popen(["/bin/bash", str(upd_sh)], start_new_session=True, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
+        _sp.Popen(
+            ["/usr/bin/nohup", "/bin/bash", str(upd_sh)],
+            start_new_session=True,
+            stdin=_sp.DEVNULL,
+            stdout=_sp.DEVNULL,
+            stderr=_sp.DEVNULL,
+            close_fds=True,
+        )
         return {
             "ok": True,
             "platform": "mac",
             "message": "جارٍ تثبيت النسخة الجديدة وإعادة تشغيل تطبيق المغني…",
         }
 
-    # ويندوز: إطلاق المثبّت ثم إغلاق الخادم الحالي بأمان بعد 1.5 ثانية
+    # ويندوز: إطلاق المثبّت ثم إغلاق الواجهة والخادم الحاليين بأمان بعد 1.5 ثانية
     creationflags = getattr(_sp, "DETACHED_PROCESS", 0) | getattr(_sp, "CREATE_NEW_PROCESS_GROUP", 0)
     _sp.Popen([str(saved)], creationflags=creationflags, stdout=_sp.DEVNULL, stderr=_sp.DEVNULL)
 
     def _delayed_exit():
         time.sleep(1.5)
+        try:
+            _sp.Popen(
+                ["taskkill", "/F", "/IM", "Almoghni.exe"],
+                creationflags=creationflags,
+                stdout=_sp.DEVNULL,
+                stderr=_sp.DEVNULL,
+            )
+        except Exception:
+            pass
         os._exit(0)
 
     threading.Thread(target=_delayed_exit, daemon=True).start()
