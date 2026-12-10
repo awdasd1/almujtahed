@@ -5963,10 +5963,8 @@ function buildStandaloneProjectHtml(runData, options) {
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <title>${escapeHtml(title)} - منظومة المغني</title>
   
-  <!-- خطوط عربية أكاديمية -->
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Tajawal:wght@400;500;700;800&display=swap" rel="stylesheet">
+  <!-- خطوط عربية أكاديمية محلية بالكامل -->
+  <link href="${new URL('/static/css/local_fonts.css', location.origin).href}" rel="stylesheet">
   
   <!-- مكتبات الرسوم والشارتات وشبكة الأسانيد والتشجير -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
@@ -7143,10 +7141,10 @@ function paperPrintCss() {
   [s.printH1Font, s.printH2Font, s.printBodyFont, s.printFnFont, s.printQuranFont, s.printHadithFont, s.printQuoteFont].forEach((v) => {
     if (v && String(v).startsWith('google:')) fams.add(String(v).slice(7));
   });
-  fams.forEach((fam) => {
-    const meta = (typeof GOOGLE_FONT_CATALOG !== 'undefined') ? GOOGLE_FONT_CATALOG.find((f) => f.family === fam) : null;
-    head.push(`<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=${encodeURIComponent(fam).replace(/%20/g, '+')}:wght@${meta ? meta.weights : '400;700'}&display=swap">`);
-  });
+  if (fams.size > 0) {
+    const localFontsUrl = new URL('/static/css/local_fonts.css', location.origin).href;
+    head.push(`<link rel="stylesheet" href="${localFontsUrl}">`);
+  }
   const quranSeen = new Set();
   [s.printH1Font, s.printH2Font, s.printBodyFont, s.printFnFont, s.printQuranFont, s.printHadithFont, s.printQuoteFont].forEach((v) => {
     if (!v || !String(v).startsWith('quran:') || quranSeen.has(v)) return;
@@ -8165,9 +8163,7 @@ function buildAcademicPaperHtml(runData, options) {
 <head>
   <meta charset="utf-8">
   <title>${escapeHtml(title)}</title>
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400&family=Tajawal:wght@500;700&display=swap" rel="stylesheet">
+  <link href="${new URL('/static/css/local_fonts.css', location.origin).href}" rel="stylesheet">
   <style>
     @page { size: A4 portrait; margin: ${pageMargin}; }
     :root {

@@ -5,7 +5,7 @@
    - أيقونات فلات (Lucide) بحجم موحّد وبدون تعبئة
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Amiri:ital,wght@0,400;0,700;1,400;1,700&family=Noto+Naskh+Arabic:wght@400;500;600;700&display=swap');
+/* الخطوط محمّلة محليًا بالكامل عبر /static/css/local_fonts.css دون سحب من الإنترنت (v1.15.47) */
 
 /* خطوط مشحونة داخل النسخة: تعمل بلا إنترنت حتى لا يتغير الشكل الافتراضي */
 @font-face { font-family: 'Amiri'; src: url('/static/fonts/Amiri-Regular.ttf') format('truetype'); font-weight: 400; font-style: normal; font-display: swap; }

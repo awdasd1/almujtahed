@@ -996,15 +996,11 @@ function migrateFontSettings(settings) {
 }
 
 function ensureGoogleFontsStylesheet() {
-  if (document.getElementById('almoghni-google-fonts')) return;
-  const families = GOOGLE_FONT_CATALOG.map((font) => {
-    const name = encodeURIComponent(font.family).replace(/%20/g, '+');
-    return `family=${name}:wght@${font.weights}`;
-  }).join('&');
+  if (document.getElementById('almoghni-google-fonts') || document.querySelector('link[href*="/static/css/local_fonts.css"]')) return;
   const link = document.createElement('link');
   link.id = 'almoghni-google-fonts';
   link.rel = 'stylesheet';
-  link.href = `https://fonts.googleapis.com/css2?${families}&display=swap`;
+  link.href = '/static/css/local_fonts.css';
   document.head.appendChild(link);
 }
 

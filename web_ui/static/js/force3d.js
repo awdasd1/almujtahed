@@ -1271,12 +1271,11 @@ function graphFontWeights(name) {
 }
 
 function ensureGraphFont(name) {
-  const id = `force3d-font-${name.replace(/\s+/g, '-')}`;
-  if (!document.getElementById(id)) {
+  if (!document.getElementById('almoghni-google-fonts') && !document.querySelector('link[href*="/static/css/local_fonts.css"]')) {
     const link = document.createElement('link');
-    link.id = id;
+    link.id = 'almoghni-google-fonts';
     link.rel = 'stylesheet';
-    link.href = `https://fonts.googleapis.com/css2?family=${encodeURIComponent(name)}:wght@${graphFontWeights(name)}&display=swap`;
+    link.href = '/static/css/local_fonts.css';
     document.head.appendChild(link);
   }
   const spec = `400 16px "${name}"`;

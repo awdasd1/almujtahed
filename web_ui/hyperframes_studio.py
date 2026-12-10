@@ -1534,15 +1534,26 @@ window.__timelines["root"] = tl;
 </script>"""
 
     # ملف index.html الخالص لمحرك HyperFrames CLI (0 lint errors)
+    _local_fonts_dir = (Path(__file__).resolve().parent / "static" / "fonts" / "google")
+    _local_fonts_css_path = (Path(__file__).resolve().parent / "static" / "css" / "local_fonts.css")
+    _cairo_file_css = ""
+    if _local_fonts_css_path.exists():
+        try:
+            _raw_lcss = _local_fonts_css_path.read_text(encoding="utf-8")
+            _cairo_blocks = re.findall(r"/\*\s*Cairo[^*]*\*/\s*@font-face\s*\{[^}]+\}", _raw_lcss, flags=re.I)
+            if _cairo_blocks:
+                _cairo_file_css = "\n".join(_cairo_blocks).replace("/static/fonts/google/", _local_fonts_dir.as_uri() + "/")
+        except Exception:
+            _cairo_file_css = ""
+    _cairo_style_tag = f"<style>{_cairo_file_css}</style>" if _cairo_file_css else ""
+
     index_html = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet" />
+{_cairo_style_tag}
 {gsap_tag}
 <style>{shared_css}</style>
 </head>
@@ -1559,9 +1570,7 @@ window.__timelines["root"] = tl;
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
-<link rel="preconnect" href="https://fonts.googleapis.com" />
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
-<link href="https://fonts.googleapis.com/css2?family=Cairo:wght@600;700;800;900&display=swap" rel="stylesheet" />
+<link href="/static/css/local_fonts.css" rel="stylesheet" />
 {gsap_tag}
 <style>
 {shared_css}

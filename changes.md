@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.47 (نسخة تجريبية)
+
+- **تضمين جميع خطوط جوجل محليًا بالكامل للعمل دون اتصال بالإنترنت** (`web_ui/static/fonts/google/`, `web_ui/static/css/local_fonts.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`, `web_ui/static/css/claude_theme.css`, `web_ui/static/js/app.js`, `web_ui/static/js/chat.js`, `web_ui/static/js/projects.js`, `web_ui/static/js/force3d.js`, `web_ui/hyperframes_studio.py`):
+  - تنزيل جميع خطوط جوجل الـ 27 المعتمدة في التطبيق وطباعة الأبحاث والرسوم والموشن جرافيك (`Amiri`, `Amiri Quran`, `Noto Naskh/Sans/Kufi Arabic`, `Almarai`, `Cairo`, `Tajawal`, `IBM Plex Sans Arabic`, `Scheherazade New`, `Lateef`, `Markazi Text`, `Aref Ruqaa`, `Mirza`, `Readex Pro`, `El Messiri`, `Changa`, `Mada`, `Harmattan`, `Kufam`, `Reem Kufi`, `Lemonada`, `Rubik`, `Lalezar`, `Rakkas`, `Katibeh`, `Inter`) بصيغة `woff2` مضغوطة (~3.77 ميجابايت إجمالًا) داخل `web_ui/static/fonts/google/` وتجميعها في `web_ui/static/css/local_fonts.css`.
+  - إزالة جميع روابط `fonts.googleapis.com` و`fonts.gstatic.com` الخارجية من قوالب الواجهة والطباعة وملفات CSS/JS والموشن جرافيك حتى يحافظ التصميم والتنسيق على ثباتهما التام حتى عند انقطاع الإنترنت.
+
 ## 1.15.46 (نسخة تجريبية)
 
 - **ضبط حواف شريط خيارات التظليل العائم إلى 6px** (`web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
