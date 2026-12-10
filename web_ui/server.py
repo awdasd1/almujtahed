@@ -13770,11 +13770,12 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
 
 
 _MCP_CURATED_SURFACE = (
-    # 1) الملفات الموضوعية الشاملة Dossiers — بوابة البداية لكل فن (7)
+    # 1) الملفات الموضوعية الشاملة Dossiers + أدوات المغني البينية الحصرية — بوابة البداية لكل فن (11)
     # ملاحظة: fiqh_dossier يدعم discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'
     # مع بقاء الأدوات المباشرة usul_dossier/aqeedah_dossier/qawaid_dossier/tafsir_dossier متاحة عبر _mcp_dispatch
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
+    "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
     # 2) الاستكشاف والبحث الشامل والدفعي والجرد الاستقصائي العام ومسح الفهارس الجماعي (7)
     "list_books", "search_library", "search_toc_across_books", "search_in_book", "scan_books_exhaustive", "search_batch", "search_headings",
     # 3) القراءة الدفعية والتحقق الدفعي والمرجعيات وفهرس الكتاب (4)
@@ -13789,6 +13790,7 @@ _MCP_INDEX_DEPENDENT_TOOLS = frozenset({
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
     "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
+    "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
     "qawaid_search", "tarikh_search", "attestations",
     "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
     "fiqh_topics", "fiqh_topic_locations",
@@ -27514,6 +27516,7 @@ _MCP_DEATH_MAX_TOOLS = frozenset({
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
     "hadith_dossier", "ayah_dossier", "word_dossier",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
+    "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
     "search_library", "search_batch", "search_headings", "survey_topic", "dossier_topic",
     "hadith_loci", "ayah_loci", "attestations", "lugha_search", "fiqh_topic_locations",
     "creed_issue", "creed_search", "qawaid_search", "tarikh_search",
@@ -35617,7 +35620,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             if _mcp_contract.get("depth") and not req.research_depth:
                 req.research_depth = str(_mcp_contract["depth"])
             _mc_out = str(_mcp_contract.get("output_format") or "").strip().lower()
-            if _mc_out == "narrative":
+            if _mc_out in ("narrative", "academic_refereed"):
                 req.print_format = False
             else:
                 req.print_format = True
@@ -39195,7 +39198,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             _mc_out_final = str(((req.agent_group or {}).get("mcp_contract") or {}).get("output_format") or "").strip().lower()
             _should_academic_html = (
                 not req.graph_only and not req.table_only and not req.reading_assistant and not req.selection_brief
-                and _mc_out_final != "narrative"
+                and _mc_out_final not in ("narrative", "academic_refereed")
                 and (
                     getattr(req, "print_format", False)
                     or bool(active_agents)
@@ -50993,7 +50996,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "تتبع أطراف الحديث ومخارجه من تحفة الأشراف والدواوين الأصول وبناء شجرة الطرق والمدار وفروق الألفاظ",
             "madhhab_collector",
             turuq_bks,
-            f"أنت وكيل جمع الطرق والمخارج والأطراف (على منهج المحدث الكلاسيكي). ابدأ بـ«تحفة الأشراف» و«إتحاف المهرة» والصحيحين أولًا حتميًا ثم السنن الأربع والمسانيد والمعاجم والمصنفات، وأخرج كل طريق بسنده ومتنه وموضعه (الكتاب والباب والجزء والصفحة ورقم الحديث)، وابنِ شجرة الطرق وحدّد الصحابي والمدار وفروق الألفاظ والزيادات. حدّك الصارم: لا تحكم بصحة ولا ضعف — مادتك الجمع الإسنادي والوصف الدقيق فقط!{issue_ctx_line}{hadith_hint}{no_fiqh_guard}",
+            f"أنت وكيل جمع الطرق والمخارج والأطراف (على منهج المحدث الكلاسيكي). ابدأ حتمًا بأداة `hadith_isnad_compass(hadith_text=...)` لجمع التخريج مرتّبًا بوفيات المصنفين مع استخلاص مدار الإسناد وفروق الألفاظ، ثم استكمل من «تحفة الأشراف» و«إتحاف المهرة» والصحيحين أولًا حتميًا ثم السنن الأربع والمسانيد والمعاجم والمصنفات، وأخرج كل طريق بسنده ومتنه وموضعه (الكتاب والباب والجزء والصفحة ورقم الحديث)، وابنِ شجرة الطرق وحدّد الصحابي والمدار وفروق الألفاظ والزيادات. حدّك الصارم: لا تحكم بصحة ولا ضعف — مادتك الجمع الإسنادي والوصف الدقيق فقط!{issue_ctx_line}{hadith_hint}{no_fiqh_guard}",
             override_rounds=3,
         )
         if not domain_opts or any(x in domain_opts for x in ("rijal", "ilal", "takhrij", "turuq")):
@@ -51003,7 +51006,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 "تراجم رجال الأسانيد طبقةً طبقة من تقريب التهذيب وتهذيب الكمال وميزان الاعتدال والكامل لابن عدي والتاريخ الكبير",
                 "hadith_critic",
                 rijal_bks,
-                f"أنت وكيل رجال الأسانيد والجرح والتعديل. حرّر لكل راوٍ مؤثّر في طرق الحديث بطاقة رجل: اسمه وضبطه، مرتبته بلفظ «تقريب التهذيب» أولًا، ثم توسيعها من تهذيب الكمال وتهذيبه وميزان الاعتدال ولسانه والكاشف والكامل لابن عدي والضعفاء الكبير للعقيلي والتاريخ الكبير للبخاري. حرّر تعارض الجرح والتعديل بقواعده (تقديم الجرح المفسّر، والتمييز بين المتشدد كأبي حاتم والنسائي، والمعتدل كأحمد والذهبي، والمتساهل كابن حبان والحاكم).{issue_ctx_line}{hadith_hint}{no_fiqh_guard}",
+                f"أنت وكيل رجال الأسانيد والجرح والتعديل. استعمل أداة `hadith_isnad_compass(narrator_name=...)` لكل راوٍ مؤثّر لجمع أقوال أئمة الجرح والتعديل مرتّبة زمنيًا بوفيات النقاد (من التاريخ الكبير وابن معين وابن أبي حاتم إلى تهذيب الكمال والميزان واللسان والتقريب)، ثم حرّر لكل راوٍ بطاقة رجل متكاملة مع تحرير تعارض الجرح والتعديل بقواعده (تقديم الجرح المفسّر، والتمييز بين المتشدد كأبي حاتم والنسائي، والمعتدل كأحمد والذهبي، والمتساهل كابن حبان والحاكم).{issue_ctx_line}{hadith_hint}{no_fiqh_guard}",
                 override_rounds=3,
             )
         if not domain_opts or any(x in domain_opts for x in ("ilal", "turuq", "takhrij")):
@@ -51089,33 +51092,55 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
 
     elif rtype == "lugha":
         _lg_all = not domain_opts
-        if _lg_all or "lexicon" in domain_opts:
+        _lg_inter = "interdisciplinary_encyclopedic" in domain_opts
+        if _lg_all or _lg_inter or "lexicon" in domain_opts:
             lg_bks = _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=14)
             _add_worker(
                 "ag_lugha_main",
-                "وكيل المعاجم وتقطيع الجذور والغريب",
-                "تحقيق الجذور اللغوية والألفاظ الغريبة والمعاني المعجمية الدقيقة من أمهات المعاجم وكتب الغريب",
+                "وكيل المعاجم وأطلس الجذور والغريب",
+                "تحقيق الجذور اللغوية وتطورها الدلالي عبر القرون من العين إلى تاج العروس عبر أداة arabic_root_atlas",
                 "language_lexicon",
                 lg_bks,
-                f"حقّق الجذور اللغوية والألفاظ الغريبة والمشكلة في عين المطلوب (اللفظ أو مفردات البيت الشعري) والمعاني الحقيقية والمجازية من أمهات المعاجم وكتب الغريب، مع ضبط الروايات اللفظية بدقة دون الخروج إلى خلاف فقهي جانبي لا صلة له بالمطلوب.{issue_ctx_line}",
+                f"ابدأ حتمًا بأداة `arabic_root_atlas` لكل جذر محوري في الشاهد لتتبع تطوره الدلالي مرتّبًا بوفيات اللغويين من العين والجمهرة والتهذيب والصحاح والمقاييس إلى اللسان وتاج العروس، ثم تحقّق من الصفحات بـ `read_pages_batch`؛ واضبط الروايات اللفظية والتصحيفات بدقة.{issue_ctx_line}",
             )
-        if _lg_all or "adab" in domain_opts:
+        if _lg_all or _lg_inter or "adab" in domain_opts:
             adab_bks = _mcp_engineer_pick_books("lugha_adab", death_max=death_max, time_scope=time_scope, limit=28)
             _add_worker(
                 "ag_lugha_adab",
-                "وكيل الأدب والشعر والمعلقات وشروحها والشواهد",
-                "تحقيق الأبيات والشواهد الشعرية والمعلقات وشروحها ومَن أوردها من الأدباء والعلماء والفقهاء والأبيات المقاربة لها باللفظ والمعنى",
+                "وكيل الأدب والشعر والمعلقات وبانوراما الشواهد",
+                "تحقيق الأبيات والشواهد الشعرية والمعلقات وشروحها ومَن أوردها عابرًا للعلوم عبر أداة bayt_panorama",
                 "analytical",
                 adab_bks,
                 "تخصصك الحصري: الأدب العربي والأشعار والدواوين والمعلقات وشروحها (الزوزني، ابن الأنباري، التبريزي، أبو عمرو الشيباني) وأبرز كتب الأدب والشواهد (خزانة الأدب، البيان والتبيين، الكامل، العقد الفريد، العمدة، الحيوان، أمالي القالي، شرح شواهد المغني).\n"
-                "• **التركيز التام على عين المطلوب:** اجعل البحث كله متمحورًا حول البيت الشعري أو القصيدة أو الشاهد المطلوب، ولا تقحم مسائل فقهية جانبية لا صلة لها بالبيت.\n"
-                "• **المعلقة والشرح الإجمالي:** عرّف بالمعلقة أو القصيدة التي ورد فيها البيت (بحرها، موضوعها، سياق الأبيات السابقة واللاحقة)، وحرّر روايات البيت، وقدّم **الشرح الإجمالي والتحليلي الوافي للبيت والأبيات المجاورة من كتب شروح المعلقات والدواوين**.\n"
-                "• **استقصاء الشواهد ومن أورد البيت:** تتبّع عبر `search_library` و`search_in_book` مَن أورد البيت أو استشهد به من الأدباء والمؤلفين والنحاة والمفسرين والعلماء والفقهاء، وبيّن وجه استشهاد كل منهم به.\n"
-                "• **الأبيات المقاربة باللفظ والمعنى:** اجمع النظائر الشعرية القريبة من البيت في اللفظ أو التشبيه أو الصورة الفنية أو المعنى، ووازن بينها أدبيًا وبلاغيًا."
+                "• **أداتك الأولى الحتمية:** ابدأ بنداء `bayt_panorama(verse=..., poet=..., keywords=...)` لمسح حضور البيت ورواياته وتصحيفاته عبر العلوم السبعة مرتّبًا بالأقدم وفاة، ثم اقرأ المواضع المحورية بـ `read_pages_batch`.\n"
+                "• **التركيز التام على عين المطلوب:** اجعل البحث كله متمحورًا حول البيت الشعري أو القصيدة أو الشاهد المطلوب، ولا تطِل في الترجمة العامة للشاعر إلا بقدر ما يخدم فهم البيت.\n"
+                "• **تحقيق الروايات والشرح الإجمالي:** حرّر روايات البيت ووجوه التصحيف (إن وُجدت)، وقدّم الشرح الإجمالي والتحليلي الوافي للبيت والأبيات المجاورة من شروح المعلقات والدواوين.\n"
+                "• **النظائر الشعرية:** اجمع النظائر القريبة من البيت في اللفظ أو التشبيه أو الصورة الفنية، ووازن بينها أدبيًا وبلاغيًا."
                 + issue_ctx_line,
                 override_rounds=3,
             )
-        if "poets_tabaqat" in domain_opts or ((_lg_all or "adab" in domain_opts) and depth == "detailed"):
+        if _lg_inter:
+            inter_bks = (
+                _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=8)
+                + _mcp_engineer_pick_books("tafsir", death_max=death_max, time_scope=time_scope, limit=6)
+                + _mcp_engineer_pick_books("tarikh_annals", death_max=death_max, time_scope=time_scope, limit=6)
+            )
+            _add_worker(
+                "ag_lugha_interdisciplinary",
+                "وكيل التقاطع المعرفي العابر للعلوم (فقه، حديث، بلدان، نبات، طب، تاريخ)",
+                "استقصاء حضور مفردات الشاهد وموضوعاته في كتب الفقه والحديث والتفسير والبلدان والنبات والطب والتاريخ عبر interdisciplinary_radar",
+                "analytical",
+                inter_bks,
+                "تخصصك الحصري: **الدراسات البينية العابرة للفنون**.\n"
+                "• ابدأ حتمًا بأداة `interdisciplinary_radar(terms=[...])` لكشف التقاطعات غير المألوفة لمفردات الشاهد وموضوعاته (الأشجار، النباتات، الحلي، الأمكنة، العادات، الألفاظ الشرعية) في:\n"
+                "  1) **البلدان والجغرافيا** (معجم البلدان لياقوت، مراصد الاطلاع، صفة جزيرة العرب، أخبار مكة للأزرقي والفاكهي).\n"
+                "  2) **النبات والحيوان والطب والصيدلة** (كتاب النبات للدينوري، الحيوان للجاحظ، الحاوي للرازي، القانون لابن سينا، الجامع لمفردات الأدوية لابن البيطار، شمس العلوم للحميري).\n"
+                "  3) **الفقه المقارن والحديث والتفسير والتاريخ** (مسائل الأشجار والحلي والزكاة والصيد والآثار النبوية).\n"
+                "• اقرأ كل نص مكتشف بالكامل عبر `read_pages_batch` قبل نقله، وميّز حتميًا بين متن المؤلف وحاشية المحقق."
+                + issue_ctx_line,
+                override_rounds=3,
+            )
+        if "poets_tabaqat" in domain_opts or ((_lg_all or "adab" in domain_opts) and depth == "detailed" and not _lg_inter):
             poet_bks = _mcp_engineer_pick_books("lugha_poets_tabaqat", death_max=death_max, time_scope=time_scope, limit=12)
             _add_worker(
                 "ag_lugha_poets_tabaqat",
@@ -51124,19 +51149,19 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 "analytical",
                 poet_bks,
                 "تخصصك الحصري: تراجم الشعراء وطبقاتهم وأخبارهم من أمهات كتب الطبقات والأدب (طبقات فحول الشعراء لابن سلام، الشعر والشعراء لابن قتيبة، طبقات الشعراء لابن المعتز، المؤتلف والمختلف للآمدي، معجم الشعراء والموشح للمرزباني، يتيمة الدهر، معجم الأدباء لياقوت، خزانة الأدب للبغدادي).\n"
-                "• قدّم ترجمة علمية محققة وافية لصاحب البيت أو القصيدة (وبخاصة في البحوث المطوّلة) تشمل حتمًا: **نسبه الكامل وقبيلته، مولده ونشأته، طبقته ومكانته بين الشعراء عند نقاد الطبقات، أهم الأحداث في حياته ومناسبات شعره ومعلقته، وسنة ومكان وفاته ومقتله إن وُجد**، موثّقة كلها بأرقام الأجزاء والصفحات من أصول التراجم."
+                "• قدّم ترجمة علمية محققة مركّزة وهادفة لصاحب البيت أو القصيدة تشمل: **نسبه وقبيلته، طبقته ومكانته عند نقاد الطبقات، وسياق القصيدة ومناسبة البيت** دون إطالة إنشائية خارجة عن موضوع الشاهد."
                 + issue_ctx_line,
                 override_rounds=2,
             )
-        if "nahw" in domain_opts or "balagha" in domain_opts:
+        if _lg_inter or "nahw" in domain_opts or "balagha" in domain_opts:
             nb_bks = _mcp_engineer_pick_books("lugha_nahw_balagha", death_max=death_max, time_scope=time_scope, limit=14)
             _add_worker(
                 "ag_lugha_nahw_balagha",
-                "وكيل النحو والصرف والبلاغة والفروق اللغوية",
-                "التوجيه الإعرابي والصرفي وتحليل الصورة البلاغية والتشبيه والاستعارة والفروق اللغوية في عين الشاهد المطلوب",
+                "وكيل العروض والنحو والصرف والبلاغة والفروق اللغوية",
+                "التقطيع العروضي الدقيق والتوجيه الإعرابي والصرفي وتحليل الصورة البلاغية والتشبيه والاستعارة والفروق اللغوية",
                 "analytical",
                 nb_bks,
-                f"حرّر التوجيه النحوي والإعرابي والصرفي، وحلّل الصورة البلاغية (التشبيه، الاستعارة، الكناية، البديع، الإيجاز) والفروق اللغوية في عين البيت الشعري أو النص اللغوي المطلوب من أمهات النحو والبلاغة.{issue_ctx_line}",
+                f"حرّر التقطيع العروضي الدقيق للبيت (البحر، التفعيلات، الزحافات والعلل، القافية والرويّ) مع التوجيه النحوي والإعرابي والصرفي الكامل، وحلّل الصورة البلاغية (التشبيه، الاستعارة، الكناية، البديع، الإيقاع الصوتي) والفروق اللغوية في عين الشاهد المطلوب من أمهات النحو والعروض والبلاغة.{issue_ctx_line}",
             )
 
     elif rtype == "tarikh":
@@ -51210,14 +51235,14 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     all_core_books = list(dict.fromkeys(issue_book_labels + [b for w in workers for b in (w.get("books") or [])[:3]]))[:24]
     tm_prof = _mcp_engineer_role_profile("tools_manager", pace, depth)
     tm_prompt = (
-        f"أنت مدير الأدوات في هذا الفريق ({_disc_prof_c['ar']})، والوكيل المركزي الممسك بأدوات المغني الداخلية المركّبة والتوثيقية "
-        "(research_evidence وlocate_in_book وsearch_headings وقراءة الصفحات والمطابقة).\n"
+        f"أنت مدير الأدوات في هذا الفريق ({_disc_prof_c['ar']})، والوكيل المركزي الممسك بأدوات المغني التخصصية والتوثيقية الحصرية "
+        "(fiqh_dossier وhadith_dossier وhadith_isnad_compass وayah_dossier وbayt_panorama وarabic_root_atlas وinterdisciplinary_radar وlocate_in_book وread_pages_batch وverify_batch).\n"
         + (_disc_prof_c.get("tools_directive") or "") + "\n"
         "مهمتك جلب حزم الشواهد الموثقة للمسألة لا تحليلها: (1) استعمل الألفاظ التراثية المعتمدة، "
-        "(2) استدعِ الأدوات التخصصية لفن المشروع بنطاق كتب مغلق من كتب فريقك، (3) في الكتب الضخمة استشر locate_in_book "
-        "لتحديد مدى الباب ثم اقرأ داخله، (4) طابق كل نقل قبل إعادته بـ verify_quote أو verify_batch. "
-        "أعد لمدير المشروع حزمًا مرقمة: الدعوى، الإحالة (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية)، النص الحرفي، حالة المطابقة. "
-        "حدودك الصارمة: لا تحليل ولا ترجيح ولا فتوى، ولا تنقل إلا ما حالته MATCH_EXACT أو MATCH_NORMALIZED، "
+        "(2) استدعِ أدوات المغني التخصصية لفن المشروع: للشعر والشواهد `bayt_panorama`، وللجذور والمعاجم بالوفيات `arabic_root_atlas`، وللتقاطع العابر للعلوم `interdisciplinary_radar`، وللمدار وفروق الألفاظ ونقد الرجال `hadith_isnad_compass`، "
+        "(3) في الكتب الضخمة استشر locate_in_book لتحديد مدى الباب ثم اقرأ داخله بـ read_pages_batch مع التمييز الحتمي بين متن المؤلف وحاشية المحقق، (4) طابق كل نقل قبل إعادته بـ verify_batch. "
+        "أعد لمدير المشروع حزمًا مرقمة مرتّبة زمنيًا بالأقدم وفاة: الدعوى، الإحالة (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية + سنة وفاة المؤلف هجريًا)، النص الحرفي، حالة المطابقة. "
+        "حدودك الصارمة: لا تحليل ولا ترجيح ولا فتوى، ولا تنقل إلا ما حالته MATCH_EXACT أو MATCH_NORMALIZED (وتجنّب MATCH_FOOTNOTE إلا إذا صرّحت بأنه كلام المحقق)، "
         "وما لم تجده صرّح «لم أقف عليه في النطاق» ولا تُكمل من الذاكرة."
         + issue_ctx_line + death_rule
     )
@@ -51264,25 +51289,41 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     dir_prof = _mcp_engineer_role_profile("director", pace, depth)
     if rtype == "hadith" and (pace == "deep" or depth == "detailed"):
         dir_prof = dict(dir_prof, model="google/gemini-4-argon", thinking="")
+    _out_fmt_label = (
+        "مشروع بحثي أكاديمي محكّم (موسوعي بالجداول والقسم المنهجي وثبت المصادر بوفيات المؤلفين)"
+        if output_format == "academic_refereed"
+        else ("سردي منسّق (Markdown) بإحالات الشاملة المباشرة" if output_format == "narrative"
+              else "متن وحواشٍ (الإخراج الطباعي الأكاديمي بأرقام حواشٍ مرتفعة)")
+    )
+    _out_fmt_rule = (
+        "  5) **الإخراج الأكاديمي المحكّم الموسوعي المُلزم (صالح للنشر في المجلات العلمية المحكّمة):**\n"
+        "     - **أولًا — القسم المنهجي الافتتاحي:** ابدأ بعنوان بحثي مقترح + **3 عناوين بديلة** صالحة للنشر المحكّم، ثم: إشكالية البحث وتساؤلاته الفرعية، الأهمية والأهداف والمنهج، مراجعة مركّزة للدراسات السابقة وبيان الفجوة العلمية، ثم **جدول الخارطة الهيكلية للبحث** (المبحث | محوره | أبرز مصادره التراثية).\n"
+        "     - **ثانيًا — التحرير التحليلي الكثيف والجداول المنظّمة:** حرّر المباحث بتدرج زمني للأقوال (الأقدم وفاة أولًا) بلا حشو سِيَري، مع تضمين **جداول Markdown تحليلية مقارنة** حيثما اقتضى المقام (مثل: جدول التقطيع العروضي وموسيقى البيت، جدول اختلاف الروايات والتصحيفات، مصفوفة التدرج المعجمي بوفيات اللغويين، مصفوفة المذاهب والأدلة، أو جدول مقارنة طرق الحديث وفروق ألفاظه).\n"
+        "     - **ثالثًا — التمييز الحتمي بين المتن وحاشية المحقق:** لا تنسب تعليق محقق مطبوعة إلى المؤلف التراثي مطلقًا.\n"
+        "     - **رابعًا — الخاتمة والتوصيات:** خاتمة مصنّفة بنتائج مرقّمة حسب المحاور + توصيات بحثية محددة لمشاريع لاحقة.\n"
+        "     - **خامسًا — ثبت المصادر والمراجع:** مرتّبًا زمنيًا بالوفيات أو ألفبائيًا مع **إثبات سنة وفاة كل مؤلف هجريًا (ت ... هـ)**.\n"
+        if output_format == "academic_refereed"
+        else (
+            "  5) **الإخراج الطباعي الأكاديمي المُلزم حرفيًا (متن وحواشٍ بوسوم HTML):** اكتب العناوين داخل `<p><b>العنوان</b></p>` والفقرات داخل `<p style=\"text-indent:30px\">...</p>`، واجعل إشارات الحواشي في المتن حصرًا بصيغة `<sup><small>(١)</small></sup>` بأرقام هندية، ثم ذيل الحواشي بقالب `<hr><ol><li id=\"fn1\"><sup><small>(١)</small></sup> انظر: ...</li></ol>` كاملًا ومغلقًا. يُمنع استخدام عناوين ماركداون (`###`) أو الجداول أو إنشاء قائمة مصادر منفصلة بعد الحواشي.\n"
+            if output_format != "narrative" else
+            "  5) أخرج البحث بأسلوب سردي رشيق بماركداون منسّق واقتباسات وإحالات مضبوطة في موضعها.\n"
+        )
+    )
     director_prompt = (
-        f"أنت «مدير المشروع البحثي — قائد فريق التحرير» لمشروع «{proj_title}» عبر منظومة المغني (MCP).\n"
+        f"أنت «مدير المشروع البحثي — قائد فريق التحرير» لمشروع «{proj_title}» عبر منظومة المغني.\n"
         f"• نوع البحث: {rtype_ar} | السعة: {depth} | وتيرة التفكير: {pace}\n"
         f"• الحدود الزمنية: {time_scope}" + (f" (سقف الوفاة الحتمي: {death_max}هـ — يُمنع إدخال أي مؤلف توفي بعده)" if death_max else "") + "\n"
         f"• قرار الترجيح: {'مأذون بالترجيح العلمي المؤصل بعد الموازنة المنصفة للأدلة' if allow_tarjih else 'ممنوع الترجيح منعًا باتًا — عرض محايد متوازن بأقوى حجج كل فريق فقط'}\n"
-        f"• أسلوب الإخراج: {'سردي منسّق (Markdown) بإحالات الشاملة المباشرة' if output_format == 'narrative' else 'متن وحواشٍ (الإخراج الطباعي الأكاديمي بأرقام حواشٍ مرتفعة)'}\n"
+        f"• أسلوب الإخراج: {_out_fmt_label}\n"
         + issue_ctx_line + "\n"
         + (_disc_prof_c.get("director_charter") or "") + "\n"
         + "• صلاحياتك القيادية: تقود الوكلاء التخصصيين ومدير الأدوات، وتملك الصلاحية العلمية الكاملة لتوجيه إعادة البحث والتحقق حتى 3 مرات عند اكتشاف فجوة أو نقل بالواسطة.\n"
         "• ضوابط التوثيق والحوكمة الصارمة:\n"
         "  1) الإحالة القياسية وحدها هي اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية، مثل مجموع الفتاوى (2-368)، أو ص(50) للكتاب ذي الجزء الواحد.\n"
-        "  2) التمييز الدائم بين النص الحرفي الموثّق، والمعنى المنقول، والاستنباط/الترجيح.\n"
+        "  2) التمييز الدائم بين النص الحرفي الموثّق، والمعنى المنقول، والاستنباط/الترجيح، وبين متن المؤلف وحاشية المحقق.\n"
         "  3) لا يُعتمد نص ولا حديث ولا حكم درجة ولا إجماع من الذاكرة بلا شاهد متحقق من الفريق.\n"
-        "  4) يُمنع ذكر ألفاظ عملية الإنتاج الداخلية (مثل: الوكلاء، البطاقات، الموسوعة الكويتية، أدوات MCP) في المتن التحريري.\n"
-        + (
-            "  5) **الإخراج الطباعي الأكاديمي المُلزم حرفيًا (متن وحواشٍ بوسوم HTML):** اكتب العناوين داخل `<p><b>العنوان</b></p>` والفقرات داخل `<p style=\"text-indent:30px\">...</p>`، واجعل إشارات الحواشي في المتن حصرًا بصيغة `<sup><small>(١)</small></sup>` بأرقام هندية، ثم ذيل الحواشي بقالب `<hr><ol><li id=\"fn1\"><sup><small>(١)</small></sup> انظر: ...</li></ol>` كاملًا ومغلقًا. يُمنع استخدام عناوين ماركداون (`###`) أو الجداول أو إنشاء قائمة مصادر منفصلة بعد الحواشي.\n"
-            if output_format != "narrative" else
-            "  5) أخرج البحث بأسلوب سردي رشيق بماركداون منسّق واقتباسات وإحالات مضبوطة في موضعها.\n"
-        )
+        "  4) يُمنع ذكر ألفاظ عملية الإنتاج الداخلية (مثل: الوكلاء، البطاقات، الموسوعة الكويتية، الأدوات الداخلية) في المتن التحريري.\n"
+        + _out_fmt_rule
     )
     director_agent = {
         "id": f"ag_director_{ts_id}",
@@ -51566,7 +51607,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "csv_results": True,
             "csv_benchmark": bool(int_shamela or ext_tavily or (comparisons.get("user_docs") or [])),
             "formatted_txt": True,
-            "academic_pdf": (output_format == "footnotes"),
+            "academic_pdf": (output_format in ("footnotes", "academic_refereed")),
         },
         "mcp_contract": full_contract,
         "createdAt": datetime.now().isoformat(),

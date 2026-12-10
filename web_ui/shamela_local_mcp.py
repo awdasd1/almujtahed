@@ -3498,6 +3498,93 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
+            "name": "bayt_panorama",
+            "description": "ALMOGHNI INTERDISCIPLINARY VERSE PANORAMA (بانوراما الشاهد الشعري العابرة للعلوم السبعة) — START HERE when researching any Arabic poetic verse, hemistich, Mu'allaqa line, or literary proverb! Sweeps ALL 7 classical disciplines IN PARALLEL ordered chronologically by author death year (oldest first — death_hijri ASC): (1) Diwans, Poetry Commentaries & Prosody, (2) Classical Lexicons & Philology, (3) Grammar & Rhetoric, (4) Tafsir, Hadith & Sira, (5) Comparative Fiqh & Usul, (6) Geography, Places & History, (7) Classical Botany, Medicine, Pharmacology & Natural Sciences. Surfaces textual variants (روايات), scribal errors (تصحيفات), and rare cross-disciplinary attestations in ONE call.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "verse": {"type": "string", "description": "البيت الشعري أو الشطر أو الكلمات المحورية منه"},
+                    "poet": {"type": "string", "description": "اسم الشاعر إن عُرف (اختياري، مثل: 'طرفة بن العبد')"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "مفردات نادرة أو مفتاحية في البيت لتتبعها عابرًا للفنون (مثل: ['البرين', 'الدماليج', 'عشر', 'خروع'])"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية للمصادر"},
+                    "limit_per_axis": {"type": "integer", "description": "عدد الشواهد في كل محور من المحاور السبعة (الافتراضي 6، الأقصى 14)"}
+                },
+                "required": ["verse"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "arabic_root_atlas",
+            "description": "ALMOGHNI ARABIC ROOT & LEXICAL EVOLUTION ATLAS (أطلس الجذر العربي والمادة المعجمية الكاملة) — Expands a 3- or 4-letter Arabic root (e.g. 'خضد', 'دملج', 'عشر', 'برن') into attested morphological derivations, retrieves chronological lexicon definitions from al-'Ayn (170H) through Lisan al-'Arab (711H) and Taj al-'Arus (1205H) ordered by author death year (oldest first), AND optionally sweeps cross-disciplinary attestations across chosen Shamela categories.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "root": {"type": "string", "description": "الجذر العربي الثلاثي أو الرباعي (مثل: 'خضد' أو 'دملج' أو 'عشر')"},
+                    "extra_forms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: صيغ أو مشتقات إضافية (مثل: ['البرين', 'برة', 'برون'])"
+                    },
+                    "categories": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: تصنيفات إضافية للشواهد غير المعجمية (مثل: ['التفسير', 'كتب السنة', 'الفقه الشافعي', 'الطب'])"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit": {"type": "integer", "description": "عدد المداخل المعجمية والشواهد (الافتراضي 14، الأقصى 30)"},
+                    "offset": {"type": "integer", "description": "إزاحة التصفح للنتائج الإضافية (الافتراضي 0)"}
+                },
+                "required": ["root"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "interdisciplinary_radar",
+            "description": "ALMOGHNI CROSS-DISCIPLINARY HERITAGE RADAR (رادار التقاطع المعرفي العابر للفنون) — Uncovers non-obvious classical attestations across 6 distinct canons IN PARALLEL ordered chronologically (oldest author first): (1) Geography & Places (ياقوت، الهمداني، مراصد الاطلاع), (2) Botany, Zoology, Medicine & Pharmacology (الدينوري، الرازي، ابن سينا، ابن البيطار، الدميري، شمس العلوم), (3) History, Sira & Bibliography (الفاكهي، الطبري، ابن الأثير، ابن خلدون), (4) Comparative Fiqh & Legal Norms, (5) Hadith, Tafsir & Rare Athar, (6) Literature, Rhetoric & Lexicons. Use this whenever a topic bridges multiple sciences.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "terms": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "قائمة من 1 إلى 6 مصطلحات أو مفردات محورية يُراد تتبّع تقاطعها عبر العلوم (مثل: ['العشر', 'الخروع', 'الدماليج'])"
+                    },
+                    "focus_query": {"type": "string", "description": "اختياري: عبارة جامعة للموضوع لتوجيه المطابقة"},
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit_per_domain": {"type": "integer", "description": "عدد النتائج لكل مجال من المجالات الستة (الافتراضي 6، الأقصى 12)"}
+                },
+                "required": ["terms"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "hadith_isnad_compass",
+            "description": "ALMOGHNI HADITH MADAR, WORDING DIFFS & NARRATOR JARH COMPASS (بوصلة التخريج على المدار وفروق الألفاظ ونقد الرجال) — Performs in ONE chronological pass (oldest compiler/critic first — death_hijri ASC): (1) Primary & secondary takhrij across Kutub al-Sitta, Musnads, Musannafs & Sunans with extracted isnad pivots (مدار الإسناد) and lexical wording differences (فروق الألفاظ), (2) 'Ilal & takhrij verdicts from علل الحديث وكتب التخريج والشروح, and (3) Chronological narrator Jarh wa-Ta'dil timeline (تهذيب الكمال، السير، الميزان، اللسان، الجرح والتعديل، التقريب، الإصابة) whenever `narrator_name` is supplied.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "hadith_text": {"type": "string", "description": "طرف أو متن الحديث المراد تخريجه وتتبع مداره وفروق ألفاظه"},
+                    "narrator_name": {"type": "string", "description": "اختياري: اسم راوٍ يُراد جمع أقوال أئمة الجرح والتعديل فيه مرتبة بوفيات النقاد"},
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit": {"type": "integer", "description": "الحد الأقصى للنتائج في كل محور (الافتراضي 10، الأقصى 20)"},
+                    "offset": {"type": "integer", "description": "إزاحة التصفح لنتائج التخريج الإضافية (الافتراضي 0)"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "hadith_dossier",
             "description": "DOSSIER OF ONE OR MULTIPLE HADITHS (ملف الحديث والتخريج المفرد والدفعي) — START HERE before citing, grading, or attributing ANY hadith, whether asked directly OR used as evidence inside a fiqh/creed answer. Pass `text` for one hadith OR `texts: [\"...\", \"...\"]` (up to 6 hadiths) to verify ALL proof hadiths IN PARALLEL in ONE call! NEVER quote a hadith from memory or secondhand from fiqh books: searches الصحيحان والسنن first and returns identity + verbatim primary_sources texts, numbers, citation_markdown links, and gradings.",
             "parameters": {
@@ -5750,6 +5837,695 @@ def manuscript_footnote_dossier(kind: str, query: str, book_hint: str = "",
     return res
 
 
+# ══════════════════════════════════════════════════════════════════════════════
+# أدوات المغني الحصرية للبحث الموسوعي البيني واللغوي والحديثي (تسميات أصلية 100%)
+# 1) bayt_panorama           — بانوراما الشاهد الشعري العابرة للعلوم السبعة
+# 2) arabic_root_atlas       — أطلس الجذر العربي والمادة المعجمية الكاملة
+# 3) interdisciplinary_radar — رادار التقاطع المعرفي العابر للفنون الستة
+# 4) hadith_isnad_compass    — بوصلة التخريج على المدار وفروق الألفاظ ونقد الرجال
+# ══════════════════════════════════════════════════════════════════════════════
+
+_ALMOGHNI_BOOK_META_CACHE: Dict[int, Dict[str, Any]] = {}
+_ALMOGHNI_CAT_BOOKS_CACHE: Dict[str, List[int]] = {}
+
+
+def _almoghni_ensure_book_caches() -> None:
+    """بناء ذاكرة سريعة لبيانات الكتب وتصنيفاتها ووفيات مؤلفيها."""
+    if _ALMOGHNI_BOOK_META_CACHE and _ALMOGHNI_CAT_BOOKS_CACHE:
+        return
+    conn = _books_conn()
+    if conn is None:
+        return
+    try:
+        rows = conn.execute(
+            "SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, category_name_ar "
+            "FROM books"
+        ).fetchall()
+        for r in rows:
+            bid = int(r[0])
+            cat = str(r[4] or "").strip()
+            dh = r[3]
+            try:
+                dh_int = int(dh) if dh is not None and int(dh) > 0 else None
+            except Exception:
+                dh_int = None
+            _ALMOGHNI_BOOK_META_CACHE[bid] = {
+                "title": str(r[1] or ""),
+                "author": str(r[2] or ""),
+                "death_hijri": dh_int,
+                "category": cat,
+            }
+            if cat:
+                _ALMOGHNI_CAT_BOOKS_CACHE.setdefault(cat, []).append(bid)
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+
+
+def _almoghni_books_for_categories(categories: List[str], death_max: int = None,
+                                   extra_title_hints: List[str] = None,
+                                   max_books: int = 600) -> List[int]:
+    """جلب معرفات الكتب لمجموعة تصنيفات مع دعم سقف الوفاة وإضافة كتب علمية محورية."""
+    _almoghni_ensure_book_caches()
+    bids: List[int] = []
+    seen: set = set()
+    if extra_title_hints:
+        try:
+            hint_books = _ms_resolve_book_ids_by_titles(extra_title_hints, death_max=death_max, limit=40)
+            for b in hint_books:
+                bid = int(b["book_id"])
+                if bid not in seen:
+                    seen.add(bid)
+                    bids.append(bid)
+        except Exception:
+            pass
+    for cat in (categories or []):
+        for bid in _ALMOGHNI_CAT_BOOKS_CACHE.get(cat, []):
+            if bid in seen:
+                continue
+            meta = _ALMOGHNI_BOOK_META_CACHE.get(bid) or {}
+            dh = meta.get("death_hijri")
+            if death_max is not None and dh is not None and dh > int(death_max):
+                continue
+            seen.add(bid)
+            bids.append(bid)
+            if len(bids) >= max_books:
+                break
+        if len(bids) >= max_books:
+            break
+    # ترتيب أقدم المؤلفين أولاً عند التقليم
+    bids.sort(key=lambda b: ((_ALMOGHNI_BOOK_META_CACHE.get(b) or {}).get("death_hijri") or 99999))
+    return bids[:max_books]
+
+
+def _almoghni_enrich_and_sort_chrono(hits: List[Dict[str, Any]], death_max: int = None,
+                                     dedupe_title_stem: bool = True,
+                                     limit: int = 12, offset: int = 0) -> Tuple[List[Dict[str, Any]], int, bool]:
+    """إثراء الشواهد بسنة الوفاة والتصنيف وترتيبها زمنيًا بالأقدم وفاة مع تصفح."""
+    _almoghni_ensure_book_caches()
+    enriched: List[Dict[str, Any]] = []
+    seen_keys: set = set()
+    seen_stems: Dict[str, int] = {}
+    for h in (hits or []):
+        bid = h.get("book_id")
+        try:
+            bid_int = int(bid) if bid is not None else None
+        except Exception:
+            bid_int = None
+        meta = _ALMOGHNI_BOOK_META_CACHE.get(bid_int, {}) if bid_int is not None else {}
+        dh = h.get("death_hijri")
+        if dh is None:
+            dh = meta.get("death_hijri")
+        if death_max is not None and dh is not None and int(dh) > int(death_max):
+            continue
+        title = str(h.get("title") or meta.get("title") or f"#{bid}").strip()
+        author = str(h.get("author") or meta.get("author") or "").strip()
+        cat = str(h.get("category") or meta.get("category") or "").strip()
+        part = str(h.get("part") or "").strip()
+        pg = h.get("page_num") if h.get("page_num") is not None else h.get("page")
+        key = (bid_int, part, str(pg))
+        if key in seen_keys:
+            continue
+        seen_keys.add(key)
+        item = {
+            "book_id": bid_int if bid_int is not None else bid,
+            "title": title,
+            "author": author,
+            "death_hijri": dh,
+            "category": cat,
+            "part": part,
+            "page_num": pg,
+            "page": pg,
+            "snippet": str(h.get("snippet") or "")[:950],
+        }
+        enriched.append(item)
+
+    enriched.sort(key=lambda x: (x["death_hijri"] is None, x["death_hijri"] or 99999, str(x["title"])))
+    if dedupe_title_stem:
+        deduped: List[Dict[str, Any]] = []
+        for it in enriched:
+            stem = re.split(r"\s+[-–]\s+|\s+ت\s+|\s+ط\s+", it["title"])[0].strip()
+            cnt = seen_stems.get(stem, 0)
+            if cnt >= 2:
+                continue
+            seen_stems[stem] = cnt + 1
+            deduped.append(it)
+        enriched = deduped
+
+    total = len(enriched)
+    off = max(0, int(offset or 0))
+    lim = max(1, int(limit or 12))
+    sliced = enriched[off: off + lim]
+    has_more = (off + len(sliced)) < total
+    return sliced, total, has_more
+
+
+def _almoghni_search_bucket(queries: List[str], categories: List[str] = None,
+                            book_ids: List[int] = None,
+                            death_max: int = None, limit: int = 8) -> List[Dict[str, Any]]:
+    """تنفيذ بحث سريع على تصنيفات أو قائمة كتب مختارة بعدة استعلامات مرتَّبًا بالأقدم وفاة."""
+    if not queries or (not categories and not book_ids):
+        return []
+    try:
+        import library_search as _ls
+        idx = _ls.get_index()
+    except Exception:
+        idx = None
+    if idx is None:
+        return []
+
+    merged: List[Dict[str, Any]] = []
+    seen: set = set()
+    per_q = max(8, min(limit * 3, 30))
+
+    def _run_one_idx(q_clean: str, mode: str, cats=None, bids=None):
+        try:
+            kwargs: Dict[str, Any] = {"mode": mode, "limit": per_q}
+            if death_max is not None:
+                kwargs["death_max"] = int(death_max)
+            if cats:
+                kwargs["categories"] = list(cats)
+            if bids:
+                kwargs["book_ids"] = list(bids)[:80]
+            res = idx.search(q_clean, **kwargs) or {}
+            for r in (res.get("results") or []):
+                bid = r.get("book_id")
+                pg = r.get("page_num") if r.get("page_num") is not None else r.get("page")
+                part = r.get("part") or ""
+                k = (bid, str(part), str(pg))
+                if k in seen:
+                    continue
+                seen.add(k)
+                meta = idx.meta.get(bid, {}) if hasattr(idx, "meta") else {}
+                merged.append({
+                    "book_id": bid,
+                    "title": str(r.get("title") or meta.get("title") or f"#{bid}"),
+                    "author": str(r.get("author") or meta.get("author") or ""),
+                    "part": part,
+                    "page_num": pg,
+                    "page": pg,
+                    "snippet": str(r.get("snippet") or r.get("text") or "")[:950],
+                    "matched_query": q_clean,
+                })
+        except Exception:
+            return
+
+    for q in queries:
+        q_clean = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(q or "")).strip()
+        if len(q_clean) < 2:
+            continue
+        words = [w for w in q_clean.split() if len(w) >= 2]
+        if book_ids:
+            _run_one_idx(q_clean, "phrase", bids=book_ids)
+            if len(words) >= 2 and len(merged) < limit:
+                _run_one_idx(q_clean, "and", bids=book_ids)
+        if categories:
+            _run_one_idx(q_clean, "phrase", cats=categories)
+            if len(words) >= 2 and len(merged) < limit:
+                _run_one_idx(q_clean, "and", cats=categories)
+        if len(merged) >= limit * 3:
+            break
+
+    sliced, _, _ = _almoghni_enrich_and_sort_chrono(merged, death_max=death_max, limit=limit)
+    return sliced
+
+
+_ALMOGHNI_STOPWORDS = {
+    "في", "من", "على", "إلى", "عن", "مع", "كان", "كما", "أن", "إن", "لا", "ما", "لم", "لن",
+    "قد", "هو", "هي", "هم", "هذا", "هذه", "ذلك", "تلك", "التي", "الذي", "الذين", "إلا", "أو",
+    "ثم", "حتى", "بل", "لكن", "وإن", "فإن", "لها", "له", "لهم", "فيها", "فيه", "عليه", "عليها",
+    "كأن", "كأنما", "إذا", "إذ", "عند", "بين", "فوق", "تحت", "بعد", "قبل", "غير", "كل", "بعض",
+    # ألفاظ أعداد وأسماء شائعة جدًا لا تصلح للاستعلام المفرد خارج السياق
+    "عشر", "أحد", "ألف", "مئة", "مائة", "خمس", "ست", "سبع", "ثمان", "تسع", "ثلاث", "أربع",
+    "اثنان", "اثنين", "عشرة", "واحد", "نصف", "ثلث", "ربع", "يوم", "سنة", "عام", "قال", "يقول",
+}
+
+_ALMOGHNI_BOTANY_SCIENCE_HINTS = [
+    "النبات للدينوري", "الحيوان للجاحظ", "حياة الحيوان", "الحاوي في الطب",
+    "القانون في الطب", "الجامع لمفردات الأدوية", "شمس العلوم", "نهاية الأرب",
+    "صبح الأعشى", "عجائب المخلوقات", "آثار البلاد", "الطب النبوي",
+    "تذكرة أولي الألباب", "المعتمد في الأدوية المفردة", "مفردات الأدوية",
+]
+
+_ALMOGHNI_CANONICAL_LEXICON_HINTS = [
+    "العين", "جمهرة اللغة", "تهذيب اللغة", "الصحاح", "مقاييس اللغة",
+    "المجمل في اللغة", "المحكم والمحيط الأعظم", "المخصص", "أساس البلاغة",
+    "النهاية في غريب الحديث", "لسان العرب", "القاموس المحيط", "المصباح المنير",
+    "تاج العروس", "شمس العلوم", "غريب الحديث", "المفردات في غريب القرآن",
+]
+
+_ALMOGHNI_RIJAL_HINTS = [
+    "التاريخ الكبير للبخاري", "الجرح والتعديل لابن أبي حاتم", "الثقات لابن حبان",
+    "الكامل في ضعفاء الرجال", "الضعفاء الكبير للعقيلي", "سير أعلام النبلاء",
+    "ميزان الاعتدال", "تهذيب الكمال", "تهذيب التهذيب", "تقريب التهذيب",
+    "لسان الميزان", "الإصابة في تمييز الصحابة", "الاستيعاب في معرفة الأصحاب",
+    "أسد الغابة", "الطبقات الكبرى لابن سعد", "تاريخ بغداد", "تاريخ دمشق",
+]
+
+
+def _almoghni_extract_distinctive_tokens(text: str, max_tokens: int = 5) -> List[str]:
+    clean = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(text or ""))
+    clean = re.sub(r"[^\u0621-\u064a\s]", " ", clean)
+    toks = [t.strip() for t in clean.split() if len(t.strip()) >= 3 and t.strip() not in _ALMOGHNI_STOPWORDS]
+    # نرتّب بطول الكلمة المميزة أولاً مع الحفاظ على عدم التكرار
+    seen: set = set()
+    uniq: List[str] = []
+    for t in sorted(toks, key=len, reverse=True):
+        if t not in seen:
+            seen.add(t)
+            uniq.append(t)
+    return uniq[:max_tokens]
+
+
+def bayt_panorama(verse: str, poet: str = "", keywords: List[str] = None,
+                  death_max: int = None, limit_per_axis: int = 6) -> Dict[str, Any]:
+    """بانوراما الشاهد الشعري العابرة للعلوم السبعة — حصرية لمنظومة المغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    v_clean = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(verse or "")).strip()
+    if not v_clean:
+        return {"status": "error", "message": "يلزم تمرير نص البيت أو شطره في verse."}
+    cap = max(2, min(int(limit_per_axis or 6), 14))
+    kw_list = [str(k).strip() for k in (keywords or []) if str(k).strip()]
+    auto_toks = _almoghni_extract_distinctive_tokens(v_clean, max_tokens=5)
+    for tk in auto_toks:
+        if tk not in kw_list:
+            kw_list.append(tk)
+    kw_list = kw_list[:6]
+
+    # استعلامات البيت (أولوية قصوى لشطر البيت ثم الأزواج النادرة ثم المفردات المميزة فقط)
+    verse_queries: List[str] = []
+    words_in_order = [w for w in re.sub(r"[^\u0621-\u064a\s]", " ", v_clean).split() if len(w) >= 2]
+    rare_kws = [k for k in kw_list if k not in _ALMOGHNI_STOPWORDS and len(k) >= 4]
+    if len(words_in_order) >= 3:
+        verse_queries.append(" ".join(words_in_order[:4]))
+    if len(words_in_order) >= 6:
+        verse_queries.append(" ".join(words_in_order[len(words_in_order)//2: len(words_in_order)//2 + 4]))
+    if len(rare_kws) >= 2:
+        verse_queries.append(f"{rare_kws[0]} {rare_kws[1]}")
+    if len(rare_kws) >= 3:
+        verse_queries.append(f"{rare_kws[1]} {rare_kws[2]}")
+    if poet and rare_kws:
+        verse_queries.append(f"{str(poet).split()[0]} {rare_kws[0]}")
+    for k in rare_kws[:4]:
+        if k not in verse_queries:
+            verse_queries.append(k)
+
+    # الاستعلامات البينية (تركز على الأزواج والمفردات النادرة؛ وتتجنب الألفاظ المشتركة كالأعداد)
+    inter_queries: List[str] = []
+    if len(rare_kws) >= 2:
+        inter_queries.append(f"{rare_kws[0]} {rare_kws[1]}")
+    if len(words_in_order) >= 3:
+        inter_queries.append(" ".join(words_in_order[:3]))
+    # إذا وردت كلمة قصيرة ضمن keywords (مثل 'عشر') نربطها بـ 'شجر العشر' أو بالمفردة النادرة التالية
+    for k in kw_list:
+        if k in _ALMOGHNI_STOPWORDS:
+            if rare_kws:
+                inter_queries.append(f"{k} {rare_kws[0]}")
+            if not k.startswith("ال"):
+                inter_queries.append(f"ال{k}")
+        elif k not in inter_queries:
+            inter_queries.append(k)
+    inter_queries = inter_queries[:6]
+
+    axes_spec = [
+        ("diwans_and_prosody", "الدواوين وشروح الشعر والعروض والأدب",
+         ["الشعر ودواوينه", "العروض والقوافي", "الأدب"], None, verse_queries),
+        ("lexicons_and_language", "المعاجم والغريب وكتب اللغة",
+         ["الغريب والمعاجم", "كتب اللغة"], _ALMOGHNI_CANONICAL_LEXICON_HINTS, verse_queries),
+        ("grammar_and_rhetoric", "النحو والصرف وعلوم البلاغة",
+         ["النحو والصرف", "البلاغة"], None, verse_queries),
+        ("tafsir_and_hadith", "التفسير وغريب القرآن والحديث والسيرة",
+         ["التفسير", "علوم القرآن وأصول التفسير", "كتب السنة", "شروح الحديث", "السيرة النبوية"], None, verse_queries[:4] + inter_queries[:3]),
+        ("fiqh_and_usul", "الفقه المقارن والأصول والفتاوى",
+         ["الفقه الحنفي", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي", "الفقه العام", "مسائل فقهية", "أصول الفقه"], None, inter_queries),
+        ("geography_and_history", "البلدان والرحلات والتاريخ والطبقات",
+         ["البلدان والرحلات", "التاريخ", "التراجم والطبقات", "الأنساب"], ["معجم البلدان", "مراصد الاطلاع", "أخبار مكة"], inter_queries),
+        ("medicine_botany_and_sciences", "النبات والطب والصيدلة والعلوم الطبيعية",
+         ["الطب", "علوم أخرى", "كتب عامة"], _ALMOGHNI_BOTANY_SCIENCE_HINTS, inter_queries),
+    ]
+
+    def _run_axis(spec):
+        key, label, cats, hints, qs = spec
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=death_max, limit=30)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(qs, categories=cats, book_ids=hint_bids, death_max=death_max, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    axes_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=7) as ex:
+        for k, data in ex.map(_run_axis, axes_spec):
+            axes_out[k] = data
+
+    total_hits = sum(a["count"] for a in axes_out.values())
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "bayt_panorama",
+        "verse": v_clean,
+        "poet": str(poet or "").strip(),
+        "keywords_traced": kw_list,
+        "death_max": death_max,
+        "total_hits": total_hits,
+        "axes": axes_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "كل محور مرتَّب زمنيًا بالأقدم وفاة (death_hijri ASC). اقرأ صفحات الشواهد عبر read_pages_batch "
+            "لرصد اختلاف الروايات والتصحيفات في الدواوين والمعاجم، واستثمر محوري الجغرافيا والنبات/الطب والفقه لإنتاج دراسة بينية متفوّقة."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def _almoghni_expand_arabic_root(root: str, extra_forms: List[str] = None) -> List[str]:
+    """توليد أبرز المشتقات والأبنية الصرفية لجذر عربي ثلاثي أو رباعي."""
+    r = re.sub(r"[\u064b-\u065f\u0670\u0640\s]", "", str(root or ""))
+    r = re.sub(r"[^\u0621-\u064a]", "", r)
+    forms: List[str] = []
+    if len(r) == 3:
+        c1, c2, c3 = r[0], r[1], r[2]
+        forms.extend([
+            f"{c1}{c2}{c3}",
+            f"ي{c1}{c2}{c3}",
+            f"ت{c1}{c2}{c3}",
+            f"{c1}ا{c2}{c3}",
+            f"م{c1}{c2}و{c3}",
+            f"{c1}{c2}ي{c3}",
+            f"{c1}{c2}ا{c3}",
+            f"{c1}{c2}و{c3}",
+            f"ت{c1}{c2}ي{c3}",
+            f"م{c1}{c2}{c3}",
+            f"م{c1}ت{c2}{c3}",
+            f"ا{c1}ت{c2}ا{c3}",
+            f"است{c1}{c2}ا{c3}",
+            f"{c1}{c2}{c3}ة",
+            f"أ{c1}{c2}ا{c3}",
+            f"ال{c1}{c2}{c3}",
+        ])
+    elif len(r) == 4:
+        c1, c2, c3, c4 = r[0], r[1], r[2], r[3]
+        forms.extend([
+            f"{c1}{c2}{c3}{c4}",
+            f"ال{c1}{c2}{c3}{c4}",
+            f"{c1}{c2}ا{c3}{c4}",
+            f"{c1}{c2}ا{c3}ي{c4}",
+            f"ال{c1}{c2}ا{c3}ي{c4}",
+            f"م{c1}{c2}{c3}{c4}",
+            f"ي{c1}{c2}{c3}{c4}",
+            f"ت{c1}{c2}{c3}{c4}",
+            f"{c1}{c2}{c3}{c4}ة",
+        ])
+    elif r:
+        forms.append(r)
+        if not r.startswith("ال"):
+            forms.append("ال" + r)
+
+    for ef in (extra_forms or []):
+        s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(ef or "")).strip()
+        if s and s not in forms:
+            forms.insert(0, s)
+
+    seen: set = set()
+    uniq: List[str] = []
+    for f in forms:
+        if f and f not in seen:
+            seen.add(f)
+            uniq.append(f)
+    return uniq
+
+
+def arabic_root_atlas(root: str, extra_forms: List[str] = None,
+                      categories: List[str] = None, death_max: int = None,
+                      limit: int = 14, offset: int = 0) -> Dict[str, Any]:
+    """أطلس الجذر العربي والمادة المعجمية الكاملة مرتَّبًا بالأقدم وفاة — حصرية للمغني."""
+    import time as _time
+    t0 = _time.monotonic()
+    r_clean = re.sub(r"[\u064b-\u065f\u0670\u0640\s]", "", str(root or "")).strip()
+    if not r_clean:
+        return {"status": "error", "message": "يلزم تمرير الجذر العربي في root."}
+    cap = max(3, min(int(limit or 14), 30))
+    off = max(0, int(offset or 0))
+    forms = _almoghni_expand_arabic_root(r_clean, extra_forms=extra_forms)
+
+    # 1) المعاجم التاريخية مرتبة بوفيات المؤلفين (من العين إلى تاج العروس)
+    lex_cats = ["الغريب والمعاجم", "كتب اللغة"]
+    lex_hints = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(_ALMOGHNI_CANONICAL_LEXICON_HINTS, death_max=death_max, limit=30)]
+    lex_raw = _almoghni_search_bucket(forms[:10], categories=lex_cats, book_ids=lex_hints, death_max=death_max, limit=max((off + cap) * 2, 30))
+    lex_entries, lex_total, lex_has_more = _almoghni_enrich_and_sort_chrono(
+        lex_raw, death_max=death_max, dedupe_title_stem=True, limit=cap, offset=off
+    )
+
+    # 2) الشواهد خارج المعاجم (في التصنيفات المطلوبة أو عبر التفسير والحديث والأدب)
+    target_cats = [str(c).strip() for c in (categories or []) if str(c).strip()]
+    if not target_cats:
+        target_cats = ["التفسير", "كتب السنة", "شروح الحديث", "الأدب", "النحو والصرف", "الفقه العام"]
+    att_raw = _almoghni_search_bucket(forms[:6], categories=target_cats, death_max=death_max, limit=max(cap * 2, 20))
+    attestations, att_total, att_has_more = _almoghni_enrich_and_sort_chrono(
+        att_raw, death_max=death_max, dedupe_title_stem=True, limit=min(cap, 12), offset=0
+    )
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "arabic_root_atlas",
+        "root": r_clean,
+        "generated_forms": forms,
+        "death_max": death_max,
+        "lexicon_total": lex_total,
+        "lexicon_has_more": lex_has_more,
+        "offset": off,
+        "lexicon_timeline": lex_entries,
+        "cross_category_categories": target_cats,
+        "cross_category_total": att_total,
+        "cross_category_has_more": att_has_more,
+        "cross_category_attestations": attestations,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "المداخل المعجمية مرتَّبة زمنيًا من أقدم معجم (العين فالجمهرة فالتهذيب فالصحاح والمقاييس...) إلى تاج العروس؛ "
+            "ارصد التطور الدلالي للمادة عبر القرون ولا تكتفِ بمعجم متأخر كلسان العرب وحده."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def interdisciplinary_radar(terms: List[str], focus_query: str = "",
+                            death_max: int = None, limit_per_domain: int = 6) -> Dict[str, Any]:
+    """رادار التقاطع المعرفي العابر للفنون الستة — سلاح المغني الحصري."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    clean_terms = [re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(t or "")).strip()
+                   for t in (terms or []) if str(t or "").strip()][:6]
+    if not clean_terms and focus_query:
+        clean_terms = _almoghni_extract_distinctive_tokens(focus_query, max_tokens=5)
+    if not clean_terms:
+        return {"status": "error", "message": "يلزم تمرير قائمة terms (1..6 مصطلحات) أو focus_query."}
+    cap = max(2, min(int(limit_per_domain or 6), 12))
+
+    queries: List[str] = []
+    if focus_query and str(focus_query).strip():
+        queries.append(str(focus_query).strip())
+    if len(clean_terms) >= 2:
+        queries.append(f"{clean_terms[0]} {clean_terms[1]}")
+    queries.extend(clean_terms)
+
+    domains_spec = [
+        ("geography_places", "الجغرافيا والبلدان والمواضع",
+         ["البلدان والرحلات"], ["معجم البلدان", "مراصد الاطلاع", "صفة جزيرة العرب", "أخبار مكة"]),
+        ("botany_medicine_nature", "النبات والحيوان والطب والصيدلة والعلوم الطبيعية",
+         ["الطب", "علوم أخرى", "كتب عامة"], _ALMOGHNI_BOTANY_SCIENCE_HINTS),
+        ("history_biography_biblio", "التاريخ والسيرة والطبقات والببليوغرافيا",
+         ["التاريخ", "السيرة النبوية", "التراجم والطبقات", "الأنساب", "فهارس الكتب والأدلة"], None),
+        ("fiqh_and_legal_norms", "الفقه المقارن والأصول والسياسة الشرعية",
+         ["الفقه الحنفي", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي", "الفقه العام", "مسائل فقهية", "أصول الفقه", "السياسة الشرعية والقضاء"], None),
+        ("hadith_tafsir_athar", "التفسير والحديث وشروحه والآثار",
+         ["التفسير", "علوم القرآن وأصول التفسير", "كتب السنة", "شروح الحديث"], None),
+        ("literature_lexicon_rhetoric", "الأدب والشعر والبلاغة والمعاجم",
+         ["الأدب", "الشعر ودواوينه", "البلاغة", "الغريب والمعاجم", "كتب اللغة"], _ALMOGHNI_CANONICAL_LEXICON_HINTS[:8]),
+    ]
+
+    def _run_dom(spec):
+        key, label, cats, hints = spec
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=death_max, limit=30)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(queries, categories=cats, book_ids=hint_bids, death_max=death_max, limit=cap)
+        return key, {"label_ar": label, "count": len(hits), "hits": hits}
+
+    domains_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=6) as ex:
+        for k, data in ex.map(_run_dom, domains_spec):
+            domains_out[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "interdisciplinary_radar",
+        "terms": clean_terms,
+        "focus_query": str(focus_query or "").strip(),
+        "death_max": death_max,
+        "total_hits": sum(d["count"] for d in domains_out.values()),
+        "domains": domains_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "استثمر التقاطعات غير المألوفة في الجغرافيا والنبات/الطب والتاريخ والفقه؛ "
+            "وتحقق من الصفحات الكاملة عبر read_pages_batch قبل البناء العلمي عليها."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def _almoghni_extract_isnad_pivots(snippets: List[str]) -> List[Dict[str, Any]]:
+    """استخلاص أسماء الرواة المتكررين في أسانيد الشواهد لتحديد مدار الإسناد."""
+    from collections import Counter
+    pat = re.compile(r"(?:حدثنا|أخبرنا|أنبأنا|نا|ثنا|عن)\s+([\u0621-\u064a]+(?:\s+(?:بن|أبي|أبو|ابن)\s+[\u0621-\u064a]+|\s+[\u0621-\u064a]+){0,2})")
+    ctr: Counter = Counter()
+    for sn in snippets:
+        clean = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(sn or ""))
+        for m in pat.finditer(clean):
+            cand = m.group(1).strip()
+            if len(cand) >= 4 and cand.split()[0] not in _ALMOGHNI_STOPWORDS:
+                ctr[cand] += 1
+    return [{"narrator_candidate": name, "mentions": cnt} for name, cnt in ctr.most_common(12)]
+
+
+def _almoghni_wording_diff_summary(hits: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """مقارنة الألفاظ الفارقة بين روايات الحديث في الشواهد المسترجعة."""
+    if len(hits) < 2:
+        return []
+    token_sets: List[Tuple[str, set]] = []
+    for h in hits[:8]:
+        sn = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(h.get("snippet") or ""))
+        sn = re.sub(r"[^\u0621-\u064a\s]", " ", sn)
+        toks = {w for w in sn.split() if len(w) >= 4 and w not in _ALMOGHNI_STOPWORDS}
+        label = f"{h.get('title')} ({h.get('death_hijri') or '؟'}هـ)"
+        token_sets.append((label, toks))
+    if not token_sets:
+        return []
+    from collections import Counter
+    doc_freq: Counter = Counter()
+    for _, ts in token_sets:
+        for w in ts:
+            doc_freq[w] += 1
+    diffs = []
+    for label, ts in token_sets:
+        unique_or_rare = sorted([w for w in ts if doc_freq[w] == 1])[:10]
+        if unique_or_rare:
+            diffs.append({"source": label, "distinctive_terms": unique_or_rare})
+    return diffs
+
+
+def hadith_isnad_compass(hadith_text: str = "", narrator_name: str = "",
+                         death_max: int = None, limit: int = 10, offset: int = 0) -> Dict[str, Any]:
+    """بوصلة التخريج على المدار وفروق الألفاظ ونقد الرجال — حصرية لمنظومة المغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    h_text = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(hadith_text or "")).strip()
+    n_name = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(narrator_name or "")).strip()
+    if not h_text and not n_name:
+        return {"status": "error", "message": "يلزم تمرير hadith_text أو narrator_name (أو كليهما)."}
+    cap = max(3, min(int(limit or 10), 20))
+    off = max(0, int(offset or 0))
+
+    out: Dict[str, Any] = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "hadith_isnad_compass",
+        "hadith_text": h_text,
+        "narrator_name": n_name,
+        "death_max": death_max,
+        "offset": off,
+    }
+
+    def _run_takhrij():
+        if not h_text:
+            return [], 0, False
+        qs = [h_text]
+        toks = _almoghni_extract_distinctive_tokens(h_text, max_tokens=5)
+        if len(toks) >= 2:
+            qs.append(" ".join(toks[:3]))
+        raw = _almoghni_search_bucket(qs, categories=["كتب السنة"], death_max=death_max, limit=max((off + cap) * 3, 35))
+        return _almoghni_enrich_and_sort_chrono(raw, death_max=death_max, dedupe_title_stem=True, limit=cap, offset=off)
+
+    def _run_ilal():
+        if not h_text:
+            return []
+        qs = [h_text]
+        toks = _almoghni_extract_distinctive_tokens(h_text, max_tokens=4)
+        if len(toks) >= 2:
+            qs.append(" ".join(toks[:3]))
+        return _almoghni_search_bucket(
+            qs,
+            categories=["العلل والسؤلات الحديثية", "التخريج والأطراف", "شروح الحديث"],
+            death_max=death_max,
+            limit=cap,
+        )
+
+    def _run_rijal():
+        if not n_name:
+            return []
+        hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(_ALMOGHNI_RIJAL_HINTS, death_max=death_max, limit=35)]
+        return _almoghni_search_bucket(
+            [n_name],
+            categories=["التراجم والطبقات", "علوم الحديث", "العلل والسؤلات الحديثية"],
+            book_ids=hint_bids,
+            death_max=death_max,
+            limit=cap,
+        )
+
+    with _cf.ThreadPoolExecutor(max_workers=3) as ex:
+        f_tk = ex.submit(_run_takhrij)
+        f_il = ex.submit(_run_ilal)
+        f_rj = ex.submit(_run_rijal)
+        tk_hits, tk_total, tk_more = f_tk.result()
+        il_hits = f_il.result()
+        rj_hits = f_rj.result()
+
+    if h_text:
+        out["canonical_takhrij_total"] = tk_total
+        out["canonical_takhrij_has_more"] = tk_more
+        out["canonical_takhrij_chronological"] = tk_hits
+        out["isnad_madar_candidates"] = _almoghni_extract_isnad_pivots([h.get("snippet", "") for h in tk_hits])
+        out["wording_diffs_summary"] = _almoghni_wording_diff_summary(tk_hits)
+        out["ilal_and_takhrij_verdicts"] = il_hits
+    if n_name:
+        out["narrator_jarh_timeline"] = rj_hits
+
+    out["elapsed_sec"] = round(_time.monotonic() - t0, 3)
+    out["guidance"] = (
+        "المصادر مرتَّبة زمنيًا بالأقدم وفاة (death_hijri ASC). تحقّق من كامل السند والمتن عبر read_pages_batch "
+        "لضبط مدار الإسناد والفروق اللفظية وأقوال أئمة النقد المتقدمين قبل المتأخرين."
+    )
+    _stamp_markdown_citations(out)
+    return out
+
+
 def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """الموجّه التنفيذي الموحد: نتائج الملفات تُحفَظ حزمًا عند الخادم (pack_id)
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
@@ -5759,7 +6535,8 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "hadith_sciences_dossier", "lugha_dossier", "lughah_dossier",
                 "tarikh_dossier", "history_dossier", "nawazil_dossier",
                 "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier",
-                "manuscript_parallel_dossier", "manuscript_footnote_dossier") \
+                "manuscript_parallel_dossier", "manuscript_footnote_dossier",
+                "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -5946,6 +6723,38 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             ayah=args.get("ayah"),
             death_max=args.get("death_max"),
             limit=int(args.get("limit") or 8),
+        )
+    elif name == "bayt_panorama":
+        return bayt_panorama(
+            verse=args.get("verse") or args.get("query") or "",
+            poet=args.get("poet") or "",
+            keywords=args.get("keywords") or [],
+            death_max=args.get("death_max"),
+            limit_per_axis=int(args.get("limit_per_axis") or 6),
+        )
+    elif name == "arabic_root_atlas":
+        return arabic_root_atlas(
+            root=args.get("root") or args.get("query") or "",
+            extra_forms=args.get("extra_forms") or [],
+            categories=args.get("categories") or [],
+            death_max=args.get("death_max"),
+            limit=int(args.get("limit") or 14),
+            offset=int(args.get("offset") or 0),
+        )
+    elif name == "interdisciplinary_radar":
+        return interdisciplinary_radar(
+            terms=args.get("terms") or [],
+            focus_query=args.get("focus_query") or args.get("query") or "",
+            death_max=args.get("death_max"),
+            limit_per_domain=int(args.get("limit_per_domain") or 6),
+        )
+    elif name == "hadith_isnad_compass":
+        return hadith_isnad_compass(
+            hadith_text=args.get("hadith_text") or args.get("text") or "",
+            narrator_name=args.get("narrator_name") or args.get("narrator") or "",
+            death_max=args.get("death_max"),
+            limit=int(args.get("limit") or 10),
+            offset=int(args.get("offset") or 0),
         )
     elif name == "get_pack_slice":
         return get_pack_slice(pack_id=args.get("pack_id", ""), field=args.get("field"),

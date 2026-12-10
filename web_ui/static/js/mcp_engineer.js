@@ -110,6 +110,7 @@
       options: [
         { id: 'lexicon', label: 'المعاجم وتقطيع الجذور والغريب', desc: 'لسان العرب والمصباح والنهاية والمقاييس والعين' },
         { id: 'adab', label: 'الأدب والشعر والمعلقات وشروحها', desc: 'الأشعار والدواوين والمعلقات وشروحها (الزوزني، ابن الأنباري، التبريزي، الشيباني) وأبرز كتب الأدب والشواهد (البيان والتبيين، الكامل، العقد الفريد، خزانة الأدب، العمدة)' },
+        { id: 'interdisciplinary_encyclopedic', label: '🌟 دراسة موسوعية بينية عابرة للعلوم (9 مباحث)', desc: 'مسح شامل لبيت شعري أو نص مفرد عبر الدواوين والمعاجم والنحو والبلاغة والفقه والحديث والتفسير والبلدان والنبات والطب والتاريخ (بأدوات بانوراما الشاهد وأطلس الجذر ورادار التقاطع)' },
         { id: 'poets_tabaqat', label: 'تراجم الشعراء وطبقاتهم', desc: 'في البحوث المطوّلة: التعريف بالشاعر (نسبه، مولده، طبقته، أهم أحداث حياته، سنة ومكان وفاته) من طبقات فحول الشعراء والشعر والشعراء ومعجم الشعراء ومعجم الأدباء' },
         { id: 'nahw', label: 'النحو والصرف والتوجيه الإعرابي', desc: 'أمهات النحو وشواهد العرب (سيبويه، الخصائص، مغني اللبيب، ابن عقيل، همع الهوامع)' },
         { id: 'balagha', label: 'البلاغة والبيان والفروق اللغوية', desc: 'المعاني والبيان والفروق (دلائل الإعجاز، أسرار البلاغة، الإيضاح، الصناعتين، الفروق للعسكري)' },
@@ -208,6 +209,16 @@
         research_type: 'lugha', time_scope: 'heritage_1300', death_max: 1300, depth: 'detailed', pace: 'balanced',
         domain_options: ['lexicon', 'adab', 'poets_tabaqat', 'nahw', 'balagha'], aux_sciences: ['none'],
         allow_tarjih: true, issue_mode: 'specific', output_format: 'footnotes',
+      },
+    },
+    {
+      id: 'encyclopedic_verse_study',
+      label: '🌟 دراسة موسوعية بينية لشاهد أو نص مفرد (9 مباحث)',
+      desc: 'تراثي ≤1300هـ · بانوراما 7 علوم + أطلس الجذر + رادار التقاطع (فقه وحديث وتفسير وبلدان ونبات وطب) + إخراج أكاديمي محكّم بالجداول',
+      spec: {
+        research_type: 'lugha', time_scope: 'heritage_1300', death_max: 1300, depth: 'detailed', pace: 'deep',
+        domain_options: ['lexicon', 'adab', 'interdisciplinary_encyclopedic', 'nahw', 'balagha'], aux_sciences: ['takhrij_grading'],
+        allow_tarjih: true, issue_mode: 'specific', output_format: 'academic_refereed',
       },
     },
   ];
@@ -1253,16 +1264,21 @@
           <h4>🔟 أسلوب الإخراج النهائي</h4>
           <p>اختر طريقة عرض البحث وضبط الإحالات والاقتباسات.</p>
         </div>
-        <div class="mcpe-cards-grid cols-2">
-          <button type="button" class="mcpe-choice-card ${sp.output_format === 'narrative' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'narrative', true)">
-            <span class="mcpe-ci">📝</span>
-            <strong>سردي (Markdown في صف الإجابة)</strong>
-            <small>عرض سردي رشيق بماركداون منسّق واقتباسات وأزرار توثيق الشاملة مضبوطة في موضعها.</small>
+        <div class="mcpe-cards-grid cols-3">
+          <button type="button" class="mcpe-choice-card ${sp.output_format === 'academic_refereed' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'academic_refereed', true)">
+            <span class="mcpe-ci">🏛️</span>
+            <strong>مشروع بحثي أكاديمي محكّم (موسوعي)</strong>
+            <small>قسم منهجي افتتاحي (عنوان + 3 بدائل + إشكالية ودراسات سابقة وجدول الخارطة الهيكلية)، جداول تحليلية ومقارنة منظّمة، خاتمة مصنّفة وتوصيات، وثبت مصادر بوفيات المؤلفين.</small>
           </button>
           <button type="button" class="mcpe-choice-card ${sp.output_format === 'footnotes' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'footnotes', true)">
             <span class="mcpe-ci">📖</span>
             <strong>متن وحواشٍ (الإخراج الطباعي الأكاديمي)</strong>
             <small>أرقام حواشٍ مرتفعة ⁽١⁾ في المتن، وتوثيق قياسي مختوم في ذيل البحث، جاهز للطباعة وتصدير Word/PDF.</small>
+          </button>
+          <button type="button" class="mcpe-choice-card ${sp.output_format === 'narrative' ? 'is-selected' : ''}" onclick="mcpEngSetField('output_format', 'narrative', true)">
+            <span class="mcpe-ci">📝</span>
+            <strong>سردي (Markdown في صف الإجابة)</strong>
+            <small>عرض سردي رشيق بماركداون منسّق واقتباسات وأزرار توثيق الشاملة مضبوطة في موضعها.</small>
           </button>
         </div>
         <div class="mcpe-field-box" style="margin-top:16px;">
@@ -1344,7 +1360,7 @@
           ${(cs.event_year_min || cs.event_year_max) ? `<div><strong>📅 نطاق الحوادث في الحوليات:</strong> ${cs.event_year_min ? `من سنة ${cs.event_year_min}هـ ` : ''}${cs.event_year_max ? `إلى سنة ${cs.event_year_max}هـ` : ''}</div>` : ''}
           <div><strong>السعة:</strong> ${cs.depth === 'detailed' ? 'مطوّل' : (cs.depth === 'brief' ? 'مختصر' : 'متوسط')}</div>
           <div><strong>الترجيح:</strong> ${cs.allow_tarjih ? 'مأذون بالترجيح العلمي' : 'عرض محايد بلا ترجيح'}</div>
-          <div><strong>الإخراج:</strong> ${cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)'}</div>
+          <div><strong>الإخراج:</strong> ${cs.output_format === 'academic_refereed' ? 'مشروع بحثي أكاديمي محكّم (موسوعي بالجداول)' : (cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)')}</div>
           <div><strong>نطاق المسائل:</strong> ${cs.issue_mode === 'specific' && cs.issue_title ? `مسألة معيّنة: «${esc(cs.issue_title)}»` : 'مشروع عام (لأي مسألة)'}</div>
           <div><strong>📐 المقارنة المرجعية (القدوة):</strong> ${esc(_summarizeRefBench(cs.reference_benchmark || st.spec.reference_benchmark))}</div>
           <div><strong>⚖️ المقارنة النقدية (بعد البحث):</strong> ${esc(_summarizeCritComp(cs.critical_comparison || st.spec.critical_comparison))}</div>
@@ -1905,7 +1921,7 @@
           // مزامنة خيار الطباعة الأكاديمية المنسقة مع الحواشي حسب اختيار العقد
           const pfCb = document.getElementById('chatPrintFormatCheckbox');
           if (pfCb && contract_summary.output_format) {
-            pfCb.checked = (contract_summary.output_format !== 'narrative');
+            pfCb.checked = (contract_summary.output_format === 'footnotes');
             pfCb.dispatchEvent(new Event('change'));
           }
           // تعبئة سؤال المسألة المعيّنة وإطلاقه تلقائيًا إن وُجد
