@@ -5141,6 +5141,14 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertNotIn("#0f766e", sc_css)
         self.assertIn("var(--btn-bg, var(--accent-clay))", sc_css)
 
+        # 9) التحقق من رسم الأعمدة الحي للتكلفة والتوكنات لكل نموذج بلون مغاير في رحلة الطلب (v1.15.76)
+        self.assertIn('id="ltChartModelsBar"', idx_html)
+        self.assertIn('id="ltModelsColorLegend"', idx_html)
+        chat_js = Path(ROOT, "web_ui", "static", "js", "chat.js").read_text(encoding="utf-8")
+        self.assertIn("function _ltAggregateModelMetrics", chat_js)
+        self.assertIn("function _ltRenderModelsBarChart", chat_js)
+        self.assertIn("_LT_MODEL_COLORS", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

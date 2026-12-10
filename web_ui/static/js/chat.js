@@ -15508,9 +15508,10 @@ function _ltRenderSnapshot(snap) {
   if (elFinSub) elFinSub.textContent = `${finSec} ث`;
   if (elSrvSub) elSrvSub.textContent = `${((tots.server_ms || 0) / 1000).toFixed(1)} ث`;
 
-  // رسم القيجات والخط الزمني
+  // رسم القيجات والخط الزمني وأعمدة التكلفة والتوكنات لكل نموذج
   _ltRenderGauges(snap, tots);
   _ltRenderLineChart(events);
+  _ltRenderModelsBarChart(snap, events);
   _ltRenderEventsTable(events);
 }
 
@@ -15663,6 +15664,277 @@ function _ltRenderLineChart(events) {
       },
     ],
   });
+}
+
+const _LT_MODEL_COLORS = [
+  '#2563eb', // أزرق
+  '#0d9488', // فيروزي
+  '#d97706', // كهرماني
+  '#7c3aed', // بنفسجي
+  '#e11d48', // قرمزي
+  '#16a34a', // أخضر
+  '#ea580c', // برتقالي
+  '#0891b2', // سماوي
+  '#c026d3', // أرجواني
+  '#4f46e5', // نيلي
+];
+
+function _ltHexToRgba(hex, alpha) {
+  const h = String(hex || '#2563eb').replace('#', '');
+  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
+  const n = parseInt(full, 16);
+  if (!Number.isFinite(n)) return `rgba(37, 99, 235, ${alpha})`;
+  const r = (n >> 16) & 255;
+  const g = (n >> 8) & 255;
+  const b = n & 255;
+  return `rgba(${r}, ${g}, ${b}, ${alpha})`;
+}
+
+function _ltShortModelLabel(modelId) {
+  const raw = String(modelId || '').trim();
+  if (!raw) return 'نموذج غير محدد';
+  if (typeof cleanModelDisplayName === 'function') {
+    const c = cleanModelDisplayName(raw);
+    if (c) return c;
+  }
+  return raw.split('/').pop() || raw;
+}
+
+function _ltFmtCompactTok(n) {
+  const v = Number(n) || 0;
+  if (v >= 1000000) return `${(v / 1000000).toFixed(2)}M`;
+  if (v >= 1000) return `${(v / 1000).toFixed(1)}K`;
+  return String(Math.round(v));
+}
+
+function _ltFmtUsdShort(v) {
+  const n = Number(v) || 0;
+  if (n <= 0) return '$0';
+  if (n >= 0.1) return `$${n.toFixed(3)}`;
+  if (n >= 0.0001) return `$${n.toFixed(4)}`;
+  return '<$0.0001';
+}
+
+function _ltAggregateModelMetrics(snap, events) {
+  const byModel = new Map();
+  const ensureEntry = (modelId, shortFallback) => {
+    const key = String(modelId || shortFallback || 'unknown').trim() || 'unknown';
+    if (!byModel.has(key)) {
+      byModel.set(key, {
+        id: key,
+        name: _ltShortModelLabel(modelId || shortFallback || key),
+        calls: 0,
+        prompt_tokens: 0,
+        completion_tokens: 0,
+        total_tokens: 0,
+        cost_usd: 0,
+      });
+    }
+    return byModel.get(key);
+  };
+
+  const evs = Array.isArray(events) ? events : [];
+  for (const ev of evs) {
+    if (!ev) continue;
+    const isLlm = ev.action === 'llm_response' || ev.stage === 'openrouter';
+    const pt = Number(ev.prompt_tokens) || 0;
+    const ct = Number(ev.completion_tokens) || 0;
+    const tt = Number(ev.total_tokens) || (pt + ct);
+    const directCost = Number(ev.cost_usd) || 0;
+    if (!isLlm && tt <= 0 && directCost <= 0) continue;
+    if (ev.action !== 'llm_response' && tt <= 0 && directCost <= 0) continue;
+
+    const mid = ev.model || ev.model_short || (snap && (snap.current_model || snap.current_model_short)) || 'unknown';
+    const rec = ensureEntry(mid, ev.model_short);
+    rec.calls += 1;
+    rec.prompt_tokens += pt;
+    rec.completion_tokens += ct;
+    rec.total_tokens += tt;
+
+    if (directCost > 0) {
+      rec.cost_usd += directCost;
+    } else if (pt > 0 || ct > 0) {
+      const rates = _ltLookupModelPricing(mid);
+      if (rates) {
+        rec.cost_usd += pt * rates.pTok + ct * rates.cTok;
+      }
+    }
+  }
+
+  // احتياط للرحلات التي لم تُسجّل تفاصيل الحدث الفردي لكنها تحمل إجماليات في snap.totals
+  const tots = (snap && snap.totals) || {};
+  if (byModel.size === 0 && ((Number(tots.total_tokens) || 0) > 0 || (Number(tots.cost_usd) || 0) > 0 || (snap && snap.current_model))) {
+    const mid = (snap && (snap.current_model || snap.current_model_short)) || 'النموذج النشط';
+    const rec = ensureEntry(mid, snap && snap.current_model_short);
+    rec.calls = Number(tots.llm_calls) || 1;
+    rec.prompt_tokens = Number(tots.prompt_tokens) || 0;
+    rec.completion_tokens = Number(tots.completion_tokens) || 0;
+    rec.total_tokens = Number(tots.total_tokens) || (rec.prompt_tokens + rec.completion_tokens);
+    rec.cost_usd = _ltComputeTraceCost(snap).usd;
+  }
+
+  // إظهار النماذج المشاركة المعلنة في models_used حتى قبل عودة ردّها الأول أثناء البث الحي
+  const usedArr = Array.isArray(snap && snap.models_used) ? snap.models_used : [];
+  for (const m of usedArr) {
+    if (m) ensureEntry(m, null);
+  }
+
+  return Array.from(byModel.values())
+    .map((r) => ({ ...r, cost_usd: Number((r.cost_usd || 0).toFixed(6)) }))
+    .sort((a, b) => (b.cost_usd - a.cost_usd) || (b.total_tokens - a.total_tokens));
+}
+
+function _ltRenderModelsBarChart(snap, events) {
+  const ch = _ltGetOrInitChart('ltChartModelsBar');
+  const legendEl = document.getElementById('ltModelsColorLegend');
+  if (!ch) return;
+
+  const dark = (typeof _maIsDark === 'function') ? _maIsDark() : false;
+  const txtCol = dark ? '#e5e0d5' : '#2f2922';
+  const gridCol = dark ? 'rgba(255,255,255,0.10)' : 'rgba(120,100,70,0.16)';
+
+  const rows = _ltAggregateModelMetrics(snap, events);
+  if (legendEl) {
+    if (!rows.length) {
+      legendEl.innerHTML = '<span class="lt-model-chip"><span class="lt-model-chip-sub">بانتظار رصد استدعاءات النماذج…</span></span>';
+    } else {
+      legendEl.innerHTML = rows.map((r, i) => {
+        const col = _LT_MODEL_COLORS[i % _LT_MODEL_COLORS.length];
+        const sar = (r.cost_usd * 3.75).toFixed(r.cost_usd * 3.75 >= 0.01 ? 2 : 4);
+        return `<span class="lt-model-chip" title="${_ltEscape(r.id)}">
+          <span class="lt-model-dot" style="background:${col};"></span>
+          <span>${_ltEscape(r.name)}</span>
+          <span class="lt-model-chip-sub">· ${_ltFmtCompactTok(r.total_tokens)} توكن · ${_ltFmtUsdShort(r.cost_usd)} (${sar} ر.س)${r.calls > 1 ? ` · ${r.calls} نداء` : ''}</span>
+        </span>`;
+      }).join('');
+    }
+  }
+
+  const names = rows.length ? rows.map((r) => r.name) : ['بانتظار النموذج…'];
+  const tokenData = rows.length
+    ? rows.map((r, i) => {
+        const col = _LT_MODEL_COLORS[i % _LT_MODEL_COLORS.length];
+        return {
+          value: r.total_tokens,
+          itemStyle: { color: col, borderRadius: [6, 6, 0, 0] },
+        };
+      })
+    : [{ value: 0, itemStyle: { color: _LT_MODEL_COLORS[0], borderRadius: [6, 6, 0, 0] } }];
+
+  const costData = rows.length
+    ? rows.map((r, i) => {
+        const col = _LT_MODEL_COLORS[i % _LT_MODEL_COLORS.length];
+        return {
+          value: Number(r.cost_usd.toFixed(6)),
+          itemStyle: {
+            color: _ltHexToRgba(col, dark ? 0.45 : 0.32),
+            borderColor: col,
+            borderWidth: 2,
+            borderRadius: [6, 6, 0, 0],
+            decal: {
+              symbol: 'rect',
+              dashArrayX: [1, 0],
+              dashArrayY: [3, 4],
+              rotation: Math.PI / 4,
+              color: col,
+            },
+          },
+        };
+      })
+    : [{ value: 0, itemStyle: { color: _ltHexToRgba(_LT_MODEL_COLORS[0], 0.35), borderColor: _LT_MODEL_COLORS[0], borderWidth: 2, borderRadius: [6, 6, 0, 0] } }];
+
+  ch.setOption({
+    backgroundColor: 'transparent',
+    animationDuration: 260,
+    tooltip: {
+      trigger: 'axis',
+      axisPointer: { type: 'shadow' },
+      formatter: (params) => {
+        const idx = params && params[0] ? params[0].dataIndex : 0;
+        const r = rows[idx];
+        if (!r) return 'بانتظار بيانات النماذج…';
+        const col = _LT_MODEL_COLORS[idx % _LT_MODEL_COLORS.length];
+        const sar = (r.cost_usd * 3.75).toFixed(r.cost_usd * 3.75 >= 0.01 ? 2 : 4);
+        return `
+          <div style="direction:rtl;text-align:right;line-height:1.7;min-width:200px;">
+            <div style="display:flex;align-items:center;gap:6px;font-weight:800;margin-bottom:4px;">
+              <span style="display:inline-block;width:10px;height:10px;border-radius:3px;background:${col};"></span>
+              <span>${_ltEscape(r.name)}</span>
+            </div>
+            <div style="font-size:11px;opacity:0.72;direction:ltr;text-align:right;margin-bottom:4px;">${_ltEscape(r.id)}</div>
+            <div>🔹 التوكنات: <strong>${r.total_tokens.toLocaleString()}</strong> <span style="font-size:11px;opacity:0.8;">(${r.prompt_tokens.toLocaleString()}↑ / ${r.completion_tokens.toLocaleString()}↓)</span></div>
+            <div>💲 التكلفة: <strong>$${r.cost_usd.toFixed(4)}</strong> <span style="font-size:11px;opacity:0.8;">(${sar} ر.س)</span></div>
+            <div>📡 عدد النداءات: <strong>${r.calls}</strong></div>
+          </div>`;
+      },
+    },
+    legend: {
+      top: 0,
+      textStyle: { color: txtCol, fontFamily: 'inherit', fontSize: 11.5 },
+      data: ['التوكنات (عمود مصمت)', 'التكلفة $ (عمود مخطّط)'],
+    },
+    grid: { left: 22, right: 26, top: 40, bottom: 38, containLabel: true },
+    xAxis: {
+      type: 'category',
+      data: names,
+      axisLabel: {
+        color: txtCol,
+        fontSize: 11.5,
+        fontWeight: 700,
+        interval: 0,
+        formatter: (v) => (String(v).length > 22 ? `${String(v).slice(0, 21)}…` : v),
+      },
+    },
+    yAxis: [
+      {
+        type: 'value',
+        name: 'التوكنات',
+        nameTextStyle: { color: txtCol, fontSize: 11 },
+        axisLabel: { color: txtCol, formatter: (v) => _ltFmtCompactTok(v) },
+        splitLine: { lineStyle: { color: gridCol } },
+      },
+      {
+        type: 'value',
+        name: 'التكلفة ($)',
+        nameTextStyle: { color: txtCol, fontSize: 11 },
+        axisLabel: { color: txtCol, formatter: (v) => _ltFmtUsdShort(v) },
+        splitLine: { show: false },
+      },
+    ],
+    series: [
+      {
+        name: 'التوكنات (عمود مصمت)',
+        type: 'bar',
+        yAxisIndex: 0,
+        barMaxWidth: 38,
+        barGap: '22%',
+        data: tokenData,
+        label: {
+          show: true,
+          position: 'top',
+          color: txtCol,
+          fontSize: 10.5,
+          fontWeight: 700,
+          formatter: (p) => (p.value > 0 ? _ltFmtCompactTok(p.value) : ''),
+        },
+      },
+      {
+        name: 'التكلفة $ (عمود مخطّط)',
+        type: 'bar',
+        yAxisIndex: 1,
+        barMaxWidth: 38,
+        data: costData,
+        label: {
+          show: true,
+          position: 'top',
+          color: txtCol,
+          fontSize: 10.5,
+          fontWeight: 700,
+          formatter: (p) => (p.value > 0 ? _ltFmtUsdShort(p.value) : ''),
+        },
+      },
+    ],
+  }, true);
 }
 
 function _ltRenderEventsTable(events) {
