@@ -626,6 +626,10 @@ def _dispatch_parallel_mcp_workers(
             f"{base_sys}\n\n"
             f"### ضوابط مهمتك التوازية لإعانة القائد:\n"
             f"- {depth_worker_rule}\n"
+            f"- **قاعدة حظر الاستكمال من الذاكرة على المقتطفات المبتورة (Snippet-Extrapolation Guard — إلزامية):** "
+            f"مقتطفات `search_library` مبتورة الطرفين وقد تُسقط عنوان الباب أو رقم الطبقة أو بقية الأسماء والشروط؛ "
+            f"لذلك **يُمنع منعًا باتًا** إكمال أي معلومة غير ظاهرة حرفيًا في المقتطف (مثل: ترتيب طبقة شاعر عند ابن سلام، أو أسماء أقرانه، أو سنة وفاة، أو قيد مذهب، أو شرط مسألة) من ذاكرتك! "
+            f"افتح الصفحة كاملة فورًا عبر `read_pages_batch` وتثبّت من `heading_chain` والمتن الكامل قبل كتابة أي رقم طبقة أو اسم أو حكم.\n"
             f"{books_hdr}\n"
             f"{death_hdr}\n"
             + ("\n".join(role_hints) + "\n" if role_hints else "")
@@ -2011,22 +2015,67 @@ def run_unified_mcp_research(
                     label=f"⚔️ المحكّم القاسي يفحص أضعف 3 حلقات والفقرات غير الموثّقة أمام نصوص الشاملة ({_hr_model})",
                     model=_hr_model,
                 )
+            # إثراء شواهد المحكّم القاسي بنص الصفحة الكامل وheading_chain عبر read_pages_batch
+            # لمنع هلوسة «الاستكمال من الذاكرة على المقتطفات المبتورة» (مثل: الطبقة الثانية بدل الرابعة في طبقات فحول الشعراء — v1.15.63)
+            _hydrated_pages: Dict[Tuple[int, str, str], Dict[str, Any]] = {}
+            try:
+                import shamela_local_mcp as _slm_hr
+                _req_items: List[Dict[str, Any]] = []
+                _seen_hp: set = set()
+                for _w in (cits_collected or [])[:28]:
+                    if not isinstance(_w, dict):
+                        continue
+                    _bid = _w.get("book_id")
+                    _wp = str(_w.get("part") or _w.get("vol") or "").strip()
+                    _wpg = str(_w.get("page") or _w.get("page_num") or "").strip()
+                    if _bid and _wpg.isdigit():
+                        _k = (int(_bid), _wp, _wpg)
+                        if _k not in _seen_hp:
+                            _seen_hp.add(_k)
+                            _it: Dict[str, Any] = {"book": int(_bid), "page_num": int(_wpg)}
+                            if _wp:
+                                _it["part"] = _wp
+                            _req_items.append(_it)
+                if _req_items:
+                    _hp_res = _slm_hr.read_pages_batch(items=_req_items[:28]) or {}
+                    for _hit in (_hp_res.get("items") or []):
+                        if isinstance(_hit, dict) and _hit.get("status") == "ok":
+                            _hb = (_hit.get("book") or {}).get("book_id")
+                            _hp = str(_hit.get("part") or "").strip()
+                            _hpg = str(_hit.get("page_num") or "").strip()
+                            if _hb and _hpg:
+                                _hydrated_pages[(int(_hb), _hp, _hpg)] = _hit
+                                _hydrated_pages[(int(_hb), "", _hpg)] = _hit
+            except Exception:
+                pass
             _wit_lines: List[str] = []
             for _wi, _w in enumerate((cits_collected or [])[:28], 1):
                 if not isinstance(_w, dict):
                     continue
                 _wt = str(_w.get("title") or _w.get("book_title") or "مصدر").strip()
-                _wp = str(_w.get("part") or "").strip()
+                _wp = str(_w.get("part") or _w.get("vol") or "").strip()
                 _wpg = str(_w.get("page") or _w.get("page_num") or "").strip()
+                _bid = _w.get("book_id")
+                _full_hit = (
+                    _hydrated_pages.get((int(_bid), _wp, _wpg))
+                    or _hydrated_pages.get((int(_bid), "", _wpg))
+                ) if (_bid and _wpg) else None
+                if _full_hit:
+                    _hc = " > ".join(str(x) for x in (_full_hit.get("heading_chain") or []) if str(x).strip())
+                    _wsn = str(_full_hit.get("body") or "").strip()[:950]
+                    _hc_pfx = f"[العنوان الفهرسي: {_hc}] " if _hc else ""
+                    if _wsn:
+                        _wit_lines.append(f"[{_wi}] {_wt} ({_wp}-{_wpg}): {_hc_pfx}{_wsn}")
+                        continue
                 _wsn = str(_w.get("snippet") or _w.get("quote") or _w.get("body") or _w.get("text") or "").strip()[:650]
                 if _wsn:
                     _wit_lines.append(f"[{_wi}] {_wt} ({_wp}-{_wpg}): {_wsn}")
             _wit_blob = "\n".join(_wit_lines) or "لا توجد شواهد إضافية مرفقة."
             _hr_sys = (
                 "أنت «المحكّم الأكاديمي القاسي» (Oxford Adversarial Referee). مهمتك هدم نقاط الضعف في مسودة البحث لا مجاملتها.\n"
-                "افحص المسودة أمام نصوص الشاملة المرفقة وأجب في نقاط حادة ومحددة عن أربع مراحل إلزامية:\n"
+                "افحص المسودة أمام نصوص الشاملة الكاملة المرفقة وعناوين أبوابها (`العنوان الفهرسي`) وأجب في نقاط حادة ومحددة عن أربع مراحل إلزامية:\n"
                 "1) **أضعف 3 حلقات استدلالية:** أين ينهار الاستدلال أو يقفز الترجيح أو يرد على أضعف قول للمخالف بدل أقواه؟\n"
-                "2) **محاكمة المسودة أمام نصوص الشاملة المرفقة:** في أي موضع اقتُطع كلام إمام من سياقه أو نُسب إليه قول حكاه عن مخالف أو أُهمل قيد/استثناء؟\n"
+                "2) **محاكمة المسودة أمام نصوص الشاملة الكاملة وعناوين أبوابها:** في أي موضع خالفت المسودة النص الكامل أو `العنوان الفهرسي` للصفحة (مثل خطأ رقم طبقة شاعر أو خلط أسماء أقرانه أو رقم مسألة أو سنة)، أو اقتُطع كلام إمام من سياقه، أو نُسب إليه قول حكاه عن مخالف أو أُهمل قيد/استثناء؟\n"
                 "3) **الفقرات العارية والمعلومات المرسَلة من الذاكرة (تشديد حاسم):** حدّد بالاقتباس الحرفي كل فقرة أو جملة ساقت معلومات نباتية أو طبية أو جغرافية أو تاريخية أو حضارية/أنثروبولوجية أو لغوية بلا حاشية موثّقة من الشاملة (خاصة ما يتستّر بعبارات مثل «وبالنظر الاستنباطي الجامع…» أو «علم النبات / أنثروبولوجيا الحليّ») واذكر هل يلزم توثيقها فورًا من أمهات الشاملة أو حذفها تمامًا!\n"
                 "4) **الافتراضات المستترة واستيفاء الإخراج:** ما الافتراضات الضمنية غير المبرَّرة؟"
                 + (
