@@ -151,14 +151,14 @@
       const cw = document.getElementById('hrlChecklistWrap');
       if (cw) cw.style.display = 'none';
       if (emptyHint) emptyHint.style.display = '';
-      if (btn) btn.textContent = '⚔️ بدء التحكيم القاسي';
+      if (btn) btn.textContent = '⚔️ بدء التحقق والتحكيم';
       _updateTabBadge(null);
       return;
     }
 
     _state.lastReportMd = data.report_markdown || '';
     _state.lastMeta = data;
-    if (btn) btn.textContent = '🔄 إعادة التحكيم القاسي';
+    if (btn) btn.textContent = '🔄 إعادة التحقق والتحكيم';
     if (emptyHint) emptyHint.style.display = 'none';
     if (resultMeta) {
       const draftCitN = Number(data.draft_citations_verified || 0);
@@ -283,7 +283,7 @@
     const el = document.getElementById('hrlSelectedCount');
     if (el) {
       if (cnt && critExtra) {
-        el.textContent = `${cnt} من التحكيم القاسي + ${critExtra} من التعقب العلمي (${total} إجمالًا)`;
+        el.textContent = `${cnt} من التحقق والتحكيم + ${critExtra} من التعقب العلمي (${total} إجمالًا)`;
       } else {
         el.textContent = cnt ? `${cnt} ملاحظة محددة للاستدراك` : 'لم تُحدد ملاحظات بعد';
       }
@@ -362,7 +362,7 @@
         const cat = (_CAT_LABELS[it.category] || _CAT_LABELS.weakest_link).label;
         const t = String(it.title || '').trim();
         const d = String(it.directive || '').trim();
-        out.push(t && d && !d.startsWith(t) ? `[تحكيم قاسٍ · ${cat}] ${t}: ${d}` : `[تحكيم قاسٍ · ${cat}] ${d || t}`);
+        out.push(t && d && !d.startsWith(t) ? `[تحقق وتحكيم · ${cat}] ${t}: ${d}` : `[تحقق وتحكيم · ${cat}] ${d || t}`);
       }
     }
     if (includeCritiqueTab) {
@@ -430,7 +430,7 @@
       });
       const data = await resp.json();
       if (!resp.ok || data.status !== 'ok') {
-        throw new Error(data.detail || data.message || 'تعذر إتمام التحكيم القاسي');
+        throw new Error(data.detail || data.message || 'تعذر إتمام التحقق والتحكيم');
       }
 
       // حفظ التقرير داخل msg.research_audit.harsh_referee إذا كنا في وضع تحكيم هذا البحث
@@ -455,7 +455,7 @@
       _state.busy = false;
       if (btn) {
         btn.disabled = false;
-        btn.textContent = _state.lastReportMd ? '🔄 إعادة التحكيم القاسي' : '⚔️ بدء التحكيم القاسي';
+        btn.textContent = _state.lastReportMd ? '🔄 إعادة التحقق والتحكيم' : '⚔️ بدء التحقق والتحكيم';
       }
     }
   }
@@ -490,7 +490,7 @@
     const listTxt = selected.map((it, idx) => `${idx + 1}. ${it}`).join('\n');
     session.messages.push({
       role: 'user',
-      content: `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحكيم القاسي أمام الشاملة»:\n${listTxt}`,
+      content: `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحقق والتحكيم»:\n${listTxt}`,
     });
     closeHarshRefereeLab();
     if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
@@ -512,7 +512,7 @@
   function hrlCopyReport() {
     if (!_state.lastReportMd) return;
     navigator.clipboard?.writeText(_state.lastReportMd).then(() => {
-      if (typeof showToast === 'function') showToast('📋 نُسخ تقرير التحكيم القاسي.', 2200);
+      if (typeof showToast === 'function') showToast('📋 نُسخ تقرير التحقق والتحكيم.', 2200);
     }).catch(() => {});
   }
 
@@ -533,9 +533,9 @@
 
     if (selected.length) {
       const listTxt = selected.map((it, idx) => `${idx + 1}. ${it}`).join('\n');
-      inp.value = `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحكيم القاسي أمام الشاملة»:\n${listTxt}`;
+      inp.value = `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحقق والتحكيم»:\n${listTxt}`;
     } else {
-      inp.value = '🧠 استدراك ومعالجة ملاحظات «التحكيم القاسي أمام الشاملة»:\n\n' + _state.lastReportMd;
+      inp.value = '🧠 استدراك ومعالجة ملاحظات «التحقق والتحكيم»:\n\n' + _state.lastReportMd;
     }
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     closeHarshRefereeLab();
