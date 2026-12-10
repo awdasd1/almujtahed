@@ -51927,180 +51927,443 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
 
 
 # =============================================================================
-# ⚔️ مختبر نقد مسودّتك (التحكيم القاسي أمام المكتبة الشاملة — Oxford Harsh Referee Lab v1.15.60)
+# ⚔️ مختبر نقد مسودّتك (التحكيم القاسي أمام المكتبة الشاملة — Oxford Harsh Referee Lab v1.15.67)
 # =============================================================================
+
+def _extract_hrl_draft_citations(draft_html: str, draft_text: str, max_items: int = 20) -> List[Dict[str, Any]]:
+    """يستخلص الإحالات الفعلية المذكورة داخل مسودة الباحث (سواء من وسوم cit-src
+    في HTML الإجابة أو من نص الإحالات القياسية «الكتاب (ج-ص)») تمهيدًا لفتح صفحاتها
+    الحقيقية عبر read_pages_batch وكشف أي خطأ في الطبقات أو النسبة أو اقتطاع السياق."""
+    items: List[Dict[str, Any]] = []
+    seen: set = set()
+
+    def _add(book_id: int, part: str, page_num: int, label: str = ""):
+        if not book_id or not page_num or page_num <= 0:
+            return
+        k = (int(book_id), str(part or "").strip(), int(page_num))
+        if k in seen or len(items) >= max_items:
+            return
+        seen.add(k)
+        it: Dict[str, Any] = {"book": int(book_id), "page_num": int(page_num)}
+        if str(part or "").strip():
+            it["part"] = str(part).strip()
+        if label:
+            it["_label"] = label
+        items.append(it)
+
+    # 1) وسوم cit-src المضمّنة في HTML إجابة المحادثة (أدق مصدر 100%)
+    if draft_html:
+        for m in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"[^>]*>', draft_html, flags=re.I):
+            tag = m.group(0)
+            m_bid = re.search(r'data-book-id="(\d+)"', tag)
+            m_pg = re.search(r'data-page="(\d+)"', tag)
+            m_pt = re.search(r'data-part="([^"]*)"', tag)
+            m_bk = re.search(r'data-book="([^"]*)"', tag)
+            if m_bid and m_pg:
+                _add(
+                    int(m_bid.group(1)),
+                    (m_pt.group(1) if m_pt else "").strip(),
+                    int(m_pg.group(1)),
+                    (m_bk.group(1) if m_bk else "").strip(),
+                )
+            if len(items) >= max_items:
+                return items
+
+    # 2) احتياطي للمسودات النصية الملصقة يدويًا: التقاط «اسم الكتاب (ج-ص)» أو «(ج/ص)» وحلّ الكتاب
+    if draft_text and len(items) < max_items:
+        _trans = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
+        _resolved_cache: Dict[str, Optional[int]] = {}
+        for m in re.finditer(
+            r'([\u0600-\u06FF][\u0600-\u06FF\s\-ـ،]{3,55}?)\s*\(\s*([0-9٠-٩]{1,2})\s*[-/]\s*([0-9٠-٩]{1,4})\s*\)',
+            draft_text,
+        ):
+            if len(items) >= max_items:
+                break
+            raw_title = re.sub(r"^(?:ينظر|انظر|راجع|في|من|عن|كتاب|و)\s*[:：]?\s*", "", m.group(1).strip()).strip(" ،,؛:.-")
+            # أخذ آخر عبارة مرجعية بعد علامات الترقيم
+            parts_t = re.split(r"[،؛:.()\n]", raw_title)
+            cand_title = (parts_t[-1] if parts_t else raw_title).strip()
+            if len(cand_title) < 4:
+                continue
+            pt_s = m.group(2).translate(_trans)
+            pg_s = m.group(3).translate(_trans)
+            if not pg_s.isdigit():
+                continue
+            if cand_title not in _resolved_cache:
+                bid_found = None
+                try:
+                    res = shamela_local_mcp.resolve_book(cand_title) or {}
+                    if res.get("status") == "ok" and res.get("book_id") and not res.get("ambiguous"):
+                        bid_found = int(res["book_id"])
+                except Exception:
+                    bid_found = None
+                _resolved_cache[cand_title] = bid_found
+            bid = _resolved_cache.get(cand_title)
+            if bid:
+                _add(bid, pt_s, int(pg_s), cand_title)
+    return items
+
+
+def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any]]]:
+    """يستخلص كتلة البنود القابلة للاستدراك ```hrl_items ... ``` من تقرير المحكّم القاسي
+    ويزيلها من النص المعروض، مع مسار احتياطي حتمي من عناوين ونقاط الماركداون عند غياب الكتلة."""
+    clean_md = str(report_md or "").strip()
+    items: List[Dict[str, Any]] = []
+
+    m_block = re.search(r"```(?:hrl_items|json)\s*(\[[\s\S]*?\])\s*```", clean_md, flags=re.I)
+    if m_block:
+        raw_json = m_block.group(1).strip()
+        try:
+            # ترميم فواصل أخيرة زائدة إن وجدت
+            fixed = re.sub(r",\s*([}\]])", r"\1", raw_json)
+            parsed = json.loads(fixed)
+            if isinstance(parsed, list):
+                for idx, obj in enumerate(parsed, 1):
+                    if not isinstance(obj, dict):
+                        continue
+                    title = str(obj.get("title") or "").strip()
+                    directive = str(obj.get("directive") or obj.get("action") or title).strip()
+                    if len(directive) < 8:
+                        continue
+                    cat = str(obj.get("category") or "weakest_link").strip().lower()
+                    if cat not in ("source_error", "weakest_link", "hidden_assumption", "reconstruction"):
+                        cat = "weakest_link"
+                    sev = str(obj.get("severity") or ("عالي" if cat in ("source_error", "weakest_link") else "متوسط")).strip()
+                    items.append({
+                        "id": idx,
+                        "category": cat,
+                        "severity": sev,
+                        "title": title[:160] or directive[:100],
+                        "directive": directive[:650],
+                    })
+            clean_md = (clean_md[:m_block.start()].rstrip() + "\n" + clean_md[m_block.end():].lstrip()).strip()
+        except Exception:
+            pass
+
+    # احتياطي حتمي: إن لم تُرجع الكتلة بنودًا، نستخلص أهم النقاط المرقّمة والشرطية من التقرير
+    if not items and clean_md:
+        cur_cat = "weakest_link"
+        for ln in clean_md.splitlines():
+            s = ln.strip()
+            if s.startswith("##"):
+                if "الشاملة" in s or "مصادر" in s or "ثانيًا" in s:
+                    cur_cat = "source_error"
+                elif "افتراض" in s or "ثالثًا" in s:
+                    cur_cat = "hidden_assumption"
+                elif "إعادة البناء" in s or "رابعًا" in s:
+                    cur_cat = "reconstruction"
+                else:
+                    cur_cat = "weakest_link"
+                continue
+            m_bul = re.match(r"^(?:[-*•]|\d+[.)])\s+(.+)$", s)
+            if m_bul:
+                body = re.sub(r"\*\*", "", m_bul.group(1)).strip()
+                if len(body) >= 24:
+                    title_part = body.split(":", 1)[0][:120] if ":" in body[:120] else body[:95]
+                    items.append({
+                        "id": len(items) + 1,
+                        "category": cur_cat,
+                        "severity": "عالي" if cur_cat in ("source_error", "weakest_link") else "متوسط",
+                        "title": title_part,
+                        "directive": body[:650],
+                    })
+                    if len(items) >= 12:
+                        break
+
+    return clean_md, items[:14]
+
 
 @app.post("/api/research/harsh-referee")
 async def api_research_harsh_referee(request: Request, payload: dict = Body(...)):
-    """مختبر نقد مسودة الباحث: لا يكتب المقالة نيابة عنه، بل يحاكم فكره ومسودته
-    أمام أمهات المكتبة الشاملة عبر المراحل الثلاث القاسية (أضعف 3 حلقات، تعارض/سوء فهم المصادر، الافتراضات المستترة)."""
+    """مختبر نقد مسودة الباحث (v1.15.67): يحاكم مسودة الباحث أمام صفحات الشاملة الفعلية
+    المذكورة داخل المسودة (عبر read_pages_batch + heading_chain) + أداة الفن الحصرية + جولات
+    MCP حيّة للتحكيم، ويعيد تقريرًا مختومًا + بنود استدراك انتقائية (actionable_items)
+    لإرسالها رسميًا إلى النموذج المنتج وإغلاق البحث."""
     import time as _time
     t0 = _time.monotonic()
     draft_text = str(payload.get("draft_text") or "").strip()
     if len(draft_text) < 30:
         raise HTTPException(status_code=400, detail="يلزم إدخال نص فكرة أو مسودة لا تقل عن 30 حرفًا للتحكيم.")
+    draft_html = str(payload.get("draft_html") or "").strip()
     topic = str(payload.get("topic") or "").strip()
     discipline = str(payload.get("discipline") or "auto").strip().lower()
     stages = payload.get("stages") if isinstance(payload.get("stages"), list) else ["weakest_links", "source_audit", "hidden_assumptions"]
     stages_set = {str(s).strip().lower() for s in stages if str(s).strip()} or {"weakest_links", "source_audit", "hidden_assumptions"}
     death_max_raw = payload.get("death_max")
     death_max = _parse_death_year(death_max_raw) if death_max_raw not in (None, "", 0, "0") else None
+    enable_live_mcp = bool(payload.get("enable_live_mcp", True))
     model_id = normalize_model_id(str(payload.get("model") or "google/gemini-4-neon").strip()) or "google/gemini-4-neon"
     api_key = owner_openrouter_key(request, payload.get("api_key"))
     if not api_key:
         raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في الإعدادات لتشغيل التحكيم القاسي.")
 
-    # 1) استخراج المحور الأساسي والكلمات المميزة من مسودة الباحث للتحقق أمام الشاملة
-    seed_text = topic or draft_text[:320]
-    distinctive_terms = shamela_local_mcp._almoghni_extract_distinctive_tokens(seed_text, max_tokens=5)
-    query_focus = topic or " ".join(distinctive_terms[:4]) or draft_text[:120]
+    def _run_sync() -> Dict[str, Any]:
+        # 1) فحص الإحالات المذكورة فعليًا داخل المسودة عبر read_pages_batch + heading_chain
+        draft_cit_reqs = _extract_hrl_draft_citations(draft_html, draft_text, max_items=20)
+        hydrated_draft_hits: List[Dict[str, Any]] = []
+        draft_pages_lines: List[str] = []
+        if draft_cit_reqs:
+            try:
+                _clean_reqs = [
+                    {k: v for k, v in it.items() if not k.startswith("_")}
+                    for it in draft_cit_reqs
+                ]
+                _hp = shamela_local_mcp.read_pages_batch(items=_clean_reqs) or {}
+                for _idx_p, _hit in enumerate((_hp.get("items") or []), 1):
+                    if not isinstance(_hit, dict) or _hit.get("status") != "ok":
+                        continue
+                    _bk = _hit.get("book") or {}
+                    _bid = _bk.get("book_id")
+                    _title = str(_bk.get("title") or f"#{_bid}").strip()
+                    _auth = str(_bk.get("author") or "").strip()
+                    _dy = _bk.get("death_year") or _bk.get("death_hijri")
+                    _d_lbl = f"ت {_dy}هـ" if _dy and int(_dy) < 90000 else ""
+                    _pt = str(_hit.get("part") or "1").strip()
+                    _pg = str(_hit.get("page_num") or "").strip()
+                    _hc = " > ".join(str(x) for x in (_hit.get("heading_chain") or []) if str(x).strip())
+                    _body = str(_hit.get("body") or "").strip()[:1400]
+                    if not _body:
+                        continue
+                    _hc_pfx = f"[العنوان الفهرسي: {_hc}]\n" if _hc else ""
+                    draft_pages_lines.append(
+                        f"[م-{_idx_p}] {_title} ({_auth} {_d_lbl}) — ({_pt}-{_pg}):\n{_hc_pfx}{_body}"
+                    )
+                    hydrated_draft_hits.append({
+                        "book_id": _bid,
+                        "title": _title,
+                        "author": _auth,
+                        "death_hijri": _dy,
+                        "part": _pt,
+                        "page_num": _pg,
+                        "snippet": _body[:500],
+                    })
+            except Exception as _hp_err:
+                print(f"⚔️ [Harsh Referee Lab] تعذر ترطيب إحالات المسودة: {_hp_err}", flush=True)
 
-    # 2) استدعاء أداة المغني الحصرية المناسبة للفن لجلب نصوص أولية محقّقة من الشاملة
-    tool_used = "interdisciplinary_radar"
-    raw_hits: List[Dict[str, Any]] = []
-    try:
-        if discipline == "fiqh":
-            tool_used = "madhhab_consensus_matrix"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_madhhab": 3}) or {}
-            for _m in (t_res.get("madhhabs") or {}).values():
-                raw_hits.extend(_m.get("hits") or [])
-        elif discipline == "hadith":
-            tool_used = "hadith_isnad_compass"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"hadith_text": query_focus, "death_max": death_max, "limit": 10}) or {}
-            raw_hits.extend(t_res.get("canonical_takhrij_chronological") or [])
-            raw_hits.extend(t_res.get("ilal_and_takhrij_verdicts") or [])
-        elif discipline == "tafsir":
-            tool_used = "ayah_sciences_panorama"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"ayah_text": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
-            for _a in (t_res.get("axes") or {}).values():
-                raw_hits.extend(_a.get("hits") or [])
-        elif discipline == "aqidah":
-            tool_used = "aqidah_trajectory_map"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
-            for _a in (t_res.get("axes") or {}).values():
-                raw_hits.extend(_a.get("hits") or [])
-        elif discipline in ("usul", "qawaid"):
-            tool_used = "usul_furu_bridge"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"principle": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
-            for _a in (t_res.get("axes") or {}).values():
-                raw_hits.extend(_a.get("hits") or [])
-        elif discipline == "lugha":
-            tool_used = "bayt_panorama"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"verse": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
-            for _a in (t_res.get("axes") or {}).values():
-                raw_hits.extend(_a.get("hits") or [])
-        elif discipline == "tarikh":
-            tool_used = "annals_event_triangulator"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"query": query_focus, "death_max": death_max, "limit_per_axis": 4}) or {}
-            for _a in (t_res.get("axes") or {}).values():
-                raw_hits.extend(_a.get("hits") or [])
-        else:
-            tool_used = "interdisciplinary_radar"
-            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"terms": distinctive_terms or [query_focus], "focus_query": query_focus, "death_max": death_max, "limit_per_domain": 3}) or {}
-            for _d in (t_res.get("domains") or {}).values():
-                raw_hits.extend(_d.get("hits") or [])
-    except Exception as _hr_tool_err:
-        print(f"⚔️ [Harsh Referee Lab] تعذر جلب شواهد الشاملة: {_hr_tool_err}", flush=True)
+        # 2) استخراج المحور الأساسي والكلمات المميزة واستدعاء أداة الفن الحصرية (بنوافذ 1400 حرف بلا بتر)
+        seed_text = topic or draft_text[:360]
+        distinctive_terms = shamela_local_mcp._almoghni_extract_distinctive_tokens(seed_text, max_tokens=6)
+        query_focus = topic or " ".join(distinctive_terms[:4]) or draft_text[:140]
 
-    # تنسيق الشواهد للمحكّم ولختم الإحالات التفاعلية
-    dedup_hits: List[Dict[str, Any]] = []
-    seen_hk: set = set()
-    for h in raw_hits:
-        hk = (h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num") or h.get("page") or ""))
-        if hk not in seen_hk:
-            seen_hk.add(hk)
-            dedup_hits.append(h)
-        if len(dedup_hits) >= 18:
-            break
+        tool_used = "interdisciplinary_radar"
+        raw_hits: List[Dict[str, Any]] = []
+        try:
+            if discipline == "fiqh":
+                tool_used = "madhhab_consensus_matrix"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_madhhab": 3}) or {}
+                for _m in (t_res.get("madhhabs") or {}).values():
+                    raw_hits.extend(_m.get("hits") or [])
+            elif discipline == "hadith":
+                tool_used = "hadith_isnad_compass"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"hadith_text": query_focus, "death_max": death_max, "limit": 10}) or {}
+                raw_hits.extend(t_res.get("canonical_takhrij_chronological") or [])
+                raw_hits.extend(t_res.get("ilal_and_takhrij_verdicts") or [])
+            elif discipline == "tafsir":
+                tool_used = "ayah_sciences_panorama"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"ayah_text": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
+                for _a in (t_res.get("axes") or {}).values():
+                    raw_hits.extend(_a.get("hits") or [])
+            elif discipline == "aqidah":
+                tool_used = "aqidah_trajectory_map"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
+                for _a in (t_res.get("axes") or {}).values():
+                    raw_hits.extend(_a.get("hits") or [])
+            elif discipline in ("usul", "qawaid"):
+                tool_used = "usul_furu_bridge"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"principle": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
+                for _a in (t_res.get("axes") or {}).values():
+                    raw_hits.extend(_a.get("hits") or [])
+            elif discipline == "lugha":
+                tool_used = "bayt_panorama"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"verse": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
+                for _a in (t_res.get("axes") or {}).values():
+                    raw_hits.extend(_a.get("hits") or [])
+            elif discipline == "tarikh":
+                tool_used = "annals_event_triangulator"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"query": query_focus, "death_max": death_max, "limit_per_axis": 4}) or {}
+                for _a in (t_res.get("axes") or {}).values():
+                    raw_hits.extend(_a.get("hits") or [])
+            else:
+                tool_used = "interdisciplinary_radar"
+                t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"terms": distinctive_terms or [query_focus], "focus_query": query_focus, "death_max": death_max, "limit_per_domain": 3}) or {}
+                for _d in (t_res.get("domains") or {}).values():
+                    raw_hits.extend(_d.get("hits") or [])
+        except Exception as _hr_tool_err:
+            print(f"⚔️ [Harsh Referee Lab] تعذر جلب شواهد الشاملة: {_hr_tool_err}", flush=True)
 
-    shamela_ctx_lines = []
-    for idx_h, h in enumerate(dedup_hits, 1):
-        t_h = str(h.get("title") or f"#{h.get('book_id')}").strip()
-        a_h = str(h.get("author") or "").strip()
-        d_h = f"ت {h['death_hijri']}هـ" if h.get("death_hijri") else ""
-        pt_h = str(h.get("part") or "1").strip()
-        pg_h = str(h.get("page_num") or h.get("page") or "").strip()
-        sn_h = str(h.get("snippet") or "").strip()[:750]
-        shamela_ctx_lines.append(f"[{idx_h}] {t_h} ({a_h} {d_h}) — ({pt_h}-{pg_h}):\n{sn_h}")
-    shamela_blob = "\n\n".join(shamela_ctx_lines) or "لم تُسترجع نصوص مطابقة مباشرة؛ ركّز على النقد الاستدلالي والمنهجي مع التنبيه على مواضع الاحتياج للتوثيق."
+        dedup_hits: List[Dict[str, Any]] = []
+        seen_hk: set = {
+            (h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num") or ""))
+            for h in hydrated_draft_hits
+        }
+        for h in raw_hits:
+            hk = (h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num") or h.get("page") or ""))
+            if hk not in seen_hk:
+                seen_hk.add(hk)
+                dedup_hits.append(h)
+            if len(dedup_hits) >= 16:
+                break
 
-    # 3) بناء توجيه المحكّم القاسي وفق المراحل المختارة (مع منع إعادة كتابة المسودة نيابة عن الباحث)
-    stage_sections = []
-    if "weakest_links" in stages_set:
+        shamela_ctx_lines = []
+        for idx_h, h in enumerate(dedup_hits, 1):
+            t_h = str(h.get("title") or f"#{h.get('book_id')}").strip()
+            a_h = str(h.get("author") or "").strip()
+            d_h = f"ت {h['death_hijri']}هـ" if h.get("death_hijri") else ""
+            pt_h = str(h.get("part") or "1").strip()
+            pg_h = str(h.get("page_num") or h.get("page") or "").strip()
+            sn_h = str(h.get("snippet") or "").strip()[:1400]
+            shamela_ctx_lines.append(f"[{idx_h}] {t_h} ({a_h} {d_h}) — ({pt_h}-{pg_h}):\n{sn_h}")
+
+        draft_pages_blob = "\n\n".join(draft_pages_lines) or "لم تُلتقط إحالات مرقّمة مباشرة في المسودة؛ استخدم أدوات الشاملة المتاحة عند الحاجة للتحقق."
+        shamela_blob = "\n\n".join(shamela_ctx_lines) or "لم تُسترجع شواهد إضافية مستقلة."
+
+        # 3) بناء توجيه المحكّم القاسي + إلزام إخراج كتلة البنود الانتقائية hrl_items
+        stage_sections = []
+        if "weakest_links" in stages_set:
+            stage_sections.append(
+                "## ⚔️ أولًا: أضعف 3 حلقات في استدلالك (أين سيبدأ أشد محكّم هجومه؟)\n"
+                "- حدّد بالضبط أضعف 3 مواضع أو قفزات استدلالية في المسودة، واشرح بوضوح لا مجاملة فيه لماذا تنهار الحجة عند كل حلقة، وكيف سيستغلها أشد أعضاء لجنة التحكيم قسوةً."
+            )
+        if "source_audit" in stages_set:
+            stage_sections.append(
+                "## 📚 ثانيًا: محاكمة مسودّتك وإحالاتها أمام نصوص أمهات المكتبة الشاملة\n"
+                "- قارن دعاوى المسودة وإحالاتها المذكورة بنصوص الشاملة الحقيقية (القسم أ: الصفحات التي استشهدت بها المسودة نفسها بعناوينها الفهرسية `العنوان الفهرسي`، والقسم ب: الشواهد المستقلة): أين وقع خطأ في رقم طبقة أو اسم عالم أو نسبة قول لمؤلف أو اقتطاع سياق أو إغفال قيد مهم؟ وأين وردت فقرة عارية بلا سند من الذاكرة؟\n"
+                "- وثّق كل ملاحظة بالإحالة القياسية (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية) من النصوص المحقّقة وحدها دون اختلاق أي إحالة من الذاكرة."
+            )
+        if "hidden_assumptions" in stages_set:
+            stage_sections.append(
+                "## 🧠 ثالثًا: الافتراضات المستترة وأقسى أسئلة لجنة المناقشة\n"
+                "- اكشف الافتراضات الضمنية التي بُني عليها الاستدلال دون برهنة، وما الذي كان سيقوله الأصولي المحقّق أو فيلسوف العلم إنه ينقص هذا البحث.\n"
+                "- اختم بـ **أقسى 5 أسئلة محدَّدة** يجب أن يجهّز الباحث أجوبتها قبل تسليم عمله."
+            )
         stage_sections.append(
-            "## ⚔️ أولًا: أضعف 3 حلقات في استدلالك (أين سيبدأ أشد محكّم هجومه؟)\n"
-            "- حدّد بالضبط أضعف 3 مواضع أو قفزات استدلالية في المسودة، واشرح بوضوح لا مجاملة فيه لماذا تنهار الحجة عند كل حلقة، وكيف سيستغلها أشد أعضاء لجنة التحكيم قسوةً."
+            "## 🎯 رابعًا: خارطة إعادة البناء (لتنفّذها بيدك أو للاستدراك)\n"
+            "- قدّم خطوات تصحيحية موجزة ومرقّمة تُعين الباحث على إعادة بناء فكره وتحصين حجته — **ويُمنع منعًا باتًا إعادة كتابة المقالة كاملةً نيابةً عنه**."
         )
-    if "source_audit" in stages_set:
-        stage_sections.append(
-            "## 📚 ثانيًا: محاكمة مسودّتك أمام نصوص أمهات المكتبة الشاملة\n"
-            "- قارن دعاوى المسودة بنصوص الشاملة المرفقة: أين تتعارض دعوى الباحث فعليًا مع نصوص الأئمة؟ وأين بُسّط قول إمام أو أُسيء فهم سياقه أو أُغفل قيد/استثناء مهم؟\n"
-            "- وثّق كل ملاحظة بالإحالة القياسية (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية) من النصوص المرفقة وحدها دون اختلاق أي إحالة من الذاكرة."
+
+        mcp_rule_line = (
+            "• لديك وصول حيّ لأدوات الشاملة MCP (`read_pages_batch`, `search_library`, `search_in_book`, `verify_batch`, `get_book_toc`…): "
+            "إذا اشتبهت في حديث أو طبقة أو قول منسوب في المسودة ولم يكفِ النص المرفق، افتح الصفحة فورًا عبر الأداة خلال جولتين كحد أقصى قبل إصدار حكمك.\n"
+            if enable_live_mcp else ""
         )
-    if "hidden_assumptions" in stages_set:
-        stage_sections.append(
-            "## 🧠 ثالثًا: الافتراضات المستترة وأقسى أسئلة لجنة المناقشة\n"
-            "- اكشف الافتراضات الضمنية التي بُني عليها الاستدلال دون برهنة، وما الذي كان سيقوله الأصولي المحقّق أو فيلسوف العلم إنه ينقص هذا البحث.\n"
-            "- اختم بـ **أقسى 5 أسئلة محدَّدة** يجب أن يجهّز الباحث أجوبتها قبل تسليم عمله."
+
+        sys_prompt = (
+            "أنت «لجنة التحكيم الأكاديمي القاسي» في منظومة المغني (على منهج الاختبار الصارم للحجة ومناقشة الاعتراضات الواردة أمام الأصول).\n"
+            "• القاعدة الذهبية: **لا تكتب المقالة ولا تُعد صياغتها نيابة عن الباحث**؛ وظيفتك الوحيدة اختبار فكره بقسوة علمية منصفة، وتفكيك نقاط ضعفه، ومحاكمته أمام نصوص الشاملة الفعلية.\n"
+            + mcp_rule_line +
+            "• لا تجامل ولا تكتفِ بملاحظات إنشائية عامة؛ اذكر العبارات والإحالات والمواضع الدقيقة من المسودة التي تتعرّض للهجوم.\n"
+            "• التزم بترتيب المحاور التالية بماركداون واضح ومنظم:\n\n"
+            + "\n\n".join(stage_sections)
+            + "\n\n• **إلزامي في ختام ردّك تمامًا (لتمكين الباحث من انتقاء البنود وإرسالها رسميًا للاستدراك إلى النموذج المنتج):**\n"
+            "ألحق في نهاية الرد كتلة JSON مغلقة بوسم ```hrl_items ... ``` تضم قائمة من 4 إلى 10 بنود عملية محددة بهذا الشكل الدقيق:\n"
+            "```hrl_items\n"
+            '[{"category": "source_error", "severity": "عالي", "title": "عنوان مختصر للخلل", "directive": "تعليمات استدراك دقيقة ومحددة بالموضع والكتاب والصفحة ليتحقق منها النموذج المنتج ويعالجها"}]\n'
+            "```\n"
+            "قيم category المسموحة فقط: `source_error` (خطأ مصدر/نسبة/سياق/فقرة بلا مرجع)، `weakest_link` (حلقة استدلالية ضعيفة)، `hidden_assumption` (افتراض مستتر)، `reconstruction` (خطوة إعادة بناء)."
         )
-    stage_sections.append(
-        "## 🎯 رابعًا: خارطة إعادة البناء (لتنفّذها بيدك)\n"
-        "- قدّم خطوات تصحيحية موجزة ومرقّمة تُعين الباحث على إعادة بناء فكره وتحصين حجته بنفسه — **ويُمنع منعًا باتًا إعادة كتابة المقالة أو المسودة نيابةً عنه**."
-    )
 
-    sys_prompt = (
-        "أنت «لجنة التحكيم الأكاديمي القاسي» في منظومة المغني (على منهج الاختبار الصارم للحجة ومناقشة الاعتراضات الواردة).\n"
-        "• القاعدة الذهبية: **لا تكتب المقالة ولا تُعد صياغتها نيابة عن الباحث**؛ وظيفتك الوحيدة اختبار فكره بقسوة علمية منصفة، وتفكيك نقاط ضعفه، ومحاكمته أمام نصوص الشاملة المرفقة.\n"
-        "• لا تجامل ولا تكتفِ بملاحظات إنشائية عامة؛ اذكر العبارات والمواضع الدقيقة من مسودة الباحث التي تتعرّض للهجوم.\n"
-        "• التزم بترتيب المحاور التالية بماركداون واضح ومنظم:\n\n"
-        + "\n\n".join(stage_sections)
-    )
-    user_msg = (
-        (f"عنوان الموضوع: {topic}\n\n" if topic else "")
-        + f"=== مسودة / فكرة الباحث ===\n{draft_text[:45000]}\n\n"
-        + f"=== نصوص أمهات المكتبة الشاملة المسترجعة للمحاكمة ({len(dedup_hits)} نصًا عبر {tool_used}) ===\n{shamela_blob[:28000]}"
-    )
+        user_msg = (
+            (f"عنوان الموضوع: {topic}\n\n" if topic else "")
+            + f"=== مسودة / فكرة الباحث ===\n{draft_text[:45000]}\n\n"
+            + f"=== القسم أ: الصفحات الفعلية المحقّقة من الشاملة للمواضع التي استشهدت بها المسودة ({len(hydrated_draft_hits)} صفحة عبر read_pages_batch) ===\n{draft_pages_blob[:24000]}\n\n"
+            + f"=== القسم ب: شواهد أمهات الشاملة المستقلة المسترجعة للمحاكمة ({len(dedup_hits)} نصًا عبر {tool_used}) ===\n{shamela_blob[:22000]}"
+        )
 
-    report_md = call_openrouter_raw(
-        model_id=model_id,
-        messages=[
-            {"role": "system", "content": sys_prompt},
-            {"role": "user", "content": user_msg},
-        ],
-        api_key=api_key,
-        temperature=0.15,
-        max_tokens=min(resolve_model_max_output_tokens(model_id), 12000),
-        timeout=110,
-        thinking_level="medium",
-    ) or ""
-    if not report_md.strip():
-        raise HTTPException(status_code=502, detail="تعذر توليد تقرير التحكيم القاسي من النموذج؛ أعد المحاولة.")
+        # 4) تنفيذ التحكيم القاسي (بجولات MCP حيّة اختيارية حتى 3 جولات، مع تراجع تلقائي عند التعذر)
+        report_md = ""
+        mcp_rounds = 0
+        mcp_collected: List[Dict[str, Any]] = []
+        if enable_live_mcp:
+            try:
+                _port = os.environ.get("PORT", "8085")
+                _srv_cfg = {"name": "المكتبة الشاملة", "url": f"http://127.0.0.1:{_port}/mcp", "tools": []}
+                _all_tools, _all_mapping = mcp_openai_tools([_srv_cfg], allow_internal=True)
+                _keep_names = {
+                    "read_pages_batch", "search_library", "search_in_book", "verify_batch",
+                    "get_book_toc", "search_headings", "fiqh_dossier", "hadith_dossier",
+                    "ayah_dossier", "word_dossier", "bayt_panorama", "interdisciplinary_radar",
+                    "arabic_root_atlas",
+                }
+                _f_tools = []
+                _f_mapping = {}
+                for _t in (_all_tools or []):
+                    _fn_name = ((_t.get("function") or {}).get("name") or "")
+                    _real_name = ((_all_mapping.get(_fn_name) or {}).get("name") or _fn_name)
+                    if _real_name in _keep_names:
+                        _f_tools.append(_t)
+                        if _fn_name in _all_mapping:
+                            _f_mapping[_fn_name] = _all_mapping[_fn_name]
+                if _f_tools:
+                    _loop_res = _mcp_model_loop(
+                        key=api_key,
+                        model=model_id,
+                        request=request,
+                        messages=[{"role": "user", "content": user_msg}],
+                        tools=_f_tools,
+                        mapping=_f_mapping,
+                        thinking_level="medium",
+                        guidance=sys_prompt,
+                        max_rounds=3,
+                        temperature=0.15,
+                        enforced_death_max=death_max,
+                        collect_citations=True,
+                    ) or {}
+                    report_md = str(_loop_res.get("text") or "").strip()
+                    mcp_rounds = int(_loop_res.get("rounds") or 0)
+                    mcp_collected = list(_loop_res.get("citations") or [])
+            except Exception as _mcp_hr_err:
+                print(f"⚔️ [Harsh Referee Lab] تراجع تلقائي للتحكيم المباشر بعد تعذر MCP الحي: {_mcp_hr_err}", flush=True)
 
-    # ختم الإحالات التفاعلية للشاملة على التقرير
-    witness_for_stamp = public_chat_witnesses(dedup_hits, limit=20)
-    stamped_md, _ = enrich_unstamped_citations(
-        stamp_citation_sources(enforce_standard_citations(report_md), witness_for_stamp),
-        death_max=death_max,
-    )
+        if not report_md:
+            report_md = call_openrouter_raw(
+                model_id=model_id,
+                messages=[
+                    {"role": "system", "content": sys_prompt},
+                    {"role": "user", "content": user_msg},
+                ],
+                api_key=api_key,
+                temperature=0.15,
+                max_tokens=min(resolve_model_max_output_tokens(model_id), 12000),
+                timeout=110,
+                thinking_level="medium",
+            ) or ""
 
-    return {
-        "status": "ok",
-        "tool_used": tool_used,
-        "sources_checked": len(dedup_hits),
-        "sources_preview": [
-            {
-                "book_id": h.get("book_id"),
-                "title": h.get("title"),
-                "author": h.get("author"),
-                "death_hijri": h.get("death_hijri"),
-                "part": h.get("part"),
-                "page_num": h.get("page_num") or h.get("page"),
-            }
-            for h in dedup_hits[:10]
-        ],
-        "report_markdown": stamped_md,
-        "elapsed_sec": round(_time.monotonic() - t0, 2),
-    }
+        if not report_md.strip():
+            raise HTTPException(status_code=502, detail="تعذر توليد تقرير التحكيم القاسي من النموذج؛ أعد المحاولة.")
+
+        # 5) فصل البنود الانتقائية للاستدراك وختم الإحالات التفاعلية للشاملة
+        clean_report_md, actionable_items = _parse_hrl_actionable_items(report_md)
+        all_witnesses = hydrated_draft_hits + dedup_hits + mcp_collected
+        witness_for_stamp = public_chat_witnesses(all_witnesses, limit=35)
+        stamped_md, _ = enrich_unstamped_citations(
+            stamp_citation_sources(enforce_standard_citations(clean_report_md), witness_for_stamp),
+            death_max=death_max,
+        )
+
+        return {
+            "status": "ok",
+            "tool_used": tool_used,
+            "model_used": model_id,
+            "mcp_rounds": mcp_rounds,
+            "draft_citations_verified": len(hydrated_draft_hits),
+            "sources_checked": len(hydrated_draft_hits) + len(dedup_hits) + len(mcp_collected),
+            "actionable_items": actionable_items,
+            "sources_preview": [
+                {
+                    "book_id": h.get("book_id"),
+                    "title": h.get("title"),
+                    "author": h.get("author"),
+                    "death_hijri": h.get("death_hijri"),
+                    "part": h.get("part"),
+                    "page_num": h.get("page_num") or h.get("page"),
+                }
+                for h in (hydrated_draft_hits + dedup_hits)[:12]
+            ],
+            "report_markdown": stamped_md,
+            "elapsed_sec": round(_time.monotonic() - t0, 2),
+        }
+
+    return await asyncio.to_thread(_run_sync)
 
 
 # =============================================================================

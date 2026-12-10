@@ -15344,3 +15344,131 @@ html[data-visual-lab="on"] .compare-msg {
   font-size: 14px;
   line-height: 1.9;
 }
+.hrl-link-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 10px;
+  border-radius: 8px;
+  font-size: 12px;
+  background: rgba(15, 118, 110, 0.1);
+  color: #0f766e;
+  border: 1px solid rgba(15, 118, 110, 0.25);
+  width: fit-content;
+}
+.hrl-unlink-btn {
+  border: none;
+  background: transparent;
+  color: inherit;
+  cursor: pointer;
+  font-weight: 700;
+  padding: 0 3px;
+}
+.hrl-stage-mcp {
+  border-color: rgba(15, 118, 110, 0.35);
+  background: rgba(15, 118, 110, 0.08);
+}
+.hrl-checklist-wrap {
+  border: 1px solid rgba(15, 118, 110, 0.3);
+  border-radius: 12px;
+  background: rgba(15, 118, 110, 0.04);
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+.hrl-checklist-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hrl-checklist-sub {
+  display: block;
+  font-size: 12px;
+  color: var(--text-muted, #666);
+  margin-top: 2px;
+}
+.hrl-checklist-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  max-height: 280px;
+  overflow-y: auto;
+  padding-left: 2px;
+}
+.hrl-check-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  padding: 9px 11px;
+  border-radius: 10px;
+  border: 1px solid var(--border-color, #dcd8cf);
+  background: var(--bg-surface, #fff);
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease;
+}
+.hrl-check-item.is-checked {
+  border-color: rgba(15, 118, 110, 0.5);
+  background: rgba(15, 118, 110, 0.06);
+}
+.hrl-check-item input[type="checkbox"] {
+  margin-top: 4px;
+  accent-color: #0f766e;
+  width: 16px;
+  height: 16px;
+  flex-shrink: 0;
+}
+.hrl-check-content {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1;
+}
+.hrl-check-top {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hrl-cat-badge,
+.hrl-sev-badge {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 7px;
+  border-radius: 999px;
+}
+.hrl-cat-badge.is-source { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
+.hrl-cat-badge.is-weak { background: rgba(217, 119, 6, 0.14); color: #b45309; }
+.hrl-cat-badge.is-assump { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.hrl-cat-badge.is-recon { background: rgba(15, 118, 110, 0.14); color: #0f766e; }
+.hrl-sev-badge.is-high { background: rgba(185, 28, 28, 0.12); color: #991b1b; }
+.hrl-sev-badge.is-med { background: rgba(100, 116, 139, 0.14); color: #475569; }
+.hrl-check-title {
+  font-size: 13px;
+  color: var(--text-main, #222);
+}
+.hrl-check-dir {
+  font-size: 12.5px;
+  line-height: 1.65;
+  color: var(--text-muted, #444);
+}
+.hrl-amend-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding-top: 8px;
+  border-top: 1px solid rgba(15, 118, 110, 0.18);
+}
+.hrl-sel-count {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: #0f766e;
+}
+.hrl-amend-btn {
+  font-size: 13px !important;
+  padding: 7px 14px !important;
+}

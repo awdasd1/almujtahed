@@ -4983,6 +4983,64 @@ class McpSearchUpgradeTests(unittest.TestCase):
                      "creed_search", "creed_issue", "lugha_search", "tarikh_search", "fiqh_topic_locations"):
             self.assertIn("death_max", inspect.signature(getattr(ls.LibraryIndex, meth)).parameters)
 
+    def test_harsh_referee_lab_upgrade_hydration_checklist_and_official_amendment_1_15_67(self):
+        """الإصدار 1.15.67: ترقية «مختبر نقد مسودّتك» الشاملة:
+        1) استخلاص إحالات المسودة من HTML (cit-src) لفتحها عبر read_pages_batch + heading_chain.
+        2) استخلاص البنود الانتقائية ```hrl_items ... ``` وحذفها من التقرير المعروض، مع احتياطي ماركداون.
+        3) واجهة اختيار نموذج محكّم مغاير + تفعيل MCP الحي + Checkboxes + إرسال رسمي للاستدراك
+           عبر triggerChatCompletion بوسم isAmendment + riskControl.audit_items + amendmentParentIdx."""
+        from pathlib import Path
+        import server as srv
+
+        # 1) استخلاص إحالات المسودة من وسوم cit-src
+        sample_html = (
+            '<p>جاء في <span class="cit-src" data-book="طبقات فحول الشعراء" data-book-id="2371" '
+            'data-part="1" data-page="137">طبقات فحول الشعراء (1-137)</span> أن طرفة في الطبقة الثانية.</p>'
+        )
+        cits = srv._extract_hrl_draft_citations(sample_html, "طبقات فحول الشعراء (1-137)")
+        self.assertEqual(len(cits), 1)
+        self.assertEqual(cits[0]["book"], 2371)
+        self.assertEqual(cits[0]["part"], "1")
+        self.assertEqual(cits[0]["page_num"], 137)
+
+        # 2) فصل كتلة hrl_items وتنظيف التقرير + الاحتياطي الحتمي
+        raw_md = (
+            "## 📚 ثانيًا: محاكمة مسودّتك أمام نصوص الشاملة\n"
+            "- أخطأت المسودة بجعل طرفة في الطبقة الثانية وهو في الرابعة.\n\n"
+            "```hrl_items\n"
+            '[{"category": "source_error", "severity": "عالي", "title": "خطأ طبقة طرفة", '
+            '"directive": "صحّح طبقة طرفة في طبقات فحول الشعراء (1-137) من الثانية إلى الرابعة."}]\n'
+            "```"
+        )
+        clean_md, items = srv._parse_hrl_actionable_items(raw_md)
+        self.assertNotIn("hrl_items", clean_md)
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["category"], "source_error")
+        self.assertIn("الرابعة", items[0]["directive"])
+
+        # احتياطي عند غياب كتلة JSON
+        _, fallback_items = srv._parse_hrl_actionable_items(
+            "## 📚 ثانيًا: محاكمة مسودّتك أمام نصوص الشاملة\n"
+            "- أخطأت المسودة بجعل طرفة في الطبقة الثانية بدل الرابعة في طبقات فحول الشعراء (1-137).\n"
+        )
+        self.assertEqual(len(fallback_items), 1)
+        self.assertEqual(fallback_items[0]["category"], "source_error")
+
+        # 3) فحص الواجهة في harsh_referee_lab.js
+        root = Path(srv.__file__).resolve().parent
+        hrl_js = (root / "static" / "js" / "harsh_referee_lab.js").read_text(encoding="utf-8")
+        for sym in (
+            "hrlModelSelect",
+            "hrlLiveMcpToggle",
+            "hrlChecklistWrap",
+            "hrlSendOfficialAmendment",
+            "isAmendment: true",
+            "audit_items: selected",
+            "amendmentParentIdx",
+            "draft_html:",
+        ):
+            self.assertIn(sym, hrl_js, f"ينقص رمز الترقية {sym} في harsh_referee_lab.js")
+
 
 if __name__ == "__main__":
     unittest.main()
