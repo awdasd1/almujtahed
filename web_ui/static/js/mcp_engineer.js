@@ -223,7 +223,8 @@
     { id: 8, short: 'المقارنة النقدية' },
     { id: 9, short: 'مسائل البحث' },
     { id: 10, short: 'الإخراج' },
-    { id: 11, short: 'العقد البحثي' },
+    { id: 11, short: 'الضبط النهائي' },
+    { id: 12, short: 'العقد البحثي' },
   ];
 
   const ENGINEER_ARCHITECT_MODELS = [
@@ -316,6 +317,7 @@
         issue_title: '',
         issue_briefing: null,
         output_format: 'footnotes',
+        final_adjustments: '',
       },
     };
   }
@@ -725,20 +727,21 @@
     body.innerHTML = renderWizardStep(st.step);
 
     if (footer) {
-      if (st.step < 11) {
+      if (st.step < 12) {
+        const hasFinalAdj = !!(st.spec.final_adjustments && st.spec.final_adjustments.trim());
         footer.innerHTML = `
           <button type="button" class="btn-secondary-action" onclick="${st.step === 1 ? "mcpEngSwitchMode('select')" : 'mcpEngPrevStep()'}">
             ${st.step === 1 ? 'تغيير النمط ↩' : 'السابق →'}
           </button>
           <div style="display:flex; gap:10px; align-items:center;">
-            <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 10</span>
+            <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 11</span>
             <button type="button" class="btn-primary-gradient" onclick="mcpEngNextStep()">
-              ${st.step === 10 ? 'بناء بطاقة العقد البحثي وفريق MCP ⚡' : '← التالي'}
+              ${st.step === 11 ? (hasFinalAdj ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي وفريق MCP ⚡') : '← التالي'}
             </button>
           </div>`;
       } else {
         footer.innerHTML = `
-          <button type="button" class="btn-secondary-action" onclick="mcpEngPrevStep()">تعديل الإعدادات →</button>
+          <button type="button" class="btn-secondary-action" onclick="mcpEngPrevStep()">تعديل الضبط النهائي →</button>
           <div style="display:flex; gap:10px; flex-wrap:wrap;">
             <button type="button" class="btn-secondary-action" ${st.compiled ? '' : 'disabled'} onclick="mcpEngSaveAndLaunch(false)">💾 حفظ المشروع والفريق فقط</button>
             <button type="button" class="btn-primary-gradient" ${st.compiled ? '' : 'disabled'} onclick="mcpEngSaveAndLaunch(true)">🚀 اعتماد وبدء البحث الآن في المحادثة</button>
@@ -1269,9 +1272,47 @@
         </div>`;
     }
 
-    // Step 11 — بطاقة العقد البحثي
+    if (step === 11) {
+      const faVal = String(sp.final_adjustments || '');
+      const quickTemplates = [
+        { icon: '📚', label: 'إضافة كتب محددة', text: 'أضف الكتب التالية من الشاملة إلى الوكيل المختص: ' },
+        { icon: '✏️', label: 'تعديل توجيه المدير/وكيل', text: 'عدّل توجيه المدير ليلتزم بالتالي: ' },
+        { icon: '➕', label: 'إضافة وكيل تخصصي', text: 'أضف وكيلًا تخصصيًا إضافيًا لمهمة: ' },
+        { icon: '🔁', label: 'تعديل الجولات والشواهد', text: 'زِد عدد الجولات والشواهد في وكيل: ' },
+        { icon: '🛡️', label: 'احترازات وضوابط منهجية', text: 'التزم بالاحترازات المنهجية التالية: ' },
+        { icon: '➖', label: 'حذف/تقليص عنصر', text: 'احذف أو استبعد من الفريق/الكتب ما يلي: ' },
+      ];
+      return `
+        <div class="mcpe-step-head">
+          <h4>🎯 الضبط النهائي للمشروع (اختياري)</h4>
+          <p><strong>هل لديك أي إضافة أو تعليق أو طلب للضبط النهائي للمشروع؟</strong></p>
+        </div>
+        <div class="mcpe-final-box">
+          <p class="mcpe-final-lead">
+            اكتب ما تريده بصياغتك الحرة — سيفهم <strong>مهندس المشروع</strong> مرادك بدقة تامة ويدرجه تلقائيًا في موضعه المناسب داخل المشروع:
+            سواء بتعديل توجيه المدير أو وكيل معيّن، أو إضافة كتب محددة من الشاملة أو حذفها، أو إضافة وكيل جديد أو حذف وكيل، أو زيادة/إنقاص الجولات والشواهد، أو ضبط شروط التحرير والاحترازات.
+          </p>
+          <div class="mcpe-final-chips">
+            ${quickTemplates.map((qt, i) => `
+              <button type="button" class="mcpe-final-chip" onclick="mcpEngAppendFinalHint(${i})">
+                <span>${qt.icon}</span><span>${esc(qt.label)}</span>
+              </button>
+            `).join('')}
+          </div>
+          <textarea id="mcpeFinalAdjustmentsInput" class="mcpe-final-textarea" rows="6"
+            oninput="mcpEngSetFinalAdjustments(this.value)"
+            placeholder="مثال:&#10;- أضف كتاب «المغني لابن قدامة» و«المجموع للنووي» لوكلاء الفقه.&#10;- عدّل توجيه المدير ليبدأ بتحرير محل النزاع ثم أقوال المتقدمين قبل المتأخرين، ولا يطيل في التراجم.&#10;- أضف وكيلًا مختصًا بمقاصد الشريعة بـ 4 جولات، واحذف وكيل المذهب الظاهري.&#10;(اتركه فارغًا إن لم تكن لديك إضافات)">${esc(faVal)}</textarea>
+          <div class="mcpe-final-foot">
+            <span>💡 يمكنك أيضًا العودة لتعديل هذا الضبط أو إضافة تعديلات أخرى بعد معاينة بطاقة العقد البحثي.</span>
+            ${faVal.trim() ? `<button type="button" class="mcpe-link-btn" onclick="mcpEngClearFinalAdjustments()">مسح النص</button>` : ''}
+          </div>
+        </div>`;
+    }
+
+    // Step 12 — بطاقة العقد البحثي
     if (st.compileBusy) {
-      return `<div class="mcpe-loading-center">⚙️ جارٍ تجميع فريق MCP المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…</div>`;
+      const hasAdj = !!(st.spec.final_adjustments && st.spec.final_adjustments.trim());
+      return `<div class="mcpe-loading-center">⚙️ ${hasAdj ? 'جارٍ تحليل طلب الضبط النهائي وإدراجه في مواضعه داخل المشروع وتجميع فريق MCP…' : 'جارٍ تجميع فريق MCP المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…'}</div>`;
     }
     if (!st.compiled) {
       return `<div class="mcpe-loading-center">اضغط «بناء العقد» للمعاينة.</div>`;
@@ -1310,6 +1351,23 @@
           <div><strong>📐 المقارنة المرجعية (القدوة):</strong> ${esc(_summarizeRefBench(cs.reference_benchmark || st.spec.reference_benchmark))}</div>
           <div><strong>⚖️ المقارنة النقدية (بعد البحث):</strong> ${esc(_summarizeCritComp(cs.critical_comparison || st.spec.critical_comparison))}</div>
         </div>
+
+        ${Array.isArray(cs.final_adjustments_applied) && cs.final_adjustments_applied.length ? `
+          <div class="mcpe-final-applied-card">
+            <div class="mcpe-final-applied-head">
+              <strong>✅ تعديلات الضبط النهائي التي أدرجها مهندس المشروع</strong>
+              <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngJumpStep(11)">✏️ تعديل الضبط</button>
+            </div>
+            <ul>
+              ${cs.final_adjustments_applied.map(b => `<li>${esc(b)}</li>`).join('')}
+            </ul>
+          </div>
+        ` : `
+          <div class="mcpe-final-refine-bar">
+            <span>🎯 هل لديك إضافة أو تعليق أو طلب ضبط نهائي على هذا العقد (تعديل توجيه، إضافة/حذف كتب أو وكلاء…)؟</span>
+            <button type="button" class="mcpe-mini-edit-btn" onclick="mcpEngJumpStep(11)">+ إضافة ضبط نهائي</button>
+          </div>
+        `}
 
         ${(() => {
           const allAgents = (st.compiled.agent_group && Array.isArray(st.compiled.agent_group.agents))
@@ -1880,13 +1938,42 @@
   window.openManuscriptsArchitect = openManuscriptsArchitect;
   window.mcpEngApplyPreset = applyPreset;
   window.mcpEngSwitchMode = function (m) { st.mode = m; if (m === 'custom' && st.step < 1) st.step = 1; renderMcpEngineer(); };
-  window.mcpEngJumpStep = function (n) { st.step = n; if (n === 11) compileContractNow(); else renderMcpEngineer(); };
+  window.mcpEngJumpStep = function (n) { st.step = n; if (n === 12) compileContractNow(); else renderMcpEngineer(); };
   window.mcpEngPrevStep = function () { if (st.step > 1) { st.step--; renderMcpEngineer(); } };
   window.mcpEngNextStep = function () {
-    if (st.step < 10) { st.step++; renderMcpEngineer(); }
-    else { st.step = 11; compileContractNow(); }
+    if (st.step < 11) { st.step++; renderMcpEngineer(); }
+    else { st.step = 12; compileContractNow(); }
   };
-  window.mcpEngGoToContract = function () { st.mode = 'custom'; st.step = 11; compileContractNow(); };
+  window.mcpEngGoToContract = function () { st.mode = 'custom'; st.step = 11; renderMcpEngineer(); };
+  window.mcpEngSetFinalAdjustments = function (v) {
+    st.spec.final_adjustments = String(v || '');
+    const btn = document.querySelector('#mcpEngineerFooter .btn-primary-gradient');
+    if (btn && st.step === 11) {
+      btn.textContent = st.spec.final_adjustments.trim() ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي وفريق MCP ⚡';
+    }
+  };
+  window.mcpEngClearFinalAdjustments = function () {
+    st.spec.final_adjustments = '';
+    renderMcpEngineer();
+  };
+  window.mcpEngAppendFinalHint = function (idx) {
+    const hints = [
+      'أضف الكتب التالية من الشاملة إلى الوكيل المختص: ',
+      'عدّل توجيه المدير ليلتزم بالتالي: ',
+      'أضف وكيلًا تخصصيًا إضافيًا لمهمة: ',
+      'زِد عدد الجولات والشواهد في وكيل: ',
+      'التزم بالاحترازات المنهجية التالية: ',
+      'احذف أو استبعد من الفريق/الكتب ما يلي: ',
+    ];
+    const h = hints[idx] || '';
+    const cur = String(st.spec.final_adjustments || '').trim();
+    st.spec.final_adjustments = cur ? `${cur}\n- ${h}` : `- ${h}`;
+    renderMcpEngineer();
+    setTimeout(() => {
+      const ta = document.getElementById('mcpeFinalAdjustmentsInput');
+      if (ta) { ta.focus(); ta.setSelectionRange(ta.value.length, ta.value.length); }
+    }, 20);
+  };
   window.mcpEngOpenSpecInWizard = function () { st.mode = 'custom'; st.step = 1; renderMcpEngineer(); };
   window.mcpEngToggleAutoBench = function () { st.autoBenchOpen = !st.autoBenchOpen; renderMcpEngineer(); };
   window.mcpEngSetAutoBenchTab = function (t) { st.autoBenchTarget = t; renderMcpEngineer(); };

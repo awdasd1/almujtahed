@@ -50444,6 +50444,326 @@ def _mcp_engineer_madhhab_prompt(madhhab_ar: str, base_desc: str, death_max: Opt
     )
 
 
+def _apply_mcp_engineer_final_adjustments(
+    final_adjustments: str,
+    proj_title: str,
+    director_agent: Dict[str, Any],
+    tools_manager_agent: Dict[str, Any],
+    workers: List[Dict[str, Any]],
+    ref_benchmark_agent: Dict[str, Any],
+    crit_compare_agent: Dict[str, Any],
+    *,
+    spec: Dict[str, Any],
+    pace: str,
+    depth: str,
+    death_max: Optional[int],
+    ts_id: int,
+    citation_rule: str,
+    death_rule: str,
+    api_key: str,
+    engineer_model_used: str,
+) -> Tuple[str, List[str]]:
+    """مهندس الضبط النهائي الذكي (v1.15.49):
+    يقرأ طلب الباحث الحرّ في الخطوة الأخيرة ويفهمه بدقة تامة ثم يطبّقه في الموضع المناسب داخل المشروع:
+    تعديل توجيه المدير أو وكيل معيّن، إضافة كتب محقّقة من الشاملة أو إزالتها، إضافة وكيل جديد أو حذف وكيل،
+    زيادة أو إنقاص الجولات والشواهد، أو ضبط عنوان المشروع واحترازاته المنهجية."""
+    req_txt = str(final_adjustments or "").strip()
+    if not req_txt:
+        return proj_title, []
+
+    applied: List[str] = []
+
+    def _append_prompt(agent: Dict[str, Any], note: str) -> None:
+        n = str(note or "").strip()
+        if not n or not isinstance(agent, dict):
+            return
+        base_p = str(agent.get("system_prompt") or agent.get("systemPrompt") or "").strip()
+        block = f"\n\n📌 ضبط الباحث النهائي (ملزم):\n{n}"
+        updated = (base_p + block).strip()
+        agent["system_prompt"] = updated
+        agent["systemPrompt"] = updated
+
+    def _resolve_books(titles_in: List[str]) -> List[str]:
+        clean_in = [str(x).strip() for x in (titles_in or []) if str(x).strip()]
+        if not clean_in:
+            return []
+        matched = _mcp_engineer_match_shamela_titles([{"title": t} for t in clean_in], issue_title=str(spec.get("issue_title") or ""))
+        out_t: List[str] = []
+        for m in (matched or []):
+            t = str(m.get("title") or "").strip()
+            if t and t not in out_t:
+                out_t.append(t)
+        return out_t
+
+    def _add_books_to(agent: Dict[str, Any], new_titles: List[str]) -> List[str]:
+        if not isinstance(agent, dict) or not new_titles:
+            return []
+        cur = list(agent.get("books") or agent.get("booksScope") or [])
+        added_here: List[str] = []
+        for t in new_titles:
+            if t not in cur:
+                cur.append(t)
+                added_here.append(t)
+        agent["books"] = cur
+        agent["booksScope"] = list(cur)
+        return added_here
+
+    def _remove_books_from(agent: Dict[str, Any], kws: List[str]) -> List[str]:
+        clean_k = [_fold_book_text(k) for k in (kws or []) if str(k).strip()]
+        if not isinstance(agent, dict) or not clean_k:
+            return []
+        cur = list(agent.get("books") or agent.get("booksScope") or [])
+        kept: List[str] = []
+        removed: List[str] = []
+        for b in cur:
+            bf = _fold_book_text(b)
+            if any(k in bf for k in clean_k):
+                removed.append(b)
+            else:
+                kept.append(b)
+        if removed:
+            agent["books"] = kept
+            agent["booksScope"] = list(kept)
+        return removed
+
+    plan: Optional[Dict[str, Any]] = None
+    if api_key:
+        agents_snapshot = [
+            {
+                "agent_index": idx,
+                "name": w.get("name", ""),
+                "desc": w.get("desc", ""),
+                "rounds": w.get("max_rounds", 3),
+                "extract_count": w.get("extract_count", 30),
+                "books_count": len(w.get("books") or []),
+                "sample_books": (w.get("books") or [])[:12],
+            }
+            for idx, w in enumerate(workers)
+        ]
+        sys_p = (
+            "أنت «مهندس المشروع النهائي» داخل منظومة المغني للبحوث العلمية.\n"
+            "لديك مشروع بحثي مُجمّع بالفعل (مدير + مدير أدوات + وكلاء تخصصيون + وكيلا مقارنة)، وطلب الباحث في الخطوة الأخيرة إضافة/تعديلًا/ضبطًا نهائيًا.\n"
+            "مهمتك: فهم مراد الباحث بدقة تامة وترجمته إلى خطة تعديل JSON منظمة تُطبّق في الموضع الأنسب داخل المشروع (تعديل التوجيه، إضافة/حذف كتب، إضافة/حذف وكلاء، تعديل الجولات/الشواهد، تغيير العنوان…).\n"
+            "أخرج JSON صالحًا حصريًا بلا أي نص قبله أو بعده وفق المفاتيح التالية:\n"
+            "{\n"
+            '  "summary_bullets": ["نقطة موجزة بالعربية تصف كل تعديل طُبّق بدقة"],\n'
+            '  "title_override": "",\n'
+            '  "director_prompt_append": "",\n'
+            '  "tools_manager_prompt_append": "",\n'
+            '  "ref_benchmark_prompt_append": "",\n'
+            '  "crit_compare_prompt_append": "",\n'
+            '  "agent_updates": [\n'
+            '    {"agent_index": 0, "name": "", "prompt_append": "", "add_book_titles": [], "remove_book_keywords": [], "rounds": null, "extract_count": null, "enabled": true}\n'
+            "  ],\n"
+            '  "remove_agent_indices": [],\n'
+            '  "add_agents": [\n'
+            '    {"name": "", "desc": "", "system_prompt": "", "book_titles": [], "rounds": 3, "extract_count": 30}\n'
+            "  ],\n"
+            '  "global_add_book_titles": [],\n'
+            '  "global_remove_book_keywords": []\n'
+            "}\n"
+            "ضوابط: لا تُعدّل ما لم يطلبه الباحث، وضَع كل طلب في موضعه العلمي الدقيق (التوجيه العام والمنهجية والإخراج عند المدير؛ الكتب أو التخصصات عند الوكيل المختص أو عبر وكيل جديد إن كان الفن غير ممثّل)."
+        )
+        usr_p = json.dumps({
+            "project_title": proj_title,
+            "research_type": spec.get("research_type"),
+            "depth": depth,
+            "death_max": death_max,
+            "allow_tarjih": spec.get("allow_tarjih"),
+            "output_format": spec.get("output_format"),
+            "workers": agents_snapshot,
+            "researcher_final_request": req_txt,
+        }, ensure_ascii=False)
+
+        cand_models = []
+        for m_id in ("google/gemini-4-neon", normalize_model_id(engineer_model_used), "google/gemini-3.8-flash"):
+            if m_id and "/" in m_id and m_id not in cand_models:
+                cand_models.append(m_id)
+        for m_id in cand_models:
+            try:
+                raw = call_openrouter_raw(
+                    model_id=m_id,
+                    messages=[{"role": "system", "content": sys_p}, {"role": "user", "content": usr_p}],
+                    api_key=api_key,
+                    temperature=0.1,
+                    max_tokens=4096,
+                    timeout=90,
+                    thinking_level="low",
+                )
+                if raw:
+                    m_json = re.search(r"\{[\s\S]*\}", raw)
+                    if m_json:
+                        parsed = json.loads(m_json.group(0))
+                        if isinstance(parsed, dict):
+                            plan = parsed
+                            break
+            except Exception as exc:
+                print(f"⚠️ [MCP Engineer FinalAdjust] تعذر {m_id}: {exc}", flush=True)
+                continue
+
+    if not isinstance(plan, dict):
+        # احتياطي مضمون دون إنترنت أو مفتاح: دمج طلب الباحث مباشرةً في توجيه المدير والوكلاء
+        _append_prompt(director_agent, req_txt)
+        for w in workers:
+            _append_prompt(w, req_txt)
+        applied.append("أُدرج طلب الضبط النهائي حرفيًا في توجيه المدير والوكلاء التخصصيين.")
+        return proj_title, applied
+
+    # 1) تعديل عنوان المشروع إن طُلب
+    t_ov = str(plan.get("title_override") or "").strip()
+    if t_ov:
+        proj_title = t_ov
+        applied.append(f"عُدّل عنوان المشروع إلى: «{proj_title}».")
+
+    # 2) تعديل توجيهات المدير ومدير الأدوات ووكيلي المقارنة
+    if str(plan.get("director_prompt_append") or "").strip():
+        _append_prompt(director_agent, plan["director_prompt_append"])
+    if str(plan.get("tools_manager_prompt_append") or "").strip():
+        _append_prompt(tools_manager_agent, plan["tools_manager_prompt_append"])
+    if str(plan.get("ref_benchmark_prompt_append") or "").strip():
+        _append_prompt(ref_benchmark_agent, plan["ref_benchmark_prompt_append"])
+    if str(plan.get("crit_compare_prompt_append") or "").strip():
+        _append_prompt(crit_compare_agent, plan["crit_compare_prompt_append"])
+
+    # 3) إضافة / إزالة كتب على مستوى الفريق كله
+    glob_add = _resolve_books(plan.get("global_add_book_titles") or [])
+    if glob_add:
+        _add_books_to(tools_manager_agent, glob_add)
+        for w in workers:
+            _add_books_to(w, glob_add)
+        applied.append(f"أُضيفت كتب محقّقة من الشاملة للفريق: {'، '.join(glob_add[:6])}.")
+    glob_rm = [str(x).strip() for x in (plan.get("global_remove_book_keywords") or []) if str(x).strip()]
+    if glob_rm:
+        rm_all: List[str] = []
+        rm_all.extend(_remove_books_from(tools_manager_agent, glob_rm))
+        for w in workers:
+            rm_all.extend(_remove_books_from(w, glob_rm))
+        if rm_all:
+            applied.append(f"أُزيلت {len(set(rm_all))} عناوين كتب وفق طلب الباحث.")
+
+    # 4) تعديلات الوكلاء التخصصيين المحدّدين
+    for upd in (plan.get("agent_updates") or []):
+        if not isinstance(upd, dict):
+            continue
+        try:
+            a_idx = int(upd.get("agent_index"))
+        except Exception:
+            continue
+        if not (0 <= a_idx < len(workers)):
+            continue
+        w = workers[a_idx]
+        if str(upd.get("name") or "").strip():
+            w["name"] = str(upd["name"]).strip()
+        if str(upd.get("prompt_append") or "").strip():
+            _append_prompt(w, upd["prompt_append"])
+        w_add = _resolve_books(upd.get("add_book_titles") or [])
+        if w_add:
+            _add_books_to(w, w_add)
+            _add_books_to(tools_manager_agent, w_add)
+        w_rm = [str(x).strip() for x in (upd.get("remove_book_keywords") or []) if str(x).strip()]
+        if w_rm:
+            _remove_books_from(w, w_rm)
+        if upd.get("rounds") not in (None, ""):
+            try:
+                rn = max(1, min(9, int(upd["rounds"])))
+                w["max_rounds"] = rn
+                w["user_max_rounds"] = rn
+            except Exception:
+                pass
+        if upd.get("extract_count") not in (None, ""):
+            try:
+                ec = max(0, min(500, int(upd["extract_count"])))
+                w["extract_count"] = ec
+                w["top_k"] = ec
+                w["topK"] = ec
+            except Exception:
+                pass
+        if isinstance(upd.get("enabled"), bool):
+            w["enabled"] = upd["enabled"]
+            w["active"] = upd["enabled"]
+
+    # 5) حذف وكلاء غير مرغوب فيهم (مع الحفاظ على وكيل واحد على الأقل)
+    rm_idxs = sorted(
+        {int(i) for i in (plan.get("remove_agent_indices") or []) if str(i).lstrip("-").isdigit()},
+        reverse=True,
+    )
+    for r_idx in rm_idxs:
+        if 0 <= r_idx < len(workers) and len(workers) > 1:
+            workers.pop(r_idx)
+
+    # 6) إضافة وكلاء جدد مقترحين وفق طلب الباحث
+    for n_idx, na in enumerate(plan.get("add_agents") or []):
+        if not isinstance(na, dict):
+            continue
+        nm = str(na.get("name") or "").strip()
+        if not nm:
+            continue
+        prof = _mcp_engineer_role_profile("specialist", pace, depth)
+        n_books = _resolve_books(na.get("book_titles") or [])
+        if not n_books:
+            n_books = _mcp_engineer_pick_books(
+                str(spec.get("research_type") or "fiqh"),
+                death_max=death_max,
+                time_scope=str(spec.get("time_scope") or "heritage_1000"),
+                limit=10,
+                extra_keywords=[nm, str(na.get("desc") or "")],
+            )
+        try:
+            rn = max(1, min(9, int(na.get("rounds") or prof["rounds"])))
+        except Exception:
+            rn = prof["rounds"]
+        try:
+            ec = max(0, min(500, int(na.get("extract_count") or prof["extract_count"])))
+        except Exception:
+            ec = prof["extract_count"]
+        p_txt = str(na.get("system_prompt") or f"أنت «{nm}»: {na.get('desc') or ''}").strip()
+        if citation_rule[:25] not in p_txt:
+            p_txt += f"\n• ضابط التوثيق: {citation_rule}{death_rule}"
+        workers.append({
+            "id": f"custom_final_{n_idx}_{ts_id}",
+            "name": nm,
+            "desc": str(na.get("desc") or f"وكيل تخصصي أضيف في الضبط النهائي: {nm}"),
+            "model": prof["model"],
+            "role": "",
+            "is_director": False,
+            "kind": "",
+            "use_mcp": True,
+            "enabled": True,
+            "active": True,
+            "thinking": prof["thinking"],
+            "extract_count": ec,
+            "top_k": ec,
+            "topK": ec,
+            "pool_size": prof["pool_size"],
+            "poolSize": prof["pool_size"],
+            "search_mode": "keyword",
+            "use_hybrid": True,
+            "temp": 0.2,
+            "max_tokens": 8192,
+            "maxTokens": 8192,
+            "context_tokens": 1048576,
+            "max_rounds": rn,
+            "user_max_rounds": rn,
+            "books": n_books,
+            "booksScope": list(n_books),
+            "system_prompt": p_txt,
+            "systemPrompt": p_txt,
+        })
+        _add_books_to(tools_manager_agent, n_books)
+
+    # ضمان إدراج ملخص طلب الباحث في توجيه المدير إن لم يضف النموذج شيئًا للمدير ولا للوكلاء
+    plan_bullets = [str(x).strip() for x in (plan.get("summary_bullets") or []) if str(x).strip()]
+    if plan_bullets:
+        for b in plan_bullets:
+            if b not in applied:
+                applied.append(b)
+    if not applied:
+        _append_prompt(director_agent, req_txt)
+        applied.append("أُدرج طلب الضبط النهائي في توجيه مدير المشروع.")
+
+    return proj_title, applied
+
+
 @app.post("/api/projects/mcp-engineer/compile")
 async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     """مُجمّع فريق MCP الذكي (Dynamic MCP Team Compiler):
@@ -51085,11 +51405,39 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         },
     }
 
+    # 7) تطبيق الضبط النهائي الحرّ للباحث عبر مهندس المشروع الذكي في مواضعه الدقيقة (v1.15.49)
+    final_adjustments = str(spec.get("final_adjustments") or "").strip()
+    final_adjustments_applied: List[str] = []
+    if final_adjustments:
+        _eng_key = owner_openrouter_key(request)
+        proj_title, final_adjustments_applied = await asyncio.to_thread(
+            _apply_mcp_engineer_final_adjustments,
+            final_adjustments,
+            proj_title,
+            director_agent,
+            tools_manager_agent,
+            workers,
+            ref_benchmark_agent,
+            crit_compare_agent,
+            spec=spec,
+            pace=pace,
+            depth=depth,
+            death_max=death_max,
+            ts_id=ts_id,
+            citation_rule=citation_rule,
+            death_rule=death_rule,
+            api_key=_eng_key or "",
+            engineer_model_used=engineer_model_used,
+        )
+        director_prompt = str(director_agent.get("system_prompt") or director_prompt)
+
     full_agents_list = [director_agent, tools_manager_agent] + workers + [ref_benchmark_agent, crit_compare_agent]
 
     full_contract = {
         "title": proj_title,
         "engineer_model": engineer_model_used,
+        "final_adjustments": final_adjustments,
+        "final_adjustments_applied": final_adjustments_applied,
         "research_type": rtype,
         "research_type_ar": rtype_ar,
         "research_type_custom": rtype_custom,
@@ -51217,6 +51565,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "project": project_obj,
         "contract_summary": {
             "title": proj_title,
+            "final_adjustments": final_adjustments,
+            "final_adjustments_applied": final_adjustments_applied,
             "research_type_ar": rtype_ar,
         "death_min": death_min,
         "death_max": death_max,
