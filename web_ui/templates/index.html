@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.54">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.55">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.54 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.55 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -873,31 +873,17 @@
         <section class="tab-pane active" id="paneProjects">
             <div class="projects-container">
 
-                <!-- ترويسة بوابة مهندس المشاريع الموحّدة (1.10.995) -->
-                <div class="search-hero">
-                    <div
-                        style="display: flex; align-items: center; justify-content: center; gap: 8px; margin-bottom: 6px;">
-                        <span class="badge-subtab-pill"
-                            style="background: rgba(180, 83, 9, 0.12); color: var(--accent-clay); font-weight: 700; font-size: 13px;">البوابة الموحّدة لمنظومة المغني عبر MCP</span>
-                    </div>
-                    <h2>مهندس المشاريع البحثية والمخطوطات</h2>
-                    <p>نقطة الانطلاق الواحدة للباحث: اختر مسارك ليُفصّل المهندس الفريق والمصادر والضوابط تلقائيًا بلا تشتّت</p>
+                <!-- ترويسة بوابة مهندس المشاريع الموحّدة -->
+                <div class="projects-gateway-hero">
+                    <h2 class="projects-gateway-title">مهندس المشاريع البحثية والمخطوطات</h2>
 
-                    <!-- بطاقات المسارات الثلاثة الموحّدة -->
+                    <!-- بطاقتا المسارين الموحّدين -->
                     <div class="projects-gateway-grid">
                         <div class="gateway-pillar-card is-primary" onclick="openMcpResearchEngineer('select')">
                             <div class="gateway-pillar-icon">⚡</div>
                             <h3>هندسة الأبحاث الجديدة</h3>
                             <p>مسار «آلي» حواري أو «مخصّص» عبر لوحات ذكية (الفن، الزمن، السعة، التصنيف الذكي، العلوم المساعدة، الترجيح، المقارنات، المسألة، الإخراج، الضبط النهائي) مع بناء فريق البحث تلقائيًا.</p>
                             <span class="gateway-pillar-cta">ابدأ هندسة بحث جديد ←</span>
-                        </div>
-
-                        <div class="gateway-pillar-card" onclick="openLegacyResearchArchitect()">
-                            <span class="gateway-pillar-badge">المسار الحالي</span>
-                            <div class="gateway-pillar-icon">🧭</div>
-                            <h3>هندسة الأبحاث (الحالية)</h3>
-                            <p>الاستوديو الحواري القائم لتخطيط المشاريع البحثية وكروت الوكلاء والمقارنات كما هو معتاد دون تغيير.</p>
-                            <span class="gateway-pillar-cta">فتح هندسة الأبحاث الحالية ←</span>
                         </div>
 
                         <div class="gateway-pillar-card" onclick="openManuscriptEngineer()">
@@ -996,16 +982,6 @@
 
                         <!-- 3. شريط أزرار إجراءات المشروع بعرض كامل وأفقي مرتب -->
                         <div class="project-workspace-actions">
-                            <button type="button" class="btn-secondary-action"
-                                onclick="openProjectPlanningModal(activeProjectId)"
-                                title="استشارة ومحاورة كبير المهندسين المعماريين لتطوير هذا المشروع">
-                                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor"
-                                    stroke-width="2">
-                                    <circle cx="12" cy="12" r="10" />
-                                    <polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76" />
-                                </svg>
-                                <span>حوار مهندس المشروع 🧭</span>
-                            </button>
                             <button type="button" class="btn-secondary-action" onclick="resetCurrentProjectCards()"
                                 id="btnResetProjectCards"
                                 title="مسح وتفريغ كروت المشروع المخصصة لتحديثها فورياً بالخطة الجديدة أو البدء من جديد">
@@ -8144,10 +8120,10 @@
     <script src="/static/js/providers.js?v=1.10.983"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
-    <script src="/static/js/projects.js?v=1.15.50"></script>
-    <script src="/static/js/mcp_engineer.js?v=1.15.53"></script>
-    <script src="/static/js/manuscript_engineer.js?v=1.15.53"></script>
-    <script src="/static/js/manuscripts.js?v=1.10.983"></script>
+    <script src="/static/js/projects.js?v=1.15.55"></script>
+    <script src="/static/js/mcp_engineer.js?v=1.15.55"></script>
+    <script src="/static/js/manuscript_engineer.js?v=1.15.55"></script>
+    <script src="/static/js/manuscripts.js?v=1.15.55"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>
     <script src="/static/js/archive.js?v=1.10.983"></script>
     <script src="/static/js/compare.js?v=1.15.50"></script>

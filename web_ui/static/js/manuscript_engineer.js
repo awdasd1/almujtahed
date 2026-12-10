@@ -125,7 +125,6 @@
         footer.innerHTML = `
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn-secondary-action" onclick="${st.step === 1 ? 'closeManuscriptEngineer()' : 'msEngPrev()'}">${st.step === 1 ? 'إلغاء' : '→ السابق'}</button>
-            ${st.step === 1 ? `<button type="button" class="btn-secondary-action" onclick="closeManuscriptEngineer(); openLegacyManuscriptsChat();" title="الاستوديو الحواري القديم">الوضع الحواري القديم</button>` : ''}
           </div>
           <div style="display:flex; gap:8px; flex-wrap:wrap;">
             <button type="button" class="btn-primary-action" id="msEngNextBtn" onclick="msEngNext()">

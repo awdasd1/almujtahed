@@ -2605,11 +2605,10 @@ function msSyncGroupFromEditor(scrollY) {
 // لا مهندس ثانٍ هنا؛ المهندس نفسه يسأل أولًا عن نوع المشروع، فإذا اختير
 // تحقيق مخطوط تحوّل توجيهه الخادمي (domain=manuscripts) واعتماده هنا.
 function msArchitectOpen() {
-  window.__architectPresetKind = 'manuscripts';
-  if (typeof openProjectPlanningModal === 'function') {
-    openProjectPlanningModal('new');
+  if (typeof window.openManuscriptEngineer === 'function') {
+    window.openManuscriptEngineer();
   } else {
-    msToast('مهندس المشاريع غير محمّل — أعد تحميل الصفحة');
+    msToast('مهندس المخطوطات غير محمّل — أعد تحميل الصفحة');
   }
 }
 window.msArchitectOpen = msArchitectOpen;

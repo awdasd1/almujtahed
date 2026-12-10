@@ -199,7 +199,7 @@ async function restoreLastProject() {
     else projectsList.unshift(project);
     safeSaveProjectsLocalStorage();
     renderProjectsList();
-    if (typeof openProjectPlanningModal === 'function') openProjectPlanningModal(project.id);
+    if (typeof openProjectWorkspace === 'function') openProjectWorkspace(project.id);
     if (typeof showToast === 'function') showToast('تم استرجاع آخر مشروع محفوظ');
   } catch (err) {
     if (typeof showToast === 'function') showToast(err.message || 'تعذر استرجاع المشروع');
@@ -268,9 +268,9 @@ function renderProjectsList(filtered = null) {
       <div class="projects-empty-state">
         <div class="empty-icon">📂</div>
         <h3>لا توجد مشاريع بحثية حالياً</h3>
-        <p>ابدأ بهندسة مشروعك البحثي التراثي الأول بالنقر على «تخطيط وهندسة المشروع» لتوليد الخطة القياسية المتكاملة.</p>
-        <button type="button" class="btn-primary-gradient" onclick="openProjectPlanningModal('new')">
-          <span>تخطيط وهندسة المشروع</span>
+        <p>ابدأ بهندسة مشروعك البحثي التراثي الأول عبر مهندس الأبحاث لتوليد الفريق والمصادر والعقد البحثي المتكامل.</p>
+        <button type="button" class="btn-primary-gradient" onclick="openMcpResearchEngineer('select')">
+          <span>ابدأ هندسة بحث جديد</span>
         </button>
       </div>
     `;

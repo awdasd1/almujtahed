@@ -369,12 +369,7 @@
   }
 
   function openLegacyResearchArchitect() {
-    if (typeof openProjectPlanningModal === 'function') {
-      openProjectPlanningModal('new');
-      setTimeout(() => {
-        if (typeof chooseArchitectProjectKind === 'function') chooseArchitectProjectKind('research');
-      }, 60);
-    }
+    openMcpResearchEngineer('select');
   }
 
   function openManuscriptsArchitect() {

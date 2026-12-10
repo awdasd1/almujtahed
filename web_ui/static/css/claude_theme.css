@@ -13112,14 +13112,26 @@ html[data-visual-lab="on"] .compare-msg {
 }
 
 /* =========================================================================
-   بوابة مهندس المشاريع الموحّدة + نافذة مهندس الأبحاث الجديدة MCP (1.10.995)
+   بوابة مهندس المشاريع الموحّدة + نافذة مهندس الأبحاث الجديدة
    ========================================================================= */
+.projects-gateway-hero {
+  text-align: center;
+  margin-bottom: 6px;
+}
+.projects-gateway-title {
+  font-family: var(--font-amiri);
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink-deep, var(--text-main));
+  margin: 0 0 12px;
+  line-height: 1.35;
+}
 .projects-gateway-grid {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 14px;
-  margin: 18px auto 6px;
-  max-width: 1080px;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  margin: 12px auto 6px;
+  max-width: 840px;
   text-align: right;
 }
 .gateway-pillar-card {
