@@ -5285,6 +5285,8 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("Object.assign({ animation: false }, option)", sc_js)
         self.assertIn("el.setAttribute('dir', 'ltr')", sc_js)
         self.assertIn("inst.setOption({ animation: false })", sc_js)
+        # 19) التحقق من تطابق حاوية «هندسة المخطوطات» مع حاوية «هندسة الأبحاث الجديدة» (v1.15.92)
+        self.assertIn('<div class="gateway-pillar-card is-primary" onclick="openManuscriptEngineer()">', idx_html)
 
 
 if __name__ == "__main__":
