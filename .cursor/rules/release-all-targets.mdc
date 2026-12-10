@@ -1,0 +1,36 @@
+---
+description: قاعدة دائمة: أي تعديل في المغني يُطبَّق ويُحدَّث على جميع النسخ الأربع (السحابي، جيت هب، ويندوز، ماك) وتُرفع النسخ للموقع الرسمي ليحملها المستخدمون
+alwaysApply: true
+---
+
+# قاعدة النشر والمزامنة الشاملة للنسخ الأربع + الموقع الرسمي (قاعدة دائمة)
+
+عند إكمال **أي** تعديل أو إصلاح أو ميزة جديدة في مستودع «المغني»، لا يُعَدّ العمل مكتملًا بالاكتفاء بتحديث نسخة واحدة أو الدفع إلى GitHub وحده؛ بل **يجب** تطبيقه ومزامنته على جميع الجهات الخمس الآتية دون استثناء:
+
+1. **جيت هب (`origin/main`):**
+   - تحديث `changes.md` و`web_ui/templates/index.html` و`web_ui/templates/auth.html` برقم الإصدار الجديد `1.X.Y (نسخة تجريبية)`.
+   - التحقق من نجاح الاختبارات (`.venv/bin/python -m unittest discover -s tests`) ثم الإيداع والدفع العادي إلى `main` (مع إبقاء البيانات الخاصة والمفاتيح وقواعد الذاكرة خارج الإيداع).
+
+2. **النسخة السحابية (`https://mcp.almoghni.ai` على `root@188.40.107.42:/opt/almoghni-mcp/`):**
+   - رفع ملفات `remote_mcp_server/` وملفات محرك البحث وأدوات MCP داخل `web_ui/` (`shamela_local_mcp.py`, `library_search.py`, `almoghni_mcp_server.py`, `book_identity.py`, `hadith_takhrij.py`, `shamela_pdf.py`, `quran_uthmani.json`, `anchor_table.json`, `madhhab_authority.json`, `discipline_books.json`, `build_ayah_index.py`, `build_hadith_gradings.py`, `build_library_index.py`).
+   - إعادة تشغيل `almoghni-mcp` والتحقق الحي من `http://127.0.0.1:8090/health` و`https://mcp.almoghni.ai/health`.
+
+3. **نسخة ماك (`almoghni.app` و`almoghni.dmg`):**
+   - بناء الحزمة عبر `bash macos/build_app.sh` (يُخرج `$HOME/Downloads/almoghni.app` و`$HOME/Downloads/almoghni.dmg`).
+   - تثبيت/مزامنة التطبيق المحلي في `/Applications/almoghni.app` و`$HOME/Library/Application Support/Almoghni/runtime/` وإعادة تشغيل التطبيق والتحقق من `http://127.0.0.1:8085/changes.md`.
+
+4. **نسخة ويندوز (`almoghni.exe`):**
+   - بناء المثبّت الكامل لويندوز عبر `bash windows/build_app.sh` (يُخرج `$HOME/Downloads/almoghni.exe` بالتجميع المتقاطع عبر `~/.dotnet/dotnet`).
+   - إذا كانت آلة `Windows 11` الافتراضية في Parallels في وضع `running`، تُحدَّث فيها النسخة كذلك.
+
+5. **الموقع الرسمي للتحميل (`https://almoghni.ai` على `root@188.40.107.42:/var/www/almoghni/`):**
+   - نسخ `$HOME/Downloads/almoghni.dmg` إلى `website/files/downloads/almoghni.dmg` و`$HOME/Downloads/almoghni.exe` إلى `website/files/downloads/almoghni.exe`.
+   - تشغيل `SYNC_INSTALLERS=1 bash website/deploy/sync_site_to_server.sh` لتحديث `changelog.json` و`catalog.json` (برقم الإصدار والحجم والتاريخ الفعليين) ورفع المثبّتين إلى الموقع الرسمي ليحملها المستخدمون، ثم التحقق الحي من `https://almoghni.ai/data/catalog.json`.
+
+## السكربت الموحد المعتمد
+
+يمكن تنفيذ الخطوات (2 → 5) آليًا بعد الدفع إلى `main` عبر السكربت الموحد:
+
+```bash
+bash scripts/release_all.sh
+```

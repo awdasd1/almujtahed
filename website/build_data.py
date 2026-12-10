@@ -8,6 +8,7 @@
 
 التشغيل: python3 website/build_data.py
 """
+import datetime
 import json
 import os
 import re
@@ -63,6 +64,12 @@ def main():
     else:
         for it in catalog["installers"]:
             it["version"] = latest
+            fpath = os.path.join(HERE, it.get("file", ""))
+            if os.path.isfile(fpath):
+                sz_mb = round(os.path.getsize(fpath) / (1024 * 1024))
+                it["size"] = f"{sz_mb} MB"
+                mtime = os.path.getmtime(fpath)
+                it["date"] = datetime.datetime.fromtimestamp(mtime).strftime("%Y-%m-%d")
     with open(catalog_path, "w", encoding="utf-8") as fh:
         json.dump(catalog, fh, ensure_ascii=False, indent=2)
     print(f"آخر إصدار {latest} · {len(releases)} إصدارًا في السجل")

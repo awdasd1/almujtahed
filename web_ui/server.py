@@ -4363,9 +4363,20 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                     _ca_full_toks = [t for t in _ca_full_f.split() if len(t) >= 3]
                     # استخلاص النسبة/اللقب المميِّز الأخير (مثل «الآمدي» من «سيف الدين الآمدي»
                     # أو «السيوطي» من «الجلال السيوطي» أو «ابن حزم» من «ابن حزم»)
+                    # مع استثناء كلمات عنوان الكتاب نفسه لئلا تُحسب «الباري» من «فتح الباري»
+                    # اسمَ مؤلف عند تطابقها مع «عبد الباري»!
+                    _ct_words = set(_fold_book_text(str(_cand.get("title") or "")).split())
+                    _ct_words_norm = set(_ct_words)
+                    for _cw in list(_ct_words):
+                        if _cw.startswith("ال") and len(_cw) >= 5:
+                            _ct_words_norm.add(_cw[2:])
                     _distinct_toks = [
                         t for t in _ca_full_toks
-                        if len(t) >= 4 and t not in _GENERIC_AUTH_TOKS and (not t.startswith("ال") or t[2:] not in _GENERIC_AUTH_TOKS)
+                        if len(t) >= 4
+                        and t not in _GENERIC_AUTH_TOKS
+                        and (not t.startswith("ال") or t[2:] not in _GENERIC_AUTH_TOKS)
+                        and t not in _ct_words_norm
+                        and (not t.startswith("ال") or t[2:] not in _ct_words_norm)
                     ]
                     _last_nisba = _distinct_toks[-1] if _distinct_toks else ""
                     _last_nisba_bare = _last_nisba[2:] if (_last_nisba.startswith("ال") and len(_last_nisba) >= 5) else _last_nisba

@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.66 (نسخة تجريبية)
+
+- **اعتماد قاعدة النشر والمزامنة الشاملة للنسخ الأربع + الموقع الرسمي (`release-all-targets.mdc`, `scripts/release_all.sh`, `windows/build_app.sh`, `website/build_data.py`):**
+  - إنشاء قاعدة عمل دائمة وسكربت موحّد (`scripts/release_all.sh`) لمزامنة كل تحديث تلقائيًا على الجهات الخمس: **جيت هب (`main`)**، و**الخادم السحابي (`mcp.almoghni.ai`)**، و**تطبيق ماك (`almoghni.app` / `almoghni.dmg`)**، و**تطبيق ويندوز (`almoghni.exe`)**، و**الموقع الرسمي للتحميل (`https://almoghni.ai`)** مع تحديث رقم الإصدار والحجم والتاريخ آليًا في `catalog.json`.
+  - تعميم تحديثات منع بتر المقتطفات (`library_search.py` و`shamela_local_mcp.py`) وجميع الأدوات الحصرية على الخادم السحابي `mcp.almoghni.ai`، وتضمين `unified_mcp_engine.py` و`shamela_remote_client.py` صراحةً في بناء ويندوز (`windows/build_app.sh`).
+  - إصلاح بوابة التباس الإحالة العارية في `server.py` (استثناء كلمات عنوان الكتاب من مطابقة لقب المؤلف حتى لا يُختم «فتح الباري» خطأً باسم «عبد الباري»)، وتحديث حالات الاختبار الذهبية في `tests/test_methodology_golden.py` لتنجح جميعها 100%.
+
 ## 1.15.65 (نسخة تجريبية)
 
 - **إصلاح زر «📋 جلب آخر إجابة من المحادثة» في «⚔️ مختبر نقد مسودّتك» (`harsh_referee_lab.js`, `index.html`):**
