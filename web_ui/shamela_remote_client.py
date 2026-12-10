@@ -663,13 +663,18 @@ def install_remote_bridge(slm_module: Any, *, config_path: Optional[Path] = None
             except Exception as exc:
                 return _maybe_fallback("verify_quote", exc, book, quote_text, part, page_hint)
 
-        def _w_get_book_toc(book: Any) -> Any:
+        def _w_get_book_toc(book: Any, query: str = "", limit: int = 200, *args: Any, **kwargs: Any) -> Any:
             if not is_remote_enabled():
-                return _ORIGINALS["get_book_toc"](book)
+                return _ORIGINALS["get_book_toc"](book, query=query, limit=limit)
             try:
-                return _post("/v1/toc", {"book": book}).get("result")
+                payload: Dict[str, Any] = {"book": book}
+                if query:
+                    payload["query"] = query
+                if limit is not None:
+                    payload["limit"] = int(limit)
+                return _post("/v1/toc", payload).get("result")
             except Exception as exc:
-                return _maybe_fallback("get_book_toc", exc, book)
+                return _maybe_fallback("get_book_toc", exc, book, query=query, limit=limit)
 
         def _w_search_in_book(book: Any, query: str, limit: int = 12) -> Any:
             if not is_remote_enabled():

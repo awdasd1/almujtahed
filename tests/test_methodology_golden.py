@@ -5181,6 +5181,13 @@ class McpSearchUpgradeTests(unittest.TestCase):
                                 "لا يجوز إسقاط بحث قوي بـ 30 إحالة و8 كتب إلى 74% لمجرد 3 إشكالات حواشٍ!")
         self.assertIn("critScore * 0.90 + refScore * 0.10", sc_js)
 
+        # 12) التحقق من إصلاح استحضار الكتب من الشاملة عبر الجسر السحابي والمحلي (v1.15.79)
+        srv_text = Path(ROOT, "web_ui", "server.py").read_text(encoding="utf-8")
+        rem_text = Path(ROOT, "web_ui", "shamela_remote_client.py").read_text(encoding="utf-8")
+        self.assertNotIn("get_book_toc(book=book_id, max_entries=", srv_text)
+        self.assertIn("get_book_toc(book=book_id, limit=120)", srv_text)
+        self.assertIn("def _w_get_book_toc(book: Any, query: str = \"\", limit: int = 200", rem_text)
+
 
 if __name__ == "__main__":
     unittest.main()

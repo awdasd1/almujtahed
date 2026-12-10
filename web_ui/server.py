@@ -53165,10 +53165,26 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
 
     def _run():
         import shamela_local_mcp as _slm
-        toc_res = _slm.get_book_toc(book=book_id, max_entries=120) or {}
-        book_info = toc_res.get("book") if isinstance(toc_res.get("book"), dict) else {}
-        entries = toc_res.get("entries") if isinstance(toc_res.get("entries"), list) else []
-        title = str(book_info.get("title") or p.get("title") or f"كتاب #{book_id}").strip()
+        book_info: Dict[str, Any] = {}
+        try:
+            rb_res = _slm.resolve_book(str(book_id)) or {}
+            if isinstance(rb_res, dict):
+                book_info = rb_res.get("book") if isinstance(rb_res.get("book"), dict) else rb_res
+        except Exception:
+            book_info = {}
+        toc_res: Dict[str, Any] = {}
+        try:
+            toc_res = _slm.get_book_toc(book=book_id, limit=120) or {}
+        except Exception:
+            toc_res = {}
+        if not book_info and isinstance(toc_res.get("book"), dict):
+            book_info = toc_res.get("book") or {}
+        entries = toc_res.get("toc") if isinstance(toc_res.get("toc"), list) else (
+            toc_res.get("entries") if isinstance(toc_res.get("entries"), list) else []
+        )
+        title = str(
+            book_info.get("title") or toc_res.get("book_title") or p.get("title") or f"كتاب #{book_id}"
+        ).strip()
         author = str(book_info.get("author") or "").strip()
         death_h = book_info.get("death_hijri")
         total_pages = int(book_info.get("pages_count") or book_info.get("page_count") or 0)
@@ -53232,11 +53248,14 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
                 chunks.append(hdr)
                 used_chars += len(hdr)
 
-        for i in range(0, len(req_items), 25):
+        for i in range(0, len(req_items), 15):
             if used_chars >= max_chars:
                 break
-            batch = req_items[i:i + 25]
-            res = _slm.read_pages_batch(items=batch) or {}
+            batch = req_items[i:i + 15]
+            if hasattr(_slm, "execute_mcp_tool"):
+                res = _slm.execute_mcp_tool("read_pages_batch", {"items": batch}) or {}
+            else:
+                res = _slm.read_pages_batch(items=batch) or {}
             for hit in (res.get("items") or []):
                 if not isinstance(hit, dict) or hit.get("status") != "ok":
                     continue
