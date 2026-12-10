@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.39 (نسخة تجريبية)
+
+- **استبدال زر «طباعة» في تقرير المقارنة بزر «📄 تصدير PDF» مباشر** (`web_ui/static/js/research_compare.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إضافة زر **`📄 تصدير PDF`** في أعلى نافذة تقرير المقارنة بدل زر الطباعة؛ يجمع الأقسام الثلاثة كاملةً (الإحصاءات، النقد والمقارنة، والنتيجة النهائية) ويحوّل جميع رسوم `ECharts` إلى صور عالية الدقة (2x) ثم يولّد ملف PDF جاهزًا للتنزيل المباشر عبر `/api/projects/export-pdf` بتنسيق A4 عربي أنيق.
+
 ## 1.15.38 (نسخة تجريبية)
 
 - **تحسينات نافذة «مقارنة الأبحاث» وحفظ المقارنات السابقة مع زر «📜 مقارنة سابقة»** (`web_ui/static/js/research_compare.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

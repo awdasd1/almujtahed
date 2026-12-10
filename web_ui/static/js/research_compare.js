@@ -896,7 +896,7 @@
           </div>
           <div class="rc-head-actions">
             <button type="button" class="rc-head-btn" id="rcCopyReportBtn" onclick="copyResearchCompareReport()" title="نسخ ملخص التقرير التحكيمي">📋 نسخ</button>
-            <button type="button" class="rc-head-btn" id="rcPrintReportBtn" onclick="printResearchCompareReport()" title="طباعة أو حفظ التقرير PDF">🖨️ طباعة</button>
+            <button type="button" class="rc-head-btn rc-head-btn-pdf" id="rcExportPdfBtn" onclick="exportResearchComparePdf()" title="تصدير تقرير المقارنة الكامل ورسومه البيانية بصيغة PDF">📄 تصدير PDF</button>
             <button type="button" class="rc-close-btn" onclick="closeResearchCompareResultsModal()" aria-label="إغلاق" title="إغلاق">✕</button>
           </div>
         </div>
@@ -1600,12 +1600,14 @@
     }).catch(() => {});
   }
 
-  function printResearchCompareReport() {
+  function _buildCompareReportPdfHtml() {
     const body = document.getElementById('rcResultsBody');
-    if (!body) return;
+    if (!body) return null;
     const sub = document.getElementById('rcResultsSubtitle')?.textContent || '';
-    // تحويل شارتات ECharts إلى صور PNG عالية الدقة لتظهر جميلة في الطباعة / PDF
     const clone = body.cloneNode(true);
+    // إظهار جميع الأقسام الثلاثة في ملف PDF حتى لو كان المستخدم يطالع تبويبًا واحدًا
+    clone.querySelectorAll('.rc-section').forEach(sec => { sec.style.display = ''; });
+    // تحويل جميع شارتات ECharts إلى صور PNG عالية الدقة (2x) بخلفية بيضاء نظيفة
     _rcCharts.forEach(ch => {
       try {
         const dom = ch.getDom();
@@ -1618,29 +1620,138 @@
       } catch (_) {}
     });
 
-    const w = window.open('', '_blank', 'width=1050,height=850');
-    if (!w) return;
-    w.document.write(`<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+    const dateStr = new Date().toLocaleDateString('ar-SA', { year: 'numeric', month: 'long', day: 'numeric' });
+    return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
       <title>تقرير المقارنة والتحكيم العلمي — المغني</title>
       <style>
-        body { font-family: 'Amiri', 'Segoe UI', Tahoma, sans-serif; color: #1f2937; margin: 24px; line-height: 1.75; background: #fff; }
-        h2, h3, h4, h5 { color: #111827; margin-top: 0; }
-        table { width: 100%; border-collapse: collapse; margin: 12px 0; font-size: 13px; }
-        th, td { border: 1px solid #d1d5db; padding: 8px 10px; text-align: right; vertical-align: top; }
-        th { background: #f3f4f6; }
-        .rc-section { margin-bottom: 24px; page-break-inside: avoid; }
-        .rc-crit-columns, .rc-charts-grid-3, .rc-verdict-charts-grid, .rc-when-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 14px; }
-        .rc-charts-grid-3 { grid-template-columns: 1fr 1fr 1fr; }
-        .rc-card, .rc-chart-card, .rc-crit-col, .rc-verdict-hero, .rc-when-card { border: 1px solid #e5e7eb; border-radius: 12px; padding: 14px; background: #fff; }
-        .rc-crit-list { margin: 4px 0 0; padding-right: 18px; }
-        @media print { body { margin: 12px; } }
+        @page { size: A4 portrait; margin: 13mm 11mm; }
+        * { box-sizing: border-box; }
+        body {
+          font-family: 'Geeza Pro', 'Amiri', 'Cairo', 'Segoe UI', Tahoma, sans-serif;
+          color: #1f2937;
+          margin: 0;
+          padding: 0;
+          line-height: 1.72;
+          background: #ffffff;
+          font-size: 12.5px;
+        }
+        .pdf-banner {
+          border-radius: 14px;
+          padding: 14px 18px;
+          margin-bottom: 16px;
+          background: linear-gradient(135deg, #f0fdfa, #f5f3ff);
+          border: 1.5px solid #cbd5e1;
+        }
+        .pdf-banner h1 { margin: 0 0 4px; font-size: 18px; color: #0f172a; }
+        .pdf-banner p { margin: 0; font-size: 11.8px; color: #475569; }
+        .rc-section { margin-bottom: 18px; }
+        .rc-sec-header { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; border-bottom: 1.5px solid #e2e8f0; padding-bottom: 6px; break-after: avoid; }
+        .rc-sec-num { width: 26px; height: 26px; border-radius: 8px; background: #0f766e; color: #fff; font-weight: 800; font-size: 13px; display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; }
+        .rc-sec-header h4 { margin: 0; font-size: 15px; color: #0f172a; }
+        .rc-sec-header p { margin: 2px 0 0; font-size: 11px; color: #64748b; }
+        .rc-card, .rc-chart-card, .rc-crit-col, .rc-verdict-hero, .rc-when-card, .rc-exec-summary {
+          border: 1px solid #e2e8f0;
+          border-radius: 12px;
+          padding: 11px 13px;
+          background: #ffffff;
+          margin-bottom: 11px;
+        }
+        .rc-chart-card, .rc-verdict-hero, .rc-when-card, .rc-crit-block { break-inside: avoid; page-break-inside: avoid; }
+        .rc-card-title, .rc-chart-title { font-size: 13px; font-weight: 800; color: #0f172a; margin-bottom: 7px; }
+        table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+        th, td { border: 1px solid #e2e8f0; padding: 7px 8px; text-align: right; vertical-align: top; }
+        th { background: #f8fafc; font-weight: 800; color: #0f172a; }
+        .rc-kpi-num { font-size: 13.5px; font-weight: 800; }
+        .rc-grade-chip { display: inline-block; padding: 1px 6px; border-radius: 999px; font-size: 10px; background: #ccfbf1; color: #0f766e; font-weight: 700; }
+        .rc-win-a { display: inline-block; padding: 2px 7px; border-radius: 999px; background: #ccfbf1; color: #0f766e; font-weight: 700; font-size: 10.5px; }
+        .rc-win-b { display: inline-block; padding: 2px 7px; border-radius: 999px; background: #ede9fe; color: #6d28d9; font-weight: 700; font-size: 10.5px; }
+        .rc-win-tie { display: inline-block; padding: 2px 7px; border-radius: 999px; background: #f1f5f9; color: #475569; font-weight: 600; font-size: 10.5px; }
+        .rc-charts-grid-3 { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+        .rc-crit-columns, .rc-verdict-charts-grid, .rc-when-grid, .rc-dual-gauges { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); gap: 11px; }
+        .rc-pair-badge { display: inline-block; padding: 2px 8px; border-radius: 999px; font-size: 10.5px; font-weight: 700; color: #fff; background: #0f766e; margin-left: 6px; }
+        .rc-crit-col-head { font-size: 13.5px; font-weight: 800; padding-bottom: 7px; margin-bottom: 8px; border-bottom: 1px dashed #cbd5e1; }
+        .rc-crit-block { padding: 8px 10px; border-radius: 9px; margin-bottom: 8px; background: #f8fafc; border-right: 3px solid #0f766e; }
+        .rc-crit-block.is-good { border-right-color: #16a34a; background: #f0fdf4; }
+        .rc-crit-block.is-star { border-right-color: #0284c7; background: #f0f9ff; }
+        .rc-crit-block.is-warn { border-right-color: #d97706; background: #fffbeb; }
+        .rc-crit-block.is-gap  { border-right-color: #dc2626; background: #fef2f2; }
+        .rc-crit-block.is-dev  { border-right-color: #9333ea; background: #faf5ff; }
+        .rc-crit-block.is-defect { border-right-color: #991b1b; background: #fef2f2; }
+        .rc-crit-block h5 { margin: 0 0 4px; font-size: 12px; color: #0f172a; }
+        .rc-crit-block p { margin: 0; font-size: 11.8px; }
+        .rc-crit-list { margin: 3px 0 0; padding-right: 16px; font-size: 11.5px; }
+        .rc-crit-list li { margin-bottom: 3px; }
+        .rc-exec-summary { background: #f8fafc; border-right: 4px solid #7c3aed; }
+        .rc-exec-label { font-weight: 800; color: #0f766e; margin-bottom: 4px; }
+        .rc-verdict-hero { display: flex; gap: 12px; align-items: flex-start; background: linear-gradient(135deg, #f0fdfa, #fffbeb); border: 2px solid #0f766e; }
+        .rc-verdict-trophy { font-size: 32px; line-height: 1; }
+        .rc-verdict-kicker { font-size: 11px; font-weight: 800; color: #0f766e; }
+        .rc-verdict-winner { margin: 2px 0 6px; font-size: 16px; color: #0f172a; }
+        .rc-verdict-rationale { margin: 0 0 8px; font-size: 12px; }
+        .rc-verdict-pills { display: flex; flex-wrap: wrap; gap: 6px; font-size: 11.2px; }
+        .rc-vp-a { padding: 3px 9px; border-radius: 999px; background: #ccfbf1; color: #0f766e; }
+        .rc-vp-b { padding: 3px 9px; border-radius: 999px; background: #ede9fe; color: #6d28d9; }
+        .rc-vp-gap { padding: 3px 9px; border-radius: 999px; background: #fef3c7; color: #b45309; }
+        .rc-when-card h5 { margin: 0 0 4px; font-size: 12.5px; color: #0f172a; }
+        .rc-when-card p { margin: 0; font-size: 11.8px; }
+        .rc-matrix-note { font-size: 10.5px; color: #64748b; margin-top: 3px; }
       </style></head><body>
-      <h2>⚖️ تقرير المقارنة والتحكيم العلمي بين البحثين</h2>
-      <p style="color:#6b7280;font-size:13px;">${_esc(sub)}</p>
+      <div class="pdf-banner">
+        <h1>⚖️ تقرير المقارنة والتحكيم العلمي بين البحثين — المغني</h1>
+        <p>${_esc(sub)} · تاريخ التصدير: ${_esc(dateStr)}</p>
+      </div>
       ${clone.innerHTML}
-      <script>setTimeout(() => window.print(), 350);</script>
-    </body></html>`);
-    w.document.close();
+    </body></html>`;
+  }
+
+  async function exportResearchComparePdf() {
+    const html = _buildCompareReportPdfHtml();
+    if (!html) return;
+    const btn = document.getElementById('rcExportPdfBtn');
+    const origText = btn ? btn.innerHTML : '';
+    if (btn) {
+      btn.disabled = true;
+      btn.innerHTML = '⏳ جارٍ تصدير PDF…';
+    }
+    const sa = (_rcLastReport && _rcLastReport.stats_a) || {};
+    const sb = (_rcLastReport && _rcLastReport.stats_b) || {};
+    const safeTitle = `مقارنة_${(sa.model_display || 'أ')}_ضد_${(sb.model_display || 'ب')}`.replace(/[\s/\\:*?"<>|]+/g, '_').slice(0, 70);
+
+    try {
+      const resp = await fetch('/api/projects/export-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: safeTitle, html }),
+      });
+      if (!resp.ok) throw new Error('PDF export failed');
+      const blob = await resp.blob();
+      if (!blob || blob.size < 500) throw new Error('Empty PDF');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeTitle}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => {
+        a.remove();
+        URL.revokeObjectURL(url);
+      }, 1500);
+      if (typeof showToast === 'function') showToast('📄 تم تصدير تقرير المقارنة بصيغة PDF بنجاح');
+    } catch (_) {
+      // خط رجعة في حال عدم توفر متصفح Playwright/Chrome للتوليد الخادمي
+      const w = window.open('', '_blank', 'width=1050,height=850');
+      if (w) {
+        w.document.write(html.replace('</body>', '<script>setTimeout(() => window.print(), 350);</script></body>'));
+        w.document.close();
+      } else if (typeof showToast === 'function') {
+        showToast('تعذر تصدير ملف PDF — يرجى المحاولة مرة أخرى.', 3500);
+      }
+    } finally {
+      if (btn) {
+        btn.disabled = false;
+        btn.innerHTML = origText || '📄 تصدير PDF';
+      }
+    }
   }
 
   function openSavedResearchComparison(pairKey, explicitChatId) {
@@ -1672,5 +1783,5 @@
   window.closeResearchCompareResultsModal = closeResearchCompareResultsModal;
   window.rcSwitchReportTab = rcSwitchReportTab;
   window.copyResearchCompareReport = copyResearchCompareReport;
-  window.printResearchCompareReport = printResearchCompareReport;
+  window.exportResearchComparePdf = exportResearchComparePdf;
 })();

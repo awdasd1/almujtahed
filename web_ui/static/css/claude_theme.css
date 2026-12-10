@@ -14274,6 +14274,20 @@ html[data-visual-lab="on"] .compare-msg {
   cursor: pointer;
 }
 .rc-head-btn:hover { background: rgba(15, 118, 110, 0.08); }
+.rc-head-btn-pdf {
+  background: linear-gradient(135deg, #0f766e, #7c3aed);
+  color: #ffffff;
+  border-color: transparent;
+  font-weight: 700;
+}
+.rc-head-btn-pdf:hover {
+  background: linear-gradient(135deg, #0f766e, #7c3aed);
+  filter: brightness(1.08);
+}
+.rc-head-btn-pdf:disabled {
+  opacity: 0.7;
+  cursor: wait;
+}
 
 .rc-results-tabs {
   display: flex;
