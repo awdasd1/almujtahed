@@ -30637,54 +30637,54 @@ def _build_research_audit(
     top_book_title, top_book_cnt, top_book_bid = combined_book_counts[0] if combined_book_counts else ("", 0, 0)
     top_book_share = (top_book_cnt / max(1, total_stamps + unstamped_cites)) if top_book_cnt else 0.0
 
-    # حساب الدرجات الخمس (0..100) بشفافية حتمية مع مراعاة المعايير الأكاديمية الجوهرية (v1.15.28)
+    # حساب الدرجات الخمس (0..100) بشفافية حتمية مع موازنة عادلة: 90% لجودة البحث و10% لإشكالات الحواشي والشكل (v1.15.78)
     denom = max(1, total_stamps + unresolved_eff_all)
     if total_stamps == 0 and unresolved_eff_all == 0:
-        doc_score = 50
+        doc_score = 65
     else:
         doc_score = round(100 * (total_stamps / denom))
-        doc_score -= min(25, md_links_left * 5 + (10 if (has_table and not allow_tables) else 0) + dup_in_fn * 6)
-        if substantive_paragraphs >= 4 and attribution_pct < 75:
-            doc_score -= min(24, round((75 - attribution_pct) * 0.5))
+        doc_score -= min(18, md_links_left * 3 + (8 if (has_table and not allow_tables) else 0) + dup_in_fn * 3)
+        if substantive_paragraphs >= 4 and attribution_pct < 70:
+            doc_score -= min(18, round((70 - attribution_pct) * 0.35))
         doc_score = max(0, min(100, doc_score))
 
     ver_score = 100
+    _total_ver_base = max(1, total_stamps + unresolved_eff_all)
+    _mismatch_rate = mismatches_eff / float(_total_ver_base)
     if total_stamps == 0 and unstamped_cites == 0:
-        ver_score = 50
+        ver_score = 65
     else:
-        _total_ver_base = max(1, total_stamps + unresolved_eff_all)
         if _total_ver_base > 25:
-            # تقييم نسبي عادل للأبحاث الموسوعية (أكثر من 25 إحالة — v1.14.3):
-            # يعكس النسبة المئوية الفعلية للمخالفات بدل الخصم الثابت الذي يسحق بحثًا بـ 380 ختمًا سليمًا!
-            _mm_pen = min(55, round((mismatches_eff / _total_ver_base) * 280) + min(12, mismatches_eff * 2))
-            _un_pen = min(28, round(((unresolved_eff + unstamped_cites * 0.7) / _total_ver_base) * 220))
+            # تقييم نسبي عادل للأبحاث الموسوعية (أكثر من 25 إحالة):
+            _mm_pen = min(45, round(_mismatch_rate * 220) + min(8, mismatches_eff))
+            _un_pen = min(22, round(((unresolved_eff + unstamped_cites * 0.6) / _total_ver_base) * 160))
             ver_score -= _mm_pen
             ver_score -= _un_pen
         else:
-            ver_score -= min(60, mismatches_eff * 18)
-            ver_score -= min(25, unresolved_eff * 10 + unstamped_cites * 6)
-        # خصم واضح على التخريج الحديثي بالواسطة (كتب الجمع والأطراف والزوائد بدل الأصول المسندة)
+            ver_score -= min(50, mismatches_eff * 12)
+            ver_score -= min(20, unresolved_eff * 7 + unstamped_cites * 4)
+        # خصم على التخريج الحديثي بالواسطة (كتب الجمع والأطراف والزوائد بدل الأصول المسندة)
         if indirect_takhrij_count >= 2 or (_want_takhrij_audit and indirect_takhrij_count >= 1):
-            ver_score -= min(28, indirect_takhrij_count * (7 if _want_takhrij_audit else 5))
-        ver_score -= min(10, len(proc_phrases) * 5)
+            ver_score -= min(24, indirect_takhrij_count * (6 if _want_takhrij_audit else 4))
+        ver_score -= min(8, len(proc_phrases) * 4)
         ver_score = max(0, min(100, ver_score))
 
-    # تنوّع المصادر وتوحيد الطبعات وكشف التحيّز لكتاب واحد
+    # تنوّع المصادر وتوحيد الطبعات (دون ظلم الأبحاث المخصصة لبيت/مسألة واحدة لتركّزها الطبيعي على الشروح الأم)
     if unique_books == 0 and not unstamped_book_counts:
-        div_score = 40
+        div_score = 55
     else:
         total_eff_cites = max(1, total_stamps + unstamped_cites)
-        div_score = min(100, 45 + (unique_books + len(unstamped_book_counts)) * 9)
-        if top_book_share > 0.45 and total_eff_cites >= 5:
-            div_score -= 22
-        elif top_book_share >= 0.25 and top_book_cnt >= 4 and total_eff_cites >= 6:
-            div_score -= 14
-        div_score -= min(20, len(split_edition_works) * 10 + secondary_ed_stamps * 8)
+        div_score = min(100, 55 + (unique_books + len(unstamped_book_counts)) * 9)
+        if top_book_share > 0.58 and total_eff_cites >= 8:
+            div_score -= 16
+        elif top_book_share > 0.42 and top_book_cnt >= 6 and total_eff_cites >= 10:
+            div_score -= 8
+        div_score -= min(14, len(split_edition_works) * 6 + secondary_ed_stamps * 4)
         div_score = max(0, min(100, round(div_score)))
 
     pdf_score = pdf_pct if total_stamps else 0
 
-    eff_score = 92
+    eff_score = 94
     _is_consolidate_round = any(("إغلاق البحث" in str(t) or "دمج البحثين" in str(t)) for t in first_round_tools)
     _all_round_tools_flat = {str(t) for r in rounds for t in (r.get("tools") or [])}
     _is_unified_mcp = bool(
@@ -30700,55 +30700,63 @@ def _build_research_audit(
         _is_dual_merge = any("دمج البحثين" in str(t) for t in first_round_tools)
         _time_budget = 360 if _is_dual_merge else 150
         eff_score = 96 if (not duration_sec or duration_sec <= _time_budget) else 90
-        eff_score -= min(25, tool_errors * 12)
-        eff_score = max(10, min(100, round(eff_score)))
+        eff_score -= min(18, tool_errors * 8)
+        eff_score = max(55, min(100, round(eff_score)))
     elif _is_unified_mcp and rounds_count > 0:
-        # محرك MCP الموحد يعتمد أدوات عامة + خطة قبلية وتعقب صامت؛ نُقيّم كفاءة جولات البحث الأساسية
-        # دون معاقبة جولات الاستدراك الصامت التي ترفع جودة البحث (v1.14.2)
         _has_silent_rep = any("تعقب صامت" in str(s) for s in (stages or []))
         _eff_rounds_cap = 15 if _has_silent_rep else 10
         eff_score = 96
         if rounds_count > _eff_rounds_cap:
-            eff_score -= min(24, (rounds_count - _eff_rounds_cap) * 5)
-        eff_score -= min(25, tool_errors * 12)
+            eff_score -= min(18, (rounds_count - _eff_rounds_cap) * 4)
+        eff_score -= min(18, tool_errors * 8)
         if duration_sec and duration_sec > (480 if _has_silent_rep else 360):
-            eff_score -= 6
-        eff_score = max(20, min(100, round(eff_score)))
+            eff_score -= 5
+        eff_score = max(55, min(100, round(eff_score)))
     elif rounds_count > 0:
         if started_with_dossier:
             eff_score = 98
         else:
-            eff_score = 80
-        if rounds_count > 3:
-            eff_score -= min(30, (rounds_count - 3) * 8)
-        eff_score -= min(25, tool_errors * 12)
-        if duration_sec and duration_sec > 150:
-            eff_score -= 8
-        eff_score = max(10, min(100, round(eff_score)))
+            eff_score = 86
+        if rounds_count > 4:
+            eff_score -= min(20, (rounds_count - 4) * 5)
+        eff_score -= min(18, tool_errors * 8)
+        if duration_sec and duration_sec > 180:
+            eff_score -= 6
+        eff_score = max(55, min(100, round(eff_score)))
     else:
-        eff_score = 85
+        eff_score = 90
 
-    # دمج المقاييس الميكانيكية مع العمق والتوثيق الفعلي والالتزام الأكاديمي (دون تغطية PDF — v1.15.48)
-    _mech_overall = (
-        doc_score * 0.30
-        + ver_score * 0.27
-        + div_score * 0.14
-        + eff_score * 0.08
-        + depth_score * 0.13
-        + attribution_pct * 0.08
+    # الركيزة 1: جودة البحث العلمية والمنهجية والعمق والمصادر (وزن 90% من النتيجة النسبية)
+    # لا تُظلَم جودة البحث بسبب إشكالات حواشٍ شكلية أو فروق صفحات محدودة
+    _core_ref_soundness = (
+        max(50, min(100, round(100 * (1.0 - _mismatch_rate * 0.85) - (12 if indirect_takhrij_count >= 3 else 0))))
+        if (total_stamps + unresolved_eff_all) > 0 else 80
     )
-    overall = round(_mech_overall)
+    _substantive_quality = round(
+        depth_score * 0.34
+        + div_score * 0.24
+        + attribution_pct * 0.20
+        + _core_ref_soundness * 0.22
+    )
     if scientific_score is not None and 0 < int(scientific_score) <= 100:
-        overall = min(overall, round(overall * 0.55 + int(scientific_score) * 0.45))
-    # سقف صريح ضد التضخيم الوهمي: لا يأخذ بحثٌ مطوّلٌ ناقصُ الحجم أو كثيرُ التخريج بالواسطة درجة «ممتاز»!
-    if _target_min_words > 0 and depth_score < 50:
-        overall = min(overall, 68)
-        if indirect_takhrij_count >= 2 or (substantive_paragraphs >= 4 and attribution_pct < 65):
-            overall = min(overall, 58)
-    elif _target_min_words > 0 and depth_score < 70:
-        overall = min(overall, 78)
-    if mismatches_eff >= 3:
-        overall = min(overall, 74)
+        research_quality_score = round(int(scientific_score) * 0.70 + _substantive_quality * 0.30)
+    else:
+        research_quality_score = _substantive_quality
+    research_quality_score = max(0, min(100, int(research_quality_score)))
+
+    # الركيزة 2: إشكالات الحواشي والشكل وكفاءة الجولات التقنية (وزن 10% فقط من النتيجة النسبية)
+    footnote_formal_score = max(
+        0,
+        min(100, round(doc_score * 0.45 + ver_score * 0.40 + eff_score * 0.15)),
+    )
+
+    overall = round(research_quality_score * 0.90 + footnote_formal_score * 0.10)
+
+    # سقوف منصفة فقط عند النقص الشديد الفعلي في المتن أو شيوع الخطأ المرجعي بنسبة عالية جدًا
+    if _target_min_words > 0 and depth_score < 40:
+        overall = min(overall, 72)
+    if _mismatch_rate >= 0.35 and mismatches_eff >= 5:
+        overall = min(overall, 76)
     overall = max(0, min(100, int(overall)))
 
     grade = (
@@ -30954,10 +30962,12 @@ def _build_research_audit(
     ]
 
     return {
-        "version": 2,
+        "version": 3,
         "scores": {
             "overall": overall,
             "grade": grade,
+            "research_quality": research_quality_score,
+            "footnote_formal": footnote_formal_score,
             "documentation": doc_score,
             "verification": ver_score,
             "diversity": div_score,
@@ -53665,14 +53675,15 @@ async def api_study_critique_synthesize(request: Request, payload: Dict[str, Any
         raise HTTPException(status_code=400, detail="يلزم وجود نتيجة التعقب العلمي أو التحقق والتحكيم قبل التوحيد.")
     model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
 
-    # احتياطي حتمي منظم في حال تعذر الاستدعاء
+    # احتياطي حتمي منظم في حال تعذر الاستدعاء (ميزان 90% جودة البحث + 10% إشكالات الحواشي والشكل)
     def _fallback_synthesis() -> Dict[str, Any]:
-        c_sc = int(crit.get("scientific_score") or 75) if crit else None
+        c_sc = int(crit.get("scientific_score") or 82) if crit else None
         items = list(ref.get("actionable_items") or []) if ref else []
-        hi = sum(1 for x in items if "عالي" in str(x.get("severity") or ""))
+        hi_src = sum(1 for x in items if "عالي" in str(x.get("severity") or "") and str(x.get("category") or "") == "source_error")
+        hi_oth = sum(1 for x in items if "عالي" in str(x.get("severity") or "") and str(x.get("category") or "") != "source_error")
         med = sum(1 for x in items if "متوسط" in str(x.get("severity") or ""))
-        r_sc = max(25, min(100, 100 - hi * 8 - med * 3)) if ref else None
-        f_sc = round(c_sc * 0.6 + r_sc * 0.4) if (c_sc is not None and r_sc is not None) else (c_sc if c_sc is not None else (r_sc or 70))
+        r_sc = max(50, min(100, round(100 - min(32, hi_src * 6 + hi_oth * 3) - min(18, med * 1.5)))) if ref else None
+        f_sc = round(c_sc * 0.90 + r_sc * 0.10) if (c_sc is not None and r_sc is not None) else (c_sc if c_sc is not None else (r_sc or 80))
         dec = (
             "صالح للنشر والاعتماد كما هو" if f_sc >= 90 else
             "صالح للنشر بعد تعديلات يسيرة" if f_sc >= 78 else
@@ -53726,7 +53737,7 @@ async def api_study_critique_synthesize(request: Request, payload: Dict[str, Any
         "مهمتك صياغة **النتيجة النهائية المدمجة** التي تدمج التقريرين بلا تكرار وتُصدر قرارًا تحكيميًا نهائيًا حاسمًا.\n"
         "أخرج JSON صالحًا فقط بهذه المفاتيح بالضبط (وبلا أي backticks أو وسوم HTML داخل النصوص):\n"
         "{\n"
-        '  "final_score": رقم 0..100 يوازن بإنصاف بين عمق العمل وبين ما ثبت من أخطاء الشاملة,\n'
+        '  "final_score": رقم 0..100 بميزان علمي منصف: 90% لجودة البحث العلمية والمنهجية والاستدلال والأصالة، و10% فقط لإشكالات الحواشي والشكل التوثيقية اليسيرة حتى لا يُظلم بحثٌ قويٌّ بأمور شكلية,\n'
         '  "final_decision": واحد واضح مثل ("صالح للنشر والاعتماد كما هو" / "صالح للنشر بعد تعديلات يسيرة" / "يحتاج مراجعة وتصويبًا جوهريًا" / "مرفوض بصيغته الحالية — يحتاج إعادة بناء"),\n'
         '  "integrated_summary": "فقرتان تحكيميتان مدمجتان توحّدان بين نتائج التعقب العلمي وبراهين التحقق أمام الشاملة وتبيّنان ما اتفق عليه المساران وما انفرد به فحص الشاملة",\n'
         '  "convergence_points": ["موضع اتفاق مؤكد بين التعقب العلمي وفحص الشاملة أو أخطر حقيقة ثبتت بالمحاكمة المزدوجة", ...],\n'

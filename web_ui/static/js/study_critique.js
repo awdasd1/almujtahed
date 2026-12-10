@@ -1139,15 +1139,18 @@
     const medCnt = items.filter(x => String(x.severity || '').includes('متوسط')).length;
     const lowCnt = Math.max(0, items.length - highCnt - medCnt);
 
+    const highSrcCnt = items.filter(x => String(x.severity || '').includes('عالي') && x.category === 'source_error').length;
+    const highOtherCnt = Math.max(0, highCnt - highSrcCnt);
+    // ميزان منصف: 90% لجودة البحث العلمية والمنهجية، و10% لإشكالات الحواشي والشكل (v1.15.78)
     const refScore = ref
-      ? Math.max(25, Math.min(100, 100 - highCnt * 8 - medCnt * 3 - lowCnt * 1))
+      ? Math.max(50, Math.min(100, Math.round(100 - Math.min(32, highSrcCnt * 6 + highOtherCnt * 3) - Math.min(14, medCnt * 1.5) - Math.min(4, lowCnt * 0.5))))
       : null;
 
     let overall = 0;
     if (syn && Number.isFinite(Number(syn.final_score)) && Number(syn.final_score) > 0) {
       overall = Math.round(Number(syn.final_score));
     } else if (critScore != null && refScore != null) {
-      overall = Math.round(critScore * 0.62 + refScore * 0.38);
+      overall = Math.round(critScore * 0.90 + refScore * 0.10);
     } else if (critScore != null) {
       overall = critScore;
     } else if (refScore != null) {

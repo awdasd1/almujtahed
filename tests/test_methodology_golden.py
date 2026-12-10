@@ -5158,6 +5158,29 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertNotIn("آية كريمة", chat_js)
         self.assertNotIn("scholar-quote-label\">", chat_js)
 
+        # 11) التحقق من موازنة النسبة المئوية للبحث: 90% لجودة البحث + 10% لإشكالات الحواشي والشكل (v1.15.78)
+        stamps_html = "".join(
+            f'<li id="fn{i}"><sup><small>({i})</small></sup> '
+            f'<span class="cit-src" data-book="كتاب رقم {(i % 8) + 1}" data-book-id="{100 + (i % 8)}" data-part="1" data-page="{i}"'
+            + (' data-verify="mismatch"' if i <= 3 else '')
+            + f'>كتاب رقم {(i % 8) + 1} (1-{i})</span>.</li>'
+            for i in range(1, 31)
+        )
+        body_paras = "".join(
+            f'<p>فقرة علمية تحليلية محققة فيها استدلال وتفصيل وتخريج وموازنة بين أقوال الأئمة والمحققين من أهل العلم في هذه المسألة العلمية الدقيقة رقم {i} مع بيان الراجح بالدليل والنظر الصحيح.<sup id="r{i}"><small>({i})</small></sup></p>'
+            for i in range(1, 31)
+        )
+        aud_balanced = srv._build_research_audit(
+            f"{body_paras}<hr><ol>{stamps_html}</ol>",
+            round_log=[{"round": 1, "tools": ["fiqh_dossier"], "tool_errors": 0, "round_sec": 10.0}],
+        )
+        self.assertEqual(aud_balanced.get("version"), 3)
+        self.assertIn("research_quality", aud_balanced["scores"])
+        self.assertIn("footnote_formal", aud_balanced["scores"])
+        self.assertGreaterEqual(aud_balanced["scores"]["overall"], 88,
+                                "لا يجوز إسقاط بحث قوي بـ 30 إحالة و8 كتب إلى 74% لمجرد 3 إشكالات حواشٍ!")
+        self.assertIn("critScore * 0.90 + refScore * 0.10", sc_js)
+
 
 if __name__ == "__main__":
     unittest.main()

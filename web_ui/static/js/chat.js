@@ -13471,7 +13471,7 @@ function _raRenderAuditData(audit, msg) {
   if (badge) {
     const ov = Number(scores.overall || 0);
     badge.textContent = `${ov}% · ${scores.grade || ''}`;
-    badge.className = 'ra-grade-badge ' + ((m.mismatches > 0 || m.unresolved > 0 || ov < 70) ? 'is-low' : (ov >= 88 ? 'is-high' : 'is-mid'));
+    badge.className = 'ra-grade-badge ' + (ov >= 88 ? 'is-high' : (ov >= 72 ? 'is-mid' : 'is-low'));
   }
   const metaLine = document.getElementById('raMetaLine');
   if (metaLine) {
@@ -13486,7 +13486,11 @@ function _raRenderAuditData(audit, msg) {
 
   // القيجات الفرعية والرسوم
   const subOv = document.getElementById('raGaugeOverallSub');
-  if (subOv) subOv.textContent = `توثيق ${scores.documentation || 0}% · مطابقة ${scores.verification || 0}% · تنوّع ${scores.diversity || 0}%`;
+  if (subOv) {
+    subOv.textContent = (typeof scores.research_quality === 'number' && typeof scores.footnote_formal === 'number')
+      ? `جودة البحث ${scores.research_quality}% (وزن ٩٠٪) · سلامة الحواشي والشكل ${scores.footnote_formal}% (وزن ١٠٪)`
+      : `توثيق ${scores.documentation || 0}% · مطابقة ${scores.verification || 0}% · تنوّع ${scores.diversity || 0}%`;
+  }
   const subDoc = document.getElementById('raGaugeDocSub');
   if (subDoc) subDoc.textContent = `${m.stamps || 0} ختم موثّق · ${m.unresolved || 0} غير محلول · ${m.mismatches || 0} تنبيه`;
   const subVer = document.getElementById('raGaugeVerSub') || document.getElementById('raGaugePdfSub');
@@ -13748,7 +13752,7 @@ async function openResearchAuditDashboard(idx, forceRefresh = false, initialTab 
 
   const _auditVersion = (msg.research_audit && typeof msg.research_audit.version === 'number')
     ? msg.research_audit.version : 0;
-  if (msg.research_audit && !forceRefresh && _auditVersion >= 2) {
+  if (msg.research_audit && !forceRefresh && _auditVersion >= 3) {
     if (msg.critical_comparison && !msg.research_audit.critical_comparison) {
       msg.research_audit.critical_comparison = msg.critical_comparison;
     }
