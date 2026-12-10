@@ -1,6 +1,14 @@
 {
   "releases": [
     {
+      "version": "1.15.79",
+      "notes": [
+        "**إصلاح خطأ استحضار الكتب من الشاملة في تبويب «📚 دراسة ونقد» (`server.py`, `shamela_remote_client.py`):**",
+        "إصلاح الخطأ `install_remote_bridge.<locals>._w_get_book_toc() got an unexpected keyword argument 'max_entries'` بتصحيح استدعاء `get_book_toc(book=book_id, limit=120)` وتحديث الجسر السحابي `_w_get_book_toc` لقبول معاملَي `query` و`limit` و`*args/**kwargs`.",
+        "قراءة مفتاح الفهرس الفعلي (`toc`) وجلب بيانات الكتاب عبر `resolve_book`، وضبط دفعات قراءة الصفحات إلى `15` صفحة لكل دفعة عبر `execute_mcp_tool(\"read_pages_batch\")` لتسريع الاستحضار المحلي والسحابي دون إسقاط أي صفحة."
+      ]
+    },
+    {
       "version": "1.15.78",
       "notes": [
         "**إعادة موازنة النسبة المئوية للبحث بميزان علمي منصف (٩٠٪ لجودة البحث · ١٠٪ لإشكالات الحواشي والشكل) (`server.py`, `chat.js`, `study_critique.js`):**",
