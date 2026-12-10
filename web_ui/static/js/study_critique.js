@@ -1,0 +1,1362 @@
+/* ============================================================================
+ * تبويب «دراسة ونقد» للأبحاث والكتب (Study & Critique Studio — v1.15.73)
+ * - الخطوة 1: اسم البحث/الكتاب + المصدر (الشاملة / الشبكة / تحميل)
+ *             مع التحويل التلقائي بنموذج التحويل المحدد ثم التضمين بنموذج التضمين المحدد
+ * - الخطوة 2: التعقب العلمي المحكّم على البحث/الكتاب المحوَّل (6 محاور كمية + فجوات + توصيات)
+ * - الخطوة 3: التحقق والتحكيم عبر الشاملة (MCP الحي 3 جولات + فحص الحواشي والشواهد)
+ * - النتيجة: لوحة بصرية متكاملة بـ 4 رسوم ECharts + تصدير PDF + جدول حفظ دائم في التبويب
+ * ============================================================================ */
+
+(function () {
+  'use strict';
+
+  const COLOR_TEAL = '#0f766e';
+  const COLOR_TEAL_L = '#14b8a6';
+  const COLOR_PURPLE = '#7c3aed';
+  const COLOR_GOLD = '#d97706';
+  const COLOR_RED = '#dc2626';
+  const COLOR_BLUE = '#2563eb';
+  const COLOR_SLATE = '#475569';
+
+  const CAT_META = {
+    source_error: { label: 'أخطاء مصادر ونسبة', color: '#dc2626' },
+    weakest_link: { label: 'حلقات استدلالية ضعيفة', color: '#d97706' },
+    hidden_assumption: { label: 'افتراضات مستترة', color: '#7c3aed' },
+    discussion_question: { label: 'أسئلة مناقشة قاسية', color: '#2563eb' },
+    reconstruction: { label: 'خطوات إعادة بناء', color: '#0f766e' },
+  };
+
+  const AXIS_LABELS = {
+    methodology: 'المنهجية والبناء',
+    reasoning: 'الاستدلال والحجاج',
+    documentation: 'التوثيق والمصادر',
+    coverage: 'الاستيعاب والشمول',
+    attribution: 'النسبة ومحل النزاع',
+    originality: 'الأصالة والإضافة',
+  };
+
+  const SOURCE_LABELS = {
+    shamela: '📚 الشاملة',
+    web: '🌐 الشبكة',
+    upload: '📤 ملف محمّل',
+  };
+
+  let _scState = _freshState();
+  let _scSavedList = [];
+  let _scCharts = [];
+  let _scShamelaTimer = null;
+  let _scBusy = false;
+  let _scInitialized = false;
+
+  function _freshState() {
+    return {
+      id: null,
+      title: '',
+      sourceType: 'shamela',
+      sourceLabel: '',
+      sourceMeta: {},
+      discipline: 'auto',
+      text: '',
+      words: 0,
+      pages: 0,
+      docId: null,
+      shamelaBook: null,
+      webResults: [],
+      critique: null,
+      referee: null,
+      overallScore: 0,
+      grade: '',
+      createdAt: null,
+    };
+  }
+
+  function _esc(s) {
+    if (typeof escapeHtml === 'function') return escapeHtml(String(s == null ? '' : s));
+    return String(s == null ? '' : s)
+      .replace(/&/g, '&amp;').replace(/</g, '&lt;')
+      .replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+  }
+
+  function _arNum(n) {
+    const s = String(n == null ? '' : n);
+    if (typeof toArabicDigits === 'function') return toArabicDigits(s);
+    return s;
+  }
+
+  function _fmtInt(n) {
+    const num = Number(n || 0);
+    try { return num.toLocaleString('ar-EG'); } catch (_) { return String(num); }
+  }
+
+  function _modelTitle(id) {
+    if (!id) return 'غير محدد';
+    if (typeof cleanModelDisplayName === 'function') return cleanModelDisplayName(id);
+    return String(id).split('/').pop() || String(id);
+  }
+
+  function _toast(msg, ms) {
+    if (typeof showToast === 'function') showToast(msg, ms || 3200);
+  }
+
+  function _themeTokens() {
+    const cs = getComputedStyle(document.documentElement);
+    const text = (cs.getPropertyValue('--text-primary') || '').trim() || '#2b241d';
+    const muted = (cs.getPropertyValue('--text-muted') || cs.getPropertyValue('--text-secondary') || '').trim() || '#6b5b4d';
+    const border = (cs.getPropertyValue('--border-subtle') || '').trim() || 'rgba(150,130,100,0.28)';
+    const surface = (cs.getPropertyValue('--bg-surface') || '').trim() || '#ffffff';
+    const isDark = document.documentElement.classList.contains('dark-theme')
+      || document.body.classList.contains('dark-theme')
+      || (document.documentElement.getAttribute('data-theme') || '').toLowerCase().includes('dark');
+    return { text, muted, border, surface, isDark };
+  }
+
+  function _disposeCharts() {
+    _scCharts.forEach(ch => { try { if (ch && !ch.isDisposed()) ch.dispose(); } catch (_) {} });
+    _scCharts = [];
+  }
+
+  function _getConversionConfig() {
+    const sel = (typeof docOcrSelection === 'function')
+      ? docOcrSelection()
+      : {
+          engine: localStorage.getItem('almojtahed_ocr_engine') || 'local',
+          model: (typeof defaultModel === 'function' ? defaultModel('pageReader') : '') || '',
+        };
+    const embedModel = (typeof defaultModel === 'function' ? defaultModel('embedding') : '') || '';
+    return {
+      ocrEngine: sel.engine || 'local',
+      ocrModel: sel.model || '',
+      embedModel,
+    };
+  }
+
+  function _refreshModelsInfoBadges() {
+    const cfg = _getConversionConfig();
+    const convEl = document.getElementById('scActiveConvModel');
+    const embEl = document.getElementById('scActiveEmbedModel');
+    if (convEl) {
+      convEl.textContent = cfg.ocrEngine === 'openrouter' && cfg.ocrModel
+        ? `نموذج التحويل: ${_modelTitle(cfg.ocrModel)}`
+        : 'نموذج التحويل: المحرك المحلي (يمكن تغييره من الإعدادات ← النماذج الافتراضية)';
+    }
+    if (embEl) {
+      embEl.textContent = cfg.embedModel
+        ? `نموذج التضمين: ${_modelTitle(cfg.embedModel)}`
+        : 'نموذج التضمين: الافتراضي (OpenRouter Embeddings)';
+    }
+  }
+
+  function _getModelCatalog() {
+    const noFlash25 = (m) => !/gemini-2\.5-flash/.test(String(m && m.id || ''));
+    const live = (window.openrouterModelsList || []).filter(m => m && m.id && noFlash25(m) && (typeof modelOutputKind !== 'function' || modelOutputKind(m) === 'text'));
+    const fallback = window.SUGGESTED_MODELS || [
+      { id: 'google/gemini-4-neon', name: 'Gemini 4 Neon' },
+      { id: 'google/gemini-3.8-flash', name: 'Gemini 3.8 Flash' },
+      { id: 'anthropic/claude-opus-5.5', name: 'Claude Opus 5.5' },
+      { id: 'anthropic/claude-sonnet-5.5', name: 'Claude Sonnet 5.5' },
+      { id: 'openai/gpt-5.6-sol', name: 'GPT 5.6 Sol' },
+    ];
+    const base = live.length ? live : fallback;
+    const merged = typeof modelsWithSuggestedFirst === 'function' ? modelsWithSuggestedFirst(base, true) : base;
+    return (merged || fallback).filter(noFlash25);
+  }
+
+  function scPopulateModelSelects() {
+    const list = _getModelCatalog();
+    ['scCritiqueModelSelect', 'scRefereeModelSelect'].forEach((id) => {
+      const sel = document.getElementById(id);
+      if (!sel) return;
+      const cur = sel.value || localStorage.getItem('almojtahed_' + id) || 'google/gemini-4-neon';
+      sel.innerHTML = list.slice(0, 90).map(m => `<option value="${_esc(m.id)}">${_esc(m.name || m.id)}</option>`).join('');
+      if (list.some(m => m.id === cur)) {
+        sel.value = cur;
+      } else if (list.some(m => m.id === 'google/gemini-4-neon')) {
+        sel.value = 'google/gemini-4-neon';
+      }
+      sel.onchange = () => { try { localStorage.setItem('almojtahed_' + id, sel.value); } catch (_) {} };
+    });
+    _refreshModelsInfoBadges();
+  }
+
+  function _updateStepper() {
+    const hasText = Boolean(_scState.text && _scState.text.length >= 80);
+    const hasCrit = Boolean(_scState.critique);
+    const hasRef = Boolean(_scState.referee);
+    const map = [
+      ['scStepBadge1', true, hasText],
+      ['scStepBadge2', hasText, hasCrit],
+      ['scStepBadge3', hasText, hasRef],
+      ['scStepBadge4', hasCrit || hasRef, hasCrit && hasRef],
+    ];
+    map.forEach(([id, enabled, done]) => {
+      const el = document.getElementById(id);
+      if (!el) return;
+      el.classList.toggle('is-done', done);
+      el.classList.toggle('is-ready', enabled && !done);
+    });
+
+    const btn2 = document.getElementById('scRunStep2Btn');
+    const btn3 = document.getElementById('scRunStep3Btn');
+    const btnAll = document.getElementById('scRunAllBtn');
+    if (btn2) btn2.disabled = !hasText || _scBusy;
+    if (btn3) btn3.disabled = !hasText || _scBusy;
+    if (btnAll) btnAll.disabled = !hasText || _scBusy;
+
+    const readyCard = document.getElementById('scSourceReadyCard');
+    if (readyCard) {
+      if (hasText) {
+        readyCard.style.display = 'flex';
+        const metaEl = document.getElementById('scSourceReadyMeta');
+        if (metaEl) {
+          const ragTxt = _scState.sourceMeta && _scState.sourceMeta.rag_status === 'done'
+            ? ` · 🧠 مضمّن دلاليًا (${_fmtInt(_scState.sourceMeta.rag_chunks || 0)} مقطعًا)`
+            : (_scState.sourceType === 'shamela' ? ' · 📚 مباشر من الشاملة' : '');
+          metaEl.innerHTML = `<strong>${_esc(_scState.title || 'بدون عنوان')}</strong> · ${SOURCE_LABELS[_scState.sourceType] || ''} · ${_fmtInt(_scState.words)} كلمة${_scState.pages ? ` · ${_fmtInt(_scState.pages)} صفحة` : ''}${ragTxt}`;
+        }
+      } else {
+        readyCard.style.display = 'none';
+      }
+    }
+  }
+
+  function scGoToStep(stepNum) {
+    const ids = { 1: 'scCardStep1', 2: 'scCardStep2', 3: 'scCardStep3', 4: 'scResultSection' };
+    const el = document.getElementById(ids[stepNum]);
+    if (el) el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+  }
+
+  function scSelectSource(type) {
+    _scState.sourceType = type;
+    document.querySelectorAll('.sc-src-pill').forEach(btn => {
+      btn.classList.toggle('is-active', btn.dataset.src === type);
+    });
+    ['shamela', 'web', 'upload'].forEach(k => {
+      const box = document.getElementById('scSourceBox_' + k);
+      if (box) box.style.display = (k === type) ? 'block' : 'none';
+    });
+    if (type === 'upload') _loadExistingDocsSelect();
+    _refreshModelsInfoBadges();
+  }
+
+  // ===================== المصدر 1: الشاملة (بحث عن الكتاب) =====================
+  function scSearchShamela(val) {
+    clearTimeout(_scShamelaTimer);
+    const q = String(val || '').trim();
+    const listEl = document.getElementById('scShamelaResults');
+    if (!listEl) return;
+    if (q.length < 2) {
+      listEl.innerHTML = '<div class="sc-muted-hint">اكتب اسم الكتاب أو المؤلف أو رقم الكتاب (#1462) للبحث الفوري في أمهات الشاملة…</div>';
+      return;
+    }
+    _scShamelaTimer = setTimeout(async () => {
+      listEl.innerHTML = '<div class="sc-muted-hint">⏳ جارٍ البحث في فهرس الشاملة…</div>';
+      try {
+        const res = await fetch(`/api/books/search?q=${encodeURIComponent(q)}&limit=18`);
+        const data = await res.json();
+        const books = data.books || [];
+        if (!books.length) {
+          listEl.innerHTML = '<div class="sc-muted-hint">لم يُعثر على كتاب مطابق في الفهرس.</div>';
+          return;
+        }
+        listEl.innerHTML = books.map(b => {
+          const bid = b.book_id || b.id;
+          const title = b.title_ar || b.title || '';
+          const author = b.main_author_name_ar || b.author || '';
+          const death = b.main_author_death_hijri ? ` (ت ${b.main_author_death_hijri}هـ)` : '';
+          const active = _scState.shamelaBook && Number(_scState.shamelaBook.book_id) === Number(bid);
+          return `<button type="button" class="sc-book-item${active ? ' is-selected' : ''}" onclick="scPickShamelaBook(${Number(bid)}, '${_esc(title).replace(/'/g, "\\'")}', '${_esc(author + death).replace(/'/g, "\\'")}')">
+            <span class="sc-book-title">${_esc(title)}</span>
+            <span class="sc-book-meta">${_esc(author)}${_esc(death)} · #${bid}</span>
+          </button>`;
+        }).join('');
+      } catch (err) {
+        listEl.innerHTML = `<div class="sc-err-hint">تعذر البحث في الشاملة: ${_esc(err.message || err)}</div>`;
+      }
+    }, 280);
+  }
+
+  function scPickShamelaBook(bookId, title, authorMeta) {
+    _scState.shamelaBook = { book_id: bookId, title, authorMeta };
+    const titleInput = document.getElementById('scStudyTitleInput');
+    if (titleInput && !titleInput.value.trim()) titleInput.value = title;
+    const pickedEl = document.getElementById('scShamelaPicked');
+    if (pickedEl) {
+      pickedEl.style.display = 'flex';
+      pickedEl.innerHTML = `<span>📚 المختار: <strong>${_esc(title)}</strong> <small>(${_esc(authorMeta)} · #${bookId})</small></span>`;
+    }
+    const btn = document.getElementById('scExtractShamelaBtn');
+    if (btn) btn.disabled = false;
+    document.querySelectorAll('#scShamelaResults .sc-book-item').forEach(el => {
+      el.classList.toggle('is-selected', el.textContent.includes(`#${bookId}`));
+    });
+  }
+
+  async function scExtractShamela() {
+    if (!_scState.shamelaBook || !_scState.shamelaBook.book_id) {
+      _toast('اختر كتابًا من نتائج بحث الشاملة أولًا.');
+      return;
+    }
+    const btn = document.getElementById('scExtractShamelaBtn');
+    const prog = document.getElementById('scStep1Progress');
+    if (btn) btn.disabled = true;
+    if (prog) {
+      prog.style.display = 'block';
+      prog.innerHTML = '⏳ جارٍ استحضار فهرس الكتاب وصفحاته من المكتبة الشاملة…';
+    }
+    try {
+      const scopeFrom = parseInt(document.getElementById('scShamelaFrom')?.value || '', 10) || 0;
+      const scopeTo = parseInt(document.getElementById('scShamelaTo')?.value || '', 10) || 0;
+      const part = (document.getElementById('scShamelaPart')?.value || '').trim();
+      const res = await fetch('/api/study-critique/extract-shamela', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          book_id: _scState.shamelaBook.book_id,
+          title: _scState.shamelaBook.title,
+          scope_from: scopeFrom || null,
+          scope_to: scopeTo || null,
+          part: part || null,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'فشل الاستحضار من الشاملة');
+      const customTitle = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+      _scState.title = customTitle || data.title || _scState.shamelaBook.title;
+      _scState.sourceType = 'shamela';
+      _scState.sourceLabel = `${data.title} (#${data.book_id})`;
+      _scState.sourceMeta = {
+        book_id: data.book_id,
+        author: data.author || '',
+        death_hijri: data.death_hijri || null,
+        pages_read: data.pages_read,
+        total_pages: data.total_pages,
+        toc_count: data.toc_count,
+      };
+      _scState.text = data.text || '';
+      _scState.words = data.words || 0;
+      _scState.pages = data.pages_read || 0;
+      if (prog) {
+        prog.innerHTML = `✅ تم استحضار <strong>${_esc(data.title)}</strong> (${_fmtInt(data.pages_read)} صفحة · ${_fmtInt(data.words)} كلمة). جاهز للخطوة الثانية!`;
+      }
+      _updateStepper();
+      _toast('📚 اكتمل استحضار الكتاب من الشاملة');
+    } catch (err) {
+      if (prog) prog.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      _toast(err.message || 'تعذر استحضار الكتاب');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ===================== التحويل التلقائي + التضمين الدلالي (للشبكة والتحميل) =====================
+  async function _pollConvertAndEmbed(docId, displayName) {
+    const prog = document.getElementById('scStep1Progress');
+    const cfg = _getConversionConfig();
+    const setProg = (html) => {
+      if (prog) { prog.style.display = 'block'; prog.innerHTML = html; }
+    };
+
+    // 1) متابعة التحويل إلى نص عبر نموذج التحويل المحدد
+    setProg(`⏳ [1/2] جارٍ تحويل «${_esc(displayName)}» إلى نص (${cfg.ocrEngine === 'openrouter' && cfg.ocrModel ? _esc(_modelTitle(cfg.ocrModel)) : 'المحرك المحلي'})…`);
+    let meta = null;
+    for (let i = 0; i < 600; i++) {
+      await new Promise(r => setTimeout(r, 1200));
+      const pr = await fetch(`/api/documents/${encodeURIComponent(docId)}/progress`);
+      if (!pr.ok) throw new Error('تعذر متابعة حالة التحويل');
+      meta = await pr.json();
+      if (meta.status === 'done') break;
+      if (meta.status === 'error' || meta.status === 'cancelled') {
+        throw new Error(meta.error || 'تعذر تحويل الملف إلى نص');
+      }
+      const pCur = meta.page || 0;
+      const pTot = meta.pages || 0;
+      const pct = pTot > 0 ? Math.min(99, Math.round((pCur / pTot) * 100)) : 0;
+      setProg(`⏳ [1/2] التحويل إلى نص: صفحة ${_fmtInt(pCur)}${pTot ? ` / ${_fmtInt(pTot)} (${pct}%)` : ''} · ${_esc(meta.note || '')}`);
+    }
+    if (!meta || meta.status !== 'done') throw new Error('انتهت مهلة التحويل إلى نص');
+
+    // 2) تشغيل التضمين الدلالي تلقائيًا بنموذج التضمين المحدد
+    setProg(`🧠 [2/2] اكتمل التحويل (${_fmtInt(meta.pages)} صفحة · ${_fmtInt(meta.chars)} حرفًا) — جارٍ التضمين الدلالي بنموذج ${_esc(cfg.embedModel ? _modelTitle(cfg.embedModel) : 'التضمين الافتراضي')}…`);
+    try {
+      const ragRes = await fetch(`/api/documents/${encodeURIComponent(docId)}/rag/build`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ model: cfg.embedModel || '' }),
+      });
+      if (ragRes.ok) {
+        for (let j = 0; j < 240; j++) {
+          await new Promise(r => setTimeout(r, 1300));
+          const pr2 = await fetch(`/api/documents/${encodeURIComponent(docId)}/progress`);
+          if (!pr2.ok) break;
+          const m2 = await pr2.json();
+          if (m2.rag_status === 'done') {
+            meta = m2;
+            break;
+          }
+          if (m2.rag_status === 'error' || m2.rag_status === 'cancelled') {
+            meta = m2;
+            break;
+          }
+          const rd = m2.rag_done || 0, rt = m2.rag_total || 0;
+          setProg(`🧠 [2/2] جارٍ التضمين الدلالي: ${_fmtInt(rd)}${rt ? ` / ${_fmtInt(rt)} مقطعًا` : ''}…`);
+        }
+      }
+    } catch (_) {
+      // في حال عدم تفعيل التضمين نكمل بالنص المحوَّل دون تعطيل الباحث
+    }
+
+    // 3) قراءة النص المحوَّل النهائي
+    const txtRes = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}`);
+    const txtData = await txtRes.json();
+    if (!txtRes.ok) throw new Error(txtData.detail || 'تعذر قراءة النص المحوَّل');
+
+    const customTitle = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+    _scState.docId = docId;
+    _scState.title = customTitle || txtData.name || displayName;
+    _scState.text = txtData.text || '';
+    _scState.words = txtData.words || 0;
+    _scState.pages = txtData.pages || 0;
+    _scState.sourceMeta = {
+      doc_id: docId,
+      ocr_engine: txtData.ocr_engine,
+      ocr_model: txtData.ocr_model,
+      rag_status: txtData.rag_status,
+      rag_chunks: txtData.rag_chunks,
+      rag_model: txtData.rag_model,
+      truncated: txtData.truncated,
+    };
+    const ragSummary = txtData.rag_status === 'done'
+      ? ` + تم التضمين الدلالي (${_fmtInt(txtData.rag_chunks)} مقطعًا)`
+      : ' (النص المحوَّل جاهز)';
+    setProg(`✅ اكتمل التحويل (${_fmtInt(txtData.pages)} صفحة · ${_fmtInt(txtData.words)} كلمة)${ragSummary}. جاهز للخطوة الثانية!`);
+    _updateStepper();
+  }
+
+  // ===================== المصدر 2: الشبكة (عنوان البحث أو الكتاب / رابط) =====================
+  async function scWebSearchOrFetch() {
+    const inp = document.getElementById('scWebQueryInput');
+    const q = (inp?.value || '').trim();
+    if (!q) {
+      _toast('أدخل عنوان البحث أو الكتاب أو رابطه المباشر على الشبكة.');
+      return;
+    }
+    const btn = document.getElementById('scWebGoBtn');
+    const resBox = document.getElementById('scWebResults');
+    const prog = document.getElementById('scStep1Progress');
+    const cfg = _getConversionConfig();
+    if (btn) btn.disabled = true;
+    if (resBox) resBox.innerHTML = '';
+    if (prog) {
+      prog.style.display = 'block';
+      prog.innerHTML = q.startsWith('http')
+        ? '⏳ جارٍ سحب المصدر من الرابط الشبكي وتحويله…'
+        : '🔎 جارٍ البحث في الشبكة عن البحث/الكتاب…';
+    }
+    try {
+      const customName = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+      const res = await fetch('/api/study-critique/web-acquire', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          query_or_url: q,
+          name: customName,
+          ocr_engine: cfg.ocrEngine,
+          ocr_model: cfg.ocrModel,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'تعذر الوصول للمصدر الشبكي');
+
+      if (data.mode === 'doc' && data.id) {
+        _scState.sourceType = 'web';
+        _scState.sourceLabel = q.slice(0, 120);
+        await _pollConvertAndEmbed(data.id, data.name || customName || 'مصدر شبكي');
+        _toast('🌐 اكتمل سحب المصدر الشبكي وتحويله وتضمينه');
+      } else {
+        const items = data.results || [];
+        if (prog) prog.style.display = 'none';
+        if (!items.length) {
+          if (resBox) resBox.innerHTML = '<div class="sc-muted-hint">لم يُعثر على نتائج مطابقة؛ يمكنك لصق الرابط المباشر للبحث أو ملف PDF هنا.</div>';
+          return;
+        }
+        _scState.webResults = items;
+        if (resBox) {
+          resBox.innerHTML = items.map((it, idx) => `
+            <div class="sc-web-row">
+              <div class="sc-web-info">
+                <div class="sc-web-title">${it.is_pdf ? '<span class="sc-pdf-pill">PDF</span> ' : ''}${_esc(it.title)}</div>
+                <div class="sc-web-url" dir="ltr">${_esc(it.url)}</div>
+                ${it.snippet ? `<div class="sc-web-snip">${_esc(it.snippet)}</div>` : ''}
+              </div>
+              <button type="button" class="btn-secondary-action sc-web-pick-btn" onclick="scWebPickResult(${idx})">⬇️ سحب وتحويل وتضمين</button>
+            </div>
+          `).join('');
+        }
+      }
+    } catch (err) {
+      if (prog) { prog.style.display = 'block'; prog.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`; }
+      _toast(err.message || 'تعذر السحب من الشبكة');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  async function scWebPickResult(idx) {
+    const it = (_scState.webResults || [])[idx];
+    if (!it || !it.url) return;
+    const titleInp = document.getElementById('scStudyTitleInput');
+    if (titleInp && !titleInp.value.trim()) titleInp.value = it.title || '';
+    const webInp = document.getElementById('scWebQueryInput');
+    if (webInp) webInp.value = it.url;
+    await scWebSearchOrFetch();
+  }
+
+  // ===================== المصدر 3: تحميل ملف (PDF/DOCX/TXT/صور) =====================
+  async function _loadExistingDocsSelect() {
+    const sel = document.getElementById('scExistingDocsSelect');
+    if (!sel) return;
+    try {
+      const res = await fetch('/api/documents');
+      const data = await res.json();
+      const docs = (data.documents || []).filter(d => d && d.status === 'done' && !d.archived);
+      if (!docs.length) {
+        sel.innerHTML = '<option value="">— لا توجد وثائق محوّلة سابقًا —</option>';
+        return;
+      }
+      sel.innerHTML = '<option value="">— أو اختر وثيقة سبق تحويلها وتضمينها —</option>'
+        + docs.map(d => `<option value="${_esc(d.id)}">${_esc(d.name)} (${_fmtInt(d.pages || 0)} ص${d.rag_status === 'done' ? ' · 🧠 مضمّن' : ''})</option>`).join('');
+    } catch (_) {}
+  }
+
+  async function scPickExistingDoc(docId) {
+    if (!docId) return;
+    const prog = document.getElementById('scStep1Progress');
+    try {
+      if (prog) { prog.style.display = 'block'; prog.innerHTML = '⏳ جارٍ تحميل النص المحوَّل للوثيقة المختارة…'; }
+      const res = await fetch(`/api/study-critique/doc-text/${encodeURIComponent(docId)}`);
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'تعذر قراءة الوثيقة');
+      const titleInp = document.getElementById('scStudyTitleInput');
+      if (titleInp && !titleInp.value.trim()) titleInp.value = data.name || '';
+      _scState.docId = docId;
+      _scState.title = (titleInp?.value || '').trim() || data.name || 'وثيقة محفوظة';
+      _scState.sourceType = 'upload';
+      _scState.sourceLabel = data.name || 'وثيقة محفوظة';
+      _scState.text = data.text || '';
+      _scState.words = data.words || 0;
+      _scState.pages = data.pages || 0;
+      _scState.sourceMeta = {
+        doc_id: docId,
+        ocr_engine: data.ocr_engine,
+        ocr_model: data.ocr_model,
+        rag_status: data.rag_status,
+        rag_chunks: data.rag_chunks,
+        rag_model: data.rag_model,
+      };
+      // إن لم تكن الوثيقة مضمّنة بعد نُشغّل التضمين تلقائيًا
+      if (data.rag_status !== 'done') {
+        await _pollConvertAndEmbed(docId, _scState.title);
+      } else {
+        if (prog) prog.innerHTML = `✅ الوثيقة جاهزة (${_fmtInt(data.pages)} صفحة · ${_fmtInt(data.words)} كلمة · 🧠 مضمّنة دلاليًا بـ ${_fmtInt(data.rag_chunks)} مقطعًا).`;
+        _updateStepper();
+      }
+      _toast('📄 تم ربط الوثيقة بنجاح');
+    } catch (err) {
+      if (prog) prog.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+    }
+  }
+
+  async function scUploadSelectedFile() {
+    const inp = document.getElementById('scUploadFileInput');
+    const files = inp && inp.files ? Array.from(inp.files) : [];
+    if (!files.length) {
+      _toast('اختر ملفًا واحدًا على الأقل (PDF أو Word أو TXT أو صور).');
+      return;
+    }
+    const btn = document.getElementById('scUploadGoBtn');
+    const prog = document.getElementById('scStep1Progress');
+    const cfg = _getConversionConfig();
+    if (btn) btn.disabled = true;
+    if (prog) { prog.style.display = 'block'; prog.innerHTML = '📤 جارٍ رفع الملف وبدء التحويل…'; }
+    try {
+      const form = new FormData();
+      files.forEach(f => form.append('files', f));
+      const customTitle = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+      form.append('name', customTitle || files[0].name.replace(/\.[^.]+$/, ''));
+      form.append('dpi', '150');
+      form.append('ocr_engine', cfg.ocrEngine);
+      if (cfg.ocrModel) form.append('ocr_model', cfg.ocrModel);
+
+      const res = await fetch('/api/study-critique/upload', { method: 'POST', body: form });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'فشل رفع الملف');
+      _scState.sourceType = 'upload';
+      _scState.sourceLabel = files.map(f => f.name).join('، ');
+      if (!customTitle && document.getElementById('scStudyTitleInput')) {
+        document.getElementById('scStudyTitleInput').value = data.name || '';
+      }
+      await _pollConvertAndEmbed(data.id, data.name || files[0].name);
+      _loadExistingDocsSelect();
+      _toast('✅ اكتمل الرفع والتحويل والتضمين الدلالي');
+    } catch (err) {
+      if (prog) prog.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      _toast(err.message || 'تعذر رفع وتحويل الملف');
+    } finally {
+      if (btn) btn.disabled = false;
+    }
+  }
+
+  // ===================== الخطوة 2: التعقب العلمي المحكّم =====================
+  async function scRunStep2Critique() {
+    if (!_scState.text || _scState.text.length < 80) {
+      _toast('أكمل الخطوة الأولى (استحضار/تحويل النص) أولًا.');
+      return false;
+    }
+    const titleInp = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+    if (titleInp) _scState.title = titleInp;
+    _scState.discipline = document.getElementById('scDisciplineSelect')?.value || _scState.discipline || 'auto';
+    const model = document.getElementById('scCritiqueModelSelect')?.value || 'google/gemini-4-neon';
+    const statusEl = document.getElementById('scStep2Status');
+    const previewEl = document.getElementById('scStep2Preview');
+
+    _scBusy = true;
+    _updateStepper();
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.innerHTML = `⏳ جارٍ تنفيذ <strong>التعقب العلمي المحكّم</strong> عبر ${_esc(_modelTitle(model))}…`;
+    }
+    try {
+      const res = await fetch('/api/study-critique/step-critique', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          title: _scState.title,
+          text: _scState.text,
+          model,
+          discipline: _scState.discipline,
+          source_meta: `${SOURCE_LABELS[_scState.sourceType] || ''} · ${_scState.sourceLabel} · ${_fmtInt(_scState.words)} كلمة`,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'فشل التعقب العلمي');
+      _scState.critique = data;
+      if (_scState.discipline === 'auto' && data.discipline_detected && data.discipline_detected !== 'auto') {
+        _scState.discipline = data.discipline_detected;
+        const dSel = document.getElementById('scDisciplineSelect');
+        if (dSel) dSel.value = data.discipline_detected;
+      }
+      if (statusEl) {
+        statusEl.innerHTML = `✅ اكتمل التعقب العلمي في ${_esc(data.elapsed_sec)}ث · الدرجة العلمية: <strong>${_arNum(data.scientific_score)}/١٠٠</strong> · نقاط القوة: ${_arNum((data.strengths || []).length)} · الفجوات: ${_arNum((data.gaps || []).length)}`;
+      }
+      if (previewEl) {
+        previewEl.style.display = 'block';
+        previewEl.innerHTML = `<div class="sc-step-mini-verdict"><strong>الحكم العلمي:</strong> ${_esc(data.verdict || '')}</div>`;
+      }
+      _renderResultDashboard();
+      _toast('🧠 اكتملت الخطوة الثانية: التعقب العلمي');
+      return true;
+    } catch (err) {
+      if (statusEl) statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      _toast(err.message || 'تعذر إتمام التعقب العلمي');
+      return false;
+    } finally {
+      _scBusy = false;
+      _updateStepper();
+    }
+  }
+
+  // ===================== الخطوة 3: التحقق والتحكيم عبر الشاملة =====================
+  async function scRunStep3Referee() {
+    if (!_scState.text || _scState.text.length < 80) {
+      _toast('أكمل الخطوة الأولى (استحضار/تحويل النص) أولًا.');
+      return false;
+    }
+    const titleInp = (document.getElementById('scStudyTitleInput')?.value || '').trim();
+    if (titleInp) _scState.title = titleInp;
+    _scState.discipline = document.getElementById('scDisciplineSelect')?.value || _scState.discipline || 'auto';
+    const model = document.getElementById('scRefereeModelSelect')?.value || 'google/gemini-4-neon';
+    const liveMcp = document.getElementById('scRefereeLiveMcp')?.checked !== false;
+    const statusEl = document.getElementById('scStep3Status');
+
+    _scBusy = true;
+    _updateStepper();
+    const t0 = Date.now();
+    const tick = setInterval(() => {
+      if (statusEl) {
+        const s = Math.floor((Date.now() - t0) / 1000);
+        statusEl.innerHTML = `⏳ جارٍ <strong>التحقق والتحكيم عبر أمهات الشاملة</strong> (${liveMcp ? 'بجولات MCP حيّة' : 'فحص مباشر'}) عبر ${_esc(_modelTitle(model))}… (${s}ث)`;
+      }
+    }, 1000);
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.innerHTML = `⏳ جارٍ بدء التحقق والتحكيم عبر الشاملة…`;
+    }
+    try {
+      const res = await fetch('/api/research/harsh-referee', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          draft_text: _scState.text.slice(0, 160000),
+          topic: _scState.title,
+          discipline: _scState.discipline,
+          model,
+          enable_live_mcp: liveMcp,
+          stages: ['weakest_links', 'shamela_audit', 'hidden_assumptions'],
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'تعذر إتمام التحقق والتحكيم');
+      _scState.referee = data;
+      if (statusEl) {
+        statusEl.innerHTML = `✅ اكتمل التحقق والتحكيم في ${_esc(data.elapsed_sec)}ث · فُحصت ${_fmtInt(data.draft_citations_verified || 0)} صفحة محالة + ${_fmtInt(data.sources_checked || 0)} شاهدًا · ${_arNum(data.mcp_rounds || 0)} جولات MCP · ${_arNum((data.actionable_items || []).length)} بندًا نقديًا`;
+      }
+      _renderResultDashboard();
+      await scSaveCurrentStudy(true);
+      scGoToStep(4);
+      _toast('⚔️ اكتملت الخطوة الثالثة وحُفظت الدراسة في الجدول!');
+      return true;
+    } catch (err) {
+      if (statusEl) statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      _toast(err.message || 'تعذر إتمام التحقق والتحكيم');
+      return false;
+    } finally {
+      clearInterval(tick);
+      _scBusy = false;
+      _updateStepper();
+    }
+  }
+
+  async function scRunFullPipeline() {
+    const ok2 = await scRunStep2Critique();
+    if (!ok2) return;
+    await scRunStep3Referee();
+  }
+
+  // ===================== حساب الدرجة المدمجة وبناء لوحة النتيجة البصرية =====================
+  function _computeCombinedMetrics() {
+    const crit = _scState.critique;
+    const ref = _scState.referee;
+    const critScore = crit ? Number(crit.scientific_score || 0) : null;
+    const items = (ref && Array.isArray(ref.actionable_items)) ? ref.actionable_items : [];
+    const highCnt = items.filter(x => String(x.severity || '').includes('عالي')).length;
+    const medCnt = items.filter(x => String(x.severity || '').includes('متوسط')).length;
+    const lowCnt = Math.max(0, items.length - highCnt - medCnt);
+
+    // درجة سلامة التحكيم أمام الشاملة (100 ناقصًا خصمًا عادلًا على الأخطاء الحرجة والمتوسطة)
+    const refScore = ref
+      ? Math.max(25, Math.min(100, 100 - highCnt * 8 - medCnt * 3 - lowCnt * 1))
+      : null;
+
+    let overall = 0;
+    if (critScore != null && refScore != null) {
+      overall = Math.round(critScore * 0.62 + refScore * 0.38);
+    } else if (critScore != null) {
+      overall = critScore;
+    } else if (refScore != null) {
+      overall = refScore;
+    }
+    const grade = overall >= 90 ? 'ممتاز'
+      : overall >= 80 ? 'جيد جدًا'
+      : overall >= 68 ? 'جيد'
+      : overall >= 55 ? 'متوسط'
+      : 'يحتاج إعادة بناء';
+
+    _scState.overallScore = overall;
+    _scState.grade = grade;
+    return { overall, grade, critScore, refScore, items, highCnt, medCnt, lowCnt };
+  }
+
+  function _renderResultDashboard() {
+    const sec = document.getElementById('scResultSection');
+    const body = document.getElementById('scResultBody');
+    if (!sec || !body) return;
+    if (!_scState.critique && !_scState.referee) {
+      sec.style.display = 'none';
+      return;
+    }
+    sec.style.display = 'block';
+    _disposeCharts();
+
+    const m = _computeCombinedMetrics();
+    const crit = _scState.critique || {};
+    const ref = _scState.referee || {};
+    const gradeCls = m.overall >= 85 ? 'is-excellent' : (m.overall >= 70 ? 'is-good' : (m.overall >= 55 ? 'is-mid' : 'is-weak'));
+
+    const bulletsHtml = (arr, cls) => (arr && arr.length)
+      ? `<ul class="sc-bullet-list ${cls || ''}">${arr.map(x => `<li>${_esc(x)}</li>`).join('')}</ul>`
+      : '<div class="sc-muted-hint">لا توجد عناصر مسجّلة في هذا المحور.</div>';
+
+    // تقرير التحقق والتحكيم بالماركداون المختوم
+    let refHtml = '';
+    if (ref.report_markdown) {
+      try {
+        refHtml = (typeof marked !== 'undefined' && typeof marked.parse === 'function')
+          ? marked.parse(ref.report_markdown)
+          : `<pre style="white-space:pre-wrap;">${_esc(ref.report_markdown)}</pre>`;
+      } catch (_) {
+        refHtml = `<pre style="white-space:pre-wrap;">${_esc(ref.report_markdown)}</pre>`;
+      }
+    }
+
+    const itemsRows = (m.items || []).map((it, idx) => {
+      const cm = CAT_META[it.category] || { label: it.category || 'ملاحظة', color: COLOR_SLATE };
+      const sevCls = String(it.severity || '').includes('عالي') ? 'is-high' : (String(it.severity || '').includes('متوسط') ? 'is-med' : 'is-low');
+      return `<tr>
+        <td>${_arNum(idx + 1)}</td>
+        <td><span class="sc-cat-chip" style="background:${cm.color}18;color:${cm.color};border-color:${cm.color}44;">${_esc(cm.label)}</span></td>
+        <td><span class="sc-sev-chip ${sevCls}">${_esc(it.severity || 'متوسط')}</span></td>
+        <td><strong>${_esc(it.title || '')}</strong><div class="sc-item-dir">${_esc(it.directive || '')}</div></td>
+      </tr>`;
+    }).join('');
+
+    body.innerHTML = `
+      <div class="sc-verdict-hero">
+        <div class="sc-verdict-left">
+          <div class="sc-verdict-kicker">${SOURCE_LABELS[_scState.sourceType] || '📚 دراسة'} · ${_esc(_scState.sourceLabel || '')}</div>
+          <h3 class="sc-verdict-title">${_esc(_scState.title || 'دراسة ونقد')}</h3>
+          <p class="sc-verdict-text">${_esc(crit.summary_executive || crit.verdict || 'اكتمل التحكيم النقدي والفحص أمام أمهات الشاملة.')}</p>
+        </div>
+        <div class="sc-verdict-score-box ${gradeCls}">
+          <div class="sc-score-num">${_arNum(m.overall)}<span>/١٠٠</span></div>
+          <div class="sc-score-grade">${_esc(m.grade)}</div>
+        </div>
+      </div>
+
+      <div class="sc-kpi-grid">
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">🧠 التعقب العلمي</div>
+          <div class="sc-kpi-val" style="color:${COLOR_TEAL};">${m.critScore != null ? _arNum(m.critScore) + '/١٠٠' : '—'}</div>
+        </div>
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">⚔️ سلامة التحكيم</div>
+          <div class="sc-kpi-val" style="color:${COLOR_PURPLE};">${m.refScore != null ? _arNum(m.refScore) + '/١٠٠' : '—'}</div>
+        </div>
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">📚 شواهد الشاملة المفحوصة</div>
+          <div class="sc-kpi-val" style="color:${COLOR_BLUE};">${_fmtInt(ref.sources_checked || 0)}</div>
+        </div>
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">🔴 ملاحظات حرجة</div>
+          <div class="sc-kpi-val" style="color:${COLOR_RED};">${_arNum(m.highCnt)} <small>/ ${_arNum(m.items.length)}</small></div>
+        </div>
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">🔁 جولات الشاملة الحيّة</div>
+          <div class="sc-kpi-val" style="color:${COLOR_GOLD};">${_arNum(ref.mcp_rounds || 0)}</div>
+        </div>
+        <div class="sc-kpi-card">
+          <div class="sc-kpi-lbl">📝 حجم النص المدروس</div>
+          <div class="sc-kpi-val">${_fmtInt(_scState.words || 0)} <small>كلمة</small></div>
+        </div>
+      </div>
+
+      <div class="sc-charts-grid">
+        <div class="sc-chart-card">
+          <div class="sc-chart-head">🕸️ الرادار العلمي للمحاور الستة (التعقب العلمي)</div>
+          <div class="sc-chart-canvas" id="scChartRadar"></div>
+        </div>
+        <div class="sc-chart-card">
+          <div class="sc-chart-head">📊 تفصيل درجات المحاور والمستوى الكلي</div>
+          <div class="sc-chart-canvas" id="scChartAxes"></div>
+        </div>
+        <div class="sc-chart-card">
+          <div class="sc-chart-head">🍩 تصنيف ثغرات وملاحظات «التحقق والتحكيم»</div>
+          <div class="sc-chart-canvas" id="scChartCats"></div>
+        </div>
+        <div class="sc-chart-card">
+          <div class="sc-chart-head">⚖️ توزيع الشدّة والتغطية المرجعية في الشاملة</div>
+          <div class="sc-chart-canvas" id="scChartSev"></div>
+        </div>
+      </div>
+
+      ${_scState.critique ? `
+      <div class="sc-detail-grid">
+        <div class="sc-detail-card is-strength">
+          <h4>✅ نقاط القوة العلمية والمنهجية</h4>
+          ${bulletsHtml(crit.strengths, 'is-good')}
+        </div>
+        <div class="sc-detail-card is-gap">
+          <h4>⚠️ الفجوات العلمية ومواضع القصور</h4>
+          ${bulletsHtml(crit.gaps, 'is-warn')}
+        </div>
+        <div class="sc-detail-card is-attr">
+          <h4>🔍 ملاحظات دقة النسبة وتحرير محل النزاع</h4>
+          ${bulletsHtml(crit.attribution_notes, 'is-info')}
+        </div>
+        <div class="sc-detail-card is-act">
+          <h4>🎯 توصيات الاستدراك والتصويب العملية</h4>
+          ${bulletsHtml(crit.actionable_steps, 'is-act')}
+        </div>
+      </div>` : ''}
+
+      ${m.items.length ? `
+      <div class="sc-section-card">
+        <h4>📋 جدول بنود «التحقق والتحكيم» المصنّفة (${_arNum(m.items.length)} بندًا)</h4>
+        <div class="sc-table-wrap">
+          <table class="sc-data-table">
+            <thead>
+              <tr>
+                <th style="width:44px;">#</th>
+                <th style="width:165px;">التصنيف</th>
+                <th style="width:90px;">الشدّة</th>
+                <th>الملاحظة العلمية والتوجيه التحقيقي</th>
+              </tr>
+            </thead>
+            <tbody>${itemsRows}</tbody>
+          </table>
+        </div>
+      </div>` : ''}
+
+      ${refHtml ? `
+      <div class="sc-section-card">
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <h4 style="margin:0;">⚔️ التقرير التفصيلي الكامل للتحقق والتحكيم أمام أمهات الشاملة</h4>
+          <span class="sc-muted-pill">المحكّم: ${_esc(_modelTitle(ref.model_used || ''))} · ${_fmtInt(ref.draft_citations_verified || 0)} صفحة محقّقة · ${_esc(ref.elapsed_sec || 0)}ث</span>
+        </div>
+        <div class="sc-referee-md assistant-message-body" id="scRefereeMdBody">${refHtml}</div>
+      </div>` : ''}
+    `;
+
+    // تفعيل أزرار تصفح الشاملة التفاعلية داخل تقرير التحكيم
+    const mdEl = document.getElementById('scRefereeMdBody');
+    if (mdEl && typeof attachCitationClickHandlers === 'function') {
+      try { attachCitationClickHandlers(mdEl); } catch (_) {}
+    }
+
+    setTimeout(() => _renderAllCharts(m), 60);
+  }
+
+  function _renderAllCharts(m) {
+    if (typeof window.echarts === 'undefined') return;
+    const tk = _themeTokens();
+    const crit = _scState.critique || {};
+    const ref = _scState.referee || {};
+    const axes = crit.axes_scores || {
+      methodology: m.overall, reasoning: m.overall, documentation: m.overall,
+      coverage: m.overall, attribution: m.overall, originality: m.overall,
+    };
+
+    const initChart = (id, option) => {
+      const el = document.getElementById(id);
+      if (!el) return null;
+      const ch = window.echarts.init(el);
+      ch.setOption(option);
+      _scCharts.push(ch);
+      return ch;
+    };
+
+    const axisKeys = Object.keys(AXIS_LABELS);
+    const axisNames = axisKeys.map(k => AXIS_LABELS[k]);
+    const axisVals = axisKeys.map(k => Number(axes[k] || 0));
+
+    // 1) Radar Chart
+    initChart('scChartRadar', {
+      tooltip: { trigger: 'item' },
+      radar: {
+        radius: '66%',
+        indicator: axisNames.map(n => ({ name: n, max: 100 })),
+        axisName: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11.5, fontWeight: 700 },
+        splitArea: { areaStyle: { color: tk.isDark ? ['rgba(255,255,255,0.03)', 'rgba(255,255,255,0.06)'] : ['#faf8f5', '#f1ece4'] } },
+        splitLine: { lineStyle: { color: tk.border } },
+      },
+      series: [{
+        type: 'radar',
+        data: [{
+          value: axisVals,
+          name: 'تقييم الدراسة',
+          areaStyle: { color: 'rgba(15, 118, 110, 0.24)' },
+          lineStyle: { color: COLOR_TEAL, width: 2.5 },
+          itemStyle: { color: COLOR_TEAL },
+        }],
+      }],
+    });
+
+    // 2) Horizontal Axes Bar Chart
+    initChart('scChartAxes', {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid: { top: 14, bottom: 24, left: 26, right: 120 },
+      xAxis: { type: 'value', max: 100, axisLabel: { color: tk.muted }, splitLine: { lineStyle: { color: tk.border } } },
+      yAxis: {
+        type: 'category',
+        inverse: true,
+        data: ['الدرجة الكلية', ...axisNames],
+        axisLabel: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontWeight: 600, fontSize: 11.5 },
+      },
+      series: [{
+        type: 'bar',
+        barWidth: 16,
+        data: [
+          { value: m.overall, itemStyle: { color: COLOR_PURPLE, borderRadius: [4, 4, 4, 4] } },
+          ...axisVals.map(v => ({
+            value: v,
+            itemStyle: {
+              color: v >= 85 ? COLOR_TEAL : (v >= 70 ? COLOR_BLUE : (v >= 55 ? COLOR_GOLD : COLOR_RED)),
+              borderRadius: [4, 4, 4, 4],
+            },
+          })),
+        ],
+        label: { show: true, position: 'left', color: tk.text, fontWeight: 700, formatter: '{c}%' },
+      }],
+    });
+
+    // 3) Donut Chart of Referee Categories
+    const catCounts = {};
+    (m.items || []).forEach(it => {
+      const k = it.category || 'weakest_link';
+      catCounts[k] = (catCounts[k] || 0) + 1;
+    });
+    const pieData = Object.keys(CAT_META).map(k => ({
+      name: CAT_META[k].label,
+      value: catCounts[k] || 0,
+      itemStyle: { color: CAT_META[k].color },
+    })).filter(d => d.value > 0);
+    if (!pieData.length) {
+      pieData.push({ name: 'لا توجد ثغرات مرصودة', value: 1, itemStyle: { color: COLOR_TEAL_L } });
+    }
+    initChart('scChartCats', {
+      tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
+      legend: { bottom: 0, textStyle: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11 } },
+      series: [{
+        type: 'pie',
+        radius: ['42%', '68%'],
+        center: ['50%', '43%'],
+        label: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11, formatter: '{c}' },
+        data: pieData,
+      }],
+    });
+
+    // 4) Severity & Verification Bar Chart
+    initChart('scChartSev', {
+      tooltip: { trigger: 'axis', axisPointer: { type: 'shadow' } },
+      grid: { top: 22, bottom: 32, left: 36, right: 16 },
+      xAxis: {
+        type: 'category',
+        data: ['حرجة (عالي)', 'متوسطة', 'منخفضة', 'صفحات محققة', 'شواهد الشاملة'],
+        axisLabel: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11 },
+      },
+      yAxis: { type: 'value', axisLabel: { color: tk.muted }, splitLine: { lineStyle: { color: tk.border } } },
+      series: [{
+        type: 'bar',
+        barWidth: 28,
+        data: [
+          { value: m.highCnt, itemStyle: { color: COLOR_RED, borderRadius: [6, 6, 0, 0] } },
+          { value: m.medCnt, itemStyle: { color: COLOR_GOLD, borderRadius: [6, 6, 0, 0] } },
+          { value: m.lowCnt, itemStyle: { color: COLOR_TEAL_L, borderRadius: [6, 6, 0, 0] } },
+          { value: Number(ref.draft_citations_verified || 0), itemStyle: { color: COLOR_BLUE, borderRadius: [6, 6, 0, 0] } },
+          { value: Number(ref.sources_checked || 0), itemStyle: { color: COLOR_PURPLE, borderRadius: [6, 6, 0, 0] } },
+        ],
+        label: { show: true, position: 'top', color: tk.text, fontWeight: 700 },
+      }],
+    });
+
+    window.addEventListener('resize', _resizeCharts);
+  }
+
+  function _resizeCharts() {
+    _scCharts.forEach(ch => { try { if (ch && !ch.isDisposed()) ch.resize(); } catch (_) {} });
+  }
+
+  // ===================== تصدير التقرير والشارتات بصيغة PDF =====================
+  function _buildPdfHtml() {
+    const body = document.getElementById('scResultBody');
+    if (!body) return '';
+    const clone = body.cloneNode(true);
+    // استبدال رسوم ECharts بصور PNG عالية الدقة
+    const origCanvases = body.querySelectorAll('.sc-chart-canvas');
+    const cloneCanvases = clone.querySelectorAll('.sc-chart-canvas');
+    origCanvases.forEach((origEl, idx) => {
+      const targetEl = cloneCanvases[idx];
+      if (!targetEl) return;
+      const inst = typeof window.echarts !== 'undefined' ? window.echarts.getInstanceByDom(origEl) : null;
+      if (inst && !inst.isDisposed()) {
+        try {
+          const dataUrl = inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' });
+          targetEl.innerHTML = `<img src="${dataUrl}" style="width:100%;height:auto;display:block;border-radius:8px;" />`;
+          targetEl.style.height = 'auto';
+        } catch (_) {}
+      }
+    });
+
+    const dateStr = new Date().toLocaleDateString('ar-EG', { year: 'numeric', month: 'long', day: 'numeric' });
+    return `<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8">
+      <title>دراسة ونقد — ${_esc(_scState.title || '')}</title>
+      <style>
+        @page { size: A4; margin: 14mm; }
+        body { font-family: 'Tajawal', 'Amiri', -apple-system, sans-serif; color: #1e293b; background: #fff; line-height: 1.75; font-size: 12.5px; direction: rtl; }
+        .pdf-banner { border-bottom: 3px solid #0f766e; padding-bottom: 10px; margin-bottom: 16px; }
+        .pdf-banner h1 { margin: 0 0 4px; font-size: 19px; color: #0f172a; }
+        .pdf-banner p { margin: 0; font-size: 11.5px; color: #475569; }
+        .sc-verdict-hero { display: flex; justify-content: space-between; align-items: center; gap: 16px; border: 1px solid #cbd5e1; border-radius: 12px; padding: 14px; background: #f8fafc; margin-bottom: 14px; }
+        .sc-verdict-title { margin: 4px 0 6px; font-size: 16px; color: #0f172a; }
+        .sc-verdict-score-box { min-width: 110px; text-align: center; padding: 10px 14px; border-radius: 12px; background: #0f766e; color: #fff; }
+        .sc-score-num { font-size: 24px; font-weight: 800; }
+        .sc-score-num span { font-size: 12px; opacity: 0.85; }
+        .sc-kpi-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin-bottom: 14px; }
+        .sc-kpi-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 8px 10px; text-align: center; }
+        .sc-kpi-lbl { font-size: 11px; color: #64748b; }
+        .sc-kpi-val { font-size: 16px; font-weight: 800; color: #0f172a; }
+        .sc-charts-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+        .sc-chart-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px; break-inside: avoid; }
+        .sc-chart-head { font-weight: 700; font-size: 12px; margin-bottom: 6px; color: #0f172a; }
+        .sc-detail-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-bottom: 14px; }
+        .sc-detail-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 10px 12px; break-inside: avoid; }
+        .sc-detail-card h4 { margin: 0 0 6px; font-size: 13px; }
+        .sc-bullet-list { margin: 0; padding-right: 18px; }
+        .sc-bullet-list li { margin-bottom: 4px; }
+        .sc-section-card { border: 1px solid #e2e8f0; border-radius: 10px; padding: 12px; margin-bottom: 14px; }
+        .sc-data-table { width: 100%; border-collapse: collapse; font-size: 11.5px; }
+        .sc-data-table th, .sc-data-table td { border: 1px solid #cbd5e1; padding: 6px 8px; text-align: right; vertical-align: top; }
+        .sc-data-table th { background: #f1f5f9; }
+        .sc-cat-chip, .sc-sev-chip { display: inline-block; padding: 2px 6px; border-radius: 6px; font-size: 10.5px; font-weight: 700; border: 1px solid #cbd5e1; }
+        .cit-src { color: #0f766e; font-weight: 600; }
+      </style></head><body>
+      <div class="pdf-banner">
+        <h1>📚 تقرير «دراسة ونقد» — المغني</h1>
+        <p>${_esc(_scState.title || '')} · المصدر: ${_esc(SOURCE_LABELS[_scState.sourceType] || '')} · تاريخ التصدير: ${_esc(dateStr)}</p>
+      </div>
+      ${clone.innerHTML}
+    </body></html>`;
+  }
+
+  async function scExportPdf() {
+    const html = _buildPdfHtml();
+    if (!html) {
+      _toast('لا يوجد تقرير جاهز للتصدير بعد.');
+      return;
+    }
+    const btn = document.getElementById('scExportPdfBtn');
+    const orig = btn ? btn.innerHTML : '';
+    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ تصدير PDF…'; }
+    const safeTitle = `دراسة_ونقد_${(_scState.title || 'بحث').replace(/[\s/\\:*?"<>|]+/g, '_').slice(0, 60)}`;
+    try {
+      const resp = await fetch('/api/projects/export-pdf', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: safeTitle, html }),
+      });
+      if (!resp.ok) throw new Error('PDF export failed');
+      const blob = await resp.blob();
+      if (!blob || blob.size < 500) throw new Error('Empty PDF');
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `${safeTitle}.pdf`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+      _toast('📄 تم تصدير تقرير الدراسة والنقد بصيغة PDF بنجاح');
+    } catch (_) {
+      const w = window.open('', '_blank', 'width=1050,height=850');
+      if (w) {
+        w.document.write(html.replace('</body>', '<script>setTimeout(() => window.print(), 350);</script></body>'));
+        w.document.close();
+      } else {
+        _toast('تعذر تصدير ملف PDF — يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.innerHTML = orig || '📄 تصدير PDF'; }
+    }
+  }
+
+  // ===================== حفظ وعرض وإدارة جدول الدراسات المحفوظة =====================
+  async function scSaveCurrentStudy(silent) {
+    if (!_scState.critique && !_scState.referee) {
+      if (!silent) _toast('أنجز التعقب العلمي أو التحقق والتحكيم قبل الحفظ.');
+      return;
+    }
+    _computeCombinedMetrics();
+    try {
+      const res = await fetch('/api/study-critiques', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          id: _scState.id || undefined,
+          title: _scState.title || 'دراسة بدون عنوان',
+          source_type: _scState.sourceType,
+          source_label: _scState.sourceLabel,
+          source_meta: _scState.sourceMeta,
+          discipline: _scState.discipline,
+          words: _scState.words,
+          pages: _scState.pages,
+          overall_score: _scState.overallScore,
+          grade: _scState.grade,
+          critique: _scState.critique,
+          referee: _scState.referee,
+          created_at: _scState.createdAt || undefined,
+        }),
+      });
+      const data = await res.json();
+      if (!res.ok) throw new Error(data.detail || 'تعذر الحفظ');
+      if (data.item && data.item.id) {
+        _scState.id = data.item.id;
+        _scState.createdAt = data.item.created_at;
+      }
+      await _loadSavedStudiesTable();
+      if (!silent) _toast('💾 تم حفظ الدراسة في جدول الدراسات المحفوظة');
+    } catch (err) {
+      if (!silent) _toast(err.message || 'تعذر حفظ الدراسة');
+    }
+  }
+
+  async function _loadSavedStudiesTable() {
+    try {
+      const res = await fetch('/api/study-critiques');
+      const data = await res.json();
+      _scSavedList = Array.isArray(data.items) ? data.items : [];
+      _renderSavedStudiesTable();
+    } catch (_) {}
+  }
+
+  function _renderSavedStudiesTable() {
+    const tbody = document.getElementById('scSavedTableBody');
+    const countEl = document.getElementById('scSavedCountBadge');
+    const q = (document.getElementById('scSavedSearchInput')?.value || '').trim().toLowerCase();
+    if (!tbody) return;
+    const rows = _scSavedList.filter(it => {
+      if (!q) return true;
+      return `${it.title || ''} ${it.source_label || ''} ${it.grade || ''}`.toLowerCase().includes(q);
+    });
+    if (countEl) countEl.textContent = _arNum(_scSavedList.length);
+    if (!rows.length) {
+      tbody.innerHTML = `<tr><td colspan="7" class="sc-empty-cell">${_scSavedList.length ? 'لا توجد دراسة مطابقة للبحث.' : 'لا توجد دراسات محفوظة بعد. ابدأ بدراسة بحث أو كتاب أعلاه وسيُحفظ هنا تلقائيًا للرجوع إليه.'}</td></tr>`;
+      return;
+    }
+    tbody.innerHTML = rows.map((it, idx) => {
+      const critSc = it.critique ? it.critique.scientific_score : null;
+      const refItems = (it.referee && Array.isArray(it.referee.actionable_items)) ? it.referee.actionable_items : [];
+      const highCnt = refItems.filter(x => String(x.severity || '').includes('عالي')).length;
+      const dt = String(it.updated_at || it.created_at || '').replace('T', ' ').slice(0, 16);
+      const ov = Number(it.overall_score || 0);
+      const ovCls = ov >= 85 ? 'is-excellent' : (ov >= 70 ? 'is-good' : (ov >= 55 ? 'is-mid' : 'is-weak'));
+      return `<tr>
+        <td>${_arNum(idx + 1)}</td>
+        <td>
+          <strong>${_esc(it.title || 'بدون عنوان')}</strong>
+          <div class="sc-tbl-sub">${_esc(it.source_label || '')}${it.words ? ` · ${_fmtInt(it.words)} كلمة` : ''}</div>
+        </td>
+        <td><span class="sc-src-tag">${SOURCE_LABELS[it.source_type] || _esc(it.source_type || '')}</span></td>
+        <td><span class="sc-score-pill ${ovCls}">${_arNum(ov)}/١٠٠ · ${_esc(it.grade || '')}</span></td>
+        <td>${critSc != null ? `${_arNum(critSc)}/١٠٠` : '—'}</td>
+        <td>${refItems.length ? `<span style="color:${COLOR_RED};font-weight:700;">${_arNum(highCnt)} حرجة</span> / ${_arNum(refItems.length)}` : '—'}</td>
+        <td dir="ltr" style="font-size:11.5px;color:var(--text-muted);">${_esc(dt)}</td>
+        <td>
+          <div class="sc-row-actions">
+            <button type="button" class="btn-secondary-action sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', false)">👁 عرض</button>
+            <button type="button" class="btn-secondary-action sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', true)">📄 PDF</button>
+            <button type="button" class="btn-secondary-action sc-mini-btn is-danger" onclick="scDeleteSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}')">🗑️</button>
+          </div>
+        </td>
+      </tr>`;
+    }).join('');
+  }
+
+  function scFilterSavedTable() {
+    _renderSavedStudiesTable();
+  }
+
+  function scLoadSavedStudy(studyId, autoPdf) {
+    const it = _scSavedList.find(x => String(x.id) === String(studyId));
+    if (!it) return;
+    _scState = {
+      id: it.id,
+      title: it.title || '',
+      sourceType: it.source_type || 'upload',
+      sourceLabel: it.source_label || '',
+      sourceMeta: it.source_meta || {},
+      discipline: it.discipline || 'auto',
+      text: '',
+      words: it.words || 0,
+      pages: it.pages || 0,
+      docId: (it.source_meta && it.source_meta.doc_id) || null,
+      shamelaBook: null,
+      webResults: [],
+      critique: it.critique || null,
+      referee: it.referee || null,
+      overallScore: it.overall_score || 0,
+      grade: it.grade || '',
+      createdAt: it.created_at || null,
+    };
+    const tInp = document.getElementById('scStudyTitleInput');
+    if (tInp) tInp.value = _scState.title;
+    _renderResultDashboard();
+    scGoToStep(4);
+    if (autoPdf) {
+      setTimeout(() => scExportPdf(), 550);
+    }
+  }
+
+  async function scDeleteSavedStudy(studyId) {
+    if (!confirm('هل تريد حذف هذه الدراسة من الجدول المحفوظ؟')) return;
+    try {
+      const res = await fetch(`/api/study-critiques/${encodeURIComponent(studyId)}`, { method: 'DELETE' });
+      if (!res.ok) throw new Error('تعذر الحذف');
+      if (_scState.id === studyId) _scState.id = null;
+      await _loadSavedStudiesTable();
+      _toast('🗑️ تم حذف الدراسة من الجدول');
+    } catch (err) {
+      _toast(err.message || 'تعذر حذف الدراسة');
+    }
+  }
+
+  function scResetNewStudy() {
+    _scState = _freshState();
+    _disposeCharts();
+    const setVal = (id, v) => { const el = document.getElementById(id); if (el) el.value = v; };
+    setVal('scStudyTitleInput', '');
+    setVal('scShamelaSearchInput', '');
+    setVal('scShamelaFrom', '');
+    setVal('scShamelaTo', '');
+    setVal('scShamelaPart', '');
+    setVal('scWebQueryInput', '');
+    setVal('scUploadFileInput', '');
+    setVal('scDisciplineSelect', 'auto');
+    ['scStep1Progress', 'scStep2Status', 'scStep2Preview', 'scStep3Status', 'scShamelaPicked', 'scResultSection'].forEach(id => {
+      const el = document.getElementById(id);
+      if (el) el.style.display = 'none';
+    });
+    const wr = document.getElementById('scWebResults');
+    if (wr) wr.innerHTML = '';
+    scSelectSource('shamela');
+    _updateStepper();
+    scGoToStep(1);
+  }
+
+  function initStudyCritiqueTab() {
+    scPopulateModelSelects();
+    if (!_scInitialized) {
+      _scInitialized = true;
+      scSelectSource(_scState.sourceType || 'shamela');
+      _updateStepper();
+    }
+    if (typeof loadOpenRouterModelsList === 'function' && !(window.openrouterModelsList || []).length) {
+      loadOpenRouterModelsList();
+    }
+    _loadSavedStudiesTable();
+    _refreshModelsInfoBadges();
+    if (typeof lucide !== 'undefined' && typeof lucide.createIcons === 'function') {
+      try { lucide.createIcons(); } catch (_) {}
+    }
+  }
+
+  // تصدير الواجهة العامة والتوافق مع app.js وproviders.js
+  window.initStudyCritiqueTab = initStudyCritiqueTab;
+  window.initCompareTab = initStudyCritiqueTab;
+  window.refreshCompareModelLists = scPopulateModelSelects;
+  window.scSelectSource = scSelectSource;
+  window.scSearchShamela = scSearchShamela;
+  window.scPickShamelaBook = scPickShamelaBook;
+  window.scExtractShamela = scExtractShamela;
+  window.scWebSearchOrFetch = scWebSearchOrFetch;
+  window.scWebPickResult = scWebPickResult;
+  window.scUploadSelectedFile = scUploadSelectedFile;
+  window.scPickExistingDoc = scPickExistingDoc;
+  window.scRunStep2Critique = scRunStep2Critique;
+  window.scRunStep3Referee = scRunStep3Referee;
+  window.scRunFullPipeline = scRunFullPipeline;
+  window.scExportPdf = scExportPdf;
+  window.scSaveCurrentStudy = scSaveCurrentStudy;
+  window.scLoadSavedStudy = scLoadSavedStudy;
+  window.scDeleteSavedStudy = scDeleteSavedStudy;
+  window.scResetNewStudy = scResetNewStudy;
+  window.scFilterSavedTable = scFilterSavedTable;
+  window.scGoToStep = scGoToStep;
+})();

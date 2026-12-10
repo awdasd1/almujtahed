@@ -52945,6 +52945,611 @@ async def manuscript_engineer_compile(req: ManuscriptEngineerCompileRequest, req
     }
 
 
+# =============================================================================
+# 📚 تبويب «دراسة ونقد» للأبحاث والكتب (Study & Critique Studio — v1.15.73)
+# =============================================================================
+
+def _sc_extract_docx_text(raw: bytes) -> str:
+    """استخراج نص ملف Word (.docx) بأمان دون اعتماد حتمي على حزم خارجية."""
+    import zipfile
+    import io as _io
+    import xml.etree.ElementTree as _ET
+    try:
+        with zipfile.ZipFile(_io.BytesIO(raw)) as zf:
+            xml_bytes = zf.read("word/document.xml")
+        root = _ET.fromstring(xml_bytes)
+        ns = {"w": "http://schemas.openxmlformats.org/wordprocessingml/2006/main"}
+        paras: List[str] = []
+        for p in root.findall(".//w:p", ns):
+            runs = [t.text for t in p.findall(".//w:t", ns) if t.text]
+            if runs:
+                paras.append("".join(runs).strip())
+        return "\n".join(x for x in paras if x)
+    except Exception:
+        return ""
+
+
+def _sc_extract_html_text(raw_html: str) -> Tuple[str, str]:
+    """استخلاص العنوان والمتن المقروء من صفحة ويب عربية/أكاديمية."""
+    m_t = re.search(r"<title[^>]*>([\s\S]*?)</title>", raw_html, flags=re.I)
+    page_title = html.unescape(re.sub(r"\s+", " ", m_t.group(1))).strip() if m_t else ""
+    cleaned = re.sub(r"<(?:script|style|noscript|svg|nav|footer|header|aside)[^>]*>[\s\S]*?</(?:script|style|noscript|svg|nav|footer|header|aside)>", " ", raw_html, flags=re.I)
+    cleaned = re.sub(r"</(?:p|div|li|tr|h[1-6]|br|section|article)>", "\n", cleaned, flags=re.I)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in cleaned.splitlines()]
+    body = "\n".join(ln for ln in lines if len(ln) >= 2)
+    return page_title, body
+
+
+def _sc_parse_critique_json(raw: str) -> Dict[str, Any]:
+    """استخلاص JSON منظم للتعقب العلمي في تبويب «دراسة ونقد» (بالمحاور الستة للشارتات)."""
+    txt = str(raw or "").strip()
+    if not txt:
+        return {"parsed_ok": False}
+    m_code = re.search(r"```(?:json)?\s*(\{[\s\S]*?\})\s*```", txt, flags=re.I)
+    cand = m_code.group(1).strip() if m_code else ""
+    if not cand:
+        i0, i1 = txt.find("{"), txt.rfind("}")
+        if i0 != -1 and i1 > i0:
+            cand = txt[i0:i1 + 1]
+    if not cand:
+        return {"parsed_ok": False}
+    try:
+        cand = re.sub(r",\s*([}\]])", r"\1", cand)
+        obj = json.loads(cand)
+        if not isinstance(obj, dict):
+            return {"parsed_ok": False}
+        score = max(0, min(100, int(round(float(obj.get("scientific_score") or 70)))))
+        raw_axes = obj.get("axes_scores") if isinstance(obj.get("axes_scores"), dict) else {}
+
+        def _ax(k: str) -> int:
+            try:
+                v = float(raw_axes.get(k))
+                return max(0, min(100, int(round(v))))
+            except Exception:
+                return score
+
+        axes = {
+            "methodology": _ax("methodology"),
+            "reasoning": _ax("reasoning"),
+            "documentation": _ax("documentation"),
+            "coverage": _ax("coverage"),
+            "attribution": _ax("attribution"),
+            "originality": _ax("originality"),
+        }
+        disc = str(obj.get("discipline_detected") or "auto").strip().lower()
+        if disc not in ("auto", "fiqh", "hadith", "tafsir", "aqeedah", "lugha", "tarikh"):
+            disc = "auto"
+
+        def _str_list(v: Any) -> List[str]:
+            if not isinstance(v, list):
+                return []
+            return [str(x).strip() for x in v if str(x).strip()][:12]
+
+        return {
+            "parsed_ok": True,
+            "scientific_score": score,
+            "axes_scores": axes,
+            "verdict": str(obj.get("verdict") or "").strip(),
+            "summary_executive": str(obj.get("summary_executive") or obj.get("verdict") or "").strip(),
+            "strengths": _str_list(obj.get("strengths")),
+            "gaps": _str_list(obj.get("gaps")),
+            "attribution_notes": _str_list(obj.get("attribution_notes")),
+            "actionable_steps": _str_list(obj.get("actionable_steps")),
+            "discipline_detected": disc,
+        }
+    except Exception:
+        return {"parsed_ok": False}
+
+
+@app.post("/api/study-critique/extract-shamela")
+async def api_study_critique_extract_shamela(request: Request, payload: Dict[str, Any] = Body(...)):
+    """الخطوة 1 (مصدر الشاملة): استحضار متن كتاب أو نطاق صفحات منه من الشاملة المحلية/السحابية."""
+    p = payload or {}
+    book_id = int(p.get("book_id") or 0)
+    if book_id <= 0:
+        raise HTTPException(status_code=400, detail="يرجى اختيار كتاب صحيح من الشاملة أولًا.")
+    scope_from = int(p.get("scope_from") or 0) or None
+    scope_to = int(p.get("scope_to") or 0) or None
+    part_req = str(p.get("part") or "").strip() or None
+    max_chars = max(20000, min(160000, int(p.get("max_chars") or 135000)))
+
+    def _run():
+        import shamela_local_mcp as _slm
+        toc_res = _slm.get_book_toc(book=book_id, max_entries=120) or {}
+        book_info = toc_res.get("book") if isinstance(toc_res.get("book"), dict) else {}
+        entries = toc_res.get("entries") if isinstance(toc_res.get("entries"), list) else []
+        title = str(book_info.get("title") or p.get("title") or f"كتاب #{book_id}").strip()
+        author = str(book_info.get("author") or "").strip()
+        death_h = book_info.get("death_hijri")
+        total_pages = int(book_info.get("pages_count") or book_info.get("page_count") or 0)
+
+        # بناء قائمة صفحات ذكية: نطاق محدد أو عينة شاملة ممثلة من أول الكتاب ووسطه وأهم أبوابه وآخره
+        req_items: List[Dict[str, Any]] = []
+        seen_keys: set = set()
+
+        def _add_pg(pg_num: int, prt: Optional[str] = None):
+            if pg_num <= 0:
+                return
+            k = (str(prt or ""), int(pg_num))
+            if k in seen_keys:
+                return
+            seen_keys.add(k)
+            it: Dict[str, Any] = {"book": book_id, "page_num": int(pg_num)}
+            if prt:
+                it["part"] = str(prt)
+            req_items.append(it)
+
+        if scope_from and scope_to and scope_to >= scope_from:
+            cap_to = min(scope_to, scope_from + 90)
+            for pg in range(scope_from, cap_to + 1):
+                _add_pg(pg, part_req)
+        elif scope_from:
+            for pg in range(scope_from, scope_from + 40):
+                _add_pg(pg, part_req)
+        else:
+            # أول 16 صفحة (المقدمة والمنهج)
+            for pg in range(1, 17):
+                _add_pg(pg, part_req)
+            # صفحات موزعة من فهرس العناوين لتغطية فصول الكتاب المختلفة
+            if entries:
+                step = max(1, len(entries) // 48)
+                for e in entries[::step]:
+                    epg = int(e.get("page_num") or e.get("page") or 0)
+                    eprt = str(e.get("part") or "").strip() or part_req
+                    if epg > 0:
+                        _add_pg(epg, eprt)
+                        _add_pg(epg + 1, eprt)
+            # إكمال إلى 65 صفحة كحد أقصى
+            if len(req_items) < 40 and total_pages > 16:
+                stride = max(1, (total_pages - 16) // 35)
+                for pg in range(17, total_pages + 1, stride):
+                    _add_pg(pg, part_req)
+                    if len(req_items) >= 65:
+                        break
+            req_items = req_items[:75]
+
+        # قراءة الصفحات على دفعات (كل دفعة 25 صفحة)
+        chunks: List[str] = []
+        pages_ok = 0
+        used_chars = 0
+        if entries:
+            toc_lines = [
+                f"- {str(e.get('title') or '').strip()} (ص {e.get('page_num') or e.get('page') or ''})"
+                for e in entries[:45] if str(e.get("title") or "").strip()
+            ]
+            if toc_lines:
+                hdr = f"=== فهرس موضوعات الكتاب: {title} ===\n" + "\n".join(toc_lines) + "\n\n"
+                chunks.append(hdr)
+                used_chars += len(hdr)
+
+        for i in range(0, len(req_items), 25):
+            if used_chars >= max_chars:
+                break
+            batch = req_items[i:i + 25]
+            res = _slm.read_pages_batch(items=batch) or {}
+            for hit in (res.get("items") or []):
+                if not isinstance(hit, dict) or hit.get("status") != "ok":
+                    continue
+                body = str(hit.get("body") or "").strip()
+                if not body:
+                    continue
+                pages_ok += 1
+                prt = str(hit.get("part") or "").strip()
+                pgn = hit.get("page_num") or ""
+                hc = " > ".join(str(x) for x in (hit.get("heading_chain") or []) if str(x).strip())
+                loc = f"({prt}-{pgn})" if prt else f"(ص {pgn})"
+                sec = f"\n--- {title} {loc}" + (f" · [{hc}]" if hc else "") + f" ---\n{body}\n"
+                if used_chars + len(sec) > max_chars:
+                    sec = sec[:max(0, max_chars - used_chars)]
+                chunks.append(sec)
+                used_chars += len(sec)
+                if used_chars >= max_chars:
+                    break
+
+        full_text = "".join(chunks).strip()
+        if not full_text:
+            raise RuntimeError("تعذر استخراج نص مقروء من هذا الكتاب في الشاملة.")
+        words = len(re.findall(r"\S+", full_text))
+        return {
+            "ok": True,
+            "source_type": "shamela",
+            "book_id": book_id,
+            "title": title,
+            "author": author,
+            "death_hijri": death_h,
+            "pages_read": pages_ok,
+            "total_pages": total_pages or pages_ok,
+            "chars": len(full_text),
+            "words": words,
+            "toc_count": len(entries),
+            "text": full_text,
+        }
+
+    try:
+        return await asyncio.to_thread(_run)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر استحضار الكتاب من الشاملة: {str(exc)[:240]}")
+
+
+@app.post("/api/study-critique/upload")
+async def api_study_critique_upload(
+    request: Request,
+    files: List[UploadFile] = File(...),
+    name: str = Form(""),
+    dpi: int = Form(150),
+    ocr_engine: str = Form("local"),
+    ocr_model: str = Form(""),
+):
+    """الخطوة 1 (مصدر تحميل): رفع PDF / DOCX / TXT / صور وتحويلها بنموذج التحويل المحدد."""
+    import doc_convert
+    owner_id = current_owner_id(request)
+    folder = UPLOADS_BUCKET_DIR / owner_id / "documents"
+    folder.mkdir(parents=True, exist_ok=True)
+    saved: List[Path] = []
+    stamp = int(time.time() * 1000)
+    for i, f in enumerate(files or []):
+        original = f.filename or "research"
+        ext = Path(original).suffix.lower()
+        raw = await f.read()
+        clean = re.sub(r"[^\w.\-]", "_", original)
+        stem, dot, extn = clean.rpartition(".")
+        if ext == ".docx":
+            txt = _sc_extract_docx_text(raw)
+            if not txt.strip():
+                raise HTTPException(status_code=400, detail="تعذر قراءة نص ملف Word (.docx).")
+            path = folder / f"{stamp}_{stem or 'doc'}_{i}.txt"
+            path.write_text(txt, encoding="utf-8")
+            saved.append(path)
+        elif ext in (".pdf", ".txt", ".md") or ext in doc_convert._IMG_EXTS:
+            out_ext = "txt" if ext == ".md" else (extn or "pdf")
+            path = folder / f"{stamp}_{stem or 'file'}_{i}.{out_ext}"
+            path.write_bytes(raw)
+            saved.append(path)
+        else:
+            raise HTTPException(status_code=400, detail="الصيغ المدعومة: PDF أو Word (.docx) أو TXT أو صور (png/jpg/tiff).")
+    if not saved:
+        raise HTTPException(status_code=400, detail="اختر ملفًا واحدًا على الأقل.")
+    doc_name = (name or "").strip() or Path((files[0].filename or "بحث")).stem
+    meta = doc_convert.register_document(
+        owner_id, doc_name, saved, dpi, None,
+        _ocr_payload(request, ocr_engine, ocr_model),
+    )
+    return {
+        "ok": True,
+        "id": meta["id"],
+        "name": meta["name"],
+        "status": meta["status"],
+        "ocr_engine": meta.get("ocr_engine"),
+        "ocr_model": meta.get("ocr_model"),
+    }
+
+
+@app.post("/api/study-critique/web-acquire")
+async def api_study_critique_web_acquire(request: Request, payload: Dict[str, Any] = Body(...)):
+    """الخطوة 1 (مصدر الشبكة): إما بحث عن عنوان بحث/كتاب في الشبكة، أو سحب رابط وتحويله بنموذج التحويل."""
+    import doc_convert
+    owner_id = current_owner_id(request)
+    p = payload or {}
+    q_or_url = str(p.get("query_or_url") or "").strip()
+    custom_name = str(p.get("name") or "").strip()
+    ocr_engine = str(p.get("ocr_engine") or "local").strip()
+    ocr_model = str(p.get("ocr_model") or "").strip()
+    if not q_or_url:
+        raise HTTPException(status_code=400, detail="أدخل عنوان البحث أو الكتاب أو رابطه المباشر على الشبكة.")
+
+    # الحالة أ: رابط مباشر -> سحب الملف/الصفحة وتحويلها عبر doc_convert
+    if q_or_url.lower().startswith(("http://", "https://")):
+        ocr_cfg = _ocr_payload(request, ocr_engine, ocr_model)
+
+        def _fetch_and_register():
+            req_http = urllib.request.Request(
+                q_or_url,
+                headers={"User-Agent": "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) Almoghni/1.15"},
+            )
+            with urllib.request.urlopen(req_http, timeout=90) as resp:
+                ctype = str(resp.headers.get("Content-Type") or "").lower()
+                chunks: List[bytes] = []
+                got = 0
+                while True:
+                    chunk = resp.read(256 * 1024)
+                    if not chunk:
+                        break
+                    chunks.append(chunk)
+                    got += len(chunk)
+                    if got > 120 * 1024 * 1024:
+                        raise ValueError("حجم الملف يتجاوز الحد الأقصى (120MB)")
+                raw = b"".join(chunks)
+
+            folder = UPLOADS_BUCKET_DIR / owner_id / "documents"
+            folder.mkdir(parents=True, exist_ok=True)
+            stamp = int(time.time() * 1000)
+            url_path = urllib.parse.urlparse(q_or_url).path
+            url_stem = urllib.parse.unquote(Path(url_path).stem or "").strip()
+            safe_stem = re.sub(r"[^\w.\-]", "_", url_stem)[:60] or "web_research"
+
+            is_pdf = ("application/pdf" in ctype) or url_path.lower().endswith(".pdf") or raw[:5] == b"%PDF-"
+            is_docx = ("wordprocessingml" in ctype) or url_path.lower().endswith(".docx")
+            if is_pdf:
+                dest = folder / f"{stamp}_{safe_stem}.pdf"
+                dest.write_bytes(raw)
+                title = custom_name or url_stem or "بحث شبكي PDF"
+            elif is_docx:
+                txt = _sc_extract_docx_text(raw)
+                if len(txt.strip()) < 40:
+                    raise ValueError("تعذر استخراج نص كافٍ من ملف Word المسحوب.")
+                dest = folder / f"{stamp}_{safe_stem}.txt"
+                dest.write_text(txt, encoding="utf-8")
+                title = custom_name or url_stem or "بحث شبكي Word"
+            else:
+                decoded = raw.decode("utf-8", errors="replace")
+                pg_title, body_txt = _sc_extract_html_text(decoded) if ("<html" in decoded.lower() or "<body" in decoded.lower() or "<p" in decoded.lower()) else ("", decoded)
+                if len(body_txt.strip()) < 80:
+                    raise ValueError("الصفحة المسحوبة لا تحتوي على نص مقروء كافٍ (قد تتطلب تسجيل دخول أو تكون محمية).")
+                dest = folder / f"{stamp}_{safe_stem}.txt"
+                dest.write_text(body_txt, encoding="utf-8")
+                title = custom_name or pg_title or url_stem or "بحث شبكي"
+
+            meta = doc_convert.register_document(owner_id, title[:180], [dest], 150, None, ocr_cfg)
+            return {
+                "ok": True,
+                "mode": "doc",
+                "id": meta["id"],
+                "name": meta["name"],
+                "status": meta["status"],
+                "is_pdf": is_pdf,
+                "url": q_or_url,
+            }
+
+        try:
+            return await asyncio.to_thread(_fetch_and_register)
+        except Exception as exc:
+            raise HTTPException(status_code=502, detail=f"تعذر سحب المصدر من الشبكة: {str(exc)[:240]}")
+
+    # الحالة ب: عنوان بحث أو كتاب -> بحث في الشبكة وإرجاع النتائج للسحب والتحويل
+    tav_key = (load_provider_keys(owner_id).get("tavily") or "").strip()
+
+    def _search_web():
+        results: List[Dict[str, Any]] = []
+        used_tavily = False
+        if tav_key:
+            used_tavily = True
+            res = _tavily_search_sync(f"{q_or_url} pdf بحث كتاب", tav_key, max_results=8, timeout=30, search_depth="advanced")
+            for item in (res.get("results") or []):
+                u = str(item.get("url") or "").strip()
+                if not u:
+                    continue
+                results.append({
+                    "title": str(item.get("title") or u).strip(),
+                    "url": u,
+                    "snippet": str(item.get("content") or "").strip()[:320],
+                    "is_pdf": u.lower().endswith(".pdf") or ".pdf?" in u.lower(),
+                })
+        else:
+            # بحث احتياطي سريع عبر DuckDuckGo HTML عند غياب مفتاح Tavily
+            enc = urllib.parse.quote_plus(f"{q_or_url} pdf")
+            ddg_url = f"https://html.duckduckgo.com/html/?q={enc}"
+            req_http = urllib.request.Request(ddg_url, headers={"User-Agent": "Mozilla/5.0 Almoghni/1.15"})
+            try:
+                with urllib.request.urlopen(req_http, timeout=20) as resp:
+                    html_txt = resp.read().decode("utf-8", errors="replace")
+                for m in re.finditer(r'<a[^>]+class="result__a"[^>]+href="([^"]+)"[^>]*>([\s\S]*?)</a>', html_txt, flags=re.I):
+                    raw_href = html.unescape(m.group(1))
+                    if "uddg=" in raw_href:
+                        qs = urllib.parse.parse_qs(urllib.parse.urlparse(raw_href).query)
+                        raw_href = (qs.get("uddg") or [raw_href])[0]
+                    t_clean = html.unescape(re.sub(r"<[^>]+>", " ", m.group(2))).strip()
+                    if raw_href.startswith(("http://", "https://")):
+                        results.append({
+                            "title": t_clean or raw_href,
+                            "url": raw_href,
+                            "snippet": "",
+                            "is_pdf": raw_href.lower().endswith(".pdf"),
+                        })
+                    if len(results) >= 8:
+                        break
+            except Exception:
+                pass
+        return {"ok": True, "mode": "search_results", "query": q_or_url, "used_tavily": used_tavily, "results": results}
+
+    return await asyncio.to_thread(_search_web)
+
+
+@app.get("/api/study-critique/doc-text/{doc_id}")
+async def api_study_critique_doc_text(request: Request, doc_id: str, max_chars: int = 155000):
+    """جلب النص المحوَّل وبيانات التضمين الدلالي لوثيقة جاهزة لتشغيل الخطوتين 2 و3."""
+    import doc_convert
+    owner_id = current_owner_id(request)
+    meta = doc_convert.get_doc(doc_id, owner_id)
+    if not meta:
+        raise HTTPException(status_code=404, detail="الوثيقة غير موجودة")
+    if meta.get("status") != "done":
+        raise HTTPException(status_code=409, detail="لم يكتمل تحويل الوثيقة إلى نص بعد")
+    try:
+        full_txt = Path(meta["text_path"]).read_text(encoding="utf-8", errors="replace")
+    except Exception:
+        raise HTTPException(status_code=404, detail="تعذر قراءة ملف النص المحوَّل")
+    cap = max(20000, min(160000, int(max_chars or 155000)))
+    # إن كان النص أطول من السقف نأخذ الصدر (65%) + عينات وسطية (20%) + الخاتمة والحواشي (15%)
+    if len(full_txt) > cap:
+        n1 = int(cap * 0.65)
+        n2 = int(cap * 0.20)
+        n3 = cap - n1 - n2
+        mid_start = max(n1, (len(full_txt) - n2) // 2)
+        sampled = (
+            full_txt[:n1]
+            + "\n\n[… مقاطع منتقاة من قلب الكتاب/البحث …]\n\n"
+            + full_txt[mid_start:mid_start + n2]
+            + "\n\n[… الخاتمة والمصادر …]\n\n"
+            + full_txt[-n3:]
+        )
+    else:
+        sampled = full_txt
+    words = len(re.findall(r"\S+", full_txt))
+    return {
+        "ok": True,
+        "doc_id": doc_id,
+        "name": meta.get("name") or "",
+        "pages": meta.get("pages") or 0,
+        "chars": len(full_txt),
+        "words": words,
+        "truncated": len(full_txt) > cap,
+        "ocr_engine": meta.get("ocr_engine") or "local",
+        "ocr_model": meta.get("ocr_model") or "",
+        "rag_status": meta.get("rag_status") or "",
+        "rag_chunks": meta.get("rag_chunks") or 0,
+        "rag_model": meta.get("rag_model") or "",
+        "text": sampled,
+    }
+
+
+@app.post("/api/study-critique/step-critique")
+async def api_study_critique_step_critique(request: Request, payload: Dict[str, Any] = Body(...)):
+    """الخطوة 2 في تبويب «دراسة ونقد»: التعقب العلمي المحكّم على البحث أو الكتاب المحوَّل."""
+    p = payload or {}
+    key = owner_openrouter_key(request, p.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في الخدمات لتشغيل التعقب العلمي.")
+    title = str(p.get("title") or "").strip()[:400]
+    raw_text = str(p.get("text") or "").strip()
+    if len(raw_text) < 80:
+        raise HTTPException(status_code=400, detail="النص قصير جدًا أو غير محوَّل بعد لتشغيل التعقب العلمي.")
+    plain_text = re.sub(r"<[^>]+>", " ", raw_text)
+    plain_text = re.sub(r"\s+", " ", plain_text).strip()[:155000]
+    model_id = normalize_model_id(str(p.get("model") or "google/gemini-4-neon").strip())
+    source_meta = str(p.get("source_meta") or "").strip()[:500]
+    discipline_hint = str(p.get("discipline") or "auto").strip()
+
+    sys_prompt = (
+        "أنت محكّم أكاديمي وناقد علمي شرعي ولغوي وتاريخي متخصص في دراسة ونقد الأبحاث والكتب التراثية والمعاصرة.\n"
+        "مهمتك تنفيذ «التعقب العلمي المحكّم» على البحث أو الكتاب المرفق وتقييمه بدقة وموضوعية وصرامة علمية.\n"
+        "أخرج JSON صالحًا فقط بلا أي نص خارجه بهذه المفاتيح بالضبط:\n"
+        "{\n"
+        '  "scientific_score": رقم صحيح 0..100 للدرجة العلمية الكلية,\n'
+        '  "axes_scores": {\n'
+        '    "methodology": رقم 0..100 لسلامة المنهجية والبناء,\n'
+        '    "reasoning": رقم 0..100 لمتانة الاستدلال والحجاج,\n'
+        '    "documentation": رقم 0..100 لدقة التوثيق والأمانة العلمية,\n'
+        '    "coverage": رقم 0..100 للاستيعاب والشمول,\n'
+        '    "attribution": رقم 0..100 لدقة النسبة وتحرير محل النزاع,\n'
+        '    "originality": رقم 0..100 للأصالة والإضافة العلمية\n'
+        "  },\n"
+        '  "discipline_detected": واحد فقط من ("fiqh","hadith","tafsir","aqeedah","lugha","tarikh","auto"),\n'
+        '  "verdict": "حكم علمي مركز في جملتين يلخص القيمة العلمية للبحث أو الكتاب",\n'
+        '  "summary_executive": "خلاصة نقدية تنفيذية مفيدة في فقرة واحدة (4-6 أسطر) توضح أبرز ما يميز العمل وأهم مواضع القصور فيه",\n'
+        '  "strengths": ["نقطة قوة علمية أو منهجية بارزة محددة بالشاهد", ...],\n'
+        '  "gaps": ["فجوة علمية أو منهجية محددة: مذهب غائب أو دليل أهمل أو خلل استدلالي", ...],\n'
+        '  "attribution_notes": ["ملاحظة دقيقة حول نسبة الأقوال أو تخريج الأحاديث أو تحرير محل النزاع", ...],\n'
+        '  "actionable_steps": ["توصية تصحيحية عملية محددة لمعالجة موضع قصور في البحث/الكتاب", ...]\n'
+        "}\n"
+        "كن صادقًا ومحددًا بالأمثلة من النص المرفق دون إنشائيات عامة."
+    )
+    user_prompt = (
+        f"عنوان البحث أو الكتاب: {title or '(غير مسمى)'}\n"
+        f"بيانات المصدر: {source_meta or '—'}\n"
+        f"الفن المختار: {discipline_hint}\n\n"
+        f"=== النص المراد دراسته والتعقب العلمي عليه ===\n{plain_text}"
+    )
+
+    def _call():
+        t0 = time.monotonic()
+        msgs = [
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_prompt},
+        ]
+        max_tok = resolve_model_max_output_tokens(model_id)
+        raw = call_openrouter_raw(
+            model_id=model_id,
+            messages=msgs,
+            api_key=key,
+            temperature=0.2,
+            max_tokens=max_tok,
+            timeout=160,
+            thinking_level="low",
+        )
+        parsed = _sc_parse_critique_json(raw or "")
+        if not parsed.get("parsed_ok"):
+            raw = call_openrouter_raw(
+                model_id=model_id,
+                messages=msgs,
+                api_key=key,
+                temperature=0.2,
+                max_tokens=max_tok,
+                timeout=160,
+                thinking_level="minimal",
+            )
+            parsed = _sc_parse_critique_json(raw or "")
+        if not parsed.get("parsed_ok"):
+            raise RuntimeError(f"تعذر استخلاص نتيجة التعقب العلمي من النموذج ({model_id})؛ جرّب إعادة المحاولة.")
+        parsed["model"] = model_id
+        parsed["elapsed_sec"] = round(time.monotonic() - t0, 1)
+        parsed["created_at"] = datetime.now().isoformat(timespec="seconds")
+        return parsed
+
+    try:
+        return await asyncio.to_thread(_call)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر إتمام التعقب العلمي: {str(exc)[:260]}")
+
+
+@app.get("/api/study-critiques")
+async def api_study_critiques_list(request: Request):
+    """جلب جدول الدراسات والنقد المحفوظة للمستخدم."""
+    owner_id = current_owner_id(request)
+    items = _load_owned_json(owner_id, "study_critiques")
+    if not isinstance(items, list):
+        items = []
+    items.sort(key=lambda x: str((x or {}).get("updated_at") or (x or {}).get("created_at") or ""), reverse=True)
+    return {"ok": True, "items": items}
+
+
+@app.post("/api/study-critiques")
+async def api_study_critiques_save(request: Request, payload: Dict[str, Any] = Body(...)):
+    """حفظ أو تحديث دراسة ونقد كاملة في جدول التبويب بقاعدة الذاكرة الدائمة."""
+    owner_id = current_owner_id(request)
+    p = payload or {}
+    sid = str(p.get("id") or f"sc_{int(time.time() * 1000)}").strip()
+    now_iso = datetime.now().isoformat(timespec="seconds")
+    record = {
+        "id": sid,
+        "title": str(p.get("title") or "دراسة بدون عنوان").strip()[:260],
+        "source_type": str(p.get("source_type") or "upload").strip(),
+        "source_label": str(p.get("source_label") or "").strip()[:260],
+        "source_meta": p.get("source_meta") if isinstance(p.get("source_meta"), dict) else {},
+        "discipline": str(p.get("discipline") or "auto").strip(),
+        "words": int(p.get("words") or 0),
+        "pages": int(p.get("pages") or 0),
+        "overall_score": int(p.get("overall_score") or 0),
+        "grade": str(p.get("grade") or "").strip(),
+        "critique": p.get("critique") if isinstance(p.get("critique"), dict) else None,
+        "referee": p.get("referee") if isinstance(p.get("referee"), dict) else None,
+        "created_at": str(p.get("created_at") or now_iso),
+        "updated_at": now_iso,
+    }
+    items = _load_owned_json(owner_id, "study_critiques")
+    if not isinstance(items, list):
+        items = []
+    items = [x for x in items if isinstance(x, dict) and str(x.get("id") or "") != sid]
+    items.insert(0, record)
+    items = items[:60]
+    _save_owned_json(owner_id, "study_critiques", items)
+    return {"ok": True, "item": record, "count": len(items)}
+
+
+@app.delete("/api/study-critiques/{study_id}")
+async def api_study_critiques_delete(request: Request, study_id: str):
+    """حذف دراسة محفوظة من الجدول."""
+    owner_id = current_owner_id(request)
+    items = _load_owned_json(owner_id, "study_critiques")
+    if not isinstance(items, list):
+        items = []
+    before = len(items)
+    items = [x for x in items if isinstance(x, dict) and str(x.get("id") or "") != study_id]
+    _save_owned_json(owner_id, "study_critiques", items)
+    return {"ok": True, "deleted": before != len(items), "count": len(items)}
+
+
 if __name__ == "__main__":
     import uvicorn
     port = int(os.environ.get("PORT", 8085))

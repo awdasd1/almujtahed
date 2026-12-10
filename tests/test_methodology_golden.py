@@ -1194,18 +1194,18 @@ class CompareChatBoxTests(unittest.TestCase):
             return fh.read()
 
     def test_compare_uses_chat_box_clone(self):
+        # v1.15.73: أُزيل محتوى تبويب «مقارنة» القديم واستُبدل بتبويب «دراسة ونقد» للأبحاث والكتب
         index = self._read("web_ui/templates/index.html")
         pane = index[index.index('id="paneCompare"'):index.index('id="paneArchive"')]
-        self.assertNotIn("compare-composer", pane)
-        self.assertNotIn("compareContextSelect", pane)
-        self.assertNotIn("compare-template-row", pane)
-        self.assertIn('id="compareInput" class="chat-textarea"', pane)
-        self.assertIn("compareFileUploadInput", pane)
-        self.assertIn('id="compareSendBtn" onclick="submitCompareQuestion()"', pane)
-        # لا منتقي مشتركًا واحدًا في المؤلّف السفلي: المساران في الأعلى.
-        self.assertNotIn("compareAgentGroupPicker", pane)
-        self.assertNotIn("compareGroupChecklistItems", pane)
-        self.assertNotIn("compareKeepGroupsCheckbox", pane)
+        self.assertIn("دراسة ونقد الأبحاث والكتب", pane)
+        self.assertIn('id="scStudyTitleInput"', pane)
+        self.assertIn('id="scSourceBox_shamela"', pane)
+        self.assertIn('id="scSourceBox_web"', pane)
+        self.assertIn('id="scSourceBox_upload"', pane)
+        self.assertIn('id="scRunStep2Btn"', pane)
+        self.assertIn('id="scRunStep3Btn"', pane)
+        self.assertIn('id="scExportPdfBtn"', pane)
+        self.assertIn('id="scSavedTableBody"', pane)
 
     def test_compare_logic_sends_to_both_models(self):
         src = self._read("web_ui/static/js/compare.js")
@@ -5086,6 +5086,23 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("### ٢. وهم تعدد الشواهد في شرح المعلقات التسع (ص 65)", md_preserved)
         eng_src = (root / "unified_mcp_engine.py").read_text(encoding="utf-8")
         self.assertIn("want_harsh_referee = False", eng_src)
+
+        # 6) التحقق من تبويب «دراسة ونقد» الجديد بمساراته الثلاثة وشارتاته وجدول حفظه (v1.15.73)
+        self.assertIn("<span>دراسة ونقد</span>", idx_html)
+        self.assertIn("scExtractShamela", idx_html)
+        self.assertIn("scRunStep2Critique", idx_html)
+        self.assertIn("scRunStep3Referee", idx_html)
+        self.assertIn("scExportPdf", idx_html)
+        self.assertIn("scSavedTableBody", idx_html)
+        sc_js = (root / "static" / "js" / "study_critique.js").read_text(encoding="utf-8")
+        for sym in ("scExtractShamela", "scWebSearchOrFetch", "scUploadSelectedFile", "_pollConvertAndEmbed", "scRunStep2Critique", "scRunStep3Referee", "scExportPdf", "scSaveCurrentStudy"):
+            self.assertIn(sym, sc_js, f"ينقص رمز {sym} في study_critique.js")
+        parsed_sc = srv._sc_parse_critique_json(
+            '```json\n{"scientific_score": 88, "axes_scores": {"methodology": 90, "reasoning": 85, "documentation": 92, "coverage": 84, "attribution": 87, "originality": 86}, "discipline_detected": "lugha", "verdict": "بحث محرر.", "summary_executive": "خلاصة.", "strengths": ["قوة"], "gaps": ["فجوة"], "attribution_notes": [], "actionable_steps": ["خطوة"]}\n```'
+        )
+        self.assertTrue(parsed_sc.get("parsed_ok"))
+        self.assertEqual(parsed_sc.get("scientific_score"), 88)
+        self.assertEqual(parsed_sc["axes_scores"]["documentation"], 92)
 
 
 if __name__ == "__main__":
