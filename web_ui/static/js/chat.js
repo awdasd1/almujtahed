@@ -1471,7 +1471,11 @@ function chatAnswerStages(session) {
     }
     // إجابة نصية رئيسة: مرحلتها في سير البحث والحوار
     const heading = shortLine((text.match(/^#{1,3}\s+([^\n]+)/) || [])[1] || text.split('\n')[0], 70);
-    if (msg.stage === 'final' || prevFinalize) {
+    if (msg.merged_from_compare) {
+      out.push({ idx, kind: 'merge', label: 'دمج', detail: heading });
+    } else if (msg.research_closed) {
+      out.push({ idx, kind: 'final', label: 'إغلاق البحث', detail: heading });
+    } else if (msg.stage === 'final' || prevFinalize) {
       out.push({ idx, kind: 'final', label: 'إجابة معتمدة', detail: heading });
     } else if (msg.selection_research) {
       const kind = (typeof SELECTION_RESEARCH_KINDS !== 'undefined')
@@ -1479,8 +1483,10 @@ function chatAnswerStages(session) {
       out.push({ idx, kind: 'brief', label: 'تعليق مختصر', detail: kind ? kind.label : '' });
     } else if (msg.is_amendment_reply) {
       out.push({ idx, kind: 'amendment', label: 'استدراك', detail: heading });
+    } else if (msg.is_comparison_reply || (msg.critical_comparison && msg.critical_comparison.status === 'ok' && /^مقارن/.test(heading))) {
+      out.push({ idx, kind: 'compare', label: 'مقارنة', detail: heading });
     } else if (msg.regenerated) {
-      out.push({ idx, kind: 'regenerated', label: 'إجابة معاد توليدها', detail: heading });
+      out.push({ idx, kind: 'regenerated', label: 'إعادة توليد', detail: heading });
     } else if (!mainSeen) {
       // أول إجابة في الجلسة هي المسودة، وما بعدها حوار نصي مع النموذج
       mainSeen = true;
@@ -1499,10 +1505,10 @@ function chatAnswerStages(session) {
   return out;
 }
 
-/* الإجابة المعتمدة: جواب إقفال المناقشة النهائي — طباعتها بلا وسم،
-   وما عداها يُطبع «طباعة مبدئية» موسومًا مسودة في الورقة نفسها */
+/* الإجابة المعتمدة أو المدمجة المحكمة — طباعتها بلا وسم،
+   وما عداها يُطبع «طباعة مسودة» موسومًا مسودة في الورقة نفسها */
 function isFinalApprovedAnswer(session, idx) {
-  return chatAnswerStages(session).some((s) => s.idx === idx && s.kind === 'final');
+  return chatAnswerStages(session).some((s) => s.idx === idx && (s.kind === 'final' || s.kind === 'merge'));
 }
 
 function scrollToChatAnswer(idx, anchor) {
@@ -1552,6 +1558,21 @@ function buildChatTimeline(sessionArg) {
   const session = sessionArg
     || ((typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null);
   const stages = chatAnswerStages(session);
+  // إضافة نقطة «مقارنة» في قائمة الانتقال السريع عند وجود مقارنة تحكيمية محفوظة لهذه الجلسة (v1.15.44)
+  let hasSavedCompare = false;
+  if (session) {
+    if (typeof hasSavedResearchComparison === 'function') {
+      hasSavedCompare = hasSavedResearchComparison(session);
+    } else if (session.research_comparisons && typeof session.research_comparisons === 'object') {
+      hasSavedCompare = Object.keys(session.research_comparisons).length > 0;
+    }
+  }
+  if (hasSavedCompare && !stages.some((st) => st.kind === 'compare')) {
+    const mergePos = stages.findIndex((st) => st.kind === 'merge');
+    const cmpItem = { idx: -1, kind: 'compare', label: 'مقارنة', detail: 'عرض تقرير المقارنة التحكيمية المحفوظ', action: 'open_compare', chatId: session.id };
+    if (mergePos >= 0) stages.splice(mergePos, 0, cmpItem);
+    else stages.push(cmpItem);
+  }
   // تلميح خافت دائم: نقاط صغيرة بألوان المراحل تنبّه لوجود اللوحة
   const hint = rail.querySelector('.chat-timeline-hint');
   if (hint) {
@@ -1570,6 +1591,8 @@ function buildChatTimeline(sessionArg) {
     btn.type = 'button';
     btn.className = `chat-timeline-item is-${st.kind}`;
     btn.dataset.msgIdx = String(st.idx);
+    if (st.action) btn.dataset.action = st.action;
+    if (st.chatId) btn.dataset.chatId = st.chatId;
     if (st.anchor) btn.dataset.anchor = st.anchor;
     btn.title = `الانتقال إلى: ${st.label}${st.detail ? ` — ${st.detail}` : ''}`;
     const dot = document.createElement('span');
@@ -1579,7 +1602,13 @@ function buildChatTimeline(sessionArg) {
     chip.textContent = st.label;
     btn.appendChild(dot);
     btn.appendChild(chip);
-    btn.addEventListener('click', () => scrollToChatAnswer(st.idx, st.anchor || ''));
+    if (st.action === 'open_compare') {
+      btn.addEventListener('click', () => {
+        if (typeof openLatestSessionComparison === 'function') openLatestSessionComparison(st.chatId || '');
+      });
+    } else {
+      btn.addEventListener('click', () => scrollToChatAnswer(st.idx, st.anchor || ''));
+    }
     (panel || rail).appendChild(btn);
   });
   rail.dataset.activeIdx = '';
@@ -1596,6 +1625,10 @@ function positionChatTimeline() {
   const cRect = container.getBoundingClientRect();
   let activeItem = null;
   rail.querySelectorAll('.chat-timeline-item').forEach((item) => {
+    if (item.dataset.action === 'open_compare') {
+      item.style.display = '';
+      return;
+    }
     const msg = document.getElementById(`chatMsg${item.dataset.msgIdx}`);
     if (!msg) { item.style.display = 'none'; return; }
     item.style.display = '';
@@ -2530,20 +2563,17 @@ function renderSessionMessages(sessionId, options) {
         <button type="button" class="btn-msg-export" onclick="exportChatMessageHtml(${idx})" title="قراءة هذه النتيجة في صفحة قراءة">
           📄 قراءة
         </button>
-        <!-- أزرار مخفية بقرار المستخدم (تُركت في الكود وقد تُزال لاحقًا): الظاهر فقط قراءة، نسخ، مناقشة، بحث، تقرير، حذف.
-             الطباعة مع كل جولة بقرار المستخدم: للإجابة المعتمدة «طباعة»، ولغيرها «طباعة مبدئية» موسومة مسودة -->
-        ${stageByIdx.get(idx) === 'final' ? `<button type="button" class="btn-msg-export" onclick="exportChatMessagePdf(${idx})" title="طباعة هذه النتيجة بحواشٍ لكل صفحة أو حفظها PDF">
+        <!-- أزرار مخفية بقرار المستخدم: الظاهر قراءة، طباعة / طباعة مسودة، نسخ، بحث، تقرير، مقارنة، حذف.
+             الطباعة: للإجابة المعتمدة أو المدمجة «طباعة»، ولغيرها «طباعة مسودة» موسومة مسودة -->
+        ${(stageByIdx.get(idx) === 'final' || stageByIdx.get(idx) === 'merge') ? `<button type="button" class="btn-msg-export" onclick="exportChatMessagePdf(${idx})" title="طباعة هذه النتيجة بحواشٍ لكل صفحة أو حفظها PDF">
           🖨️ طباعة
-        </button>` : `<button type="button" class="btn-msg-export" onclick="exportChatMessagePdf(${idx})" title="طباعة مسودة هذه الجولة (تُوسم داخل الورقة بأنها مبدئية غير معتمدة) بحواشٍ لكل صفحة أو حفظها PDF">
-          🖨️ طباعة مبدئية
+        </button>` : `<button type="button" class="btn-msg-export" onclick="exportChatMessagePdf(${idx})" title="طباعة مسودة هذه الجولة (تُوسم داخل الورقة بأنها مسودة غير معتمدة) بحواشٍ لكل صفحة أو حفظها PDF">
+          🖨️ طباعة مسودة
         </button>`}
-        <button type="button" class="btn-msg-export" onclick="exportChatMessageApa(${idx})" title="إخراج نسخة مستقلة بتنسيق APA 7: إحالات (مؤلف، سنة) وقائمة مراجع من بيانات الكتب، دون المساس بوورد وPDF الشرعي">
-          تنسيق APA
-        </button>
-        ${stageByIdx.get(idx) === 'final' ? `<button type="button" class="btn-msg-export" onclick="generateAudioSummary(${idx}, this)" title="اختصار هذه الإجابة المعتمدة بنموذج Gemini 3.8 Flash اختصارًا دقيقًا غير مخلّ، ثم تحويلها إلى ملف صوتي بصوت Algieba يُرفق بجانب زمن الإجابة لتسمعه وتنزّله وتشاركه">
+        ${(stageByIdx.get(idx) === 'final' || stageByIdx.get(idx) === 'merge') ? `<button type="button" class="btn-msg-export" onclick="generateAudioSummary(${idx}, this)" title="اختصار هذه الإجابة المعتمدة بنموذج Gemini 3.8 Flash اختصارًا دقيقًا غير مخلّ، ثم تحويلها إلى ملف صوتي بصوت Algieba يُرفق بجانب زمن الإجابة لتسمعه وتنزّله وتشاركه">
           🔊 ملخص صوتي
         </button>` : ''}
-        ${stageByIdx.get(idx) === 'final' ? `<button type="button" class="btn-msg-export" onclick="generatePodcast(${idx}, this)" title="تحويل هذه الإجابة المعتمدة إلى بودكاست حواري: محمد المقدّم (Iapetus) يحاور إبراهيم الضيف المجيب (Algieba)، يفتتح بالحمد والصلاة على النبي ﷺ والتعريف والترحيب، ويختم بالشكر وتوديع المستمعين">
+        ${(stageByIdx.get(idx) === 'final' || stageByIdx.get(idx) === 'merge') ? `<button type="button" class="btn-msg-export" onclick="generatePodcast(${idx}, this)" title="تحويل هذه الإجابة المعتمدة إلى بودكاست حواري: محمد المقدّم (Iapetus) يحاور إبراهيم الضيف المجيب (Algieba)، يفتتح بالحمد والصلاة على النبي ﷺ والتعريف والترحيب، ويختم بالشكر وتوديع المستمعين">
           🎙️ بودكاست حواري
         </button>` : ''}
         <button type="button" class="btn-msg-export" onclick="openMotionGraphicsModal(${idx}, this)" title="تحويل هذه الإجابة إلى موشن جرافيك تعليمي متحرك بالعربية (خرائط قرار ومشاهد متتابعة) مع صوت عربي وتصدير MP4">
@@ -2616,7 +2646,7 @@ function renderSessionMessages(sessionId, options) {
         <div class="message-content">
           ${(!isUser && msg.merged_from_compare) ? `
             <div class="chat-closed-badge" style="background:linear-gradient(135deg,rgba(15,118,110,0.14),rgba(217,119,6,0.14));border-color:rgba(217,119,6,0.45);color:#92400e;" title="نسخة محكمة ناتجة عن دمج بحثين وفق توصيات التحكيم مع استعادة الأختام والتدقيق الحتمي">
-              <span>✨ نسخة مدمجة محكّمة (جمع الحسنيين)${msg.merged_from ? ` — دمج «${escapeHtml(msg.merged_from.a || 'أ')}» و«${escapeHtml(msg.merged_from.b || 'ب')}»` : ''}</span>
+              <span>✨ نسخة مدمجة محكّمة${msg.merged_from ? ` — دمج «${escapeHtml(msg.merged_from.a || 'أ')}» و«${escapeHtml(msg.merged_from.b || 'ب')}»` : ''}</span>
             </div>
           ` : ''}
           ${(!isUser && msg.regenerated) ? `
@@ -3097,7 +3127,6 @@ function openChatReadingOverlay(htmlContent, printable) {
           <button type="button" class="chat-reading-print">🖨️ طباعة / حفظ PDF</button>
           <button type="button" class="chat-reading-print chat-reading-print-raw" title="نفس الطباعة لكن بأرقام حواشٍ غير مرتبطة: نص خام بلا روابط بين المتن والحاشية">🖨️ طباعة خام</button>
           <button type="button" class="chat-reading-print chat-reading-word" title="تصدير البحث ملف وورد DOCX بنفس التنسيق وبحواشٍ سفلية حقيقية">📝 تصدير وورد</button>
-          <button type="button" class="chat-reading-print chat-reading-apa" title="إخراج نسخة مستقلة بتنسيق APA 7 من بيانات الكتب دون المساس بالتصدير الشرعي">تنسيق APA</button>
           <button type="button" class="chat-reading-close" aria-label="إغلاق">إغلاق</button>
         </div>
         <iframe id="chatReadingFrame" title="قراءة"></iframe>
@@ -3126,30 +3155,17 @@ function openChatReadingOverlay(htmlContent, printable) {
         showToast('تعذر تصدير ملف وورد');
       }
     });
-    overlay.querySelector('.chat-reading-apa').addEventListener('click', () => {
-      if (window.__lastPaperIsApa) {
-        showToast('هذه الورقة بتنسيق APA');
-        return;
-      }
-      if (typeof openApaPaperWindow === 'function' && window.__lastPaperRunData) {
-        openApaPaperWindow(window.__lastPaperRunData, window.__lastPaperPrintable);
-        return;
-      }
-      showToast('افتح البحث أولًا ثم اختر تنسيق APA');
-    });
     document.body.appendChild(overlay);
   }
-  /* الطباعة من التراكب: للإجابة المعتمدة بلا وسم، ولغيرها «طباعة
-     مبدئية» متاحة موسومة داخل الورقة؛ القراءة وحدها بلا طباعة */
+  /* الطباعة من التراكب: للإجابة المعتمدة بلا وسم، ولغيرها «طباعة مسودة»
+     موسومة داخل الورقة؛ القراءة وحدها بلا طباعة */
   const canPrint = printable !== false;
-  overlay.querySelectorAll('.chat-reading-print:not(.chat-reading-word):not(.chat-reading-apa)').forEach((b) => {
+  overlay.querySelectorAll('.chat-reading-print:not(.chat-reading-word)').forEach((b) => {
     b.style.display = canPrint ? '' : 'none';
   });
-  const apaBtn = overlay.querySelector('.chat-reading-apa');
-  if (apaBtn) apaBtn.style.display = window.__lastPaperIsApa ? 'none' : '';
-  const mainPrintBtn = overlay.querySelector('.chat-reading-print:not(.chat-reading-print-raw):not(.chat-reading-word):not(.chat-reading-apa)');
+  const mainPrintBtn = overlay.querySelector('.chat-reading-print:not(.chat-reading-print-raw):not(.chat-reading-word)');
   if (mainPrintBtn) {
-    mainPrintBtn.textContent = printable === 'draft' ? '🖨️ طباعة مبدئية / حفظ PDF' : '🖨️ طباعة / حفظ PDF';
+    mainPrintBtn.textContent = printable === 'draft' ? '🖨️ طباعة مسودة / حفظ PDF' : '🖨️ طباعة / حفظ PDF';
   }
   const frame = overlay.querySelector('#chatReadingFrame');
   overlay.hidden = false;

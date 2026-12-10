@@ -7538,17 +7538,14 @@ function buildAcademicPaperHtml(runData, options) {
   <header class="top-action-bar no-print-toolbar">
     <div class="bar-actions">
       ${settings.printable === false ? '' : `<button class="btn-act btn-primary" type="button" onclick="window.print()">
-        <span>🖨️ ${settings.printable === 'draft' ? 'طباعة مبدئية / حفظ كـ PDF' : 'طباعة / حفظ كـ PDF'}</span>
+        <span>🖨️ ${settings.printable === 'draft' ? 'طباعة مسودة / حفظ كـ PDF' : 'طباعة / حفظ كـ PDF'}</span>
       </button>
       <button class="btn-act" type="button" onclick="printRawPaper()" title="طباعة الورقة نفسها لكن بأرقام حواشٍ غير مرتبطة: نص خام بلا روابط بين المتن والحاشية">
         <span>🖨️ طباعة خام</span>
       </button>`}
-      <button class="btn-act" id="btnWordExport" type="button" onclick="exportPaperWord()" title="${isApa ? 'تصدير البحث ملف وورد DOCX بتنسيق APA' : 'تصدير البحث ملف وورد DOCX بنفس التنسيق وبحواشٍ سفلية حقيقية'}">
-        <span>📝 ${isApa ? 'تصدير وورد APA' : 'تصدير وورد'}</span>
+      <button class="btn-act" id="btnWordExport" type="button" onclick="exportPaperWord()" title="تصدير البحث ملف وورد DOCX بنفس التنسيق وبحواشٍ سفلية حقيقية">
+        <span>📝 تصدير وورد</span>
       </button>
-      ${isApa ? '' : `<button class="btn-act" id="btnApaExport" type="button" onclick="exportPaperApa()" title="إخراج نسخة مستقلة بتنسيق APA 7: إحالات (مؤلف، سنة) وقائمة مراجع من بيانات الكتب، دون المساس بالتصدير الشرعي">
-        <span>تنسيق APA</span>
-      </button>`}
       <button class="btn-act" id="btnShareReport" type="button" onclick="shareReportPdf()" title="مشاركة" aria-label="مشاركة" disabled>
         <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 16V4"/><path d="M7 9l5-5 5 5"/><path d="M5 15v4a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-4"/></svg>
       </button>
@@ -8385,7 +8382,7 @@ function buildAcademicPaperHtml(runData, options) {
 <body class="${isApa ? 'apa-paper' : ''}">
   ${toolbar}
   <div class="paper-sheet" dir="rtl">
-  ${settings.printable === 'draft' ? `<div style="border:1.5px dashed #b45309;color:#92400e;background:#fffbeb;border-radius:8px;padding:6px 12px;margin:0 0 14px;text-align:center;font-weight:700;font-size:13.5px">🔖 طباعة مبدئية — مسودة هذه الجولة للمراجعة والتدقيق، وليست النسخة المعتمدة</div>` : ''}
+  ${settings.printable === 'draft' ? `<div style="border:1.5px dashed #b45309;color:#92400e;background:#fffbeb;border-radius:8px;padding:6px 12px;margin:0 0 14px;text-align:center;font-weight:700;font-size:13.5px">🔖 طباعة مسودة — مسودة هذه الجولة للمراجعة والتدقيق، وليست النسخة المعتمدة</div>` : ''}
   <header class="print-cover-header">
     <div class="paper-bismillah">بِسْمِ اللَّهِ الرَّحْمَٰنِ الرَّحِيمِ</div>
     <h1 class="paper-main-title">${escapeHtml(title)}</h1>

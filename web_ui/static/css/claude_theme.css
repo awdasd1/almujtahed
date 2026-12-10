@@ -2070,6 +2070,8 @@ body:has(#paneChat.active) .main-content {
 .chat-timeline-hint i.is-draft { border-color: var(--accent-clay); }
 .chat-timeline-hint i.is-regenerated { border-color: #0f766e; background: #0f766e; }
 .chat-timeline-hint i.is-amendment { border-color: #7c3aed; }
+.chat-timeline-hint i.is-compare { border-color: #d97706; background: #d97706; }
+.chat-timeline-hint i.is-merge { border-color: #0d9488; background: #0d9488; }
 .chat-timeline-hint i.is-discussion { border-color: #2563eb; }
 .chat-timeline-hint i.is-final { border-color: #15803d; background: #15803d; }
 
@@ -2140,6 +2142,10 @@ body:has(#paneChat.active) .main-content {
 .chat-timeline-item.is-regenerated .chat-timeline-chip { color: #0f766e; border-color: rgba(15, 118, 110, 0.45); font-weight: 700; }
 .chat-timeline-item.is-amendment .chat-timeline-dot { border-color: #7c3aed; }
 .chat-timeline-item.is-amendment .chat-timeline-chip { color: #7c3aed; }
+.chat-timeline-item.is-compare .chat-timeline-dot { border-color: #d97706; background: #d97706; }
+.chat-timeline-item.is-compare .chat-timeline-chip { color: #b45309; border-color: rgba(217, 119, 6, 0.45); font-weight: 700; }
+.chat-timeline-item.is-merge .chat-timeline-dot { border-color: #0d9488; background: #0d9488; }
+.chat-timeline-item.is-merge .chat-timeline-chip { color: #0f766e; border-color: rgba(13, 148, 136, 0.48); font-weight: 800; }
 .chat-timeline-item.is-answer .chat-timeline-dot { border-color: var(--text-muted); }
 .chat-timeline-item.is-discussion .chat-timeline-dot { border-color: #2563eb; }
 .chat-timeline-item.is-discussion .chat-timeline-chip { color: #2563eb; }

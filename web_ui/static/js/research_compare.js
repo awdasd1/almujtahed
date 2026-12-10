@@ -79,6 +79,7 @@
         }
         sess.research_comparisons[pk] = entry;
         if (typeof saveChatSessions === 'function') saveChatSessions();
+        if (typeof buildChatTimeline === 'function') buildChatTimeline(sess);
       }
     } catch (_) {}
     return entry;
@@ -204,7 +205,7 @@
     if (session && typeof chatAnswerStages === 'function') {
       const stages = chatAnswerStages(session) || [];
       const primary = stages.find(s => s && s.idx === idx && !s.anchor);
-      if (primary && !['draft', 'final', 'regenerated'].includes(primary.kind)) {
+      if (primary && !['draft', 'final', 'regenerated', 'merge'].includes(primary.kind)) {
         return false;
       }
     } else if (session && Array.isArray(session.messages) && !msg.regenerated) {
@@ -1304,7 +1305,7 @@
             ${_bulletListHtml(an.arbitration_recommendations, '')}
             <div class="rc-rec-action-bar">
               <button type="button" class="rc-btn-merge-cta" onclick="openResearchMergeModal()">
-                <span>✨ تطبيق التوصية ودمج البحثين الآن (جمع الحسنيين)</span>
+                <span>✨ تطبيق التوصية ودمج البحثين الآن</span>
               </button>
               <span class="rc-rec-action-hint">يدمج البحثين بنموذج تحريري متقدم (يُوصى بـ Claude Opus 5.5) مع استعادة جميع أختام الشاملة وتدقيقها آليًا دون اختلاق أي إحالة</span>
             </div>
@@ -1773,6 +1774,39 @@
     }
   }
 
+  function _findLatestSavedEntryForSession(session) {
+    if (!session) return null;
+    const all = _getAllSavedEntries(session);
+    const prefix = `${session.id}::`;
+    let best = null;
+    Object.values(all).forEach(entry => {
+      if (!entry || !entry.data) return;
+      const belongs = (
+        (session.research_comparisons && session.research_comparisons[entry.pairKey])
+        || String(entry.keyA || '').startsWith(prefix)
+        || String(entry.keyB || '').startsWith(prefix)
+      );
+      if (belongs && (!best || String(entry.savedAt || '') > String(best.savedAt || ''))) {
+        best = entry;
+      }
+    });
+    return best;
+  }
+
+  function hasSavedResearchComparison(session) {
+    return !!_findLatestSavedEntryForSession(session);
+  }
+
+  function openLatestSessionComparison(explicitChatId) {
+    const sess = _getCurrentSession(explicitChatId);
+    const best = _findLatestSavedEntryForSession(sess);
+    if (!best || !best.pairKey) {
+      if (typeof showToast === 'function') showToast('لا توجد مقارنة محفوظة لهذه المحادثة بعد.', 3000);
+      return;
+    }
+    openSavedResearchComparison(best.pairKey, explicitChatId || (sess && sess.id));
+  }
+
   function openSavedResearchComparison(pairKey, explicitChatId) {
     const sess = _getCurrentSession(explicitChatId);
     const all = _getAllSavedEntries(sess);
@@ -1839,7 +1873,7 @@
           <div class="rc-head-title-wrap">
             <span class="rc-head-icon">✨</span>
             <div>
-              <h3>دمج البحثين وفق توصية التحكيم (جمع الحسنيين)</h3>
+              <h3>دمج البحثين وفق توصية التحكيم</h3>
               <p>يُنتج بحثًا واحدًا محكمًا يجمع مزايا البحثين ويسدّ فجواتهما، مع استعادة أختام الشاملة وتدقيقها آليًا دون اختلاق</p>
             </div>
           </div>
@@ -2257,6 +2291,8 @@
   window.rcSelectJudgeModel = rcSelectJudgeModel;
   window.runResearchComparison = runResearchComparison;
   window.openSavedResearchComparison = openSavedResearchComparison;
+  window.hasSavedResearchComparison = hasSavedResearchComparison;
+  window.openLatestSessionComparison = openLatestSessionComparison;
   window.openResearchMergeModal = openResearchMergeModal;
   window.closeResearchMergeModal = closeResearchMergeModal;
   window.rcToggleMergeModelDropdown = rcToggleMergeModelDropdown;
