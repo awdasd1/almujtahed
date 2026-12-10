@@ -32630,9 +32630,14 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
                 if re.search(r"<ol\b", merged, flags=re.I) and not re.search(r"</ol>", merged, flags=re.I):
                     merged = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip() + "\n</ol>"
 
+                print(f"✨ [Research Merge] اكتمل توليد النص المدمج عبر {cand_model} ({len(merged)} حرف) — جارٍ استعادة الأختام والتدقيق الحتمي…", flush=True)
                 reply_text = _strip_procedural_meta_sections(merged)
                 # 1) استعادة الأختام الموثقة الأصلية من البحث «أ» والبحث «ب» حتميًا
-                reply_text, restored_stamps = _restore_source_cit_stamps(raw_a, [raw_b], reply_text)
+                try:
+                    reply_text, restored_stamps = _restore_source_cit_stamps(raw_a, [{"answer": raw_b}], reply_text)
+                except Exception as rst_exc:
+                    print(f"⚠️ [Research Merge] تعذر استعادة الأختام الأصلية ({rst_exc}) — سيتولى الختم الطباعي ذلك", flush=True)
+                    restored_stamps = 0
                 # 2) تمرير المدمج على بوابة التوثيق والختم والتحقق الحتمي الكاملة
                 unres, pstats = 0, {}
                 if reply_text:
@@ -32685,9 +32690,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
         )
         merge_integrity = _audit_consolidation_integrity(
             base_answer=raw_a,
-            amendments=[raw_b],
+            amendments=[{"answer": raw_b}],
             merged_html=reply_text,
             merged_audit=audit_obj,
+        )
+        print(
+            f"✅ [Research Merge] اكتمل الدمج بنجاح عبر {used_model} في {elapsed}ث | "
+            f"الحواشي={(audit_obj.get('metrics') or {}).get('footnotes', 0)} | "
+            f"الأختام={(audit_obj.get('metrics') or {}).get('stamps', 0)} | "
+            f"الجودة={(audit_obj.get('scores') or {}).get('overall', 0)}%",
+            flush=True,
         )
         if merge_integrity.get("hallucinated_citations"):
             audit_obj.setdefault("warnings", []).insert(0, {
@@ -33634,7 +33646,10 @@ def _restore_source_cit_stamps(
     # 1) بناء خزنة الأختام الموثّقة من البحث الأصلي وجميع الاستدراكات
     vault_by_loc: Dict[Tuple[str, str], List[Dict[str, Any]]] = {}
     seen_entries = set()
-    sources = [str(base_answer or "")] + [str((a or {}).get("answer") or "") for a in (amendments or [])]
+    sources = [str(base_answer or "")] + [
+        (str(a.get("answer") or a.get("content") or "") if isinstance(a, dict) else str(a or ""))
+        for a in (amendments or [])
+    ]
     for src_html in sources:
         for m in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>', src_html, flags=re.I):
             attrs = m.group(1) or ""

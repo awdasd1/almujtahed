@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.41 (نسخة تجريبية)
+
+- **إصلاح خطأ استعادة الأختام بعد توليد النص المدمج في `/api/research/merge`** (`web_ui/server.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إصلاح خطأ `'str' object has no attribute 'get'` في استدعاء `_restore_source_cit_stamps` داخل `api_research_merge` بتمرير البحث الثاني بصيغة قاموس `[{"answer": raw_b}]` وتعميم `_restore_source_cit_stamps` لقبول النصوص والقواميس معًا دون استثناء.
+  - عزل استعادة الأختام عن حلقة النماذج الاحتياطية حتى لا يُعاد استدعاء نموذج احتياطي مكلف بعد نجاح النموذج الأساسي، مع تسجيل واضح لمراحل الدمج في سجل الخادم.
+
 ## 1.15.40 (نسخة تجريبية)
 
 - **إضافة ميزة «✨ دمج البحثين وفق توصية التحكيم (جمع الحسنيين)» مع التدقيق الحتمي التلقائي** (`web_ui/server.py`, `web_ui/static/js/research_compare.js`, `web_ui/static/js/chat.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
