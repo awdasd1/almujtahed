@@ -276,6 +276,11 @@ function renderGroupsTable() {
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><rect width="13" height="13" x="9" y="9" rx="2" ry="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/></svg>
             </button>
 
+            <!-- زر مشاركة المجموعة عبر مشاركة النظام القياسية (ويندوز / ماك) -->
+            <button type="button" class="action-icon-btn btn-share-group" onclick="shareSingleGroup('${group.id}')" title="مشاركة المجموعة عبر مشاركة النظام القياسية (ويندوز وماك)">
+              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><line x1="8.59" y1="13.51" x2="15.42" y2="17.49"/><line x1="15.41" y1="6.51" x2="8.59" y2="10.49"/></svg>
+            </button>
+
             <!-- زر تصدير المجموعة (أيقونة) -->
             <button type="button" class="action-icon-btn btn-export-group" onclick="exportSingleGroup('${group.id}')" title="تصدير هذه المجموعة مع كافة وكلائها كملف JSON">
               <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" y1="3" x2="12" y2="15"/></svg>
@@ -451,6 +456,47 @@ function exportSingleGroup(groupId) {
     showToast(`📤 تم تصدير مجموعة «${group.name}» (${(group.agents || []).length} وكلاء) بنجاح!`);
   }
 }
+
+// 1.ب. مشاركة مجموعة وكلاء عبر المشاركة القياسية للنظام (ويندوز / ماك)
+async function shareSingleGroup(groupId) {
+  const group = agentGroups.find(g => g.id === groupId);
+  if (!group) {
+    if (typeof showToast === 'function') showToast('المجموعة غير موجودة لمشاركتها', true);
+    return;
+  }
+  const cleanName = (group.name || 'group').slice(0, 40).replace(/[^a-zA-Z0-9\u0600-\u06FF_-]/g, '_');
+  const filename = `agent_group_${cleanName}_${new Date().toISOString().split('T')[0]}.json`;
+  const exportPayload = {
+    app: 'almojtahed_system',
+    version: '2.0',
+    type: 'almojtahed_agent_group',
+    exported_at: new Date().toISOString(),
+    group: group,
+    id: group.id,
+    name: group.name,
+    desc: group.desc,
+    agents: group.agents || []
+  };
+  const jsonStr = JSON.stringify(exportPayload, null, 2);
+  let file = null;
+  try {
+    file = new File([jsonStr], filename, { type: 'application/json;charset=utf-8' });
+  } catch (_e) {
+    file = new Blob([jsonStr], { type: 'application/json;charset=utf-8' });
+    file.name = filename;
+  }
+  if (typeof window.presentSystemShareSheet === 'function') {
+    await window.presentSystemShareSheet({
+      title: `مجموعة وكلاء: ${group.name}`,
+      text: `مجموعة وكلاء المغني «${group.name}» (${(group.agents || []).length} وكيلًا)`,
+      files: [file]
+    });
+  } else {
+    downloadAgentJsonFile(filename, exportPayload);
+    if (typeof showToast === 'function') showToast(`تم حفظ ملف المجموعة «${group.name}» لمشاركته`);
+  }
+}
+window.shareSingleGroup = shareSingleGroup;
 
 // 2. تصدير المجموعة النشطة حالياً
 function exportCurrentActiveGroup() {
@@ -658,16 +704,7 @@ function renderAgentsGrid() {
   if (agents.length === 0) {
     grid.innerHTML = `
       <div style="grid-column: 1 / -1; text-align: center; padding: 48px 20px; background: var(--bg-surface); border: 1px dashed var(--border-subtle); border-radius: var(--radius-md);">
-        <p style="font-size: 14px; color: var(--text-muted); margin-bottom: 14px;">لا يوجد وكلاء في هذه المجموعة بعد.</p>
-        <div style="display: flex; gap: 8px; justify-content: center; flex-wrap: wrap;">
-          <button type="button" class="btn-flat-secondary" onclick="openAddMcpModal()">
-            <span>إضافة MCP جديد</span>
-          </button>
-          <button type="button" class="btn-flat-primary" onclick="openAddAgentModal()">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 5v14M5 12h14"/></svg>
-            <span>إضافة وكيل مساعد جديد لهذه المجموعة</span>
-          </button>
-        </div>
+        <p style="font-size: 14px; color: var(--text-muted); margin: 0;">لا يوجد وكلاء في هذه المجموعة بعد.</p>
       </div>
     `;
     return;
@@ -676,7 +713,6 @@ function renderAgentsGrid() {
   grid.innerHTML = agents.map((agent) => {
     if (agent.kind === 'mcp') {
       const tools = Array.isArray(agent.tools) ? agent.tools : [];
-      const isEnabled = agent.enabled !== false && agent.active !== false;
       return `
       <div class="agent-card" id="card_${agent.id}">
         <div class="agent-card-header">
@@ -684,10 +720,6 @@ function renderAgentsGrid() {
             <span class="agent-name">${escapeHtml(agent.name)}</span>
             <span class="chat-agent-scope-badge">MCP</span>
           </div>
-          <label class="switch-toggle" title="${isEnabled ? 'تعطيل' : 'تفعيل'}">
-            <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleAgentActive('${agent.id}', this.checked)">
-            <span class="slider-toggle"></span>
-          </label>
         </div>
         <p class="agent-desc">${escapeHtml(agent.url || '')}</p>
         <div class="agent-params-badge-grid">
@@ -700,14 +732,12 @@ function renderAgentsGrid() {
         </div>
         <div class="agent-card-footer">
           <button type="button" class="btn-flat-secondary" onclick="openAddMcpModal('${agent.id}')" style="font-size: 12.5px; padding: 4px 12px;">تعديل</button>
-          <button type="button" class="btn-flat-secondary" onclick="deleteAgent('${agent.id}')" style="font-size: 12.5px; padding: 4px 10px; color: #c0392b;">حذف</button>
         </div>
       </div>`;
     }
     const booksList = (agent.booksScope && Array.isArray(agent.booksScope)) ? agent.booksScope : (agent.books && Array.isArray(agent.books)) ? agent.books : [];
     const scopeCount = booksList.length;
     const scopeLabel = scopeCount > 0 ? `نطاق: ${scopeCount} كتب` : 'نطاق: جميع كتب الشاملة';
-    const isEnabled = agent.enabled !== false && agent.active !== false;
     const promptText = agent.systemPrompt || agent.system_prompt || '';
     const contextVal = agentContextTokens(agent);
 
@@ -729,11 +759,6 @@ function renderAgentsGrid() {
             <span class="agent-name">${escapeHtml(agent.name)}</span>
             ${rolePill}
           </div>
-          <!-- زر التفعيل / التعطيل التفاعلي Flat Toggle -->
-          <label class="switch-toggle" title="${isEnabled ? 'تعطيل الوكيل' : 'تفعيل الوكيل'}">
-            <input type="checkbox" ${isEnabled ? 'checked' : ''} onchange="toggleAgentActive('${agent.id}', this.checked)">
-            <span class="slider-toggle"></span>
-          </label>
         </div>
 
         <p class="agent-desc">${escapeHtml(agent.desc || 'وكيل استخراج نصوص الشاملة')}</p>
@@ -773,16 +798,8 @@ function renderAgentsGrid() {
         ` : ''}
 
         <div class="agent-card-footer">
-          <div style="display: flex; gap: 6px; align-items: center;">
-            <button type="button" class="btn-flat-secondary" onclick="editAgent('${agent.id}')" style="font-size: 12.5px; padding: 4px 12px;">
-              تعديل
-            </button>
-            <button type="button" class="btn-flat-secondary" onclick="exportSingleAgent('${agent.id}')" style="font-size: 12.5px; padding: 4px 10px;" title="تصدير هذا الوكيل كملف JSON">
-              <span>تصدير 📤</span>
-            </button>
-          </div>
-          <button type="button" class="btn-flat-secondary" onclick="deleteAgent('${agent.id}')" style="font-size: 12.5px; padding: 4px 10px; color: #c0392b;" title="حذف الوكيل">
-            حذف
+          <button type="button" class="btn-flat-secondary" onclick="editAgent('${agent.id}')" style="font-size: 12.5px; padding: 4px 14px;">
+            تعديل
           </button>
         </div>
       </div>
