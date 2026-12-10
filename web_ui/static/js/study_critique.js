@@ -974,6 +974,7 @@
     _scBusy = true;
     _updateStepper();
     if (statusEl) {
+      statusEl.classList.remove('is-done');
       statusEl.style.display = 'block';
       statusEl.innerHTML = `⏳ جارٍ تنفيذ <strong>التعقب العلمي المحكّم</strong> عبر ${_esc(_modelTitle(model))}…`;
     }
@@ -998,7 +999,8 @@
         if (dSel) dSel.value = data.discipline_detected;
       }
       if (statusEl) {
-        statusEl.innerHTML = `✅ اكتمل التعقب العلمي في ${_esc(data.elapsed_sec)}ث · الدرجة العلمية: <strong>${_arNum(data.scientific_score)}/١٠٠</strong> · نقاط القوة: ${_arNum((data.strengths || []).length)} · الفجوات: ${_arNum((data.gaps || []).length)}`;
+        statusEl.classList.add('is-done');
+        statusEl.innerHTML = `<span class="sc-done-check" aria-hidden="true">✓</span> <strong>اكتمل التعقب العلمي</strong> في ${_esc(data.elapsed_sec)}ث · الدرجة العلمية: <strong>${_arNum(data.scientific_score)}/١٠٠</strong> · نقاط القوة: ${_arNum((data.strengths || []).length)} · الفجوات: ${_arNum((data.gaps || []).length)}`;
       }
       if (previewEl) {
         previewEl.style.display = 'block';
@@ -1008,7 +1010,10 @@
       _toast('🧠 اكتملت الخطوة الثانية: التعقب العلمي');
       return true;
     } catch (err) {
-      if (statusEl) statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      if (statusEl) {
+        statusEl.classList.remove('is-done');
+        statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      }
       _toast(err.message || 'تعذر إتمام التعقب العلمي');
       return false;
     } finally {
@@ -1033,13 +1038,20 @@
     _scBusy = true;
     _updateStepper();
     const t0 = Date.now();
+    let tickStopped = false;
+    const stopTick = () => {
+      tickStopped = true;
+      clearInterval(tick);
+    };
     const tick = setInterval(() => {
+      if (tickStopped) return;
       if (statusEl) {
         const s = Math.floor((Date.now() - t0) / 1000);
         statusEl.innerHTML = `⏳ جارٍ <strong>التحقق والتحكيم عبر أمهات الشاملة</strong> (${liveMcp ? 'بجولات MCP حيّة' : 'فحص مباشر'}) عبر ${_esc(_modelTitle(model))}… (${s}ث)`;
       }
     }, 1000);
     if (statusEl) {
+      statusEl.classList.remove('is-done');
       statusEl.style.display = 'block';
       statusEl.innerHTML = `⏳ جارٍ بدء التحقق والتحكيم عبر الشاملة…`;
     }
@@ -1057,15 +1069,25 @@
         }),
       });
       const data = await res.json();
+      stopTick();
       if (!res.ok) throw new Error(data.detail || 'تعذر إتمام التحقق والتحكيم');
       _scState.referee = data;
-      if (statusEl) {
-        statusEl.innerHTML = `✅ اكتمل التحقق والتحكيم في ${_esc(data.elapsed_sec)}ث · فُحصت ${_fmtInt(data.draft_citations_verified || 0)} صفحة محالة + ${_fmtInt(data.sources_checked || 0)} شاهدًا · ${_arNum(data.mcp_rounds || 0)} جولات MCP · ${_arNum((data.actionable_items || []).length)} بندًا نقديًا`;
-      }
+      const doneSummary = `في ${_esc(data.elapsed_sec)}ث · فُحصت ${_fmtInt(data.draft_citations_verified || 0)} صفحة محالة + ${_fmtInt(data.sources_checked || 0)} شاهدًا · ${_arNum(data.mcp_rounds || 0)} جولات MCP · ${_arNum((data.actionable_items || []).length)} بندًا نقديًا`;
       if (_scState.critique) {
-        if (statusEl) statusEl.innerHTML += '<br>⚖️ جارٍ دمج التعقب العلمي والتحقق والتحكيم في النتيجة النهائية الموحدة…';
+        if (statusEl) {
+          statusEl.classList.remove('is-done');
+          statusEl.innerHTML = `<span class="sc-done-check" aria-hidden="true">✓</span> <strong>اكتمل التحقق والتحكيم</strong> ${doneSummary}<br>⚖️ جارٍ دمج التعقب العلمي والتحقق والتحكيم في النتيجة النهائية الموحدة…`;
+        }
         await scRunStep4Synthesize(true);
+        if (statusEl) {
+          statusEl.classList.add('is-done');
+          statusEl.innerHTML = `<span class="sc-done-check" aria-hidden="true">✓</span> <strong>اكتمل التحقق والتحكيم ودمج النتيجة النهائية</strong> ${doneSummary}`;
+        }
       } else {
+        if (statusEl) {
+          statusEl.classList.add('is-done');
+          statusEl.innerHTML = `<span class="sc-done-check" aria-hidden="true">✓</span> <strong>اكتمل التحقق والتحكيم</strong> ${doneSummary}`;
+        }
         _renderResultDashboard();
         await scSaveCurrentStudy(true);
       }
@@ -1073,11 +1095,15 @@
       _toast('⚔️ اكتمل التحقق والتحكيم وصيغت النتيجة النهائية المدمجة وحُفظت في الجدول!');
       return true;
     } catch (err) {
-      if (statusEl) statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      stopTick();
+      if (statusEl) {
+        statusEl.classList.remove('is-done');
+        statusEl.innerHTML = `<span class="sc-err-hint">❌ ${_esc(err.message || err)}</span>`;
+      }
       _toast(err.message || 'تعذر إتمام التحقق والتحكيم');
       return false;
     } finally {
-      clearInterval(tick);
+      stopTick();
       _scBusy = false;
       _updateStepper();
     }

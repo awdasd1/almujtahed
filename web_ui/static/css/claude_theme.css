@@ -15926,6 +15926,26 @@ html[data-visual-lab="on"] .compare-msg {
   font-size: 13px;
   line-height: 1.6;
 }
+.sc-progress-box.is-done {
+  background: rgba(16, 185, 129, 0.10);
+  border-color: rgba(16, 185, 129, 0.42);
+  color: var(--text-main);
+}
+.sc-done-check {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 20px;
+  height: 20px;
+  border-radius: 50%;
+  background: #10b981;
+  color: #fff;
+  font-size: 12.5px;
+  font-weight: 900;
+  vertical-align: middle;
+  margin-left: 5px;
+  box-shadow: 0 2px 6px rgba(16, 185, 129, 0.35);
+}
 .sc-ready-bar {
   margin-top: 12px;
   padding: 12px 14px;
