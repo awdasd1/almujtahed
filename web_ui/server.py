@@ -4671,10 +4671,17 @@ def enrich_unstamped_citations(text: str, *, death_max: Optional[int] = None) ->
                 "السابق", "والسابق", "المصدر السابق", "والمصدر السابق",
                 "المرجع السابق", "والمرجع السابق", "الموضع نفسه", "والموضع نفسه",
                 "نحوه", "ونحوه", "مثله", "ومثله", "وكذا", "وبعده", "وما بعده", "وما بعدها",
+                "أيضًا", "ايضا", "وأيضًا", "وايضا",
+                "انظر أيضًا", "وانظر أيضًا", "ينظر أيضًا", "وينظر أيضًا",
+                "انظر ايضا", "وانظر ايضا", "ينظر ايضا", "وينظر ايضا",
+                "انظر فيه", "وانظر فيه", "ينظر فيه", "وينظر فيه",
+                "سياق الآية", "سياق الآيات", "انظر سياق الآية", "وانظر سياق الآية",
+                "انظر سياق الآيات", "وانظر سياق الآيات",
             }
             _SAME_BOOK_SUBLOC_RE = re.compile(
                 r"^(?:و\s*)?(?:رقم|برقم|حديث|الحديث|باب|الباب|أبواب|ابواب|فصل|الفصل|"
-                r"مسألة|مسالة|المسألة|ترجمة|أثر|اثر|بلفظ|في\s+رواية|في\s+لفظ|في\s+موضع)\b"
+                r"مسألة|مسالة|المسألة|ترجمة|أثر|اثر|بلفظ|في\s+رواية|في\s+لفظ|في\s+موضع|"
+                r"(?:انظر|ينظر|راجع)\s+(?:أيضًا|ايضا|فيه|منه|سياق|طريق|رواية)|ح\s*\(\d+\))\b"
             )
             _same_line_ok = (
                 ("\n" not in _emitted_so_far[_prior_src.end():] and "</li>" not in _emitted_so_far[_prior_src.end():].lower())
@@ -30626,7 +30633,7 @@ def _build_research_audit(
         doc_score = 50
     else:
         doc_score = round(100 * (total_stamps / denom))
-        doc_score -= min(25, md_links_left * 5 + (10 if has_table else 0) + dup_in_fn * 6)
+        doc_score -= min(25, md_links_left * 5 + (10 if (has_table and not allow_tables) else 0) + dup_in_fn * 6)
         if substantive_paragraphs >= 4 and attribution_pct < 75:
             doc_score -= min(24, round((75 - attribution_pct) * 0.5))
         doc_score = max(0, min(100, doc_score))
@@ -30989,11 +30996,16 @@ async def api_chat_audit(payload: Dict[str, Any] = Body(...)):
     dur_sec = (float(duration_ms) / 1000.0) if duration_ms else None
     model = str((payload or {}).get("model") or "")
     round_log = (payload or {}).get("round_log") if isinstance((payload or {}).get("round_log"), list) else None
+    allow_tables = bool(
+        (payload or {}).get("allow_tables")
+        or re.search(r'class="[^"]*academic-table[^"]*"|الإطار المنهجي والهيكلي', content, re.I)
+    )
     return _build_research_audit(
         content,
         round_log=round_log,
         duration_sec=dur_sec,
         model=model,
+        allow_tables=allow_tables,
     )
 
 
@@ -52026,7 +52038,7 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
                     if len(directive) < 8:
                         continue
                     cat = str(obj.get("category") or "weakest_link").strip().lower()
-                    if cat not in ("source_error", "weakest_link", "hidden_assumption", "reconstruction"):
+                    if cat not in ("source_error", "weakest_link", "hidden_assumption", "discussion_question", "reconstruction"):
                         cat = "weakest_link"
                     sev = str(obj.get("severity") or ("عالي" if cat in ("source_error", "weakest_link") else "متوسط")).strip()
                     items.append({
@@ -52039,6 +52051,37 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
             clean_md = (clean_md[:m_block.start()].rstrip() + "\n" + clean_md[m_block.end():].lstrip()).strip()
         except Exception:
             pass
+
+    # تكميل تلقائي: التقاط الافتراضات المستترة وأقسى أسئلة المناقشة إن أغفلتها كتلة JSON (v1.15.71)
+    if clean_md:
+        existing_sigs = {re.sub(r"\s+", " ", (it.get("title") or "")[:40]) for it in items}
+        in_sec = ""
+        for ln in clean_md.splitlines():
+            s = ln.strip()
+            if s.startswith("##") or s.startswith("###"):
+                if "أقسى" in s and "أسئلة" in s:
+                    in_sec = "discussion_question"
+                elif "الافتراضات الضمنية" in s or "الافتراضات المستترة" in s:
+                    in_sec = "hidden_assumption"
+                elif s.startswith("##"):
+                    in_sec = ""
+                continue
+            if in_sec:
+                m_bul = re.match(r"^(?:[-*•]|\d+[.)])\s+(.+)$", s)
+                if m_bul:
+                    body = re.sub(r"\*\*", "", m_bul.group(1)).strip()
+                    if len(body) >= 24:
+                        title_part = body.split(":", 1)[0][:120] if ":" in body[:120] else body[:95]
+                        sig = re.sub(r"\s+", " ", title_part[:40])
+                        if sig not in existing_sigs and len(items) < 24:
+                            existing_sigs.add(sig)
+                            items.append({
+                                "id": len(items) + 1,
+                                "category": in_sec,
+                                "severity": "متوسط",
+                                "title": title_part,
+                                "directive": body[:650],
+                            })
 
     # احتياطي حتمي: إن لم تُرجع الكتلة بنودًا، نستخلص أهم النقاط المرقّمة والشرطية من التقرير
     if not items and clean_md:
@@ -52067,10 +52110,10 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
                         "title": title_part,
                         "directive": body[:650],
                     })
-                    if len(items) >= 12:
+                    if len(items) >= 20:
                         break
 
-    return clean_md, items[:14]
+    return clean_md, items[:24]
 
 
 @app.post("/api/research/harsh-referee")
@@ -52259,14 +52302,14 @@ async def api_research_harsh_referee(request: Request, payload: dict = Body(...)
             "```hrl_items\n"
             '[{"category": "source_error", "severity": "عالي", "title": "عنوان مختصر للخلل", "directive": "تعليمات استدراك دقيقة ومحددة بالموضع والكتاب والصفحة ليتحقق منها النموذج المنتج ويعالجها"}]\n'
             "```\n"
-            "قيم category المسموحة فقط: `source_error` (خطأ مصدر/نسبة/سياق/فقرة بلا مرجع)، `weakest_link` (حلقة استدلالية ضعيفة)، `hidden_assumption` (افتراض مستتر)، `reconstruction` (خطوة إعادة بناء)."
+            "قيم category المسموحة فقط: `source_error` (خطأ مصدر/نسبة/سياق/فقرة بلا مرجع)، `weakest_link` (حلقة استدلالية ضعيفة)، `hidden_assumption` (افتراض مستتر)، `discussion_question` (سؤال مناقشة قاسٍ)، `reconstruction` (خطوة إعادة بناء). احرص على شمول كل الملاحظات والافتراضات والأسئلة المهمة في الكتلة."
         )
 
         user_msg = (
             (f"عنوان الموضوع: {topic}\n\n" if topic else "")
-            + f"=== مسودة / فكرة الباحث ===\n{draft_text[:45000]}\n\n"
-            + f"=== القسم أ: الصفحات الفعلية المحقّقة من الشاملة للمواضع التي استشهدت بها المسودة ({len(hydrated_draft_hits)} صفحة عبر read_pages_batch) ===\n{draft_pages_blob[:24000]}\n\n"
-            + f"=== القسم ب: شواهد أمهات الشاملة المستقلة المسترجعة للمحاكمة ({len(dedup_hits)} نصًا عبر {tool_used}) ===\n{shamela_blob[:22000]}"
+            + f"=== مسودة / فكرة الباحث (كاملة بالحواشي وثبت المصادر) ===\n{draft_text[:160000]}\n\n"
+            + f"=== القسم أ: الصفحات الفعلية المحقّقة من الشاملة للمواضع التي استشهدت بها المسودة ({len(hydrated_draft_hits)} صفحة عبر read_pages_batch) ===\n{draft_pages_blob[:28000]}\n\n"
+            + f"=== القسم ب: شواهد أمهات الشاملة المستقلة المسترجعة للمحاكمة ({len(dedup_hits)} نصًا عبر {tool_used}) ===\n{shamela_blob[:24000]}"
         )
 
         # 4) تنفيذ التحكيم القاسي (بجولات MCP حيّة اختيارية حتى 3 جولات، مع تراجع تلقائي عند التعذر)
@@ -52331,8 +52374,9 @@ async def api_research_harsh_referee(request: Request, payload: dict = Body(...)
         if not report_md.strip():
             raise HTTPException(status_code=502, detail="تعذر توليد تقرير التحكيم القاسي من النموذج؛ أعد المحاولة.")
 
-        # 5) فصل البنود الانتقائية للاستدراك وختم الإحالات التفاعلية للشاملة
+        # 5) فصل البنود الانتقائية للاستدراك، وفك روابط #almoghni-book قبل الختم منعًا لكسر العناوين (v1.15.71)
         clean_report_md, actionable_items = _parse_hrl_actionable_items(report_md)
+        clean_report_md = _strip_almoghni_md_links_for_print(clean_report_md)
         all_witnesses = hydrated_draft_hits + dedup_hits + mcp_collected
         witness_for_stamp = public_chat_witnesses(all_witnesses, limit=35)
         stamped_md, _ = enrich_unstamped_citations(

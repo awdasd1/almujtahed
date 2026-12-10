@@ -5049,6 +5049,27 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertGreater(i_hrl, i_crit, "يجب أن يأتي تبويب التحكيم القاسي مباشرةً بعد التعقب العلمي المحكّم")
         self.assertLess(i_hrl, i_cc, "يجب أن يسبق تبويب التحكيم القاسي تبويب المقارنة النقدية")
         self.assertIn('data-ra-panel="harsh_referee"', idx_html)
+        self.assertIn("hrlSendFullReportAmendment", hrl_js)
+        self.assertIn("hrlSendFullReportAmendment()", idx_html)
+        self.assertIn("160000", hrl_js)
+
+        # 4) التحقق من التكميل التلقائي لأسئلة المناقشة + ختم «وانظر أيضًا: (ج-ص)» + منع خصم الجداول عند allow_tables=True (v1.15.71)
+        _, items_q = srv._parse_hrl_actionable_items(
+            "### أقسى 5 أسئلة يجب أن يجهّز الباحث أجوبتها:\n"
+            "1. السؤال الأول: كيف نسبت لابن قتيبة نصًا ملفقًا في الشعر والشعراء (1-185)؟\n\n"
+            "```hrl_items\n"
+            '[{"category": "source_error", "severity": "عالي", "title": "خلل نصي", "directive": "صحّح النص في الشعر والشعراء (1-185)."}]\n'
+            "```"
+        )
+        self.assertTrue(any(it.get("category") == "discussion_question" for it in items_q))
+
+        aud_ok = srv._build_research_audit(
+            '<p>نص.<sup id="r1"><small>(١)</small></sup></p><table class="academic-table"><tr><td>أ</td></tr></table>'
+            '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> '
+            '<span class="cit-src" data-book="لسان العرب" data-book-id="1462" data-part="1" data-page="10">لسان العرب (1-10)</span>.</li></ol>',
+            allow_tables=True,
+        )
+        self.assertFalse(any("وجود جدول" in (w.get("title") or "") for w in (aud_ok.get("warnings") or [])))
 
 
 if __name__ == "__main__":

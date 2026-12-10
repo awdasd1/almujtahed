@@ -19,6 +19,7 @@
     source_error: { icon: '📚', label: 'مصدر/سياق', cls: 'is-source' },
     weakest_link: { icon: '⚔️', label: 'حلقة ضعيفة', cls: 'is-weak' },
     hidden_assumption: { icon: '🧠', label: 'افتراض مستتر', cls: 'is-assump' },
+    discussion_question: { icon: '❓', label: 'سؤال مناقشة', cls: 'is-question' },
     reconstruction: { icon: '🎯', label: 'إعادة بناء', cls: 'is-recon' },
   };
 
@@ -378,7 +379,7 @@
     if (_state.busy) return;
     const isCurrent = (_state.mode === 'current' && _state.sourceReadableText.length >= 30);
     const draft = isCurrent
-      ? _state.sourceReadableText.slice(0, 42000)
+      ? _state.sourceReadableText.slice(0, 160000)
       : (document.getElementById('hrlDraftTextarea')?.value || '').trim();
     if (draft.length < 30) {
       if (typeof showToast === 'function') showToast('أدخل نص مسودة لا يقل عن 30 حرفًا أو انتقل لوضع «تحكيم هذا البحث».', 2800);
@@ -509,6 +510,58 @@
     }
   }
 
+  async function hrlSendFullReportAmendment() {
+    if (!_state.lastReportMd) {
+      if (typeof showToast === 'function') showToast('لا يوجد تقرير جاهز للإرسال بعد.', 2500);
+      return;
+    }
+    const session = (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions) && typeof activeSessionId !== 'undefined')
+      ? chatSessions.find((s) => s && s.id === activeSessionId)
+      : null;
+    if (!session || typeof triggerChatCompletion !== 'function') {
+      hrlSendReportToChat();
+      return;
+    }
+    let parentIdx = (typeof _state.sourceMsgIdx === 'number' && _state.sourceSessionId === session.id)
+      ? _state.sourceMsgIdx
+      : undefined;
+    if (typeof parentIdx !== 'number') {
+      for (let i = (session.messages || []).length - 1; i >= 0; i--) {
+        const m = session.messages[i];
+        if (m && m.role === 'assistant' && !m.is_amendment_reply && (m.content || '').trim()) {
+          parentIdx = i;
+          break;
+        }
+      }
+    }
+    // استخلاص نص التقرير الصافي كاملًا مقسّمًا إلى بنود رئيسة قابلة للمعالجة في محرك الاستدراك
+    const plainReport = _htmlToReadableText(_state.lastReportMd);
+    const sections = plainReport.split(/\n(?=##\s|###\s)/).map((s) => s.trim()).filter((s) => s.length >= 25);
+    const auditItems = sections.length
+      ? sections.slice(0, 16).map((s) => s.slice(0, 680))
+      : [plainReport.slice(0, 680)];
+
+    session.messages.push({
+      role: 'user',
+      content: `🧠 استدراك ومعالجة كامل تقرير «التحقق والتحكيم» (${auditItems.length} محورًا وملاحظة):\n\n${plainReport.slice(0, 14000)}`,
+    });
+    closeHarshRefereeLab();
+    if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
+    if (typeof saveChatSessions === 'function') saveChatSessions();
+    if (typeof showToast === 'function') {
+      showToast('🧠 أُرسل كامل تقرير «التحقق والتحكيم» رسميًا للنموذج المنتج للاستدراك عبر الشاملة MCP…', 4000);
+    }
+    await triggerChatCompletion(session, [], {
+      discussionMode: 'open',
+      riskControl: { items: [], audit_items: auditItems },
+      isAmendment: true,
+      amendmentParentIdx: parentIdx,
+    });
+    if (typeof showToast === 'function') {
+      showToast('✅ اكتمل استدراك كامل التقرير — يمكنك دمجه في النسخة النهائية عبر زر «✅ إغلاق البحث»', 4500);
+    }
+  }
+
   function hrlCopyReport() {
     if (!_state.lastReportMd) return;
     navigator.clipboard?.writeText(_state.lastReportMd).then(() => {
@@ -554,6 +607,7 @@
   window.hrlToggleAllItems = hrlToggleAllItems;
   window.runHarshRefereeLab = runHarshRefereeLab;
   window.hrlSendOfficialAmendment = hrlSendOfficialAmendment;
+  window.hrlSendFullReportAmendment = hrlSendFullReportAmendment;
   window.hrlCopyReport = hrlCopyReport;
   window.hrlSendReportToChat = hrlSendReportToChat;
 })();

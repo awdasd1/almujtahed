@@ -15442,6 +15442,7 @@ html[data-visual-lab="on"] .compare-msg {
 .hrl-cat-badge.is-source { background: rgba(220, 38, 38, 0.12); color: #b91c1c; }
 .hrl-cat-badge.is-weak { background: rgba(217, 119, 6, 0.14); color: #b45309; }
 .hrl-cat-badge.is-assump { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.hrl-cat-badge.is-question { background: rgba(3, 105, 161, 0.12); color: #0369a1; }
 .hrl-cat-badge.is-recon { background: rgba(15, 118, 110, 0.14); color: #0f766e; }
 .hrl-sev-badge.is-high { background: rgba(185, 28, 28, 0.12); color: #991b1b; }
 .hrl-sev-badge.is-med { background: rgba(100, 116, 139, 0.14); color: #475569; }
