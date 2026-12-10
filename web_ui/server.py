@@ -53186,8 +53186,13 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
             book_info.get("title") or toc_res.get("book_title") or p.get("title") or f"كتاب #{book_id}"
         ).strip()
         author = str(book_info.get("author") or "").strip()
-        death_h = book_info.get("death_hijri")
+        death_h = book_info.get("death_hijri") or book_info.get("death_year")
         total_pages = int(book_info.get("pages_count") or book_info.get("page_count") or 0)
+        if not total_pages and entries:
+            try:
+                total_pages = max(int(e.get("page_num") or e.get("page") or 0) for e in entries)
+            except Exception:
+                total_pages = 0
 
         # بناء قائمة صفحات ذكية: نطاق محدد أو عينة شاملة ممثلة من أول الكتاب ووسطه وأهم أبوابه وآخره
         req_items: List[Dict[str, Any]] = []
@@ -53234,7 +53239,7 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
                         break
             req_items = req_items[:75]
 
-        # قراءة الصفحات على دفعات (كل دفعة 25 صفحة)
+        # قراءة الصفحات على دفعات (كل دفعة 15 صفحة توافقًا مع حد read_pages_batch)
         chunks: List[str] = []
         pages_ok = 0
         used_chars = 0
@@ -53252,14 +53257,18 @@ async def api_study_critique_extract_shamela(request: Request, payload: Dict[str
             if used_chars >= max_chars:
                 break
             batch = req_items[i:i + 15]
+            res: Dict[str, Any] = {}
             if hasattr(_slm, "execute_mcp_tool"):
-                res = _slm.execute_mcp_tool("read_pages_batch", {"items": batch}) or {}
-            else:
+                try:
+                    res = _slm.execute_mcp_tool("read_pages_batch", {"items": batch}) or {}
+                except Exception:
+                    res = {}
+            if not (isinstance(res, dict) and res.get("items")) and hasattr(_slm, "read_pages_batch"):
                 res = _slm.read_pages_batch(items=batch) or {}
             for hit in (res.get("items") or []):
                 if not isinstance(hit, dict) or hit.get("status") != "ok":
                     continue
-                body = str(hit.get("body") or "").strip()
+                body = str(hit.get("body") or hit.get("text") or "").strip()
                 if not body:
                     continue
                 pages_ok += 1

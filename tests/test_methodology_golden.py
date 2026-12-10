@@ -5181,12 +5181,26 @@ class McpSearchUpgradeTests(unittest.TestCase):
                                 "لا يجوز إسقاط بحث قوي بـ 30 إحالة و8 كتب إلى 74% لمجرد 3 إشكالات حواشٍ!")
         self.assertIn("critScore * 0.90 + refScore * 0.10", sc_js)
 
-        # 12) التحقق من إصلاح استحضار الكتب من الشاملة عبر الجسر السحابي والمحلي (v1.15.79)
+        # 12) التحقق من إصلاح استحضار الكتب من الشاملة عبر الجسر السحابي والمحلي (v1.15.79–v1.15.80)
         srv_text = Path(ROOT, "web_ui", "server.py").read_text(encoding="utf-8")
         rem_text = Path(ROOT, "web_ui", "shamela_remote_client.py").read_text(encoding="utf-8")
         self.assertNotIn("get_book_toc(book=book_id, max_entries=", srv_text)
         self.assertIn("get_book_toc(book=book_id, limit=120)", srv_text)
         self.assertIn("def _w_get_book_toc(book: Any, query: str = \"\", limit: int = 200", rem_text)
+        self.assertIn('DEFAULT_REMOTE_SHAMELA_URL = "https://mcp.almoghni.ai"', rem_text)
+        self.assertIn("def _can_fallback_to_official_cloud(", rem_text)
+        self.assertIn('book_info.get("death_hijri") or book_info.get("death_year")', srv_text)
+
+        import shamela_remote_client as _src
+        orig_url = _src._STATE.get("url")
+        try:
+            _src._STATE["url"] = "https://mcp.khizanat-almaarif.com"
+            self.assertTrue(_src._can_fallback_to_official_cloud("/v1/tool", 404))
+            self.assertFalse(_src._can_fallback_to_official_cloud("/v1/tool", 500))
+            _src._STATE["url"] = "https://mcp.almoghni.ai"
+            self.assertFalse(_src._can_fallback_to_official_cloud("/v1/tool", 404))
+        finally:
+            _src._STATE["url"] = orig_url
 
 
 if __name__ == "__main__":

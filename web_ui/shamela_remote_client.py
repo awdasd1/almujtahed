@@ -23,9 +23,13 @@ from requests.adapters import HTTPAdapter
 
 _LOCK = threading.RLock()
 _CLIENT: Optional[requests.Session] = None
+_FALLBACK_CLIENT: Optional[requests.Session] = None
 _CONFIG_PATH: Optional[Path] = None
 _INSTALLED = False
 _ORIGINALS: Dict[str, Any] = {}
+_FALLBACK_WARNED_URLS: set = set()
+
+DEFAULT_REMOTE_SHAMELA_URL = "https://mcp.almoghni.ai"
 
 _BOOK_CACHE: "OrderedDict[str, Tuple[float, Any]]" = OrderedDict()
 _PAGE_CACHE: "OrderedDict[Tuple[str, int, str], Tuple[float, Any]]" = OrderedDict()
@@ -144,9 +148,47 @@ def _get_http() -> requests.Session:
         return _CLIENT
 
 
+def _get_fallback_http() -> requests.Session:
+    """جلسة نظيفة لخادم الشاملة السحابي الرسمي بلا تمرير مفتاح خادم خارجي."""
+    global _FALLBACK_CLIENT
+    with _LOCK:
+        if _FALLBACK_CLIENT is None:
+            sess = requests.Session()
+            adapter = HTTPAdapter(pool_connections=16, pool_maxsize=24)
+            sess.mount("https://", adapter)
+            sess.mount("http://", adapter)
+            _FALLBACK_CLIENT = sess
+        return _FALLBACK_CLIENT
+
+
+def _can_fallback_to_official_cloud(path: str, status_code: int) -> bool:
+    cur_url = str(_STATE.get("url") or "").strip().rstrip("/").lower()
+    return (
+        status_code == 404
+        and path.startswith("/v1/")
+        and bool(cur_url)
+        and cur_url != DEFAULT_REMOTE_SHAMELA_URL
+    )
+
+
+def _warn_fallback_once(bad_url: str, path: str) -> None:
+    key = bad_url.lower()
+    if key not in _FALLBACK_WARNED_URLS:
+        _FALLBACK_WARNED_URLS.add(key)
+        print(
+            f"⚠️ [Remote Shamela] الخادم {bad_url} أعاد HTTP 404 على {path} "
+            f"(لا يطابق واجهة خادم الشاملة السحابي /v1/*) — جارٍ التراجع التلقائي إلى {DEFAULT_REMOTE_SHAMELA_URL}",
+            flush=True,
+        )
+
+
 def _post(path: str, payload: Dict[str, Any]) -> Dict[str, Any]:
     cli = _get_http()
     r = cli.post(f"{_STATE['url']}{path}", json=payload, timeout=(8.0, _STATE["timeout_sec"]))
+    if _can_fallback_to_official_cloud(path, r.status_code):
+        _warn_fallback_once(_STATE["url"], path)
+        fb = _get_fallback_http()
+        r = fb.post(f"{DEFAULT_REMOTE_SHAMELA_URL}{path}", json=payload, timeout=(8.0, _STATE["timeout_sec"]))
     r.raise_for_status()
     return r.json()
 
@@ -162,6 +204,16 @@ def test_connection(*, url: Optional[str] = None, token: Optional[str] = None) -
     try:
         with requests.Session() as cli:
             h = cli.get(f"{u}/health", timeout=(6.0, 12.0))
+            if h.status_code == 404:
+                return {
+                    "ok": False,
+                    "error": (
+                        f"الرابط ({u}) لا يطابق واجهة خادم الشاملة السحابي للمغني (/health و /v1/tool). "
+                        f"الخادم السحابي الرسمي هو {DEFAULT_REMOTE_SHAMELA_URL}، "
+                        "أما خوادم MCP الخارجية (مثل خزانة المعارف …/mcp) فتُضاف من قائمة «خوادم MCP»."
+                    ),
+                    "latency_ms": round((time.monotonic() - t0) * 1000, 1),
+                }
             h.raise_for_status()
             h_data = h.json()
             auth_ok = False
@@ -352,6 +404,10 @@ def is_remote_only() -> bool:
 def _get(path: str, params: Optional[Dict[str, Any]] = None) -> Any:
     cli = _get_http()
     r = cli.get(f"{_STATE['url']}{path}", params=params or {}, timeout=(8.0, _STATE["timeout_sec"]))
+    if _can_fallback_to_official_cloud(path, r.status_code):
+        _warn_fallback_once(_STATE["url"], path)
+        fb = _get_fallback_http()
+        r = fb.get(f"{DEFAULT_REMOTE_SHAMELA_URL}{path}", params=params or {}, timeout=(8.0, _STATE["timeout_sec"]))
     r.raise_for_status()
     return r.json()
 
