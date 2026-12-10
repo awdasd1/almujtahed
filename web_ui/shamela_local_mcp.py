@@ -3456,6 +3456,48 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
+            "name": "manuscript_parallel_dossier",
+            "description": "MANUSCRIPT AUTHOR PARALLELS & BIBLIOGRAPHIC ATTRIBUTION DOSSIER (دوسيه موازاة كتب المؤلف وتحقيق نسبة المخطوط) — START HERE during manuscript verification (تحقيق المخطوطات) to: (1) locate verbatim parallel passages of a manuscript phrase across the author's OTHER books in Shamela to detect تصحيف (scribal corruption) or سقط (omissions) by comparing with the author's own phrasing/style, and (2) verify manuscript attribution to its author across canonical Arabic bibliography & tabaqat works (كشف الظنون، إيضاح المكنون، هدية العارفين، الفهرست، مفتاح السعادة، أبجد العلوم، الأعلام، معجم المؤلفين، سير أعلام النبلاء، الوافي بالوفيات، وفيات الأعيان). Returns structured author_books, parallel_hits, and attribution_hits with exact book_id/part/page_num citations.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "author": {"type": "string", "description": "اسم مؤلف المخطوط أو شهرته (مثال: 'ابن قدامة' أو 'النووي' أو 'ابن تيمية')"},
+                    "phrase": {"type": "string", "description": "عبارة من متن المخطوط يُراد موازاتها بسائر كتب المؤلف لكشف التصحيف أو السقط أو التوثيق (اختياري)"},
+                    "manuscript_title": {"type": "string", "description": "عنوان المخطوط لتحقيق نسبته في كتب الببليوغرافيا والطبقات (اختياري)"},
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية لمصادر التحقيق"},
+                    "limit": {"type": "integer", "description": "الحد الأقصى للنتائج في كل محور (الافتراضي 10، الأقصى 20)"}
+                },
+                "required": ["author"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "manuscript_footnote_dossier",
+            "description": "MANUSCRIPT VERIFIED FOOTNOTE DOSSIER (دوسيه حاشية المحقّق الموثَّقة) — START HERE to produce deterministic, concise, verified manuscript footnotes (حواشي التحقيق) with exact book/volume/page citations across all classical editing tasks: kind='ayat' (عزو الآيات وضبطها)، 'hadith' (تخريج مختصر للمحققين من الصحيحين والسنن وكتب التخريج المعتمدة بلا إطالة أسانيد)، 'tarjama' (ترجمة مختصرة للأعلام من السير والطبقات)، 'lugha' (ضبط الغريب والمشكل والتصحيف من المعاجم)، 'qawl' (توثيق نقول المؤلف عن العلماء)، 'shir' (عزو الأشعار من الدواوين وكتب الأدب)، 'aqeedah' (بيان مواضع الاعتقاد)، 'tafsir' (وجيز التفسير). Respects `book_hint` and `death_max` deterministically.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "kind": {
+                        "type": "string",
+                        "enum": ["ayat", "hadith", "tarjama", "lugha", "qawl", "shir", "aqeedah", "tafsir"],
+                        "description": "نوع حاشية التحقيق المطلوبة"
+                    },
+                    "query": {"type": "string", "description": "اللفظ أو طرف الحديث أو اسم العلم أو القول المنقول أو البيت الشعري المراد توثيقه"},
+                    "book_hint": {"type": "string", "description": "اختياري: اسم الكتاب المظنّة إن عُرف (مثل: 'المغني' أو 'صحيح البخاري')"},
+                    "surah": {"type": "integer", "description": "اختياري لنوع ayat: رقم السورة (1..114)"},
+                    "ayah": {"type": "integer", "description": "اختياري لنوع ayat: رقم الآية"},
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية لمصادر التحقيق"},
+                    "limit": {"type": "integer", "description": "الحد الأقصى للشواهد المرجعة (الافتراضي 8، الأقصى 16)"}
+                },
+                "required": ["kind", "query"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "hadith_dossier",
             "description": "DOSSIER OF ONE OR MULTIPLE HADITHS (ملف الحديث والتخريج المفرد والدفعي) — START HERE before citing, grading, or attributing ANY hadith, whether asked directly OR used as evidence inside a fiqh/creed answer. Pass `text` for one hadith OR `texts: [\"...\", \"...\"]` (up to 6 hadiths) to verify ALL proof hadiths IN PARALLEL in ONE call! NEVER quote a hadith from memory or secondhand from fiqh books: searches الصحيحان والسنن first and returns identity + verbatim primary_sources texts, numbers, citation_markdown links, and gradings.",
             "parameters": {
@@ -5297,6 +5339,417 @@ def search_toc_across_books(
     }
 
 
+_MS_BIBLIO_TITLES = (
+    "كشف الظنون", "إيضاح المكنون", "هدية العارفين", "الفهرست", "مفتاح السعادة",
+    "أبجد العلوم", "الأعلام", "معجم المؤلفين", "سير أعلام النبلاء", "الوافي بالوفيات",
+    "وفيات الأعيان", "شذرات الذهب", "طبقات الشافعية", "طبقات الحنابلة",
+    "الجواهر المضية", "الديباج المذهب", "الدرر الكامنة", "الضوء اللامع",
+)
+
+_MS_FOOTNOTE_CANON: Dict[str, tuple] = {
+    "hadith": (
+        "صحيح البخاري", "صحيح مسلم", "سنن أبي داود", "سنن الترمذي", "سنن النسائي",
+        "سنن ابن ماجه", "موطأ مالك", "مسند الإمام أحمد", "مسند أحمد",
+        "التلخيص الحبير", "نصب الراية", "إرواء الغليل", "سلسلة الأحاديث الصحيحة",
+        "سلسلة الأحاديث الضعيفة", "فتح الباري", "شرح النووي", "مصنف ابن أبي شيبة",
+        "مصنف عبد الرزاق", "السنن الكبرى للبيهقي", "المستدرك على الصحيحين",
+    ),
+    "tarjama": (
+        "سير أعلام النبلاء", "تهذيب الكمال", "تهذيب التهذيب", "تقريب التهذيب",
+        "الإصابة في تمييز الصحابة", "أسد الغابة", "الاستيعاب", "ميزان الاعتدال",
+        "لسان الميزان", "وفيات الأعيان", "الوافي بالوفيات", "تاريخ الإسلام",
+        "الأعلام", "معجم المؤلفين", "شذرات الذهب", "طبقات الشافعية",
+        "طبقات الحنابلة", "الجواهر المضية", "الديباج المذهب", "الدرر الكامنة",
+    ),
+    "lugha": (
+        "لسان العرب", "القاموس المحيط", "تاج العروس", "الصحاح", "النهاية في غريب الحديث",
+        "المصباح المنير", "مختار الصحاح", "معجم مقاييس اللغة", "غريب الحديث",
+        "المفردات في غريب القرآن", "المخصص", "أساس البلاغة",
+    ),
+    "shir": (
+        "الأغاني", "خزانة الأدب", "لسان العرب", "البيان والتبيين", "الشعر والشعراء",
+        "المفضليات", "الأصمعيات", "ديوان الحماسة", "شرح ديوان الحماسة",
+        "الكامل في اللغة والأدب", "العقد الفريد", "جمهرة أشعار العرب",
+        "معجم الشعراء", "المؤتلف والمختلف", "أشعار",
+    ),
+    "aqeedah": (
+        "شرح العقيدة الطحاوية", "شرح السنة", "الشريعة للآجري", "الإبانة",
+        "شرح أصول اعتقاد أهل السنة", "درء تعارض العقل والنقل", "منهاج السنة",
+        "مجموع الفتاوى", "التوحيد لابن خزيمة", "كتاب السنة",
+    ),
+    "tafsir": (
+        "تفسير الطبري", "تفسير ابن كثير", "الجامع لأحكام القرآن", "تفسير القرطبي",
+        "الدر المنثور", "فتح القدير", "روح المعاني", "التحرير والتنوير",
+        "تفسير البغوي", "أضواء البيان", "تفسير السعدي",
+    ),
+}
+
+_MS_FOOTNOTE_GUIDANCE: Dict[str, str] = {
+    "ayat": "اذكر اسم السورة ورقم الآية بين قوسين مع ضبط رسمها على المصحف، بلا إطالة تفسيرية إلا عند الحاجة.",
+    "hadith": "تخريج محقّق مختصر: اعزُ إلى الصحيحين أو السنن بالجزء والصفحة ورقم الحديث إن ظهر في الشاهد، ودرجة مختصرة من كتب التخريج دون سرد أسانيد.",
+    "tarjama": "ترجمة محقّق موجزة (٣–٥ أسطر): الاسم الكامل وسنة الوفاة والمذهب وأهم المؤلفات، مع الإحالة للمصدر بالجزء والصفحة.",
+    "lugha": "اضبط اللفظ المشكل أو الغريب أو التصحيف المحتمل بعبارة موجزة من المعاجم المعتمدة، وضع النص الحرفي بين ﴿ ﴾ متبوعًا بـ(نصًا).",
+    "qawl": "وثّق القول المنقول من كتاب صاحبه بالجزء والصفحة، وبيّن هل نقله المؤلف باللفظ أم بالمعنى.",
+    "shir": "انسب البيت لقائله وبحره أو ديوانه ومصدره في كتب الأدب واللغة بالجزء والصفحة، مع بيان اختلاف الرواية إن وُجد.",
+    "aqeedah": "بيّن المسألة العقدية باختصار علمي رصين وموثّق من أمهات كتب الاعتقاد دون توسع.",
+    "tafsir": "بيّن وجه التفسير أو الاستدلال بالآية باختصار من أمهات كتب التفسير مع الإحالة بالجزء والصفحة.",
+}
+
+
+def _ms_resolve_book_ids_by_titles(title_keywords: tuple, death_max: int = None, limit: int = 36) -> List[Dict[str, Any]]:
+    """حلّ أرقام الكتب المعتمدة في فهرس الشاملة وفق قائمة كلمات مفتاحية وسقف وفاة اختياري."""
+    conn = _books_conn()
+    if conn is None:
+        return []
+    out: List[Dict[str, Any]] = []
+    seen_ids = set()
+    try:
+        cur = conn.cursor()
+        for kw in title_keywords:
+            if len(out) >= limit:
+                break
+            sql = "SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri FROM books WHERE title_ar LIKE ?"
+            params: List[Any] = [f"%{kw}%"]
+            if death_max is not None:
+                sql += " AND (main_author_death_hijri IS NULL OR main_author_death_hijri <= ?)"
+                params.append(int(death_max))
+            sql += " ORDER BY volume_count_observed DESC LIMIT 3"
+            for row in cur.execute(sql, params).fetchall():
+                bid = int(row[0])
+                if bid in seen_ids:
+                    continue
+                seen_ids.add(bid)
+                out.append({
+                    "book_id": bid,
+                    "title": str(row[1] or ""),
+                    "author": str(row[2] or ""),
+                    "death_hijri": row[3],
+                })
+                if len(out) >= limit:
+                    break
+    except Exception:
+        pass
+    finally:
+        try:
+            conn.close()
+        except Exception:
+            pass
+    return out
+
+
+def _ms_fts_search_scoped(query: str, book_ids: Optional[List[int]] = None, limit: int = 10,
+                          death_max: int = None) -> List[Dict[str, Any]]:
+    """بحث نصي مضبوط داخل أرقام كتب محددة (أو عموم الشاملة) مع تراجع ذكي لتقليص العبارة عند 0 نتيجة."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    hits: List[Dict[str, Any]] = []
+    seen = set()
+
+    def _collect_from_idx(q_try: str, mode: str = "phrase"):
+        try:
+            import library_search
+            idx = library_search.get_index()
+            if not idx or not idx.available():
+                return
+            kwargs: Dict[str, Any] = {"mode": mode, "limit": max(limit * 2, 16)}
+            if book_ids:
+                kwargs["book_ids"] = [int(b) for b in book_ids if b]
+            if death_max is not None:
+                kwargs["death_max"] = int(death_max)
+            res = idx.search(q_try, **kwargs) or {}
+            for r in (res.get("results") or []):
+                bid = r.get("book_id")
+                pg = r.get("page_num") if r.get("page_num") is not None else r.get("page")
+                part = r.get("part") or ""
+                key = (bid, str(part), str(pg))
+                if key in seen:
+                    continue
+                seen.add(key)
+                meta = idx.meta.get(bid, {}) if hasattr(idx, "meta") else {}
+                hits.append({
+                    "book_id": bid,
+                    "title": str(r.get("title") or meta.get("title") or "كتاب"),
+                    "author": str(r.get("author") or meta.get("author") or ""),
+                    "part": part,
+                    "page_num": pg,
+                    "page": pg,
+                    "snippet": str(r.get("snippet") or r.get("text") or "")[:900],
+                })
+                if len(hits) >= limit:
+                    return
+        except Exception:
+            return
+
+    _collect_from_idx(q, "phrase")
+    if len(hits) < max(2, limit // 2):
+        words = [w for w in re.split(r"\s+", q) if len(w) >= 3]
+        if len(words) > 3:
+            _collect_from_idx(" ".join(words[:4]), "and")
+        elif words:
+            _collect_from_idx(" ".join(words[:3]), "and")
+    if not hits and book_ids:
+        # تراجع مباشر داخل أول 8 كتب عبر search_in_book
+        for bid in book_ids[:8]:
+            try:
+                r = search_in_book(bid, q, limit=2) or {}
+                for x in (r.get("results") or []):
+                    pg = x.get("page_num") if x.get("page_num") is not None else x.get("page")
+                    part = x.get("part") or ""
+                    key = (bid, str(part), str(pg))
+                    if key in seen:
+                        continue
+                    seen.add(key)
+                    hits.append({
+                        "book_id": bid,
+                        "title": str(r.get("book_title") or x.get("title") or f"#{bid}"),
+                        "author": str(r.get("author") or ""),
+                        "part": part,
+                        "page_num": pg,
+                        "page": pg,
+                        "snippet": str(x.get("snippet") or x.get("body") or "")[:900],
+                    })
+                    if len(hits) >= limit:
+                        break
+            except Exception:
+                continue
+            if len(hits) >= limit:
+                break
+    return hits[:limit]
+
+
+def manuscript_parallel_dossier(author: str, phrase: str = "", manuscript_title: str = "",
+                                death_max: int = None, limit: int = 10) -> Dict[str, Any]:
+    """دوسيه موازاة كتب المؤلف وتحقيق نسبة المخطوط في الببليوغرافيا والطبقات."""
+    import time as _time
+    t0 = _time.monotonic()
+    auth_raw = re.sub(r"\(.*?\)", "", str(author or "")).strip()
+    phrase_s = str(phrase or "").strip()
+    ms_title = str(manuscript_title or "").strip()
+    cap = max(2, min(int(limit or 10), 20))
+
+    # 1) حصر كتب المؤلف نفسه في المكتبة الشاملة
+    author_books: List[Dict[str, Any]] = []
+    tokens = [t for t in re.split(r"\s+", auth_raw) if len(t) > 2]
+    conn = _books_conn()
+    if conn is not None and tokens:
+        try:
+            # نجرب الاسم الكامل أولاً، ثم أطول كلمتين مميزتين
+            search_terms = [auth_raw]
+            if len(tokens) >= 2:
+                search_terms.append(" ".join(tokens[-2:]))
+            search_terms.append(max(tokens, key=len))
+            seen_stems = set()
+            seen_bids = set()
+            for term in search_terms:
+                if len(author_books) >= 18:
+                    break
+                sql = (
+                    "SELECT book_id, title_ar, main_author_name_ar, main_author_death_hijri, volume_count_observed "
+                    "FROM books WHERE main_author_name_ar LIKE ?"
+                )
+                params: List[Any] = [f"%{term}%"]
+                if death_max is not None:
+                    sql += " AND (main_author_death_hijri IS NULL OR main_author_death_hijri <= ?)"
+                    params.append(int(death_max))
+                sql += " ORDER BY volume_count_observed DESC LIMIT 30"
+                for row in conn.execute(sql, params).fetchall():
+                    bid = int(row[0])
+                    if bid in seen_bids:
+                        continue
+                    t_ar = str(row[1] or "")
+                    stem = re.split(r"\s+[-–]\s+|\s+ت\s+|\s+ط\s+", t_ar)[0].strip()
+                    if stem in seen_stems:
+                        continue
+                    seen_stems.add(stem)
+                    seen_bids.add(bid)
+                    author_books.append({
+                        "book_id": bid,
+                        "title": t_ar,
+                        "author": str(row[2] or ""),
+                        "death_hijri": row[3],
+                        "volumes": row[4],
+                    })
+                    if len(author_books) >= 18:
+                        break
+                if author_books:
+                    break
+        except Exception:
+            pass
+        finally:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+    # 2) موازاة العبارة داخل كتب المؤلف نفسه
+    parallel_hits: List[Dict[str, Any]] = []
+    if phrase_s and author_books:
+        auth_bids = [b["book_id"] for b in author_books]
+        parallel_hits = _ms_fts_search_scoped(phrase_s, book_ids=auth_bids, limit=cap, death_max=death_max)
+
+    # 3) تحقيق نسبة الكتاب في كتب الببليوغرافيا والطبقات
+    attribution_hits: List[Dict[str, Any]] = []
+    bib_books = _ms_resolve_book_ids_by_titles(_MS_BIBLIO_TITLES, death_max=None, limit=30)
+    bib_bids = [b["book_id"] for b in bib_books]
+    if bib_bids and (ms_title or auth_raw):
+        if ms_title:
+            attribution_hits = _ms_fts_search_scoped(ms_title, book_ids=bib_bids, limit=cap)
+        if len(attribution_hits) < 3 and auth_raw:
+            more = _ms_fts_search_scoped(f"{auth_raw} {ms_title}".strip() if ms_title else auth_raw,
+                                         book_ids=bib_bids, limit=cap)
+            seen_a = {(h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num"))) for h in attribution_hits}
+            for m in more:
+                k = (m.get("book_id"), str(m.get("part") or ""), str(m.get("page_num")))
+                if k not in seen_a:
+                    seen_a.add(k)
+                    attribution_hits.append(m)
+            attribution_hits = attribution_hits[:cap]
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "author": auth_raw,
+        "manuscript_title": ms_title,
+        "phrase": phrase_s,
+        "author_books_count": len(author_books),
+        "author_books": author_books,
+        "parallel_hits": parallel_hits,
+        "attribution_hits": attribution_hits,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "قارن عبارة المخطوط بمواضعها في سائر كتب المؤلف نفسه (parallel_hits) لكشف التصحيف أو السقط أو الترجيح بقرينة أسلوبه، "
+            "واعتمد attribution_hits لتحقيق نسبة المخطوط في كتب الببليوغرافيا والطبقات."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def manuscript_footnote_dossier(kind: str, query: str, book_hint: str = "",
+                                surah: int = None, ayah: int = None,
+                                death_max: int = None, limit: int = 8) -> Dict[str, Any]:
+    """دوسيه حاشية المحقّق الموثَّقة: يعيد شواهد محققة مختصرة لحواشي التحقيق العلمي."""
+    import time as _time
+    t0 = _time.monotonic()
+    k = str(kind or "qawl").strip().lower()
+    if k not in _MS_FOOTNOTE_GUIDANCE:
+        k = "qawl"
+    q = str(query or "").strip()
+    hint = str(book_hint or "").strip()
+    cap = max(2, min(int(limit or 8), 16))
+    hits: List[Dict[str, Any]] = []
+    extra_data: Dict[str, Any] = {}
+
+    # 1) حالة الآيات القرآنية
+    if k == "ayat" and surah and ayah:
+        try:
+            ad = ayah_dossier(surah=int(surah), ayah=int(ayah), per_era=2, per_source_chars=1200,
+                              brief=True, death_max=death_max)
+            if isinstance(ad, dict) and ad.get("status") == "ok":
+                extra_data["ayah_text"] = ad.get("ayah_text") or ""
+                extra_data["surah_name"] = ad.get("surah_name") or ""
+                for sec_key in ("tafsir_sources", "sources", "results"):
+                    for s_it in (ad.get(sec_key) or [])[:cap]:
+                        if isinstance(s_it, dict) and s_it.get("book_id"):
+                            hits.append({
+                                "book_id": s_it.get("book_id"),
+                                "title": str(s_it.get("title") or s_it.get("book") or ""),
+                                "author": str(s_it.get("author") or ""),
+                                "part": s_it.get("part") or "",
+                                "page_num": s_it.get("page_num") if s_it.get("page_num") is not None else s_it.get("page"),
+                                "page": s_it.get("page_num") if s_it.get("page_num") is not None else s_it.get("page"),
+                                "snippet": str(s_it.get("body") or s_it.get("text") or s_it.get("snippet") or "")[:700],
+                            })
+        except Exception:
+            pass
+
+    # 2) حالة الغريب واللغة — استعانة مباشرة بـ word_dossier عند مفردة/عبارة قصيرة
+    if k == "lugha" and q and len(q.split()) <= 3:
+        try:
+            wd = word_dossier(word=q, limit=min(cap, 8), brief=True, death_max=death_max)
+            if isinstance(wd, dict) and wd.get("status") == "ok":
+                for sec_key in ("lexicon_entries", "entries", "results"):
+                    for w_it in (wd.get(sec_key) or [])[:cap]:
+                        if isinstance(w_it, dict) and w_it.get("book_id"):
+                            hits.append({
+                                "book_id": w_it.get("book_id"),
+                                "title": str(w_it.get("title") or w_it.get("book") or ""),
+                                "author": str(w_it.get("author") or ""),
+                                "part": w_it.get("part") or "",
+                                "page_num": w_it.get("page_num") if w_it.get("page_num") is not None else w_it.get("page"),
+                                "page": w_it.get("page_num") if w_it.get("page_num") is not None else w_it.get("page"),
+                                "snippet": str(w_it.get("body") or w_it.get("text") or w_it.get("snippet") or "")[:700],
+                            })
+        except Exception:
+            pass
+
+    # 3) حالة الحديث — الاستعانة أولاً بـ hadith_dossier الموثّق
+    if k == "hadith" and q:
+        try:
+            hd = hadith_dossier(text=q, limit=min(cap, 6), brief=True, death_max=death_max)
+            if isinstance(hd, dict) and hd.get("status") == "ok":
+                for sec_key in ("primary_sources", "gradings", "results"):
+                    for h_it in (hd.get(sec_key) or [])[:cap]:
+                        if isinstance(h_it, dict) and h_it.get("book_id"):
+                            hits.append({
+                                "book_id": h_it.get("book_id"),
+                                "title": str(h_it.get("title") or h_it.get("book") or ""),
+                                "author": str(h_it.get("author") or ""),
+                                "part": h_it.get("part") or "",
+                                "page_num": h_it.get("page_num") if h_it.get("page_num") is not None else h_it.get("page"),
+                                "page": h_it.get("page_num") if h_it.get("page_num") is not None else h_it.get("page"),
+                                "snippet": str(h_it.get("body") or h_it.get("text") or h_it.get("snippet") or "")[:700],
+                            })
+        except Exception:
+            pass
+
+    # 4) البحث في الكتاب المظنة إن ذُكر (book_hint)
+    if hint and q:
+        try:
+            hint_row = resolve_book(hint)
+            if hint_row and hint_row.get("book_id"):
+                hint_hits = _ms_fts_search_scoped(q, book_ids=[int(hint_row["book_id"])], limit=4, death_max=death_max)
+                hits = hint_hits + hits
+        except Exception:
+            pass
+
+    # 5) البحث المقيّد في أمهات فنّ الحاشية ثم التوسعة عند الحاجة
+    if len(hits) < cap and q:
+        canon_titles = _MS_FOOTNOTE_CANON.get(k)
+        scoped_bids: Optional[List[int]] = None
+        if canon_titles:
+            resolved = _ms_resolve_book_ids_by_titles(canon_titles, death_max=death_max, limit=30)
+            if resolved:
+                scoped_bids = [b["book_id"] for b in resolved]
+        more = _ms_fts_search_scoped(q, book_ids=scoped_bids, limit=cap, death_max=death_max)
+        if not more and scoped_bids:
+            more = _ms_fts_search_scoped(q, book_ids=None, limit=cap, death_max=death_max)
+        seen_k = {(h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num"))) for h in hits}
+        for m in more:
+            mk = (m.get("book_id"), str(m.get("part") or ""), str(m.get("page_num")))
+            if mk not in seen_k:
+                seen_k.add(mk)
+                hits.append(m)
+            if len(hits) >= cap:
+                break
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "kind": k,
+        "query": q,
+        "book_hint": hint,
+        "hits_count": len(hits[:cap]),
+        "hits": hits[:cap],
+        "footnote_guidance": _MS_FOOTNOTE_GUIDANCE.get(k, ""),
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        **extra_data,
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
 def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """الموجّه التنفيذي الموحد: نتائج الملفات تُحفَظ حزمًا عند الخادم (pack_id)
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
@@ -5305,7 +5758,8 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "aqeedah_dossier", "aqidah_dossier", "qawaid_dossier", "tafsir_dossier",
                 "hadith_sciences_dossier", "lugha_dossier", "lughah_dossier",
                 "tarikh_dossier", "history_dossier", "nawazil_dossier",
-                "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier") \
+                "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier",
+                "manuscript_parallel_dossier", "manuscript_footnote_dossier") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -5474,6 +5928,24 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             brief=bool(args.get("brief")),
             texts=args.get("texts") if isinstance(args.get("texts"), list) else None,
             death_max=args.get("death_max"),
+        )
+    elif name == "manuscript_parallel_dossier":
+        return manuscript_parallel_dossier(
+            author=args.get("author") or "",
+            phrase=args.get("phrase") or args.get("query") or "",
+            manuscript_title=args.get("manuscript_title") or args.get("title") or "",
+            death_max=args.get("death_max"),
+            limit=int(args.get("limit") or 10),
+        )
+    elif name == "manuscript_footnote_dossier":
+        return manuscript_footnote_dossier(
+            kind=args.get("kind") or "qawl",
+            query=args.get("query") or "",
+            book_hint=args.get("book_hint") or "",
+            surah=args.get("surah"),
+            ayah=args.get("ayah"),
+            death_max=args.get("death_max"),
+            limit=int(args.get("limit") or 8),
         )
     elif name == "get_pack_slice":
         return get_pack_slice(pack_id=args.get("pack_id", ""), field=args.get("field"),

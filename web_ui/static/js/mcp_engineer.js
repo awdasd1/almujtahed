@@ -378,6 +378,10 @@
   }
 
   function openManuscriptsArchitect() {
+    if (typeof window.openManuscriptEngineer === 'function') {
+      window.openManuscriptEngineer();
+      return;
+    }
     if (typeof openProjectPlanningModal === 'function') {
       openProjectPlanningModal('new');
       setTimeout(() => {

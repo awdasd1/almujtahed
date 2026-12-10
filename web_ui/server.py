@@ -13770,10 +13770,11 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
 
 
 _MCP_CURATED_SURFACE = (
-    # 1) الملفات الموضوعية الشاملة Dossiers — بوابة البداية لكل فن (5)
+    # 1) الملفات الموضوعية الشاملة Dossiers — بوابة البداية لكل فن (7)
     # ملاحظة: fiqh_dossier يدعم discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'
     # مع بقاء الأدوات المباشرة usul_dossier/aqeedah_dossier/qawaid_dossier/tafsir_dossier متاحة عبر _mcp_dispatch
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
+    "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     # 2) الاستكشاف والبحث الشامل والدفعي والجرد الاستقصائي العام ومسح الفهارس الجماعي (7)
     "list_books", "search_library", "search_toc_across_books", "search_in_book", "scan_books_exhaustive", "search_batch", "search_headings",
     # 3) القراءة الدفعية والتحقق الدفعي والمرجعيات وفهرس الكتاب (4)
@@ -13787,6 +13788,7 @@ _MCP_INDEX_DEPENDENT_TOOLS = frozenset({
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
     "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
+    "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     "qawaid_search", "tarikh_search", "attestations",
     "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
     "fiqh_topics", "fiqh_topic_locations",
@@ -24721,6 +24723,26 @@ def _ms_execute_item(item: dict, title: str, author: str, key: str, extra_books:
             hits.append(hit)
     if not hits:
         try:
+            fd = shamela_local_mcp.manuscript_footnote_dossier(
+                kind=typ or "qawl",
+                query=query,
+                book_hint=hint,
+                surah=item.get("surah"),
+                ayah=item.get("ayah"),
+                limit=6,
+            ) or {}
+            for r in (fd.get("hits") or [])[:5]:
+                hits.append({
+                    "book_id": r.get("book_id"),
+                    "title": r.get("title") or "كتاب",
+                    "part": r.get("part"),
+                    "page": r.get("page_num") if r.get("page_num") is not None else r.get("page"),
+                    "snippet": str(r.get("snippet") or "")[:300],
+                })
+        except Exception:
+            hits = []
+    if not hits:
+        try:
             import library_search
             idx = library_search.get_index()
             res = idx.search(query, mode="phrase", limit=5) or {}
@@ -27491,6 +27513,7 @@ _MCP_DEATH_MAX_TOOLS = frozenset({
     "fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
     "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier", "nawazil_dossier",
     "hadith_dossier", "ayah_dossier", "word_dossier",
+    "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     "search_library", "search_batch", "search_headings", "survey_topic", "dossier_topic",
     "hadith_loci", "ayah_loci", "attestations", "lugha_search", "fiqh_topic_locations",
     "creed_issue", "creed_search", "qawaid_search", "tarikh_search",
@@ -51618,6 +51641,494 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 }
                 for a in workers
             ],
+        },
+    }
+
+
+# =============================================================================
+# 📜 مهندس المخطوطات باللوحات التتابعية والعقد التحقيقي (Manuscript Project Engineer — v1.15.53)
+# =============================================================================
+
+_MS_ENG_DISCIPLINE_LABELS: Dict[str, str] = {
+    "fiqh": "الفقه وأصوله",
+    "aqeedah": "العقيدة والفرق",
+    "tafsir": "التفسير وعلوم القرآن",
+    "hadith": "الحديث وعلومه والعلل",
+    "lugha": "اللغة والنحو والأدب",
+    "tarikh": "التاريخ والسير والتراجم",
+    "mixed": "مختلط الفنون",
+}
+
+_MS_ENG_VISION_MODELS = {
+    "~google/gemini-pro-latest",
+    "google/gemini-4-carbon",
+    "google/gemini-4-hydrogen",
+    "google/gemini-4-argon",
+    "google/gemini-3.1-pro-preview",
+    "google/gemini-3.8-flash",
+    "google/gemini-2.5-flash",
+    "google/gemini-3.1-flash-lite",
+    "~anthropic/claude-sonnet-latest",
+    "anthropic/claude-sonnet-5.5",
+}
+
+
+class ManuscriptEngineerCompileRequest(BaseModel):
+    spec: Dict[str, Any] = {}
+    api_key: Optional[str] = None
+
+
+@app.get("/api/projects/manuscript-engineer/author-probe")
+async def manuscript_engineer_author_probe(author: str = "", title: str = ""):
+    """استطلاع سريع لكتب المؤلف في الشاملة ومراجع الببليوغرافيا قبل بناء فريق التحقيق."""
+    def _run():
+        return shamela_local_mcp.manuscript_parallel_dossier(
+            author=(author or "").strip(),
+            manuscript_title=(title or "").strip(),
+            phrase="",
+            limit=8,
+        )
+    res = await asyncio.to_thread(_run)
+    return {
+        "status": "ok",
+        "author": res.get("author") or author,
+        "author_books": res.get("author_books") or [],
+        "author_books_count": res.get("author_books_count") or 0,
+        "attribution_hits_count": len(res.get("attribution_hits") or []),
+    }
+
+
+def _ms_eng_resolve_book_list(titles: List[str], death_max: Optional[int] = None, cap: int = 16) -> List[str]:
+    """مطابقة عناوين كتب مظان التحقيق في فهرس الشاملة وإرجاعها بصيغة «#رقم العنوان الكامل»."""
+    resolved = shamela_local_mcp._ms_resolve_book_ids_by_titles(tuple(titles), death_max=death_max, limit=cap)
+    out: List[str] = []
+    seen = set()
+    for b in resolved:
+        bid = b.get("book_id")
+        t = str(b.get("title") or "").strip()
+        if bid and t and bid not in seen:
+            seen.add(bid)
+            out.append(f"#{bid} {t}")
+    return out
+
+
+@app.post("/api/projects/manuscript-engineer/compile")
+async def manuscript_engineer_compile(req: ManuscriptEngineerCompileRequest, request: Request):
+    """مُجمّع فريق تحقيق المخطوطات (Manuscript Team Compiler):
+    يبني مجموعة ms_kind='manuscripts' كاملة بمرحلتيها (القراءة والمقابلة + التحقيق العلمي وأدوات MCP المتخصصة)
+    وفق اختيارات المحقق في اللوحات التتابعية مع تطبيق طلب الضبط النهائي بالذكاء الاصطناعي."""
+    spec = dict(req.spec or {})
+    ms_title = str(spec.get("manuscript_title") or spec.get("title") or "").strip()
+    ms_author = str(spec.get("author") or "").strip()
+    discipline = str(spec.get("discipline") or "fiqh").strip().lower()
+    if discipline not in _MS_ENG_DISCIPLINE_LABELS:
+        discipline = "fiqh"
+    disc_ar = _MS_ENG_DISCIPLINE_LABELS[discipline]
+    focus = str(spec.get("focus") or "").strip()
+
+    copies_count = str(spec.get("copies_count") or "multi").strip()
+    script_quality = str(spec.get("script_quality") or "medium").strip()
+    reader1_model = str(spec.get("reader1_model") or "~google/gemini-pro-latest").strip()
+    reader2_model = str(spec.get("reader2_model") or "google/gemini-4-carbon").strip()
+    if reader1_model not in _MS_ENG_VISION_MODELS:
+        reader1_model = "~google/gemini-pro-latest"
+    if reader2_model not in _MS_ENG_VISION_MODELS:
+        reader2_model = "google/gemini-4-carbon"
+    reader3_model = "google/gemini-3.1-flash-lite"  # إلزامي ثابت
+
+    hadith_scope = str(spec.get("hadith_scope") or "grade").strip()       # brief | grade | full
+    tarajim_scope = str(spec.get("tarajim_scope") or "obscure").strip()   # obscure | key | all
+    lugha_scope = str(spec.get("lugha_scope") or "gharib_shir").strip()   # gharib | gharib_shir | full
+    tafsir_level = str(spec.get("tafsir_level") or ("strong" if discipline == "tafsir" else "light")).strip()
+    aqeedah_level = str(spec.get("aqeedah_level") or ("strong" if discipline == "aqeedah" else "light")).strip()
+    enable_parallel = bool(spec.get("enable_parallel", True))
+    footnote_style = str(spec.get("footnote_style") or "concise").strip() # concise | balanced | academic
+    quote_format = str(spec.get("quote_format") or "verbatim_brackets").strip()
+    folio_markers = bool(spec.get("folio_markers", True))
+    modern_punctuation = bool(spec.get("modern_punctuation", True))
+
+    death_max_raw = spec.get("death_max")
+    death_max: Optional[int] = None
+    try:
+        if death_max_raw not in (None, "", 0, "0"):
+            death_max = int(death_max_raw)
+    except Exception:
+        death_max = None
+
+    leader_model = str(spec.get("leader_model") or "google/gemini-4-hydrogen").strip()
+    assistant_model = str(spec.get("assistant_model") or "google/gemini-4-carbon").strip()
+    monitor_model = str(spec.get("monitor_model") or "meta/muse-wonder").strip()
+    specialist_model = str(spec.get("specialist_model") or "google/gemini-3.8-flash").strip()
+
+    # 1) استطلاع كتب المؤلف نفسه في الشاملة للموازاة
+    author_books_resolved: List[str] = []
+    if ms_author:
+        try:
+            probe = await asyncio.to_thread(
+                shamela_local_mcp.manuscript_parallel_dossier,
+                ms_author, "", ms_title, death_max, 8,
+            )
+            for ab in (probe.get("author_books") or [])[:14]:
+                if ab.get("book_id") and ab.get("title"):
+                    author_books_resolved.append(f"#{ab['book_id']} {ab['title']}")
+        except Exception:
+            author_books_resolved = []
+
+    # 2) صياغة نصوص الضوابط الدقيقة من اختيارات المحقق
+    hadith_rule = {
+        "brief": "عزو مختصر فقط إلى الصحيحين أو السنن بالجزء والصفحة والرقم بلا تطويل أسانيد ولا سرد طرق.",
+        "grade": "عزو مختصر للمصدر والجزء والصفحة مع بيان الدرجة باختصار من كتب التخريج المعتمدة (التلخيص الحبير، نصب الراية، إرواء الغليل، سلسلتا الألباني) والصحيحان يُكتفى بعزوهما.",
+        "full": "تخريج محقّق موسّع يجمع العزو والدرجة ومواضع الشواهد والمتابعات المهمة عند الحاجة مع التوثيق الحرفي.",
+    }.get(hadith_scope, "عزو مختصر مع الدرجة.")
+    tarajim_rule = {
+        "obscure": "ترجمة الأعلام المغمورين ومن يتوقف عليهم فهم النص فقط في ٣–٥ أسطر (الاسم الكامل، الوفاة، المذهب، أهم المصنفات)، مع ترك المشاهير الذين لا يخفون.",
+        "key": "ترجمة الأعلام المؤثرين في النص والرواة والشيوخ في ٤–٥ أسطر بسلسلته الموثقة من كتب الطبقات.",
+        "all": "ترجمة كل علم يرد في النص (غير الأنبياء والخلفاء الأربعة) ترجمة موجزة موثقة بالاسم الكامل وسنة الوفاة والمصدر.",
+    }.get(tarajim_scope, "ترجمة الأعلام المغمورين فقط.")
+    lugha_rule = {
+        "gharib": "ضبط الغريب والمشكل والتصحيف المحتمل فقط من أمهات المعاجم بعبارة موجزة.",
+        "gharib_shir": "ضبط الغريب والمشكل والتصحيف المحتمل من أمهات المعاجم، مع عزو الأشعار لقائليها ودواوينها ومصادرها الأدبية.",
+        "full": "ضبط لغوي وصرفي ونحوي شامل للغريب والمشكل والتصحيف وعزو الأشعار والأمثال من أمهات المعاجم وكتب الأدب.",
+    }.get(lugha_scope, "ضبط الغريب والمشكل وعزو الأشعار.")
+    footnote_rule = {
+        "concise": "حاشية محقّق مختصرة رشيقة لا حشو فيها ولا استطراد.",
+        "balanced": "حاشية متوسطة محرّرة تجمع بين الإيجاز وبيان المراد والمصدر بدقة.",
+        "academic": "حاشية أكاديمية موسّعة توثق الفروق والموازاة والترجيح ببيان وافٍ.",
+    }.get(footnote_style, "حاشية محقّق مختصرة.")
+    copy_rule = {
+        "single": "العمل على نسخة خطية وحيدة (فريدة): شدّد على كشف التصحيف والسقط بقرينة السياق وموازاة كتب المؤلف.",
+        "two": "مقابلة نسختين خطيتين (الأم والنسخة الثانية) وإثبات الفروق المؤثرة في الهامش برموز النسخ.",
+        "multi": "مقابلة ثلاث نسخ خطية فأكثر مع تقديم النسخة الأم وإثبات الفروق الجوهرية في الهامش بدقة.",
+    }.get(copies_count, "مقابلة النسخ الخطية المعتمدة.")
+    script_rule = (
+        "ضبط جودة القراءة إلزامي: وسم تعذّر القراءة سببيًا حصرًا "
+        "([غير مقروء: طمس/رطوبة/شطب/قصّ في التصوير/خفاء الحبر/تلف الورق]) على قدر الكلمة المتعذرة وحدها دون تعميم على الأسطر، "
+        "ومنع إسقاط كلمة يمكن ترجيحها من الرسم والسياق، وتحويل كل موضع تعذّر في الهامش إلى «كلام لم تتم قراءته بسبب …»."
+    )
+    if script_quality == "hard":
+        script_rule += " تنبيه: خط المخطوط صعب وبه مواضع طمس/رطوبة، فأكثر من التحقق من الرسم وعدم التخمين."
+    quote_rule = (
+        "إن كان المنقول حرفيًا من المصدر فاجعله بين ﴿ ﴾ واختم بـ(نصًا)، وإن كان بالمعنى فابدأ بـ«أي:»."
+        if quote_format == "verbatim_brackets"
+        else "ميّز صراحةً بين النقل الحرفي (نصًا) وبين النقل بالمعنى (انظر/ينظر)."
+    )
+    format_bits = []
+    if folio_markers:
+        format_bits.append("إثبات فواصل اللوحات في المتن مثل [1/أ]، [1/ب]")
+    if modern_punctuation:
+        format_bits.append("ضبط الإملاء القياسي الحديث وعلامات الترقيم وتقسيم الفقرات مع حفظ رسم المصحف للآيات")
+
+    # 3) حلّ كتب المظانّ الحقيقية من فهرس الشاملة لكل تخصص
+    books_authorid = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "كشف الظنون", "إيضاح المكنون", "هدية العارفين", "الفهرست", "مفتاح السعادة", "أبجد العلوم",
+        "سير أعلام النبلاء", "وفيات الأعيان", "الوافي بالوفيات", "الأعلام", "معجم المؤلفين",
+        "طبقات الشافعية", "طبقات الحنابلة", "الجواهر المضية", "الديباج المذهب",
+    ], None, 16)
+    books_bio = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "سير أعلام النبلاء", "وفيات الأعيان", "الوافي بالوفيات", "تاريخ الإسلام",
+        "شذرات الذهب", "البداية والنهاية", "الأعلام", "معجم المؤلفين", "الدرر الكامنة", "حسن المحاضرة",
+    ], None, 12)
+    books_ayat = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "تفسير الطبري", "تفسير ابن كثير", "الدر المنثور", "فتح القدير", "إعراب القرآن",
+    ], death_max, 8)
+    books_hadith = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "صحيح البخاري", "صحيح مسلم", "سنن أبي داود", "سنن الترمذي", "سنن النسائي", "سنن ابن ماجه",
+        "موطأ مالك", "مسند الإمام أحمد", "التلخيص الحبير", "نصب الراية", "إرواء الغليل",
+        "سلسلة الأحاديث الصحيحة", "فتح الباري", "شرح النووي",
+    ], death_max, 14)
+    books_tarajim = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "سير أعلام النبلاء", "تهذيب الكمال", "تهذيب التهذيب", "تقريب التهذيب",
+        "الإصابة في تمييز الصحابة", "أسد الغابة", "ميزان الاعتدال", "لسان الميزان",
+        "الوافي بالوفيات", "الأعلام",
+    ], None, 12)
+    books_lugha = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "لسان العرب", "القاموس المحيط", "تاج العروس", "الصحاح", "النهاية في غريب الحديث",
+        "المصباح المنير", "مختار الصحاح", "الأغاني", "خزانة الأدب", "المفضليات",
+    ], death_max, 12)
+    books_tafsir = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "تفسير الطبري", "تفسير ابن كثير", "الجامع لأحكام القرآن", "الدر المنثور",
+        "فتح القدير", "روح المعاني", "التحرير والتنوير",
+    ], death_max, 8)
+    books_aqeedah = await asyncio.to_thread(_ms_eng_resolve_book_list, [
+        "شرح العقيدة الطحاوية", "شرح السنة", "الشريعة للآجري", "الإبانة",
+        "شرح أصول اعتقاد أهل السنة", "درء تعارض العقل والنقل", "منهاج السنة النبوية",
+    ], death_max, 8)
+
+    # 4) بناء عقد التحقيق الموحد
+    proj_title = (
+        f"تحقيق: {ms_title}" + (f" — {ms_author}" if ms_author else "")
+        if ms_title else f"مشروع تحقيق مخطوط ({disc_ar})"
+    )
+    contract_directives = [
+        f"📜 [عقد تحقيق المخطوط — «{proj_title}» (ملزم لجميع أعضاء الفريق)]:",
+        f"• فنّ المخطوط: {disc_ar}" + (f" | المحور: {focus}" if focus else ""),
+        f"• المؤلف المعتمد: {ms_author or 'يُستكشف ويوثّق من النص والببليوغرافيا'}" + (f" (وُجد له {len(author_books_resolved)} كتابًا في الشاملة للموازاة)" if author_books_resolved else ""),
+        f"• حالة النسخ: {copy_rule}",
+        f"• التخريج: {hadith_rule}",
+        f"• التراجم: {tarajim_rule}",
+        f"• اللغة والأشعار: {lugha_rule}",
+        f"• أسلوب الحاشية: {footnote_rule} {quote_rule}",
+        f"• ضوابط الإخراج: {'؛ '.join(format_bits) or 'الضبط الأكاديمي المتعارف عليه'}.",
+        f"• السقف الزمني للمصادر: {'وفاة المؤلف ≤ ' + str(death_max) + 'هـ' if death_max else 'شامل لجميع العصور'}.",
+        "• الأدوات الحتمية المعتمدة في المرحلة الثانية: استخدم `manuscript_parallel_dossier` لموازاة كلام المؤلف ونسبة الكتاب، و`manuscript_footnote_dossier` لحواشي التحقيق الموثقة، و`verify_batch`/`read_pages_batch` للتحقق الحرفي قبل أي عزو.",
+    ]
+    contract_block = "\n".join(contract_directives)
+
+    # 5) بناء هيكل فريق المخطوطات الكامل (متوافق 100% مع ms_kind: "manuscripts" وجميع ms_key الإلزامية)
+    def _mk_ag(ms_key: str, name: str, desc: str, model: str, stage: int, prompt: str,
+               books: List[str], *, advisor: bool = False, enabled: bool = True,
+               mcp_tools: Optional[List[str]] = None, max_rounds: int = 3) -> Dict[str, Any]:
+        return {
+            "id": f"msag_{ms_key}_{int(time.time() * 1000) % 100000}",
+            "ms_key": ms_key,
+            "name": name,
+            "desc": desc,
+            "model": model,
+            "thinking": "medium" if ms_key in ("leader", "monitor", "approver") else "low",
+            "temperature": 0.15 if stage == 1 else 0.2,
+            "enabled": enabled,
+            "active": enabled,
+            "role": "director" if ms_key == "leader" else ("advisor" if advisor else "agent"),
+            "is_director": ms_key == "leader",
+            "stage": stage,
+            "advisor": advisor,
+            "books": list(books),
+            "booksScope": list(books),
+            "scope_summary": desc,
+            "system_prompt": prompt,
+            "systemPrompt": prompt,
+            "use_mcp": bool(stage == 2 and mcp_tools),
+            "mcp_tools": list(mcp_tools or []),
+            "max_rounds": max_rounds,
+            "extract_count": 60 if stage == 2 else 0,
+            "search_mode": "hybrid",
+            "use_hybrid": True,
+        }
+
+    leader_prompt = (
+        f"أنت «مدير التحقيق — المحقق القائد» لمشروع «{proj_title}».\n"
+        f"{contract_block}\n\n"
+        "منهجك الحاكم: (1) لا اعتماد لتعليق ولا لحسم خلاف إلا بشاهد موثّق بالكتاب والجزء والصفحة أو بشاهد صورة اللوحة. "
+        "(2) احذف الحشو من خطة البحث واعتمد المواضع المؤثرة فقط. (3) عند التعارض قدّم كتب المؤلف نفسه وكتب فنّ المخطوط."
+    )
+    director_agent = _mk_ag(
+        "leader", "مدير التحقيق — المحقق القائد والمدقق",
+        f"قائد التحقيق لمخطوط «{ms_title or disc_ar}»: يعتمد خطة التحقيق ويقضي بين الاقتراحات ويعتمد النص وهوامشه.",
+        leader_model, 2, leader_prompt, [],
+        mcp_tools=["manuscript_parallel_dossier", "manuscript_footnote_dossier", "read_pages_batch", "verify_batch"],
+        max_rounds=4,
+    )
+
+    agents_list: List[Dict[str, Any]] = [
+        director_agent,
+        _mk_ag("assistant", "مساعد مدير التحقيق",
+               "المساعد التنفيذي لمدير التحقيق: يشغّل جولات الباحثين والموازاة والرقابة المساعدة ويرتّب حصادها للمدير.",
+               assistant_model, 2,
+               f"أنت مساعد مدير التحقيق لمشروع «{proj_title}». تنفّذ الجولات وترتب الجدول الموحّد للشواهد وتكشف التعارض دون حسم منفرد.\n{contract_block}",
+               [], mcp_tools=["manuscript_footnote_dossier", "search_library", "read_pages_batch"], max_rounds=3),
+        _mk_ag("reader1", "القارئ الأول — ناسخ اللوحات الأول",
+               "قراءة أولى مستقلة لصور لوحات المخطوط حرفيًا بلا تصحيح من الذاكرة.",
+               reader1_model, 1,
+               f"أنت القارئ الأول لصور لوحات «{proj_title}». انقل الرسم حرفيًا كما تراه بلا تصحيح ولا إكمال من مطبوع.\n{script_rule}\n{copy_rule}",
+               []),
+        _mk_ag("reader2", "القارئ الثاني — ناسخ اللوحات المقابِل",
+               "قراءة ثانية مستقلة تمامًا للمقابلة مع القراءة الأولى وكشف مواضع الاختلاف والتصحيف.",
+               reader2_model, 1,
+               f"أنت القارئ الثاني المستقل لصور لوحات «{proj_title}». انقل المتن حرفيًا للمقابلة مع القراءة الأولى.\n{script_rule}\n{copy_rule}",
+               []),
+        _mk_ag("reader3", "القارئ الثالث — ناسخ اللوحات المكمّل",
+               "قراءة ثالثة مستقلة ثابتة (Flash Lite) لتكثير الشواهد وتضييق مواضع الشك.",
+               reader3_model, 1,
+               f"أنت القارئ الثالث المستقل لصور لوحات «{proj_title}». انقل المتن حرفيًا ووسم مواضع الشك سببيًا.\n{script_rule}",
+               []),
+        _mk_ag("approver", "المعتمِد — قارئ الصور وحَكم الجودة",
+               "يحسم خلاف القراءات بالعودة إلى صورة اللوحة نفسها ويعتمد سلامة الطبقات.",
+               leader_model, 1,
+               f"أنت المعتمِد على صورة اللوحة في مشروع «{proj_title}». احسم خلاف القراء من الصورة وحدها، وما لم تحسمه الصورة فأبقه مفتوحًا.\n{script_rule}",
+               []),
+        _mk_ag("monitor", "المراقب — مدقق الجودة الشامل",
+               "رقابة الجودة الشاملة على النص والهوامش والتوثيق والاتساق دون تعديل مباشر.",
+               monitor_model, 2,
+               f"أنت المراقب المستقل لمشروع «{proj_title}». راجع المتن والحواشي والتوثيق ودوّن ملاحظاتك مصنفةً حسب الخطورة.\n{contract_block}",
+               [], mcp_tools=["verify_batch", "read_pages_batch"], max_rounds=2),
+        _mk_ag("advisor_sonnet", "عضو مجلس المستشارين — Sonnet",
+               "تحليل النسخة الجاهزة واقتراح مراسي التحقيق وأمهات الكتب المظانّ فقط.",
+               "~anthropic/claude-sonnet-latest", 2,
+               f"أنت عضو مجلس مستشاري مدير التحقيق لمشروع «{proj_title}». حلل النص واستخرج مراسي التحقيق وأمهات المظان فقط.\n{contract_block}",
+               [], advisor=True),
+        _mk_ag("advisor_argon", "عضو مجلس المستشارين — Gemini Argon",
+               "تحليل مستقل للنسخة الجاهزة واستخراج مراسي التحقيق والمظانّ.",
+               "google/gemini-4-argon", 2,
+               f"أنت عضو مجلس مستشاري مدير التحقيق لمشروع «{proj_title}». حلل النص واستخرج مراسي التحقيق وأمهات المظان فقط.\n{contract_block}",
+               [], advisor=True),
+        _mk_ag("advisor_wonder", "عضو مجلس المستشارين — Muse Wonder",
+               "تحليل نقدي مستقل للنسخة واقتراح المواضع الحساسة والمظانّ.",
+               "meta/muse-wonder", 2,
+               f"أنت عضو مجلس مستشاري مدير التحقيق لمشروع «{proj_title}». حلل النص واستخرج مراسي التحقيق وأمهات المظان فقط.\n{contract_block}",
+               [], advisor=True),
+        _mk_ag("authorid", "وكيل بطاقة المؤلف وتحقيق نسبة الكتاب",
+               "تحقيق اسم المؤلف كاملًا ومذهبه ونسبة المخطوط في كتب الببليوغرافيا والطبقات عبر أداة الموازاة.",
+               specialist_model, 2,
+               f"أنت وكيل بطاقة المؤلف ونسبة الكتاب لمشروع «{proj_title}». استعمل أداة `manuscript_parallel_dossier` لتحقيق الاسم الكامل بسلسلته الموثقة ومذهبه ونسبة الكتاب في كتب الببليوغرافيا.\n{contract_block}",
+               books_authorid, mcp_tools=["manuscript_parallel_dossier", "search_library", "read_pages_batch"], max_rounds=3),
+        _mk_ag("bio", "وكيل ترجمة المؤلف",
+               "بناء ترجمة موثقة للمؤلف (المولد، الوفاة، الشيوخ، التلاميذ، المؤلفات) من أمهات التراجم.",
+               specialist_model, 2,
+               f"أنت وكيل ترجمة المؤلف لمشروع «{proj_title}». اكتب ترجمة موثقة من كتب السير والطبقات بالاسم الكامل بسلسلته.\n{contract_block}",
+               books_bio, mcp_tools=["manuscript_footnote_dossier", "search_library", "read_pages_batch"], max_rounds=3),
+        _mk_ag("ayat", "وكيل تخريج الآيات وضبط رسمها",
+               "عزو الآيات القرآنية إلى سورها وأرقامها وضبط رسمها على المصحف.",
+               specialist_model, 2,
+               f"أنت وكيل تخريج الآيات لمشروع «{proj_title}». اعزُ كل آية لسورتها ورقمها عبر `manuscript_footnote_dossier(kind='ayat')` أو `ayah_dossier` واضبط رسمها.\n{contract_block}",
+               books_ayat, mcp_tools=["manuscript_footnote_dossier", "ayah_dossier"], max_rounds=2),
+        _mk_ag("hadith", "وكيل تخريج الأحاديث والآثار",
+               f"تخريج الأحاديث والآثار وفق ضابط المحقق: {hadith_rule}",
+               specialist_model, 2,
+               f"أنت وكيل تخريج الأحاديث والآثار لمشروع «{proj_title}». التزم بضابط المحقق: {hadith_rule}\nاستخدم `manuscript_footnote_dossier(kind='hadith')` و`hadith_dossier`.\n{quote_rule}",
+               books_hadith, mcp_tools=["manuscript_footnote_dossier", "hadith_dossier", "read_pages_batch"], max_rounds=3),
+        _mk_ag("tarajim", "وكيل السير والتراجم",
+               f"ترجمة الأعلام وفق ضابط المحقق: {tarajim_rule}",
+               specialist_model, 2,
+               f"أنت وكيل السير والتراجم لمشروع «{proj_title}». التزم بضابط المحقق: {tarajim_rule}\nاستخدم `manuscript_footnote_dossier(kind='tarjama')`.\n{footnote_rule}",
+               books_tarajim, mcp_tools=["manuscript_footnote_dossier", "search_library", "read_pages_batch"], max_rounds=3),
+        _mk_ag("lugha", "وكيل اللغة والغريب والأشعار",
+               f"ضبط الغريب والتصحيف وعزو الأشعار وفق ضابط المحقق: {lugha_rule}",
+               specialist_model, 2,
+               f"أنت وكيل اللغة والأشعار لمشروع «{proj_title}». التزم بضابط المحقق: {lugha_rule}\nاستخدم `manuscript_footnote_dossier(kind='lugha')` و`manuscript_footnote_dossier(kind='shir')` و`word_dossier`.\n{quote_rule}",
+               books_lugha, mcp_tools=["manuscript_footnote_dossier", "word_dossier", "search_library"], max_rounds=3),
+        _mk_ag("tafsir", "وكيل التفسير",
+               "بيان وجه التفسير أو الاستدلال بالآيات عند الحاجة من أمهات كتب التفسير.",
+               specialist_model, 2,
+               f"أنت وكيل التفسير لمشروع «{proj_title}». {'فصّل في وجوه التفسير لأن المخطوط في التفسير' if tafsir_level == 'strong' else 'اقتصر على ما فسّره المؤلف أو استدل به استدلالًا غير مألوف'}.\nاستخدم `manuscript_footnote_dossier(kind='tafsir')`.\n{footnote_rule}",
+               books_tafsir, enabled=(tafsir_level != "off"),
+               mcp_tools=["manuscript_footnote_dossier", "ayah_dossier"], max_rounds=2),
+        _mk_ag("aqeedah", "وكيل العقيدة",
+               "بيان مواضع الاعتقاد في المتن باختصار موثّق من أمهات كتب أهل السنة.",
+               specialist_model, 2,
+               f"أنت وكيل العقيدة لمشروع «{proj_title}». {'حقق مسائل الاعتقاد بعناية لأن المخطوط عقدي' if aqeedah_level == 'strong' else 'علّق باختصار موثّق فقط حيث يرد كلام عقدي يحتاج بيانًا'}.\nاستخدم `manuscript_footnote_dossier(kind='aqeedah')`.\n{footnote_rule}",
+               books_aqeedah, enabled=(aqeedah_level != "off"),
+               mcp_tools=["manuscript_footnote_dossier", "creed_issue"], max_rounds=2),
+        _mk_ag("authorworks", "وكيل موازاة أقوال المؤلف بكتبه",
+               f"موازاة عبارات المخطوط بكتب المؤلف نفسه ({len(author_books_resolved)} كتابًا محقّقًا) لكشف التصحيف والسقط.",
+               specialist_model, 2,
+               f"أنت وكيل موازاة أقوال المؤلف بكتبه لمشروع «{proj_title}». استخدم `manuscript_parallel_dossier(author='{ms_author or ''}', phrase=...)` لمقارنة عبارات اللوحة بسائر كتب المؤلف واقتراح القراءة الأصح عند التصحيف أو السقط.\n{contract_block}",
+               author_books_resolved, enabled=enable_parallel,
+               mcp_tools=["manuscript_parallel_dossier", "search_in_book", "read_pages_batch"], max_rounds=3),
+    ]
+
+    # 6) تطبيق طلب الضبط النهائي للمحقق بالذكاء الاصطناعي في موضعه المناسب
+    ts_id = int(time.time() * 1000)
+    final_adjustments_text = str(spec.get("final_adjustments") or "").strip()
+    final_adjustments_applied: List[str] = []
+    if final_adjustments_text:
+        workers_only = [a for a in agents_list if not a.get("is_director")]
+        api_key = owner_openrouter_key(request, req.api_key)
+        _death_rule_ms = f"وفاة المؤلف ≤ {death_max}هـ" if death_max else "شامل لجميع العصور"
+        proj_title, final_adjustments_applied = await asyncio.to_thread(
+            _apply_mcp_engineer_final_adjustments,
+            final_adjustments_text,
+            proj_title,
+            director_agent,
+            {},
+            workers_only,
+            {},
+            {},
+            spec=spec,
+            pace="balanced",
+            depth=footnote_style,
+            death_max=death_max,
+            ts_id=ts_id,
+            citation_rule=quote_rule,
+            death_rule=_death_rule_ms,
+            api_key=api_key,
+            engineer_model_used=leader_model,
+        )
+        agents_list = [director_agent] + workers_only
+
+    group_id = f"ms_tahqeeq_{ts_id}"
+    project_id = f"ms_proj_{ts_id}"
+    total_books = sum(len(a.get("books") or []) for a in agents_list)
+    active_count = sum(1 for a in agents_list if a.get("enabled", True))
+
+    investigation_profile = {
+        "manuscript_title": ms_title,
+        "author": ms_author,
+        "discipline": discipline,
+        "discipline_ar": disc_ar,
+        "focus": focus,
+        "copies_count": copies_count,
+        "script_quality": script_quality,
+        "hadith_scope": hadith_scope,
+        "tarajim_scope": tarajim_scope,
+        "lugha_scope": lugha_scope,
+        "tafsir_level": tafsir_level,
+        "aqeedah_level": aqeedah_level,
+        "enable_parallel": enable_parallel,
+        "footnote_style": footnote_style,
+        "quote_format": quote_format,
+        "folio_markers": folio_markers,
+        "modern_punctuation": modern_punctuation,
+        "death_max": death_max,
+        "final_adjustments": final_adjustments_text,
+        "final_adjustments_applied": final_adjustments_applied,
+        "mcp_tools": ["manuscript_parallel_dossier", "manuscript_footnote_dossier", "ayah_dossier", "hadith_dossier", "word_dossier", "read_pages_batch", "verify_batch"],
+    }
+
+    agent_group = {
+        "id": group_id,
+        "name": proj_title,
+        "desc": f"فريق تحقيق مخطوط ({disc_ar}) بمرحلتي القراءة والمقابلة + التحقيق العلمي وأدوات الموازاة والحواشي الموثّقة ({active_count} وكيلًا، {total_books} كتابًا).",
+        "ms_kind": "manuscripts",
+        "dispatch_engine": "mcp",
+        "execution_engine": "scoped_mcp",
+        "investigation_profile": investigation_profile,
+        "mcp_contract": {
+            "kind": "manuscripts",
+            "title": proj_title,
+            "death_max": death_max,
+            "directives": contract_directives,
+            "final_adjustments": final_adjustments_text,
+            "final_adjustments_applied": final_adjustments_applied,
+        },
+        "agents": agents_list,
+    }
+
+    project_record = {
+        "id": project_id,
+        "title": proj_title,
+        "desc": agent_group["desc"],
+        "project_kind": "manuscripts",
+        "ms_kind": "manuscripts",
+        "agent_group_id": group_id,
+        "director": director_agent,
+        "investigation_profile": investigation_profile,
+        "mcp_contract": agent_group["mcp_contract"],
+        "created_at": time.strftime("%Y-%m-%d %H:%M"),
+    }
+
+    return {
+        "status": "ok",
+        "agent_group": agent_group,
+        "project": project_record,
+        "contract_summary": {
+            "title": proj_title,
+            "manuscript_title": ms_title,
+            "author": ms_author,
+            "discipline_ar": disc_ar,
+            "author_books_count": len(author_books_resolved),
+            "author_books": author_books_resolved[:8],
+            "death_max": death_max,
+            "hadith_rule": hadith_rule,
+            "tarajim_rule": tarajim_rule,
+            "lugha_rule": lugha_rule,
+            "footnote_rule": footnote_rule,
+            "agents_count": active_count,
+            "total_books": total_books,
+            "stage1_count": sum(1 for a in agents_list if a.get("stage") == 1),
+            "stage2_count": sum(1 for a in agents_list if a.get("stage") == 2 and a.get("enabled", True)),
+            "final_adjustments": final_adjustments_text,
+            "final_adjustments_applied": final_adjustments_applied,
+            "mcp_tools": ["manuscript_parallel_dossier (موازاة كتب المؤلف ونسبة الكتاب)", "manuscript_footnote_dossier (حاشية المحقق الموثّقة)"],
         },
     }
 

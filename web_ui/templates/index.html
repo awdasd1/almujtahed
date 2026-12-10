@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.52 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.53 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -928,12 +928,12 @@
                             <span class="gateway-pillar-cta">فتح هندسة الأبحاث الحالية ←</span>
                         </div>
 
-                        <div class="gateway-pillar-card" onclick="openManuscriptsArchitect()">
+                        <div class="gateway-pillar-card" onclick="openManuscriptEngineer()">
                             <span class="gateway-pillar-badge">تحقيق التراث</span>
                             <div class="gateway-pillar-icon">📜</div>
                             <h3>هندسة المخطوطات</h3>
-                            <p>ضبط مجموعات تحقيق المخطوطات وحدود التراجم واللغة والتخريج والحواشي مع القارئ الثالث الثابت.</p>
-                            <span class="gateway-pillar-cta">فتح هندسة المخطوطات ←</span>
+                            <p>مهندس مخطوطات باللوحات التتابعية والعقد التحقيقي: ضبط النسخ والقراء الثلاثة وحدود التخريج والتراجم واللغة والموازاة بكتب المؤلف والحواشي الموثّقة والضبط النهائي.</p>
+                            <span class="gateway-pillar-cta">ابدأ هندسة مخطوط ←</span>
                         </div>
                     </div>
 
@@ -8138,6 +8138,25 @@
         </div>
     </div>
 
+    <!-- نافذة مهندس المخطوطات -->
+    <div class="modal-overlay" id="msEngineerModal" style="display: none;">
+        <div class="mcpe-modal-box">
+            <div class="mcpe-modal-header">
+                <div style="display:flex; align-items:center; gap:10px;">
+                    <span class="mcpe-head-badge">📜</span>
+                    <div>
+                        <h3 style="margin:0; font-size:17px;">مهندس المخطوطات</h3>
+                        <small style="color:var(--text-muted);">ضبط فريق التحقيق والنسخ والقراء الثلاثة وحدود التخريج والتراجم والموازاة والحواشي</small>
+                    </div>
+                </div>
+                <button type="button" class="modal-close-btn mcpe-close-btn" onclick="closeManuscriptEngineer()" aria-label="إغلاق" title="إغلاق">×</button>
+            </div>
+            <div id="msEngineerStepper"></div>
+            <div class="mcpe-modal-body" id="msEngineerBody"></div>
+            <div class="mcpe-modal-footer" id="msEngineerFooter"></div>
+        </div>
+    </div>
+
     <script src="/static/js/app.js?v=1.15.47"></script>
     <script src="/static/js/theme_design.js?v=1.10.983"></script>
     <script src="/static/js/search.js?v=1.15.50"></script>
@@ -8154,7 +8173,8 @@
     <script src="/static/js/tools.js?v=1.15.10"></script>
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
     <script src="/static/js/projects.js?v=1.15.50"></script>
-    <script src="/static/js/mcp_engineer.js?v=1.15.52"></script>
+    <script src="/static/js/mcp_engineer.js?v=1.15.53"></script>
+    <script src="/static/js/manuscript_engineer.js?v=1.15.53"></script>
     <script src="/static/js/manuscripts.js?v=1.10.983"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>
     <script src="/static/js/archive.js?v=1.10.983"></script>
