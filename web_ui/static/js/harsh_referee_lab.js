@@ -139,21 +139,80 @@
     if (st) st.textContent = '';
   }
 
+  function _htmlToReadableText(raw) {
+    const s = String(raw || '');
+    if (!s.trim()) return '';
+    if (!/<[a-z][\s\S]*>/i.test(s)) return s.trim();
+    try {
+      const box = document.createElement('div');
+      box.innerHTML = s
+        .replace(/<br\s*\/?>/gi, '\n')
+        .replace(/<\/(p|div|li|h[1-6]|tr)>/gi, '</$1>\n');
+      box.querySelectorAll('.chat-msg-actions-bar, button.cit-open-btn, script, style').forEach((n) => n.remove());
+      return (box.innerText || box.textContent || '').replace(/\n{3,}/g, '\n\n').trim();
+    } catch (e) {
+      return s.replace(/<[^>]+>/g, ' ').replace(/\s+/g, ' ').trim();
+    }
+  }
+
   function hrlPullLastAssistantReply() {
     const ta = document.getElementById('hrlDraftTextarea');
     if (!ta) return;
     let txt = '';
+    let autoTopic = '';
     try {
-      const bubbles = document.querySelectorAll('.chat-message.assistant .message-content, .msg-assistant .msg-body');
-      if (bubbles.length) {
-        txt = (bubbles[bubbles.length - 1].innerText || '').trim();
+      // 1) المصدر الأدق: الجلسة النشطة في chatSessions (متغير النطاق العام في chat.js)
+      if (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions) && typeof activeSessionId !== 'undefined') {
+        const sess = chatSessions.find((s) => s && s.id === activeSessionId);
+        const msgs = (sess && Array.isArray(sess.messages)) ? sess.messages : [];
+        for (let i = msgs.length - 1; i >= 0; i--) {
+          const m = msgs[i];
+          if (m && m.role === 'assistant') {
+            const candidate = _htmlToReadableText(m.content || m.text || '');
+            if (candidate.length >= 20) {
+              txt = candidate;
+              // استخلاص سؤال المستخدم السابق كعنوان تلقائي إن كان حقل العنوان فارغًا
+              for (let j = i - 1; j >= 0; j--) {
+                if (msgs[j] && msgs[j].role === 'user') {
+                  autoTopic = _htmlToReadableText(msgs[j].content || msgs[j].text || '').slice(0, 180);
+                  break;
+                }
+              }
+              break;
+            }
+          }
+        }
+        if (!autoTopic && sess && sess.title) {
+          autoTopic = String(sess.title).slice(0, 180);
+        }
       }
     } catch (e) {}
+
+    // 2) احتياطي من الـ DOM بأسماء الفئات الحقيقية في chat.js
+    if (!txt) {
+      try {
+        const bubbles = document.querySelectorAll('#chatMessagesContainer .message-bubble.assistant .message-content, .message-bubble.assistant .message-content, .chat-message.assistant .message-content');
+        for (let i = bubbles.length - 1; i >= 0; i--) {
+          const clone = bubbles[i].cloneNode(true);
+          clone.querySelectorAll('.chat-msg-actions-bar, button').forEach((n) => n.remove());
+          const cand = (clone.innerText || clone.textContent || '').trim();
+          if (cand.length >= 20) {
+            txt = cand;
+            break;
+          }
+        }
+      } catch (e) {}
+    }
+
     if (!txt) {
       if (typeof showToast === 'function') showToast('لا توجد إجابة حديثة في المحادثة الحالية.', 2500);
       return;
     }
     ta.value = txt.slice(0, 42000);
+    const topicInp = document.getElementById('hrlTopicInput');
+    if (topicInp && !topicInp.value.trim() && autoTopic) {
+      topicInp.value = autoTopic;
+    }
     if (typeof showToast === 'function') showToast('✅ تم جلب آخر إجابة لتحكيمها قاسيًا أمام الشاملة.', 2500);
   }
 
