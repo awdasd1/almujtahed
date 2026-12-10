@@ -1665,6 +1665,43 @@
     </body></html>`;
   }
 
+  function _formatHijriGregorian(rawVal) {
+    let dt = null;
+    if (rawVal) {
+      const s = String(rawVal).trim();
+      dt = new Date(s.includes('T') ? s : s.replace(' ', 'T'));
+    }
+    if (!dt || Number.isNaN(dt.getTime())) {
+      return { hijri: '—', greg: '' };
+    }
+    const greg = dt.toLocaleDateString('ar-EG', { year: 'numeric', month: 'short', day: 'numeric' });
+    let hijri = '';
+    try {
+      hijri = new Intl.DateTimeFormat('ar-SA-u-ca-islamic-umalqura', { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
+    } catch (_) {
+      try {
+        hijri = new Intl.DateTimeFormat('ar-SA-u-ca-islamic', { day: 'numeric', month: 'short', year: 'numeric' }).format(dt);
+      } catch (__) {}
+    }
+    return { hijri: hijri || greg, greg: hijri ? greg : '' };
+  }
+
+  async function _generateStudyPdfBlob() {
+    const logoDataUrl = await _loadBrandLogoDataUrl();
+    const html = _buildPdfHtml(logoDataUrl);
+    if (!html) throw new Error('لا يوجد تقرير جاهز للتصدير بعد.');
+    const safeTitle = `دراسة_ونقد_${(_scState.title || 'بحث').replace(/[\s/\\:*?"<>|]+/g, '_').slice(0, 60)}`;
+    const resp = await fetch('/api/projects/export-pdf', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ title: safeTitle, html }),
+    });
+    if (!resp.ok) throw new Error('PDF export failed');
+    const blob = await resp.blob();
+    if (!blob || blob.size < 500) throw new Error('Empty PDF');
+    return { blob, html, safeTitle, filename: `${safeTitle}.pdf` };
+  }
+
   async function scExportPdf() {
     const logoDataUrl = await _loadBrandLogoDataUrl();
     const html = _buildPdfHtml(logoDataUrl);
@@ -1703,6 +1740,47 @@
       }
     } finally {
       if (btn) { btn.disabled = false; btn.innerHTML = orig || '📄 تصدير PDF'; }
+    }
+  }
+
+  async function scShareSavedStudyPdf(studyId, triggerBtn) {
+    const it = _scSavedList.find(x => String(x.id) === String(studyId));
+    if (!it) return;
+    const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = '⏳';
+    }
+    try {
+      scLoadSavedStudy(studyId, false);
+      await new Promise(resolve => setTimeout(resolve, 550));
+      const { blob, filename } = await _generateStudyPdfBlob();
+      const pdfFile = new File([blob], filename, { type: 'application/pdf' });
+      const shareTitle = `تقرير «دراسة ونقد» — ${_scState.title || 'بحث'}`;
+      const shareText = `${shareTitle} (${_scState.scopeLabel || 'البحث كاملًا'})`;
+      if (typeof window.presentSystemShareSheet === 'function') {
+        await window.presentSystemShareSheet({ title: shareTitle, text: shareText, files: [pdfFile] });
+      } else if (typeof navigator.share === 'function') {
+        await navigator.share({ title: shareTitle, text: shareText, files: [pdfFile] });
+      } else {
+        const url = URL.createObjectURL(blob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = filename;
+        document.body.appendChild(a);
+        a.click();
+        setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+        _toast('تم تجهيز وتحميل ملف PDF للمشاركة');
+      }
+    } catch (err) {
+      if (!err || err.name !== 'AbortError') {
+        _toast('تعذر تجهيز ملف PDF للمشاركة — يرجى المحاولة مرة أخرى.');
+      }
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = origHtml || 'مشاركة';
+      }
     }
   }
 
@@ -1776,10 +1854,12 @@
       const critSc = it.critique ? it.critique.scientific_score : null;
       const refItems = (it.referee && Array.isArray(it.referee.actionable_items)) ? it.referee.actionable_items : [];
       const highCnt = refItems.filter(x => String(x.severity || '').includes('عالي')).length;
-      const dt = String(it.updated_at || it.created_at || '').replace('T', ' ').slice(0, 16);
+      const dtFmt = _formatHijriGregorian(it.updated_at || it.created_at || '');
       const ov = Number(it.overall_score || 0);
       const ovCls = ov >= 85 ? 'is-excellent' : (ov >= 70 ? 'is-good' : (ov >= 55 ? 'is-mid' : 'is-weak'));
       const scopeLbl = it.scope_label || 'البحث كاملًا';
+      const safeId = _esc(it.id).replace(/'/g, "\\'");
+      const trashSvg = '<svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="3 6 5 6 21 6"/><path d="M19 6l-1 14a2 2 0 0 1-2 2H8a2 2 0 0 1-2-2L5 6"/><path d="M10 11v6"/><path d="M14 11v6"/><path d="M9 6V4a1 1 0 0 1 1-1h4a1 1 0 0 1 1 1v2"/></svg>';
       return `<tr>
         <td>${_arNum(idx + 1)}</td>
         <td>
@@ -1791,12 +1871,16 @@
         <td><span class="sc-score-pill ${ovCls}">${_arNum(ov)}/١٠٠ · ${_esc(it.grade || '')}</span></td>
         <td>${critSc != null ? `${_arNum(critSc)}/١٠٠` : '—'}</td>
         <td>${refItems.length ? `<span style="color:${COLOR_RED};font-weight:700;">${_arNum(highCnt)} حرجة</span> / ${_arNum(refItems.length)}` : '—'}</td>
-        <td dir="ltr" style="font-size:11.5px;color:var(--text-muted);">${_esc(dt)}</td>
+        <td class="sc-date-cell">
+          <div class="sc-date-hijri">${_esc(dtFmt.hijri)}</div>
+          ${dtFmt.greg ? `<div class="sc-date-greg">${_esc(dtFmt.greg)}</div>` : ''}
+        </td>
         <td>
           <div class="sc-row-actions">
-            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', false)">👁 عرض</button>
-            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}', true)">📄 PDF</button>
-            <button type="button" class="btn-flat-secondary sc-mini-btn is-danger" onclick="scDeleteSavedStudy('${_esc(it.id).replace(/'/g, "\\'")}')">🗑️</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${safeId}', false)">عرض</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${safeId}', true)">PDF</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn sc-share-btn" onclick="scShareSavedStudyPdf('${safeId}', this)" title="مشاركة التقرير بصيغة PDF">مشاركة</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn is-danger sc-trash-btn" onclick="scDeleteSavedStudy('${safeId}')" title="حذف الدراسة" aria-label="حذف الدراسة">${trashSvg}</button>
           </div>
         </td>
       </tr>`;
@@ -1933,6 +2017,7 @@
   window.scRunStep4Synthesize = scRunStep4Synthesize;
   window.scRunFullPipeline = scRunFullPipeline;
   window.scExportPdf = scExportPdf;
+  window.scShareSavedStudyPdf = scShareSavedStudyPdf;
   window.scSaveCurrentStudy = scSaveCurrentStudy;
   window.scLoadSavedStudy = scLoadSavedStudy;
   window.scDeleteSavedStudy = scDeleteSavedStudy;

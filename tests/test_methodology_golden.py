@@ -5271,6 +5271,13 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("ar-SA-u-ca-islamic-umalqura", sc_js)
         self.assertIn("height: 76px;", sc_js)
         self.assertIn("pdf-banner-text", sc_js)
+        # 17) التحقق من أزرار وتاريخ جدول الدراسات المحفوظة (v1.15.89)
+        self.assertNotIn("👁 عرض", sc_js)
+        self.assertNotIn("📄 PDF", sc_js)
+        self.assertIn("function _formatHijriGregorian(", sc_js)
+        self.assertIn("async function scShareSavedStudyPdf(", sc_js)
+        self.assertIn("sc-trash-btn", sc_js)
+        self.assertIn(".sc-date-hijri", css_text)
 
 
 if __name__ == "__main__":
