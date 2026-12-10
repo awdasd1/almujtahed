@@ -2670,6 +2670,69 @@ select.graph-kind-select {
   cursor: not-allowed;
 }
 
+/* شريط خيارات التظليل العرضي العائم (نسخ / شرح مختصر / محادثة جديدة — v1.15.45) */
+.chat-selection-toolbar {
+  position: fixed;
+  z-index: 420;
+  display: inline-flex;
+  flex-direction: row;
+  align-items: center;
+  gap: 2px;
+  padding: 5px 6px;
+  border-radius: 999px;
+  background: var(--bg-surface, #ffffff);
+  border: 1px solid var(--border-hover, rgba(160, 120, 80, 0.38));
+  box-shadow: 0 12px 32px rgba(24, 18, 12, 0.22), 0 2px 6px rgba(24, 18, 12, 0.08);
+  direction: rtl;
+  user-select: none;
+  animation: chatSelBarIn 0.14s cubic-bezier(0.22, 1, 0.36, 1);
+}
+.chat-selection-toolbar[hidden] { display: none !important; }
+@keyframes chatSelBarIn {
+  from { opacity: 0; transform: translateY(5px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.chat-selection-toolbar.is-below {
+  animation-name: chatSelBarInBelow;
+}
+@keyframes chatSelBarInBelow {
+  from { opacity: 0; transform: translateY(-5px) scale(0.96); }
+  to { opacity: 1; transform: translateY(0) scale(1); }
+}
+.chat-sel-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 6px 12px;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--text-main, #221c16);
+  font-family: inherit;
+  font-size: 12.6px;
+  font-weight: 700;
+  cursor: pointer;
+  white-space: nowrap;
+  transition: background 0.14s ease, color 0.14s ease;
+}
+.chat-sel-btn:hover {
+  background: var(--accent-subtle, rgba(180, 110, 60, 0.12));
+  color: var(--accent-clay, #9a5a2e);
+}
+.chat-sel-btn.is-accent {
+  color: var(--accent-clay, #9a5a2e);
+}
+.chat-sel-btn.is-accent:hover {
+  background: var(--accent-clay, #9a5a2e);
+  color: #ffffff;
+}
+.chat-sel-sep {
+  width: 1px;
+  height: 18px;
+  background: var(--border-subtle, rgba(160, 130, 100, 0.28));
+  flex-shrink: 0;
+}
+
 .chat-select-overlay {
   position: fixed;
   inset: 0;

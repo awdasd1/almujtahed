@@ -12675,27 +12675,165 @@ function ensureChatSelectPanel() {
   return overlay;
 }
 
-function openChatSelectionPanel() {
-  if (chatGraphBusy) return;
-  const selection = window.getSelection();
-  if (!selection || selection.isCollapsed || !selection.rangeCount) return;
-  const text = selection.toString().replace(/\s+/g, ' ').trim();
-  if (text.length < 2) return;
-  const node = selection.anchorNode;
-  const host = node && node.parentElement && node.parentElement.closest('#chatMessagesContainer .message-bubble.assistant .message-content');
-  if (!host) return;
-  const overlay = ensureChatSelectPanel();
-  if (!overlay.hidden) return;
-  selectionResearch.text = text.slice(0, 2500);
+function ensureChatSelectionToolbar() {
+  let bar = document.getElementById('chatSelectionToolbar');
+  if (bar) return bar;
+  bar = document.createElement('div');
+  bar.id = 'chatSelectionToolbar';
+  bar.className = 'chat-selection-toolbar';
+  bar.setAttribute('role', 'toolbar');
+  bar.setAttribute('aria-label', 'خيارات النص المحدد');
+  bar.hidden = true;
+  bar.innerHTML = `
+    <button type="button" class="chat-sel-btn" data-sel-action="copy" title="نسخ النص المحدد إلى الحافظة">
+      <span>📋</span><span>نسخ</span>
+    </button>
+    <span class="chat-sel-sep" aria-hidden="true"></span>
+    <button type="button" class="chat-sel-btn is-accent" data-sel-action="brief" title="فتح نافذة تعليق وشرح مختصر للنص المحدد">
+      <span>✨</span><span>شرح مختصر</span>
+    </button>
+    <span class="chat-sel-sep" aria-hidden="true"></span>
+    <button type="button" class="chat-sel-btn" data-sel-action="newchat" title="نقل النص المحدد إلى محادثة جديدة">
+      <span>💬</span><span>محادثة جديدة</span>
+    </button>
+  `;
+  // منع فقدان التظليل عند الضغط على أزرار الشريط
+  bar.addEventListener('mousedown', (ev) => {
+    ev.preventDefault();
+    ev.stopPropagation();
+  });
+  bar.addEventListener('click', (ev) => {
+    ev.stopPropagation();
+    const btn = ev.target.closest('[data-sel-action]');
+    if (!btn) return;
+    const action = btn.getAttribute('data-sel-action');
+    if (action === 'copy') copyChatSelectionText();
+    else if (action === 'brief') openChatBriefExplainModal();
+    else if (action === 'newchat') sendChatSelectionToNewChat();
+  });
+  document.body.appendChild(bar);
+  return bar;
+}
+
+function hideChatSelectionToolbar() {
+  const bar = document.getElementById('chatSelectionToolbar');
+  if (bar) bar.hidden = true;
+}
+
+async function copyChatSelectionText() {
+  const txt = String(selectionResearch.text || '').trim();
+  hideChatSelectionToolbar();
+  if (!txt) return;
   try {
-    selectionResearch.publishText = buildSelectionPublishText(selection.getRangeAt(0), host, selectionResearch.text);
-  } catch (e) {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(txt);
+    } else {
+      const ta = document.createElement('textarea');
+      ta.value = txt;
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand('copy');
+      ta.remove();
+    }
+    if (typeof showToast === 'function') showToast('📋 تم نسخ النص المحدد', 2200);
+  } catch (_) {
+    if (typeof showToast === 'function') showToast('تعذر نسخ النص', 2500);
+  }
+  try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+}
+
+function openChatBriefExplainModal() {
+  hideChatSelectionToolbar();
+  const txt = String(selectionResearch.text || '').trim();
+  if (!txt) return;
+  const overlay = ensureChatSelectPanel();
+  selectionResearch.kindId = '';
+  overlay.querySelector('#chatSelectQuote').textContent = txt;
+  overlay.hidden = false;
+  try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+}
+
+function sendChatSelectionToNewChat() {
+  const txt = String(selectionResearch.text || '').trim();
+  hideChatSelectionToolbar();
+  try { window.getSelection()?.removeAllRanges(); } catch (_) {}
+  if (!txt) return;
+  if (typeof createNewChatSession === 'function') {
+    createNewChatSession(true);
+  }
+  const input = document.getElementById('chatInputText');
+  if (input) {
+    input.value = txt;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+    input.focus();
+    try { input.setSelectionRange(txt.length, txt.length); } catch (_) {}
+  }
+  if (typeof showToast === 'function') showToast('💬 تم نقل النص المحدد إلى محادثة جديدة', 2600);
+}
+
+function openChatSelectionPanel(ev) {
+  if (chatGraphBusy) return;
+  if (ev && ev.target && ev.target.closest && ev.target.closest('#chatSelectionToolbar')) return;
+  const selection = window.getSelection();
+  if (!selection || selection.isCollapsed || !selection.rangeCount) {
+    hideChatSelectionToolbar();
+    return;
+  }
+  const text = selection.toString().replace(/\s+/g, ' ').trim();
+  if (text.length < 2) {
+    hideChatSelectionToolbar();
+    return;
+  }
+  const node = selection.anchorNode;
+  const el = node && (node.nodeType === 1 ? node : node.parentElement);
+  const host = el && el.closest('#chatMessagesContainer .message-bubble .message-content');
+  if (!host) {
+    hideChatSelectionToolbar();
+    return;
+  }
+  const overlay = document.getElementById('chatSelectOverlay');
+  if (overlay && !overlay.hidden) return;
+
+  selectionResearch.text = text.slice(0, 2500);
+  const isAssistantHost = !!el.closest('.message-bubble.assistant');
+  if (isAssistantHost) {
+    try {
+      selectionResearch.publishText = buildSelectionPublishText(selection.getRangeAt(0), host, selectionResearch.text);
+    } catch (e) {
+      selectionResearch.publishText = selectionResearch.text;
+    }
+  } else {
     selectionResearch.publishText = selectionResearch.text;
   }
   selectionResearch.kindId = '';
-  overlay.querySelector('#chatSelectQuote').textContent = selectionResearch.text;
-  overlay.hidden = false;
-  selection.removeAllRanges();
+
+  const range = selection.getRangeAt(0);
+  const rect = range.getBoundingClientRect();
+  if (!rect || (!rect.width && !rect.height)) {
+    hideChatSelectionToolbar();
+    return;
+  }
+
+  const bar = ensureChatSelectionToolbar();
+  bar.hidden = false;
+  const barW = bar.offsetWidth || 310;
+  const barH = bar.offsetHeight || 42;
+  const vw = window.innerWidth || document.documentElement.clientWidth || 1200;
+  const vh = window.innerHeight || document.documentElement.clientHeight || 800;
+
+  let left = rect.left + (rect.width / 2) - (barW / 2);
+  left = Math.max(12, Math.min(vw - barW - 12, left));
+  let top = rect.top - barH - 10;
+  let placedBelow = false;
+  if (top < 12) {
+    top = Math.min(vh - barH - 12, rect.bottom + 10);
+    placedBelow = true;
+  }
+  bar.classList.toggle('is-below', placedBelow);
+  bar.style.left = `${Math.round(left)}px`;
+  bar.style.top = `${Math.round(top)}px`;
 }
 
 function onChatSelectPanelClick(event) {
@@ -12814,14 +12952,27 @@ async function runSelectionResearch() {
   }
 }
 
-document.addEventListener('mouseup', () => {
+document.addEventListener('mouseup', (event) => {
+  if (event && event.target && event.target.closest && event.target.closest('#chatSelectionToolbar')) return;
   const overlay = document.getElementById('chatSelectOverlay');
   if (overlay && !overlay.hidden) return;
-  setTimeout(openChatSelectionPanel, 0);
+  setTimeout(() => openChatSelectionPanel(event), 0);
 });
+
+document.addEventListener('mousedown', (event) => {
+  const bar = document.getElementById('chatSelectionToolbar');
+  if (bar && !bar.hidden && !(event.target && event.target.closest && event.target.closest('#chatSelectionToolbar'))) {
+    bar.hidden = true;
+  }
+});
+
+document.addEventListener('scroll', () => {
+  hideChatSelectionToolbar();
+}, true);
 
 document.addEventListener('keydown', (event) => {
   if (event.key !== 'Escape') return;
+  hideChatSelectionToolbar();
   const deleteOverlay = document.getElementById('chatDeleteOverlay');
   if (deleteOverlay && !deleteOverlay.hidden) {
     deleteOverlay.hidden = true;

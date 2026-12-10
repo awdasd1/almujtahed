@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.45 (نسخة تجريبية)
+
+- **شريط خيارات عرضي عائم عند تظليل النص بدل الفتح المباشر لنافذة «تعليق وشرح مختصر»** (`web_ui/static/js/chat.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إظهار شريط أفقي عائم أنيق فوق النص المظلّل مباشرةً يضم ثلاثة أزرار: **«📋 نسخ»** لنسخ النص المحدد إلى الحافظة، **«✨ شرح مختصر»** لفتح نافذة «تعليق وشرح مختصر»، و**«💬 محادثة جديدة»** لفتح محادثة جديدة ونقل النص المحدد مباشرةً إلى مربع الإدخال جاهزًا للإرسال أو التعديل.
+
 ## 1.15.44 (نسخة تجريبية)
 
 - **تهذيب أزرار الطباعة والواجهة وتوافق قائمة الانتقال السريع مع عناوين المراحل** (`web_ui/static/js/chat.js`, `web_ui/static/js/projects.js`, `web_ui/static/js/research_compare.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
