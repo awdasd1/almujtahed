@@ -2373,6 +2373,7 @@ class ChatRequest(BaseModel):
     print_format: bool = True  # خيار «طباعة منسقة مع الحواشي»: معطّلًا لا يخرج البحث منسقًا طباعيًا
     plan_indexes: bool = True  # خيار «رسم خطة البحث وفهارسها»: معطّلًا لا يرسم وكيل الخطة خطة ولا فهارس
     tools_manager: bool = True  # خيار «مدير الأدوات»: معطّلًا لا يعمل مدير أدوات ولو كان في المجموعة؛ ومفعّلًا بلا مدير في المجموعة يُضاف الافتراضي
+    harsh_referee: bool = False  # خيار «المحكّم القاسي قبل التسليم»: فحص أضعف 3 حلقات وسياق نصوص الشاملة والافتراضات المستترة ثم تحصين البحث قبل عرضه
     research_depth: Optional[str] = None  # مستوى البحث: 'brief' (مختصر) | 'medium' (متوسط) | 'detailed' (موسع) — يضبط توجيه النموذج وإعادة صياغة السؤال والتوكنات والجولات (1.10.977)
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
     is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
@@ -35633,6 +35634,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 req.print_format = False
             else:
                 req.print_format = True
+            if _mcp_contract.get("harsh_referee") and not req.harsh_referee:
+                req.harsh_referee = True
         elif active_agents and not req.graph_only and not req.table_only and not req.reading_assistant:
             # الأصل الأكاديمي المعتمد في كل أبحاث الفرق: المتن والحاشية المرقّمة ما لم يطلب الباحث سرديًا
             req.print_format = True
@@ -39080,6 +39083,72 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
         if req.custom_generation:
             reply_text = live_reply
         else:
+            # ⚔️ بوابة «المحكّم القاسي قبل التسليم» (Oxford Harsh Referee Gate — v1.15.60):
+            # تفحص المسودة أمام شواهد الشاملة الكاملة (أضعف 3 حلقات + سوء فهم/اقتطاع السياق + الافتراضات المستترة)
+            # ثم تُحصّن المسودة وتغلق الثغرات قبل العرض النهائي دون تسريب أي كلام إجرائي.
+            if bool(getattr(req, "harsh_referee", False)) and len(live_reply) >= 800 and not req.graph_only and not req.table_only and not req.reading_assistant:
+                try:
+                    _hr_key = owner_openrouter_key(request, req.api_key)
+                    if _hr_key:
+                        push_chat_progress(req.progress_id, "⚔️ المحكّم القاسي يفحص أضعف 3 حلقات وسياق النصوص والافتراضات قبل التسليم…")
+                        _hr_model = "google/gemini-4-neon"
+                        _wit_ctx_lines = []
+                        for _wi, _w in enumerate((witness_rows or [])[:22], 1):
+                            _wt = str(_w.get("title") or _w.get("book_title") or "مصدر").strip()
+                            _wp = str(_w.get("part") or "").strip()
+                            _wpg = str(_w.get("page") or _w.get("page_num") or "").strip()
+                            _wsn = str(_w.get("snippet") or _w.get("body") or _w.get("text") or "").strip()[:700]
+                            if _wsn:
+                                _wit_ctx_lines.append(f"[{_wi}] {_wt} ({_wp}-{_wpg}): {_wsn}")
+                        _wit_blob = "\n".join(_wit_ctx_lines) or "لا توجد شواهد إضافية مرفقة."
+                        _hr_critique_sys = (
+                            "أنت «المحكّم الأكاديمي القاسي» (Adversarial Referee). مهمتك هدم نقاط الضعف في مسودة البحث لا مجاملتها ولا إعادة كتابتها.\n"
+                            "أجب في نقاط حادة ومحددة عن المراحل الثلاث:\n"
+                            "1) **أضعف 3 حلقات استدلالية:** أين ينهار الاستدلال أو يقفز الترجيح أو يرد على أضعف قول للمخالف بدل أقواه؟\n"
+                            "2) **محاكمة المسودة أمام نصوص الشاملة المرفقة:** في أي موضع اقتُطع كلام إمام من سياقه، أو نُسب إليه قول حكاه عن مخالف ثم ردّه، أو بُسِّط مذهبه تبسيطًا مخلًا، أو أُهمل قيد/استثناء في النص؟\n"
+                            "3) **الافتراضات المستترة والفجوات المنهجية:** ما المقدمات غير المبرَّرة التي بُنيت عليها النتائج وما الذي كان سينتقده أشد عضو في لجنة تحكيم مجلة علمية محكّمة؟\n"
+                            "كن موجزًا وحاسمًا ومحددًا بالمواضع دون إنشائيات."
+                        )
+                        _hr_report = call_openrouter_raw(
+                            model_id=_hr_model,
+                            messages=[
+                                {"role": "system", "content": _hr_critique_sys},
+                                {"role": "user", "content": f"موضوع البحث: {search_query}\n\n=== مسودة البحث ===\n{live_reply[:38000]}\n\n=== نصوص الشاملة المعتمدة ===\n{_wit_blob[:26000]}"},
+                            ],
+                            api_key=_hr_key,
+                            temperature=0.15,
+                            max_tokens=4096,
+                            timeout=65,
+                            thinking_level="medium",
+                        ) or ""
+                        if len(_hr_report.strip()) >= 120:
+                            push_chat_progress(req.progress_id, "🛡️ مدير المشروع يُحصّن البحث ويغلق الثغرات التي كشفها المحكّم القاسي…")
+                            _hr_fix_sys = (
+                                "أنت «مدير المشروع البحثي — قائد فريق التحرير». أمامك مسودتك السابقة وتقرير «المحكّم الأكاديمي القاسي».\n"
+                                "أعد تحرير المسودة لتُخرج النسخة النهائية المحصَّنة بحيث:\n"
+                                "1) تُغلق كل حلقة ضعيفة أو ثغرة استدلالية كشفها المحكّم بحجج وموازنات محكمة.\n"
+                                "2) تُصحّح فورًا أي اقتباس مقتطع من سياقه أو نسبة غير دقيقة لمذهب إمام بناءً على نصوص الشاملة المرفقة (أو تحذف ما لا يثبت).\n"
+                                "3) تُبرّر الافتراضات الضمنية أو تصرّح بحدودها المنهجية بدقة علمية.\n"
+                                "4) تحافظ بالكامل على تنسيق الإخراج المطلوب وجميع الإحالات المحققة والجداول والحواشي دون أي حذف لمباحث سليمة، ويُمنع منعًا باتًا ذكر عبارة «المحكّم القاسي» أو «تقرير التحكيم» في المتن النهائي."
+                            )
+                            _fortified = call_openrouter_raw(
+                                model_id=call_model or _hr_model,
+                                messages=[
+                                    {"role": "system", "content": _hr_fix_sys},
+                                    {"role": "user", "content": f"=== مسودة البحث ===\n{live_reply[:42000]}\n\n=== تقرير المحكّم القاسي ===\n{_hr_report[:12000]}\n\n=== نصوص الشاملة المرجعية ===\n{_wit_blob[:18000]}"},
+                                ],
+                                api_key=_hr_key,
+                                temperature=0.15,
+                                max_tokens=resolve_model_max_output_tokens(call_model or _hr_model),
+                                timeout=120,
+                                thinking_level="low",
+                            ) or ""
+                            if len(_fortified.strip()) >= int(len(live_reply) * 0.65):
+                                live_reply = _fortified.strip()
+                                print(f"⚔️ [Harsh Referee Gate] تم تحصين المسودة بنجاح ({len(live_reply)} حرفًا)", flush=True)
+                except Exception as _hr_err:
+                    print(f"⚔️ [Harsh Referee Gate] تعذر التحصين المسبق (الإبقاء على الأصل): {_hr_err}", flush=True)
+
             # تنظيف حتمي لفقرات «تمهيد منهجي» / «ملاحظة منهجية» الإجرائية في صدر البحث
             # إن تسرّبت رغم التعليمات (بلا مساس بالمتن العلمي أو الحواشي)
             _clean_live = live_reply
@@ -50882,6 +50951,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     issue_title = str(spec.get("issue_title") or "").strip()
     issue_briefing = spec.get("issue_briefing") if isinstance(spec.get("issue_briefing"), dict) else {}
     output_format = str(spec.get("output_format") or "footnotes").strip().lower()
+    if "harsh_referee" in spec and spec.get("harsh_referee") is not None:
+        harsh_referee = bool(spec.get("harsh_referee"))
+    else:
+        harsh_referee = (output_format == "academic_refereed" or pace == "deep")
 
     # بناء سياق المسألة المعيّنة (الألفاظ التراثية والفروع والكتب الخاصة) لحقنه في توجيهات الوكلاء
     issue_anchors = [str(x).strip() for x in (issue_briefing.get("classical_anchors") or []) if str(x).strip()]
@@ -51627,6 +51700,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         "issue_title": issue_title,
         "issue_briefing": issue_briefing,
         "output_format": output_format,
+        "harsh_referee": harsh_referee,
         "execution_mode": execution_mode,
         "pre_research_plan": pre_research_plan,
         "silent_pre_critic": silent_pre_critic,
@@ -51748,6 +51822,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             "ref_benchmark_agent_preview": comparison_agents_bundle["reference_benchmark_agent"],
             "crit_compare_agent_preview": comparison_agents_bundle["critical_comparison_agent"],
             "output_format": output_format,
+            "harsh_referee": harsh_referee,
             "issue_mode": issue_mode,
             "issue_title": issue_title,
             "agents_count": len(workers),
@@ -51786,6 +51861,183 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 for a in workers
             ],
         },
+    }
+
+
+# =============================================================================
+# ⚔️ مختبر نقد مسودّتك (التحكيم القاسي أمام المكتبة الشاملة — Oxford Harsh Referee Lab v1.15.60)
+# =============================================================================
+
+@app.post("/api/research/harsh-referee")
+async def api_research_harsh_referee(request: Request, payload: dict = Body(...)):
+    """مختبر نقد مسودة الباحث: لا يكتب المقالة نيابة عنه، بل يحاكم فكره ومسودته
+    أمام أمهات المكتبة الشاملة عبر المراحل الثلاث القاسية (أضعف 3 حلقات، تعارض/سوء فهم المصادر، الافتراضات المستترة)."""
+    import time as _time
+    t0 = _time.monotonic()
+    draft_text = str(payload.get("draft_text") or "").strip()
+    if len(draft_text) < 30:
+        raise HTTPException(status_code=400, detail="يلزم إدخال نص فكرة أو مسودة لا تقل عن 30 حرفًا للتحكيم.")
+    topic = str(payload.get("topic") or "").strip()
+    discipline = str(payload.get("discipline") or "auto").strip().lower()
+    stages = payload.get("stages") if isinstance(payload.get("stages"), list) else ["weakest_links", "source_audit", "hidden_assumptions"]
+    stages_set = {str(s).strip().lower() for s in stages if str(s).strip()} or {"weakest_links", "source_audit", "hidden_assumptions"}
+    death_max_raw = payload.get("death_max")
+    death_max = _parse_death_year(death_max_raw) if death_max_raw not in (None, "", 0, "0") else None
+    model_id = normalize_model_id(str(payload.get("model") or "google/gemini-4-neon").strip()) or "google/gemini-4-neon"
+    api_key = owner_openrouter_key(request, payload.get("api_key"))
+    if not api_key:
+        raise HTTPException(status_code=400, detail="يلزم ضبط مفتاح OpenRouter في الإعدادات لتشغيل التحكيم القاسي.")
+
+    # 1) استخراج المحور الأساسي والكلمات المميزة من مسودة الباحث للتحقق أمام الشاملة
+    seed_text = topic or draft_text[:320]
+    distinctive_terms = shamela_local_mcp._almoghni_extract_distinctive_tokens(seed_text, max_tokens=5)
+    query_focus = topic or " ".join(distinctive_terms[:4]) or draft_text[:120]
+
+    # 2) استدعاء أداة المغني الحصرية المناسبة للفن لجلب نصوص أولية محقّقة من الشاملة
+    tool_used = "interdisciplinary_radar"
+    raw_hits: List[Dict[str, Any]] = []
+    try:
+        if discipline == "fiqh":
+            tool_used = "madhhab_consensus_matrix"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_madhhab": 3}) or {}
+            for _m in (t_res.get("madhhabs") or {}).values():
+                raw_hits.extend(_m.get("hits") or [])
+        elif discipline == "hadith":
+            tool_used = "hadith_isnad_compass"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"hadith_text": query_focus, "death_max": death_max, "limit": 10}) or {}
+            raw_hits.extend(t_res.get("canonical_takhrij_chronological") or [])
+            raw_hits.extend(t_res.get("ilal_and_takhrij_verdicts") or [])
+        elif discipline == "tafsir":
+            tool_used = "ayah_sciences_panorama"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"ayah_text": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
+            for _a in (t_res.get("axes") or {}).values():
+                raw_hits.extend(_a.get("hits") or [])
+        elif discipline == "aqidah":
+            tool_used = "aqidah_trajectory_map"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"issue": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
+            for _a in (t_res.get("axes") or {}).values():
+                raw_hits.extend(_a.get("hits") or [])
+        elif discipline in ("usul", "qawaid"):
+            tool_used = "usul_furu_bridge"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"principle": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 4}) or {}
+            for _a in (t_res.get("axes") or {}).values():
+                raw_hits.extend(_a.get("hits") or [])
+        elif discipline == "lugha":
+            tool_used = "bayt_panorama"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"verse": query_focus, "keywords": distinctive_terms, "death_max": death_max, "limit_per_axis": 3}) or {}
+            for _a in (t_res.get("axes") or {}).values():
+                raw_hits.extend(_a.get("hits") or [])
+        elif discipline == "tarikh":
+            tool_used = "annals_event_triangulator"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"query": query_focus, "death_max": death_max, "limit_per_axis": 4}) or {}
+            for _a in (t_res.get("axes") or {}).values():
+                raw_hits.extend(_a.get("hits") or [])
+        else:
+            tool_used = "interdisciplinary_radar"
+            t_res = shamela_local_mcp.execute_mcp_tool(tool_used, {"terms": distinctive_terms or [query_focus], "focus_query": query_focus, "death_max": death_max, "limit_per_domain": 3}) or {}
+            for _d in (t_res.get("domains") or {}).values():
+                raw_hits.extend(_d.get("hits") or [])
+    except Exception as _hr_tool_err:
+        print(f"⚔️ [Harsh Referee Lab] تعذر جلب شواهد الشاملة: {_hr_tool_err}", flush=True)
+
+    # تنسيق الشواهد للمحكّم ولختم الإحالات التفاعلية
+    dedup_hits: List[Dict[str, Any]] = []
+    seen_hk: set = set()
+    for h in raw_hits:
+        hk = (h.get("book_id"), str(h.get("part") or ""), str(h.get("page_num") or h.get("page") or ""))
+        if hk not in seen_hk:
+            seen_hk.add(hk)
+            dedup_hits.append(h)
+        if len(dedup_hits) >= 18:
+            break
+
+    shamela_ctx_lines = []
+    for idx_h, h in enumerate(dedup_hits, 1):
+        t_h = str(h.get("title") or f"#{h.get('book_id')}").strip()
+        a_h = str(h.get("author") or "").strip()
+        d_h = f"ت {h['death_hijri']}هـ" if h.get("death_hijri") else ""
+        pt_h = str(h.get("part") or "1").strip()
+        pg_h = str(h.get("page_num") or h.get("page") or "").strip()
+        sn_h = str(h.get("snippet") or "").strip()[:750]
+        shamela_ctx_lines.append(f"[{idx_h}] {t_h} ({a_h} {d_h}) — ({pt_h}-{pg_h}):\n{sn_h}")
+    shamela_blob = "\n\n".join(shamela_ctx_lines) or "لم تُسترجع نصوص مطابقة مباشرة؛ ركّز على النقد الاستدلالي والمنهجي مع التنبيه على مواضع الاحتياج للتوثيق."
+
+    # 3) بناء توجيه المحكّم القاسي وفق المراحل المختارة (مع منع إعادة كتابة المسودة نيابة عن الباحث)
+    stage_sections = []
+    if "weakest_links" in stages_set:
+        stage_sections.append(
+            "## ⚔️ أولًا: أضعف 3 حلقات في استدلالك (أين سيبدأ أشد محكّم هجومه؟)\n"
+            "- حدّد بالضبط أضعف 3 مواضع أو قفزات استدلالية في المسودة، واشرح بوضوح لا مجاملة فيه لماذا تنهار الحجة عند كل حلقة، وكيف سيستغلها أشد أعضاء لجنة التحكيم قسوةً."
+        )
+    if "source_audit" in stages_set:
+        stage_sections.append(
+            "## 📚 ثانيًا: محاكمة مسودّتك أمام نصوص أمهات المكتبة الشاملة\n"
+            "- قارن دعاوى المسودة بنصوص الشاملة المرفقة: أين تتعارض دعوى الباحث فعليًا مع نصوص الأئمة؟ وأين بُسّط قول إمام أو أُسيء فهم سياقه أو أُغفل قيد/استثناء مهم؟\n"
+            "- وثّق كل ملاحظة بالإحالة القياسية (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية) من النصوص المرفقة وحدها دون اختلاق أي إحالة من الذاكرة."
+        )
+    if "hidden_assumptions" in stages_set:
+        stage_sections.append(
+            "## 🧠 ثالثًا: الافتراضات المستترة وأقسى أسئلة لجنة المناقشة\n"
+            "- اكشف الافتراضات الضمنية التي بُني عليها الاستدلال دون برهنة، وما الذي كان سيقوله الأصولي المحقّق أو فيلسوف العلم إنه ينقص هذا البحث.\n"
+            "- اختم بـ **أقسى 5 أسئلة محدَّدة** يجب أن يجهّز الباحث أجوبتها قبل تسليم عمله."
+        )
+    stage_sections.append(
+        "## 🎯 رابعًا: خارطة إعادة البناء (لتنفّذها بيدك)\n"
+        "- قدّم خطوات تصحيحية موجزة ومرقّمة تُعين الباحث على إعادة بناء فكره وتحصين حجته بنفسه — **ويُمنع منعًا باتًا إعادة كتابة المقالة أو المسودة نيابةً عنه**."
+    )
+
+    sys_prompt = (
+        "أنت «لجنة التحكيم الأكاديمي القاسي» في منظومة المغني (على منهج الاختبار الصارم للحجة ومناقشة الاعتراضات الواردة).\n"
+        "• القاعدة الذهبية: **لا تكتب المقالة ولا تُعد صياغتها نيابة عن الباحث**؛ وظيفتك الوحيدة اختبار فكره بقسوة علمية منصفة، وتفكيك نقاط ضعفه، ومحاكمته أمام نصوص الشاملة المرفقة.\n"
+        "• لا تجامل ولا تكتفِ بملاحظات إنشائية عامة؛ اذكر العبارات والمواضع الدقيقة من مسودة الباحث التي تتعرّض للهجوم.\n"
+        "• التزم بترتيب المحاور التالية بماركداون واضح ومنظم:\n\n"
+        + "\n\n".join(stage_sections)
+    )
+    user_msg = (
+        (f"عنوان الموضوع: {topic}\n\n" if topic else "")
+        + f"=== مسودة / فكرة الباحث ===\n{draft_text[:45000]}\n\n"
+        + f"=== نصوص أمهات المكتبة الشاملة المسترجعة للمحاكمة ({len(dedup_hits)} نصًا عبر {tool_used}) ===\n{shamela_blob[:28000]}"
+    )
+
+    report_md = call_openrouter_raw(
+        model_id=model_id,
+        messages=[
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_msg},
+        ],
+        api_key=api_key,
+        temperature=0.15,
+        max_tokens=min(resolve_model_max_output_tokens(model_id), 12000),
+        timeout=110,
+        thinking_level="medium",
+    ) or ""
+    if not report_md.strip():
+        raise HTTPException(status_code=502, detail="تعذر توليد تقرير التحكيم القاسي من النموذج؛ أعد المحاولة.")
+
+    # ختم الإحالات التفاعلية للشاملة على التقرير
+    witness_for_stamp = public_chat_witnesses(dedup_hits, limit=20)
+    stamped_md, _ = enrich_unstamped_citations(
+        stamp_citation_sources(enforce_standard_citations(report_md), witness_for_stamp),
+        death_max=death_max,
+    )
+
+    return {
+        "status": "ok",
+        "tool_used": tool_used,
+        "sources_checked": len(dedup_hits),
+        "sources_preview": [
+            {
+                "book_id": h.get("book_id"),
+                "title": h.get("title"),
+                "author": h.get("author"),
+                "death_hijri": h.get("death_hijri"),
+                "part": h.get("part"),
+                "page_num": h.get("page_num") or h.get("page"),
+            }
+            for h in dedup_hits[:10]
+        ],
+        "report_markdown": stamped_md,
+        "elapsed_sec": round(_time.monotonic() - t0, 2),
     }
 
 

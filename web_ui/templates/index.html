@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.55">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.60">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.59 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.60 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -600,6 +600,9 @@
                                     <!-- رفع وثيقة كاملة وتحويلها نصًا (أو باكسلاش \ في الحقل) -->
                                     <button type="button" class="btn-attachment" onclick="openDocUpload()" title="رفع وثيقة كاملة وتحويلها نصًا" style="font-size: 17px; line-height: 1;">📄</button>
 
+                                    <!-- مختبر نقد مسودّتك (التحكيم القاسي أمام المكتبة الشاملة — v1.15.60) -->
+                                    <button type="button" class="btn-attachment" onclick="openHarshRefereeLab()" title="مختبر نقد مسودّتك: التحكيم القاسي أمام نصوص الشاملة (أضعف 3 حلقات + تعارض المصادر + الافتراضات المستترة)" style="font-size: 17px; line-height: 1;">⚔️</button>
+
                                     <!-- زر رفع الملفات والصور -->
                                     <label class="btn-attachment native-file-btn" title="إرفاق صورة أو مستند">
                                         <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
@@ -715,6 +718,10 @@
                                                 <label class="chat-checklist-mcp-toggle" title="إن فُعّل عمل مدير الأدوات جامعًا للشواهد الموثقة بأدوات المغني الداخلية، وإن لم يكن في المجموعة أُضيف افتراضيًا؛ وإن عُطّل لم يعمل مدير أدوات ولو كان في المجموعة">
                                                     <input type="checkbox" id="chatToolsManagerCheckbox" checked onchange="setChatResearchOption('tools', this.checked)">
                                                     <span>مدير الأدوات — جامع الشواهد الموثقة</span>
+                                                </label>
+                                                <label class="chat-checklist-mcp-toggle" title="إن فُعّل فحص «المحكّم القاسي» مسودة البحث قبل عرضها أمام نصوص الشاملة لكشف أضعف 3 حلقات وسوء فهم السياق والافتراضات المستترة ثم حصّنها المدير">
+                                                    <input type="checkbox" id="chatHarshRefereeCheckbox" onchange="setChatResearchOption('harsh_referee', this.checked)">
+                                                    <span>⚔️ المحكّم القاسي قبل التسليم</span>
                                                 </label>
                                                 <label class="chat-checklist-mcp-toggle" title="تفعيل البحث الحي في شبكة الإنترنت عبر أداة Tavily AI عند الحاجة إلى معلومات معاصرة أو مصادر خارج المكتبة الشاملة">
                                                     <input type="checkbox" id="chatWebSearchOptCheckbox" onchange="setChatResearchOption('web_search', this.checked)">
@@ -8112,7 +8119,7 @@
     <script src="/static/js/force3d.js?v=1.15.47"></script>
     <script src="/static/js/share.js?v=1.10.983"></script>
     <script src="/static/js/research_compare.js?v=1.15.44"></script>
-    <script src="/static/js/chat.js?v=1.15.50"></script>
+    <script src="/static/js/chat.js?v=1.15.60"></script>
     <script src="/static/js/documents.js?v=1.10.983"></script>
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
@@ -8121,7 +8128,8 @@
     <script src="/static/js/tools.js?v=1.15.10"></script>
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
-    <script src="/static/js/mcp_engineer.js?v=1.15.59"></script>
+    <script src="/static/js/mcp_engineer.js?v=1.15.60"></script>
+    <script src="/static/js/harsh_referee_lab.js?v=1.15.60"></script>
     <script src="/static/js/manuscript_engineer.js?v=1.15.55"></script>
     <script src="/static/js/manuscripts.js?v=1.15.55"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>

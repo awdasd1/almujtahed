@@ -1349,7 +1349,16 @@
             <small>عرض سردي رشيق بماركداون منسّق واقتباسات وأزرار توثيق الشاملة مضبوطة في موضعها.</small>
           </button>
         </div>
-        <div class="mcpe-field-box" style="margin-top:16px;">
+        <div class="mcpe-field-box" style="margin-top:14px;">
+          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
+            <input type="checkbox" ${sp.harsh_referee !== false && (sp.harsh_referee === true || sp.output_format === 'academic_refereed' || sp.pace === 'deep') ? 'checked' : ''} onchange="mcpEngSetField('harsh_referee', this.checked, true)" style="margin-top:3px;width:16px;height:16px;">
+            <span>
+              <strong>⚔️ بوابة «المحكّم القاسي قبل التسليم» (منهج اختبار الحجة)</strong><br>
+              <small style="color:var(--text-muted);">قبل عرض البحث لك، يفحص محكّم أكاديمي قاسٍ مسودة مدير المشروع أمام نصوص الشاملة الكاملة لكشف أضعف 3 حلقات استدلالية وأي سوء فهم للسياق أو افتراضات مستترة، ثم يُحصّن المدير البحث ويغلق كل ثغرة.</small>
+            </span>
+          </label>
+        </div>
+        <div class="mcpe-field-box" style="margin-top:14px;">
           <label>عنوان المشروع (اختياري — يُولّد تلقائيًا إن تُرك فارغًا):</label>
           <input type="text" value="${esc(sp.title)}" oninput="mcpEngSetField('title', this.value)" placeholder="مثال: مشروع بحث حكم التورق المقارن…">
         </div>`;
@@ -1429,6 +1438,7 @@
           <div><strong>السعة:</strong> ${cs.depth === 'detailed' ? 'مطوّل' : (cs.depth === 'brief' ? 'مختصر' : 'متوسط')}</div>
           <div><strong>الترجيح:</strong> ${cs.allow_tarjih ? 'مأذون بالترجيح العلمي' : 'عرض محايد بلا ترجيح'}</div>
           <div><strong>الإخراج:</strong> ${cs.output_format === 'academic_refereed' ? 'مشروع بحثي أكاديمي محكّم (موسوعي بالجداول)' : (cs.output_format === 'narrative' ? 'سردي (Markdown)' : 'متن وحواشٍ (طباعي أكاديمي)')}</div>
+          <div><strong>⚔️ المحكّم القاسي قبل التسليم:</strong> ${cs.harsh_referee ? 'مفعّل (فحص أضعف 3 حلقات وسياق الشاملة وتحصين المسودة)' : 'معطّل'}</div>
           <div><strong>نطاق المسائل:</strong> ${cs.issue_mode === 'specific' && cs.issue_title ? `مسألة معيّنة: «${esc(cs.issue_title)}»` : 'مشروع عام (لأي مسألة)'}</div>
           <div><strong>📐 المقارنة المرجعية (القدوة):</strong> ${esc(_summarizeRefBench(cs.reference_benchmark || st.spec.reference_benchmark))}</div>
           <div><strong>⚖️ المقارنة النقدية (بعد البحث):</strong> ${esc(_summarizeCritComp(cs.critical_comparison || st.spec.critical_comparison))}</div>

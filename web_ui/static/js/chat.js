@@ -4546,6 +4546,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         print_format: chatResearchOption('print'),
         plan_indexes: chatResearchOption('plan'),
         tools_manager: chatResearchOption('tools'),
+        harsh_referee: chatResearchOption('harsh_referee'),
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel',
         attachments: (attachments || []).map(a => ({
           filename: a.name,
@@ -6275,6 +6276,7 @@ const CHAT_RESEARCH_OPTION_KEYS = {
   print: 'almojtahed_chat_print_format',
   plan: 'almojtahed_chat_plan_indexes',
   tools: 'almojtahed_chat_tools_manager',
+  harsh_referee: 'almojtahed_chat_harsh_referee',
   web_search: 'almojtahed_chat_web_search_opt',
   death_max_on: 'almojtahed_chat_death_max_on',
 };
@@ -6283,6 +6285,7 @@ const CHAT_RESEARCH_OPTION_DEFAULTS = {
   print: true,
   plan: true,
   tools: true,
+  harsh_referee: false,
   web_search: false,
   death_max_on: false,
 };
@@ -6291,6 +6294,7 @@ const CHAT_RESEARCH_OPTION_BOXES = {
   print: 'chatPrintFormatCheckbox',
   plan: 'chatPlanIndexesCheckbox',
   tools: 'chatToolsManagerCheckbox',
+  harsh_referee: 'chatHarshRefereeCheckbox',
   web_search: 'chatWebSearchOptCheckbox',
   death_max_on: 'chatDeathMaxOptCheckbox',
 };

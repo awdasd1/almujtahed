@@ -15201,3 +15201,146 @@ html[data-visual-lab="on"] .compare-msg {
   .rc-picker-grid { grid-template-columns: 1fr; }
   .rc-pair-preview { grid-template-columns: 1fr; }
 }
+
+/* ⚔️ مختبر نقد مسودّتك — التحكيم القاسي أمام الشاملة (v1.15.60) */
+.hrl-modal-card {
+  width: min(920px, 95vw);
+  max-height: 90vh;
+  display: flex;
+  flex-direction: column;
+  background: var(--bg-surface, #fff);
+  border-radius: 16px;
+  border: 1px solid var(--border-color, #e5e2dc);
+  overflow: hidden;
+}
+.hrl-header {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 16px 20px;
+  border-bottom: 1px solid var(--border-color, #e5e2dc);
+}
+.hrl-header h3 {
+  margin: 0 0 4px;
+  font-size: 18px;
+}
+.hrl-sub {
+  margin: 0;
+  font-size: 12.5px;
+  color: var(--text-muted, #666);
+  line-height: 1.65;
+}
+.hrl-body {
+  padding: 16px 20px 20px;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+.hrl-row-top {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.hrl-field {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+}
+.hrl-field label {
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--text-main, #222);
+}
+.hrl-field input,
+.hrl-field select,
+.hrl-field textarea {
+  width: 100%;
+  border: 1px solid var(--border-color, #dcd8cf);
+  border-radius: 10px;
+  padding: 9px 12px;
+  font-size: 13.5px;
+  background: var(--bg-canvas, #faf9f6);
+  color: var(--text-main, #222);
+  font-family: inherit;
+}
+.hrl-field textarea {
+  resize: vertical;
+  line-height: 1.8;
+}
+.hrl-label-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.hrl-mini-actions {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.hrl-mini-btn {
+  font-size: 12px !important;
+  padding: 4px 10px !important;
+}
+.hrl-stages-bar {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: rgba(15, 118, 110, 0.06);
+  border: 1px solid rgba(15, 118, 110, 0.18);
+}
+.hrl-stages-title {
+  font-size: 12.5px;
+  font-weight: 700;
+}
+.hrl-stage-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  cursor: pointer;
+  background: var(--bg-surface, #fff);
+  border: 1px solid var(--border-color, #dcd8cf);
+  border-radius: 999px;
+  padding: 4px 11px;
+}
+.hrl-actions-row {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+}
+.hrl-status {
+  font-size: 12.5px;
+  color: var(--text-muted, #666);
+}
+.hrl-result-wrap {
+  border: 1px solid var(--border-color, #dcd8cf);
+  border-radius: 12px;
+  background: var(--bg-canvas, #faf9f6);
+  padding: 14px 16px;
+}
+.hrl-result-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding-bottom: 10px;
+  margin-bottom: 12px;
+  border-bottom: 1px solid var(--border-color, #e5e2dc);
+}
+.hrl-result-meta {
+  font-size: 12.5px;
+  color: var(--text-muted, #555);
+}
+.hrl-result-body {
+  font-size: 14px;
+  line-height: 1.9;
+}
