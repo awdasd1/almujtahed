@@ -5281,6 +5281,10 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("{ noScroll: true, anchorEl: triggerBtn }", sc_js)
         self.assertIn("sc-trash-btn", sc_js)
         self.assertIn(".sc-date-hijri", css_text)
+        # 18) التحقق من اكتمال دائرة الشارت 100% في PDF ومنع تداخل وسيلة الإيضاح (v1.15.91)
+        self.assertIn("Object.assign({ animation: false }, option)", sc_js)
+        self.assertIn("el.setAttribute('dir', 'ltr')", sc_js)
+        self.assertIn("inst.setOption({ animation: false })", sc_js)
 
 
 if __name__ == "__main__":

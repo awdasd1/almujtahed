@@ -1440,8 +1440,11 @@
     const initChart = (id, option) => {
       const el = document.getElementById(id);
       if (!el) return null;
+      // منع تداخل نصوص وسيلة الإيضاح مع الأيقونات في Canvas2D داخل صفحات RTL (v1.15.91)
+      el.setAttribute('dir', 'ltr');
       const ch = window.echarts.init(el);
-      ch.setOption(option);
+      // إيقاف الحركة التدريجية حتى يكتمل رسم الدائرة والأعمدة 100% فورًا ويظهر الشارت كاملًا في PDF (v1.15.91)
+      ch.setOption(Object.assign({ animation: false }, option));
       _scCharts.push(ch);
       return ch;
     };
@@ -1515,12 +1518,20 @@
       pieData.push({ name: 'لا توجد ثغرات مرصودة', value: 1, itemStyle: { color: tk.accent } });
     }
     initChart('scChartCats', {
+      animation: false,
       tooltip: { trigger: 'item', formatter: '{b}: {c} ({d}%)' },
-      legend: { bottom: 0, textStyle: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11 } },
+      legend: {
+        bottom: 0,
+        itemWidth: 14,
+        itemHeight: 10,
+        itemGap: 14,
+        textStyle: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11 },
+      },
       series: [{
         type: 'pie',
-        radius: ['42%', '68%'],
-        center: ['50%', '43%'],
+        animation: false,
+        radius: ['40%', '64%'],
+        center: ['50%', '40%'],
         label: { color: tk.text, fontFamily: 'Tajawal, sans-serif', fontSize: 11, formatter: '{c}' },
         data: pieData,
       }],
@@ -1590,6 +1601,7 @@
       const inst = typeof window.echarts !== 'undefined' ? window.echarts.getInstanceByDom(origEl) : null;
       if (inst && !inst.isDisposed()) {
         try {
+          inst.setOption({ animation: false });
           const dataUrl = inst.getDataURL({ type: 'png', pixelRatio: 2, backgroundColor: '#ffffff' });
           targetEl.innerHTML = `<img src="${dataUrl}" style="width:100%;height:auto;display:block;border-radius:8px;" />`;
           targetEl.style.height = 'auto';
