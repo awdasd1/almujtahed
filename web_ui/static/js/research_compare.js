@@ -10,6 +10,7 @@
   'use strict';
 
   const STORAGE_KEY = 'almoghni_research_compare_sel_v1';
+  const REPORTS_STORAGE_KEY = 'almoghni_rc_saved_reports_v1';
   const COLOR_A = '#0f766e';       // زمردي داكن للبحث «أ»
   const COLOR_A_LIGHT = '#14b8a6';
   const COLOR_B = '#7c3aed';       // بنفسجي ملكي للبحث «ب»
@@ -17,11 +18,96 @@
   const COLOR_GOLD = '#d97706';
 
   let _rcSelection = _loadSelection();
+  let _rcSavedReports = _loadSavedReports();
   let _rcCharts = [];
   let _rcPickerModel = '';
   let _rcPickerProvider = 'all';
   let _rcPickerQuery = '';
   let _rcLastReport = null;
+
+  function _loadSavedReports() {
+    try {
+      const raw = localStorage.getItem(REPORTS_STORAGE_KEY);
+      const obj = raw ? JSON.parse(raw) : {};
+      return (obj && typeof obj === 'object' && !Array.isArray(obj)) ? obj : {};
+    } catch (_) {
+      return {};
+    }
+  }
+
+  function _persistSavedReports() {
+    try {
+      // نحتفظ بآخر 12 مقارنة محفوظة لعدم تضخم التخزين المحلي
+      const entries = Object.entries(_rcSavedReports)
+        .sort((a, b) => String((b[1] && b[1].savedAt) || '').localeCompare(String((a[1] && a[1].savedAt) || '')))
+        .slice(0, 12);
+      const trimmed = {};
+      entries.forEach(([k, v]) => { trimmed[k] = v; });
+      _rcSavedReports = trimmed;
+      localStorage.setItem(REPORTS_STORAGE_KEY, JSON.stringify(_rcSavedReports));
+    } catch (_) {}
+  }
+
+  function _makePairKey(keyA, keyB) {
+    return [String(keyA || ''), String(keyB || '')].sort().join('||');
+  }
+
+  function _saveCompareReport(recA, recB, reportData) {
+    const kA = String((recA && recA.key) || '');
+    const kB = String((recB && recB.key) || '');
+    const pk = _makePairKey(kA, kB);
+    const entry = {
+      pairKey: pk,
+      keyA: kA,
+      keyB: kB,
+      savedAt: new Date().toISOString(),
+      data: reportData,
+    };
+    _rcSavedReports[pk] = entry;
+    _persistSavedReports();
+
+    // حفظ نسخة داخل الجلسة الحالية في قاعدة البيانات كذلك لتبقى بعد إعادة تشغيل التطبيق
+    try {
+      const sess = _getCurrentSession((recA && recA.chatId) || (recB && recB.chatId));
+      if (sess) {
+        if (!sess.research_comparisons || typeof sess.research_comparisons !== 'object') {
+          sess.research_comparisons = {};
+        }
+        sess.research_comparisons[pk] = entry;
+        if (typeof saveChatSessions === 'function') saveChatSessions();
+      }
+    } catch (_) {}
+    return entry;
+  }
+
+  function _getAllSavedEntries(session) {
+    const merged = Object.assign({}, _rcSavedReports);
+    if (session && session.research_comparisons && typeof session.research_comparisons === 'object') {
+      Object.entries(session.research_comparisons).forEach(([k, v]) => {
+        if (v && v.data) merged[k] = v;
+      });
+    }
+    return merged;
+  }
+
+  function _findSavedReportForButton(msgKey, session, isSel, count) {
+    const all = _getAllSavedEntries(session);
+    if (isSel && count === 2 && _rcSelection[0] && _rcSelection[1]) {
+      const exactPk = _makePairKey(_rcSelection[0].key, _rcSelection[1].key);
+      if (all[exactPk] && all[exactPk].data) return all[exactPk];
+    }
+    // البحث عن أحدث مقارنة محفوظة تشمل هذه الإجابة
+    let best = null;
+    Object.values(all).forEach(entry => {
+      if (!entry || !entry.data) return;
+      if (entry.keyA === msgKey || entry.keyB === msgKey) {
+        if (!best || String(entry.savedAt || '') > String(best.savedAt || '')) {
+          best = entry;
+        }
+      }
+    });
+    return best;
+  }
 
   function _loadSelection() {
     try {
@@ -234,9 +320,16 @@
       ? `<button type="button" class="btn-msg-export btn-msg-compare-now" data-rc-now="1" onclick="openResearchComparePickerModal()" title="بدء المقارنة التحكيمية بين الإجابتين المختارتين واختيار نموذج التحكيم">⚡ قارن الآن</button>`
       : '';
 
+    const msgKey = _msgKey(cid, idx);
+    const savedEntry = _findSavedReportForButton(msgKey, session, isSel, count);
+    const prevCompareBtn = savedEntry
+      ? `<button type="button" class="btn-msg-export btn-msg-compare-prev" data-rc-prev="1" onclick="openSavedResearchComparison('${_esc(savedEntry.pairKey).replace(/'/g, "\\'")}', '${_esc(cid).replace(/'/g, "\\'")}')" title="عرض نتيجة المقارنة المحفوظة سابقًا دون إعادة التحكيم">📜 مقارنة سابقة</button>`
+      : '';
+
     return `<span class="rc-inline-wrap" data-rc-chat="${_esc(cid)}" data-rc-idx="${idx}">`
       + `<button type="button" class="btn-msg-export btn-msg-compare${isSel ? ' is-selected' : ''}" onclick="toggleResearchCompareSelection(${idx}, '${_esc(cid).replace(/'/g, "\\'")}')" title="${_esc(toggleTitle)}">${toggleLabel}</button>`
       + compareNowBtn
+      + prevCompareBtn
       + `</span>`;
   }
 
@@ -458,7 +551,7 @@
               <p>اختر النموذج الذي سيتولّى قراءة البحثين ونقدهما وإصدار التحكيم العلمي والرسوم البيانية</p>
             </div>
           </div>
-          <button type="button" class="modal-close-btn" onclick="closeResearchComparePickerModal()" aria-label="إغلاق">×</button>
+          <button type="button" class="rc-close-btn" onclick="closeResearchComparePickerModal()" aria-label="إغلاق" title="إغلاق">✕</button>
         </div>
 
         <div class="rc-picker-body">
@@ -804,7 +897,7 @@
           <div class="rc-head-actions">
             <button type="button" class="rc-head-btn" id="rcCopyReportBtn" onclick="copyResearchCompareReport()" title="نسخ ملخص التقرير التحكيمي">📋 نسخ</button>
             <button type="button" class="rc-head-btn" id="rcPrintReportBtn" onclick="printResearchCompareReport()" title="طباعة أو حفظ التقرير PDF">🖨️ طباعة</button>
-            <button type="button" class="modal-close-btn" onclick="closeResearchCompareResultsModal()" aria-label="إغلاق">×</button>
+            <button type="button" class="rc-close-btn" onclick="closeResearchCompareResultsModal()" aria-label="إغلاق" title="إغلاق">✕</button>
           </div>
         </div>
         <div class="rc-results-tabs" id="rcResultsTabs" style="display:none;">
@@ -883,6 +976,8 @@
         throw new Error(data.detail || 'تعذر إتمام المقارنة بين البحثين.');
       }
       _rcLastReport = data;
+      _saveCompareReport(a, b, data);
+      _refreshVisibleCompareButtons(a && a.chatId);
       _renderCompareReport(data);
     } catch (err) {
       body.innerHTML = `
@@ -1548,6 +1643,20 @@
     w.document.close();
   }
 
+  function openSavedResearchComparison(pairKey, explicitChatId) {
+    const sess = _getCurrentSession(explicitChatId);
+    const all = _getAllSavedEntries(sess);
+    const entry = all[String(pairKey || '')];
+    if (!entry || !entry.data) {
+      if (typeof showToast === 'function') showToast('لم يُعثر على المقارنة السابقة المحفوظة.', 3000);
+      return;
+    }
+    const overlay = _ensureResultsModalEl();
+    overlay.style.display = 'flex';
+    _rcLastReport = entry.data;
+    _renderCompareReport(entry.data);
+  }
+
   // تعريض الدوال عالميًا للاستدعاء من chat.js والواجهة
   window.isEligibleForResearchCompare = isEligibleForResearchCompare;
   window.renderResearchCompareButtons = renderResearchCompareButtons;
@@ -1559,6 +1668,7 @@
   window.rcToggleModelDropdown = rcToggleModelDropdown;
   window.rcSelectJudgeModel = rcSelectJudgeModel;
   window.runResearchComparison = runResearchComparison;
+  window.openSavedResearchComparison = openSavedResearchComparison;
   window.closeResearchCompareResultsModal = closeResearchCompareResultsModal;
   window.rcSwitchReportTab = rcSwitchReportTab;
   window.copyResearchCompareReport = copyResearchCompareReport;
