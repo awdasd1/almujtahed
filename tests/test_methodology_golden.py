@@ -12,6 +12,7 @@ import sys
 import unittest
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+os.environ.setdefault("ALMOGHNI_DISABLE_REMOTE_SHAMELA", "1")
 sys.path.insert(0, os.path.join(ROOT, "web_ui"))
 
 import server  # noqa: E402

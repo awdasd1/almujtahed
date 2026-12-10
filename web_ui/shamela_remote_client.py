@@ -125,6 +125,8 @@ def public_config() -> Dict[str, Any]:
 
 
 def is_remote_enabled() -> bool:
+    if os.environ.get("ALMOGHNI_DISABLE_REMOTE_SHAMELA") == "1":
+        return False
     return _STATE["mode"] in ("hybrid", "remote_only") and bool(_STATE["url"])
 
 
