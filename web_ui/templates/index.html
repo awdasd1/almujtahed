@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.47">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.48">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.47 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.48 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -1067,13 +1067,13 @@
                                 <span id="projectDispatchModeIcon">⚡</span>
                                 <span id="projectDispatchModeText">توزيع متوازي</span>
                             </button>
-                            <!-- زر تبديل البحث الهجين للمشروع -->
+                            <!-- أُخفي زر البحث الهجين لعدم وجود مخزن متجهات أو RAG في النسخة الحالية (v1.15.48) -->
                             <button type="button" id="btnToggleProjectHybridSearch" class="btn-hybrid-toggle is-active"
-                                onclick="toggleProjectHybridSearchMode()"
-                                title="انقر للتبديل بين البحث الهجين (دلالي + لفظي) والبحث الدلالي الصرف لمشروع البحث">
+                                onclick="toggleProjectHybridSearchMode()" style="display:none;"
+                                title="البحث النصي المباشر في فهرس المكتبة الشاملة">
                                 <span class="hybrid-indicator-dot"></span>
                                 <i data-lucide="layers" id="iconProjectHybridToggle" style="width: 14px; height: 14px;"></i>
-                                <span id="labelProjectHybridToggle">بحث هجين مفعّل (دلالي + لفظي)</span>
+                                <span id="labelProjectHybridToggle">بحث نصي مباشر</span>
                             </button>
                             <button type="button" class="btn-primary-gradient" onclick="runCurrentProjectExecution()"
                                 id="btnRunProject"
@@ -5653,18 +5653,17 @@
 
                 <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 14px; margin-top: 10px;">
                     <div class="form-group">
-                        <label id="agentPoolLabel">حوض الاسترجاع الدلالي (حتى 3000):</label>
+                        <label id="agentPoolLabel">حوض الاسترجاع النصي (حتى 3000):</label>
                         <input type="number" id="agentPoolInput" class="form-input" min="10" max="3000" value="500">
                     </div>
                     <div class="form-group">
                         <label id="agentTopRerankLabel">أعلى نتائج الاستخراج المعتمدة للوكيل (Top-K):</label>
                         <input type="number" id="agentTopRerankInput" class="form-input" min="1" max="500" value="50">
                     </div>
-                    <div class="form-group">
+                    <div class="form-group" style="display:none;">
                         <label for="agentSearchModeSelect">نمط البحث:</label>
                         <select id="agentSearchModeSelect" class="form-select">
-                            <option value="hybrid">هجين (لفظي + دلالي)</option>
-                            <option value="semantic">دلالي فقط</option>
+                            <option value="keyword" selected>نصي (فهرس المكتبة)</option>
                         </select>
                     </div>
                     <div class="form-group" id="agentTeamRolesBlock">
@@ -6864,7 +6863,7 @@
                             </div>
                         </div>
                         <div style="display: flex; gap: 12px; align-items: center; color: var(--text-muted); font-size: 11px; border-top: 1px dotted var(--border-subtle); padding-top: 4px; margin-top: 2px;">
-                            <span>🔍 نمط البحث: <strong id="pSubagentTestSearchModeBadge" style="color: var(--accent-clay);">⚡ بحث هجين (دلالي + لفظي)</strong></span>
+                            <span>🔍 نمط البحث: <strong id="pSubagentTestSearchModeBadge" style="color: var(--accent-clay);">🔎 بحث نصي مباشر (FTS)</strong></span>
                             <span>📚 نطاق الكتب: <strong id="pSubagentTestBooksBadge" style="color: #2563eb;">كامل الشاملة</strong></span>
                         </div>
                     </div>
@@ -7751,9 +7750,9 @@
                                 <div id="raGaugeDocSub" class="ra-gauge-sub">—</div>
                             </div>
                             <div class="ra-gauge-card">
-                                <div class="ra-card-head">تغطية المصوّرات الكاملة PDF</div>
-                                <div id="raGaugePdf" class="ra-gauge-stage"></div>
-                                <div id="raGaugePdfSub" class="ra-gauge-sub">—</div>
+                                <div class="ra-card-head">التحقق الحتمي من النصوص</div>
+                                <div id="raGaugeVer" class="ra-gauge-stage"></div>
+                                <div id="raGaugeVerSub" class="ra-gauge-sub">—</div>
                             </div>
                         </div>
 
@@ -8147,7 +8146,7 @@
     <script src="/static/js/force3d.js?v=1.15.47"></script>
     <script src="/static/js/share.js?v=1.10.983"></script>
     <script src="/static/js/research_compare.js?v=1.15.44"></script>
-    <script src="/static/js/chat.js?v=1.15.47"></script>
+    <script src="/static/js/chat.js?v=1.15.48"></script>
     <script src="/static/js/documents.js?v=1.10.983"></script>
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
@@ -8155,8 +8154,8 @@
     <script src="/static/js/providers.js?v=1.10.983"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
-    <script src="/static/js/projects.js?v=1.15.47"></script>
-    <script src="/static/js/mcp_engineer.js?v=1.15.33"></script>
+    <script src="/static/js/projects.js?v=1.15.48"></script>
+    <script src="/static/js/mcp_engineer.js?v=1.15.48"></script>
     <script src="/static/js/manuscripts.js?v=1.10.983"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>
     <script src="/static/js/archive.js?v=1.10.983"></script>

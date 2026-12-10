@@ -1347,18 +1347,7 @@
                 </select>
               </label>`;
           };
-          const renderModeSel = (agIdx, curVal) => {
-            const v = String(curVal || 'hybrid').toLowerCase();
-            return `
-              <label class="mcpe-mini-ctrl" title="نمط البحث">
-                <span>🔎</span>
-                <select onchange="mcpEngUpdateCompiledAgent(${agIdx}, 'search_mode', this.value)">
-                  <option value="hybrid" ${v === 'hybrid' ? 'selected' : ''}>هجين</option>
-                  <option value="semantic" ${v === 'semantic' ? 'selected' : ''}>دلالي</option>
-                  <option value="keyword" ${v === 'keyword' ? 'selected' : ''}>نصي</option>
-                </select>
-              </label>`;
-          };
+          const renderModeSel = () => '';
           const renderDrawer = (agIdx, ag, allowBooks) => {
             if (!st.expandedAgentIdxs || !st.expandedAgentIdxs[agIdx]) return '';
             const bks = Array.isArray(ag.booksScope || ag.books) ? (ag.booksScope || ag.books) : [];

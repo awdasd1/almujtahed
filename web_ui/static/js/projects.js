@@ -1440,13 +1440,8 @@ function syncSubagentTestContextUI() {
 
   const searchBadge = document.getElementById('pSubagentTestSearchModeBadge');
   if (searchBadge) {
-    if (isProjectHybridSearchEnabled) {
-      searchBadge.textContent = '⚡ بحث هجين (دلالي + لفظي)';
-      searchBadge.style.color = 'var(--accent-clay)';
-    } else {
-      searchBadge.textContent = '🧠 بحث دلالي صرف (Dense Only)';
-      searchBadge.style.color = '#2563eb';
-    }
+    searchBadge.textContent = '🔎 بحث نصي مباشر (FTS)';
+    searchBadge.style.color = 'var(--accent-clay)';
   }
 
   const booksBadge = document.getElementById('pSubagentTestBooksBadge');

@@ -12667,6 +12667,7 @@ html[data-visual-lab="on"] .compare-msg {
 .ra-score-pill.is-high { background: rgba(22, 163, 74, 0.16); color: #15803d; }
 .ra-score-pill.is-mid { background: rgba(217, 119, 6, 0.18); color: #b45309; }
 .ra-score-pill.is-low { background: rgba(220, 38, 38, 0.16); color: #b91c1c; }
+.ra-warn-alert-icon { display: inline-flex; align-items: center; justify-content: center; margin-right: 4px; width: 17px; height: 17px; border-radius: 50%; background: rgba(220, 38, 38, 0.16); color: #dc2626; font-size: 11px; font-weight: 900; line-height: 1; vertical-align: middle; }
 
 .ra-modal-overlay { position: fixed; inset: 0; z-index: 10040; background: rgba(20, 16, 10, 0.62); backdrop-filter: blur(4px); display: flex; align-items: center; justify-content: center; padding: 18px 12px; }
 .ra-modal-box { background: var(--bg-surface, #fdf8ec); color: var(--text-primary, #2b2110); width: min(1220px, 96vw); max-height: 92vh; border-radius: 16px; border: 1px solid rgba(184, 150, 60, 0.55); box-shadow: 0 24px 64px rgba(0, 0, 0, 0.4); display: flex; flex-direction: column; overflow: hidden; }

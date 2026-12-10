@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.15.48 (نسخة تجريبية)
+
+- **إزالة تغطية PDF من جودة التقرير، وضبط لون شارة 90%+ مع أيقونة التحذير، وإزالة خيارات «هجين / دلالي / نصي» غير المفعّلة** (`web_ui/server.py`, `web_ui/static/js/chat.js`, `web_ui/static/js/mcp_engineer.js`, `web_ui/static/js/projects.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إزالة `pdf_coverage` من معادلة الدرجة الكلية للتقرير (`_build_research_audit`) ومن قائمة تنبيهات التقرير، واستبدال مقياس «تغطية المصوّرات الكاملة PDF» في لوحة التقرير بمقياس **«التحقق الحتمي من النصوص»** ومحور **«العمق والعزو»** في رادار الجودة.
+  - إبقاء لون شارة الجودة **أخضر** عند بلوغ البحث `90%` فأكثر حتى مع وجود ملاحظات، مع إضافة أيقونة تحذير حمراء صغيرة (`⚠`) بجانبها للتنبيه فقط عند وجود تحذير أحمر داخل التقرير.
+  - إزالة قائمة نمط البحث (`هجين / دلالي / نصي`) من مهندس الوكلاء ومحرر الوكيل وزر البحث الهجين في المشاريع؛ نظرًا لاعتماد النسخة الحالية على البحث النصي المباشر (FTS/MCP) دون مخزن متجهات أو RAG.
+
 ## 1.15.47 (نسخة تجريبية)
 
 - **تضمين جميع خطوط جوجل محليًا بالكامل للعمل دون اتصال بالإنترنت** (`web_ui/static/fonts/google/`, `web_ui/static/css/local_fonts.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`, `web_ui/static/css/claude_theme.css`, `web_ui/static/js/app.js`, `web_ui/static/js/chat.js`, `web_ui/static/js/projects.js`, `web_ui/static/js/force3d.js`, `web_ui/hyperframes_studio.py`):

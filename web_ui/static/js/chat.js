@@ -2609,13 +2609,18 @@ function renderSessionMessages(sessionId, options) {
           const _au = msg.research_audit;
           const _sc = (_au && _au.scores && typeof _au.scores.overall === 'number') ? _au.scores.overall : null;
           const _mism = (_au && _au.metrics) ? ((_au.metrics.mismatches || 0) + (_au.metrics.unresolved || 0)) : 0;
-          const _cls = _sc === null ? '' : (_mism > 0 || _sc < 70 ? 'is-low' : (_sc >= 88 ? 'is-high' : 'is-mid'));
+          const _hasRedWarn = (_mism > 0) || (Array.isArray(_au && _au.warnings) && _au.warnings.some((w) => w && w.level === 'error'));
+          // عند بلوغ البحث 90% فأكثر يبقى لون الشارة أخضر ولا يتحول للأحمر، وتُضاف بجانبه أيقونة تحذير حمراء للتنبيه فقط (v1.15.48)
+          const _cls = _sc === null ? '' : (_sc >= 90 ? 'is-high' : (_sc < 70 ? 'is-low' : (_sc >= 88 && !_hasRedWarn ? 'is-high' : 'is-mid')));
           const _pill = _sc !== null ? `<span class="ra-score-pill ${_cls}">${_sc}%</span>` : '';
+          const _warnIcon = _hasRedWarn
+            ? `<span class="ra-warn-alert-icon" title="توجد ملاحظة أو تحذير مراجعة داخل التقرير — افتح التقرير للاطلاع">⚠</span>`
+            : '';
           const _cc = msg.critical_comparison || (_au && _au.critical_comparison) || null;
           const _ccBtn = (_cc && _cc.status === 'ok')
             ? `<button type="button" class="btn-msg-export" style="border-color:rgba(180,83,9,0.45);color:#9a3412;" onclick="openResearchAuditDashboard(${idx}, false, 'critical_compare')" title="استعراض تقرير المقارنة النقدية الشامل بعد اكتمال البحث">⚖️ المقارنة النقدية (${(_cc.sources_compared || []).length})</button>`
             : '';
-          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي والمقارنة النقدية">🧭 تقرير وتدقيق البحث ${_pill}</button>${_ccBtn}`;
+          return `<button type="button" class="btn-msg-export btn-msg-audit" onclick="openResearchAuditDashboard(${idx})" title="تقرير البحث، تدقيق الحواشي والأختام، والتعقب العلمي والمقارنة النقدية">🧭 تقرير وتدقيق البحث ${_pill}${_warnIcon}</button>${_ccBtn}`;
         })()}
         ${typeof renderResearchCompareButtons === 'function' ? renderResearchCompareButtons(msg, idx, session) : ''}
         ${msg.request_trace ? `<button type="button" class="btn-msg-export" onclick="openSavedMessageTrace(${idx})" title="استعراض رحلة هذا الطلب خطوة بخطوة: التطبيق ← OpenRouter ← الشاملة MCP ← بوابة التوثيق">📡 رحلة الطلب</button>` : ''}
@@ -13157,7 +13162,7 @@ function _raRenderRadar(scores, th) {
         { name: 'التوثيق', max: 100 },
         { name: 'المطابقة', max: 100 },
         { name: 'تنوع الأمهات', max: 100 },
-        { name: 'مصوّرات PDF', max: 100 },
+        { name: 'العمق والعزو', max: 100 },
         { name: 'كفاءة الجولات', max: 100 },
       ],
       axisName: { color: th.text, fontSize: 11.5, fontWeight: 700 },
@@ -13172,7 +13177,7 @@ function _raRenderRadar(scores, th) {
           scores.documentation || 0,
           scores.verification || 0,
           scores.diversity || 0,
-          scores.pdf_coverage || 0,
+          Math.round(((scores.depth != null ? scores.depth : 100) + (scores.attribution != null ? scores.attribution : 100)) / 2),
           scores.efficiency || 0,
         ],
         name: 'أبعاد جودة البحث',
@@ -13354,8 +13359,8 @@ function _raRenderAuditData(audit, msg) {
   if (subOv) subOv.textContent = `توثيق ${scores.documentation || 0}% · مطابقة ${scores.verification || 0}% · تنوّع ${scores.diversity || 0}%`;
   const subDoc = document.getElementById('raGaugeDocSub');
   if (subDoc) subDoc.textContent = `${m.stamps || 0} ختم موثّق · ${m.unresolved || 0} غير محلول · ${m.mismatches || 0} تنبيه`;
-  const subPdf = document.getElementById('raGaugePdfSub');
-  if (subPdf) subPdf.textContent = `${m.pdf_stamps || 0} من أصل ${m.stamps || 0} ختم بمصوّر PDF كامل`;
+  const subVer = document.getElementById('raGaugeVerSub') || document.getElementById('raGaugePdfSub');
+  if (subVer) subVer.textContent = `${m.mismatches || 0} تعارض · ${(m.shifted_fixed || 0) + (m.reassigned || 0)} تصحيح آلي · تغطية العزو ${m.attribution_pct != null ? m.attribution_pct : 100}%`;
 
   // شريط KPI
   const kpiHost = document.getElementById('raKpiStrip');
@@ -13423,7 +13428,7 @@ function _raRenderAuditData(audit, msg) {
   setTimeout(() => {
     _raRenderGaugeOverall(scores.overall, scores.grade, th);
     _raRenderRingGauge('raGaugeDoc', scores.documentation, null, 'سلامة الأختام', th);
-    _raRenderRingGauge('raGaugePdf', scores.pdf_coverage, '#2563eb', 'مصوّرات PDF', th);
+    _raRenderRingGauge(document.getElementById('raGaugeVer') ? 'raGaugeVer' : 'raGaugePdf', scores.verification, null, 'المطابقة الحتمية', th);
     _raRenderRadar(scores, th);
     _raRenderRounds(audit.rounds || [], th);
     _raRenderCategories(audit.categories || [], audit.top_books || [], th);

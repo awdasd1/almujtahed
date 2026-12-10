@@ -30608,14 +30608,13 @@ def _build_research_audit(
     else:
         eff_score = 85
 
-    # دمج المقاييس الميكانيكية مع العمق والتوثيق الفعلي والالتزام الأكاديمي (v1.15.28)
+    # دمج المقاييس الميكانيكية مع العمق والتوثيق الفعلي والالتزام الأكاديمي (دون تغطية PDF — v1.15.48)
     _mech_overall = (
-        doc_score * 0.28
-        + ver_score * 0.24
+        doc_score * 0.30
+        + ver_score * 0.27
         + div_score * 0.14
-        + pdf_score * 0.07
-        + eff_score * 0.07
-        + depth_score * 0.12
+        + eff_score * 0.08
+        + depth_score * 0.13
         + attribution_pct * 0.08
     )
     overall = round(_mech_overall)
@@ -30734,18 +30733,7 @@ def _build_research_audit(
             "detail": f"بدأت الجولة الأولى بـ ({', '.join(first_round_tools) or 'بحث عام'}) مما قد يزيد عدد الجولات.",
         })
 
-    if pdf_stamps > 0:
-        if pdf_pct >= 70:
-            successes.append({
-                "title": f"تغطية عالية للمصوّرات الكاملة PDF ({pdf_stamps}/{total_stamps} — {pdf_pct}%)",
-                "detail": "معظم إحالات البحث مرتبطة بنسخ PDF مصوّرة كاملة للمطابقة البصرية الفورية.",
-            })
-        elif pdf_pct < 40 and total_stamps >= 4:
-            warnings.append({
-                "level": "info",
-                "title": f"انخفاض نسبة المصوّرات الكاملة PDF ({pdf_stamps}/{total_stamps} — {pdf_pct}%)",
-                "detail": "عدد من المصادر المحال إليها متوفر نصيًا فقط في الشاملة بلا ملف PDF كامل.",
-            })
+    # أُزيلت تغطية مصوّرات PDF من جودة وتنبيهات التقرير (v1.15.48)
 
     if unique_books >= 5 and not split_edition_works:
         successes.append({
