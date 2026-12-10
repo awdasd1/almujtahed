@@ -1743,6 +1743,71 @@
     }
   }
 
+  function _findScrollParent(el) {
+    let node = el ? el.parentElement : null;
+    while (node && node !== document.body && node !== document.documentElement) {
+      const ov = getComputedStyle(node).overflowY;
+      if ((ov === 'auto' || ov === 'scroll') && node.scrollHeight > node.clientHeight + 2) {
+        return node;
+      }
+      node = node.parentElement;
+    }
+    return null;
+  }
+
+  function _preserveAnchorScroll(anchorEl, fn) {
+    if (!anchorEl || typeof anchorEl.getBoundingClientRect !== 'function') {
+      return fn();
+    }
+    const scroller = _findScrollParent(anchorEl);
+    const beforeTop = anchorEl.getBoundingClientRect().top;
+    const res = fn();
+    const adjust = () => {
+      try {
+        const delta = anchorEl.getBoundingClientRect().top - beforeTop;
+        if (Math.abs(delta) > 0.5) {
+          if (scroller) scroller.scrollTop += delta;
+          else window.scrollBy(0, delta);
+        }
+      } catch (_) {}
+    };
+    adjust();
+    if (typeof requestAnimationFrame === 'function') {
+      requestAnimationFrame(adjust);
+    }
+    return res;
+  }
+
+  async function scExportSavedStudyPdf(studyId, triggerBtn) {
+    const it = _scSavedList.find(x => String(x.id) === String(studyId));
+    if (!it) return;
+    const origHtml = triggerBtn ? triggerBtn.innerHTML : '';
+    if (triggerBtn) {
+      triggerBtn.disabled = true;
+      triggerBtn.textContent = '⏳';
+    }
+    try {
+      scLoadSavedStudy(studyId, false, { noScroll: true, anchorEl: triggerBtn });
+      await new Promise(resolve => setTimeout(resolve, 550));
+      const { blob, filename } = await _generateStudyPdfBlob();
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { a.remove(); URL.revokeObjectURL(url); }, 1500);
+      _toast('تم تصدير تقرير الدراسة والنقد بصيغة PDF بنجاح');
+    } catch (_) {
+      _toast('تعذر تصدير ملف PDF — يرجى المحاولة مرة أخرى.');
+    } finally {
+      if (triggerBtn) {
+        triggerBtn.disabled = false;
+        triggerBtn.innerHTML = origHtml || 'PDF';
+      }
+    }
+  }
+
   async function scShareSavedStudyPdf(studyId, triggerBtn) {
     const it = _scSavedList.find(x => String(x.id) === String(studyId));
     if (!it) return;
@@ -1752,7 +1817,7 @@
       triggerBtn.textContent = '⏳';
     }
     try {
-      scLoadSavedStudy(studyId, false);
+      scLoadSavedStudy(studyId, false, { noScroll: true, anchorEl: triggerBtn });
       await new Promise(resolve => setTimeout(resolve, 550));
       const { blob, filename } = await _generateStudyPdfBlob();
       const pdfFile = new File([blob], filename, { type: 'application/pdf' });
@@ -1878,7 +1943,7 @@
         <td>
           <div class="sc-row-actions">
             <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${safeId}', false)">عرض</button>
-            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scLoadSavedStudy('${safeId}', true)">PDF</button>
+            <button type="button" class="btn-flat-secondary sc-mini-btn" onclick="scExportSavedStudyPdf('${safeId}', this)">PDF</button>
             <button type="button" class="btn-flat-secondary sc-mini-btn sc-share-btn" onclick="scShareSavedStudyPdf('${safeId}', this)" title="مشاركة التقرير بصيغة PDF">مشاركة</button>
             <button type="button" class="btn-flat-secondary sc-mini-btn is-danger sc-trash-btn" onclick="scDeleteSavedStudy('${safeId}')" title="حذف الدراسة" aria-label="حذف الدراسة">${trashSvg}</button>
           </div>
@@ -1891,9 +1956,11 @@
     _renderSavedStudiesTable();
   }
 
-  function scLoadSavedStudy(studyId, autoPdf) {
+  function scLoadSavedStudy(studyId, autoPdf, opts) {
     const it = _scSavedList.find(x => String(x.id) === String(studyId));
     if (!it) return;
+    const options = opts || {};
+    const noScroll = Boolean(options.noScroll || autoPdf);
     _scState = {
       id: it.id,
       title: it.title || '',
@@ -1918,8 +1985,12 @@
     };
     const tInp = document.getElementById('scStudyTitleInput');
     if (tInp) tInp.value = _scState.title;
-    _renderResultDashboard();
-    scGoToStep(4);
+    if (noScroll) {
+      _preserveAnchorScroll(options.anchorEl, () => _renderResultDashboard());
+    } else {
+      _renderResultDashboard();
+      scGoToStep(4);
+    }
     if (autoPdf) {
       setTimeout(() => scExportPdf(), 550);
     }
@@ -2017,6 +2088,7 @@
   window.scRunStep4Synthesize = scRunStep4Synthesize;
   window.scRunFullPipeline = scRunFullPipeline;
   window.scExportPdf = scExportPdf;
+  window.scExportSavedStudyPdf = scExportSavedStudyPdf;
   window.scShareSavedStudyPdf = scShareSavedStudyPdf;
   window.scSaveCurrentStudy = scSaveCurrentStudy;
   window.scLoadSavedStudy = scLoadSavedStudy;
