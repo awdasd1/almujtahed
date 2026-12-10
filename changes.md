@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.46 (نسخة تجريبية)
+
+- **ضبط حواف شريط خيارات التظليل العائم إلى 6px** (`web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - تعديل انحناء الحواف (`border-radius`) لشريط التظليل وأزراره الثلاثة إلى `6px` لتنسجم مع الهوية البصرية للتطبيق.
+
 ## 1.15.45 (نسخة تجريبية)
 
 - **شريط خيارات عرضي عائم عند تظليل النص بدل الفتح المباشر لنافذة «تعليق وشرح مختصر»** (`web_ui/static/js/chat.js`, `web_ui/static/css/claude_theme.css`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
