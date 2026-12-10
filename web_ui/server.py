@@ -30294,6 +30294,13 @@ def _build_research_audit(
     unresolved_eff = max(int(unresolved or 0), unresolved_dom)
     md_links_left = len(re.findall(r'#almoghni-book/', txt))
     has_table = bool(re.search(r'<table\b', body_html, re.I))
+    # تفعيل تلقائي للجداول الأكاديمية المحكّمة أينما استُدعي المدقّق (v1.15.72)
+    if not allow_tables and has_table and re.search(
+        r'class="[^"]*academic-table[^"]*"|الإطار المنهجي والهيكلي|البناء المنهجي والهيكلي',
+        txt,
+        re.I,
+    ):
+        allow_tables = True
     proc_phrases = re.findall(
         r"(?:الأصول المفتوحة|الكتب المفتوحة|لم أستوفِ في هذا الجواب|لم أفتح أبواب الأمهات|خلاصة ما تحقق وما تعذر)",
         re.sub(r"<[^>]+>", " ", body_html),
@@ -30547,7 +30554,8 @@ def _build_research_audit(
     _in_non_cited_section = False
     _intro_conc_heading_re = re.compile(
         r"(?:الخاتمة|خاتمة\s+البحث|نتائج\s+البحث|أهم\s+النتائج|الخلاصة\s+الجامعة|الخلاصة\s+النهائية|"
-        r"مقدمة\s+البحث|تمهيد\s+منهجي|خطة\s+البحث|منهج\s+البحث|الاحترازات\s+المنهجية|حدود\s+البحث)"
+        r"مقدمة\s+البحث|تمهيد\s+منهجي|خطة\s+البحث|منهج\s+البحث|الاحترازات\s+المنهجية|حدود\s+البحث|"
+        r"البناء\s+المنهجي|الإطار\s+المنهجي|إشكالية\s+البحث|أهمية\s+البحث|الدراسات\s+السابقة|الخارطة\s+الهيكلية|التوصيات\s+البحثية)"
     )
     _body_heading_re = re.compile(
         r"^(?:المبحث|المسألة|الفصل|المطلب|الفرع|المحور|أولًا|أولا|ثانيًا|ثانيا|ثالثًا|ثالثا|رابعًا|رابعا|خامسًا|خامسا|سادسًا|سادسا|سابعًا|سابعا|ثامنًا|ثامنا)"
@@ -30607,7 +30615,9 @@ def _build_research_audit(
     started_with_dossier = any(
         t in ("fiqh_dossier", "usul_dossier", "aqeedah_dossier", "qawaid_dossier",
               "tafsir_dossier", "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
-              "nawazil_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier")
+              "nawazil_dossier", "hadith_dossier", "ayah_dossier", "creed_issue", "word_dossier",
+              "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "quran_ayah_dossier",
+              "scan_books_exhaustive", "research_dossier", "fiqh_madhhab_matrix")
         for t in first_round_tools
     )
 
@@ -30676,7 +30686,16 @@ def _build_research_audit(
 
     eff_score = 92
     _is_consolidate_round = any(("إغلاق البحث" in str(t) or "دمج البحثين" in str(t)) for t in first_round_tools)
-    _is_unified_mcp = any("محرك MCP الموحد" in str(s) for s in (stages or []))
+    _all_round_tools_flat = {str(t) for r in rounds for t in (r.get("tools") or [])}
+    _is_unified_mcp = bool(
+        any("محرك MCP الموحد" in str(s) for s in (stages or []))
+        or any(
+            t in _all_round_tools_flat
+            for t in ("bayt_panorama", "interdisciplinary_radar", "arabic_root_atlas",
+                      "scan_books_exhaustive", "quran_ayah_dossier", "fiqh_madhhab_matrix", "research_dossier")
+        )
+        or (rounds_count >= 7 and prose_words >= 2500)
+    )
     if _is_consolidate_round:
         _is_dual_merge = any("دمج البحثين" in str(t) for t in first_round_tools)
         _time_budget = 360 if _is_dual_merge else 150
@@ -30865,12 +30884,12 @@ def _build_research_audit(
                 + "مقارنة ببقية المصادر؛ يُستحب توزيع الإحالات على الأمهات المتنوعة بلا إفراط في كتاب واحد."
             ),
         })
-    if rounds_count >= (12 if _is_unified_mcp else 5):
+    if rounds_count >= (16 if _is_unified_mcp else 5):
         warnings.append({
             "level": "warn",
             "title": f"طول مسار البحث ({rounds_count} جولات)",
             "detail": (
-                "تجاوز البحث 11 جولة أدوات؛ يُفضّل تجميع القراءات في read_pages_batch أو scan_books_exhaustive."
+                "تجاوز البحث 15 جولة أدوات؛ يُفضّل تجميع القراءات في read_pages_batch أو scan_books_exhaustive."
                 if _is_unified_mcp else
                 "تجاوز البحث 4 جولات أدوات؛ استدعاء الدوسيه والقراءة الدفعية يقلّص الزمن إلى جولتين."
             ),
@@ -35708,8 +35727,9 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 req.print_format = False
             else:
                 req.print_format = True
-            if _mcp_contract.get("harsh_referee") and not req.harsh_referee:
-                req.harsh_referee = True
+            # v1.15.72: أُوقف تشغيل المحكّم القاسي قبل العرض (الاكتفاء بالناقد الصامت + الحقن الجراحي،
+            # والاعتماد على تبويب «⚔️ التحقق والتحكيم» بعد العرض).
+            req.harsh_referee = False
         elif active_agents and not req.graph_only and not req.table_only and not req.reading_assistant:
             # الأصل الأكاديمي المعتمد في كل أبحاث الفرق: المتن والحاشية المرقّمة ما لم يطلب الباحث سرديًا
             req.print_format = True
@@ -39160,7 +39180,8 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
             # ⚔️ بوابة «المحكّم القاسي قبل التسليم» (Oxford Harsh Referee Gate — v1.15.60):
             # تفحص المسودة أمام شواهد الشاملة الكاملة (أضعف 3 حلقات + سوء فهم/اقتطاع السياق + الافتراضات المستترة)
             # ثم تُحصّن المسودة وتغلق الثغرات قبل العرض النهائي دون تسريب أي كلام إجرائي.
-            if bool(getattr(req, "harsh_referee", False)) and len(live_reply) >= 800 and not req.graph_only and not req.table_only and not req.reading_assistant:
+            # v1.15.72: أُوقف المحكّم القاسي قبل التسليم في مسار /api/chat (يُعتمد تبويب «⚔️ التحقق والتحكيم» بعد العرض)
+            if False and bool(getattr(req, "harsh_referee", False)) and len(live_reply) >= 800 and not req.graph_only and not req.table_only and not req.reading_assistant:
                 try:
                     _hr_key = owner_openrouter_key(request, req.api_key)
                     if _hr_key:
@@ -51025,10 +51046,8 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     issue_title = str(spec.get("issue_title") or "").strip()
     issue_briefing = spec.get("issue_briefing") if isinstance(spec.get("issue_briefing"), dict) else {}
     output_format = str(spec.get("output_format") or "footnotes").strip().lower()
-    if "harsh_referee" in spec and spec.get("harsh_referee") is not None:
-        harsh_referee = bool(spec.get("harsh_referee"))
-    else:
-        harsh_referee = (output_format == "academic_refereed" or pace == "deep")
+    # v1.15.72: إيقاف المحكّم القاسي قبل العرض افتراضيًا والاعتماد على «⚔️ التحقق والتحكيم» بعد العرض
+    harsh_referee = False
 
     # بناء سياق المسألة المعيّنة (الألفاظ التراثية والفروع والكتب الخاصة) لحقنه في توجيهات الوكلاء
     issue_anchors = [str(x).strip() for x in (issue_briefing.get("classical_anchors") or []) if str(x).strip()]
@@ -52116,6 +52135,33 @@ def _parse_hrl_actionable_items(report_md: str) -> Tuple[str, List[Dict[str, Any
     return clean_md, items[:24]
 
 
+def _stamp_hrl_markdown_preserving_headings(
+    md_text: str,
+    witnesses: List[Dict[str, Any]],
+    death_max: Optional[int] = None,
+) -> str:
+    """يختم الإحالات داخل تقرير «التحقق والتحكيم» سطرًا بسطر مع حماية تامة لعناوين الماركداون
+    (#..######) وكتل الكود حتى لا تلتهم تعابير الإحالات عناوين الأقسام مثل «### ١.» و«### ٢.» (v1.15.72)."""
+    lines = str(md_text or "").splitlines()
+    out_lines: List[str] = []
+    in_fence = False
+    for ln in lines:
+        s = ln.strip()
+        if s.startswith("```"):
+            in_fence = not in_fence
+            out_lines.append(ln)
+            continue
+        if in_fence or not s or re.match(r"^\s*#{1,6}\s+", ln):
+            out_lines.append(ln)
+            continue
+        stamped_ln, _ = enrich_unstamped_citations(
+            stamp_citation_sources(enforce_standard_citations(ln), witnesses),
+            death_max=death_max,
+        )
+        out_lines.append(stamped_ln)
+    return "\n".join(out_lines)
+
+
 @app.post("/api/research/harsh-referee")
 async def api_research_harsh_referee(request: Request, payload: dict = Body(...)):
     """مختبر نقد مسودة الباحث (v1.15.67): يحاكم مسودة الباحث أمام صفحات الشاملة الفعلية
@@ -52374,13 +52420,14 @@ async def api_research_harsh_referee(request: Request, payload: dict = Body(...)
         if not report_md.strip():
             raise HTTPException(status_code=502, detail="تعذر توليد تقرير التحكيم القاسي من النموذج؛ أعد المحاولة.")
 
-        # 5) فصل البنود الانتقائية للاستدراك، وفك روابط #almoghni-book قبل الختم منعًا لكسر العناوين (v1.15.71)
+        # 5) فصل البنود الانتقائية للاستدراك، وفك روابط #almoghni-book وختم سطرٍ بسطر مع حماية العناوين (v1.15.72)
         clean_report_md, actionable_items = _parse_hrl_actionable_items(report_md)
         clean_report_md = _strip_almoghni_md_links_for_print(clean_report_md)
         all_witnesses = hydrated_draft_hits + dedup_hits + mcp_collected
         witness_for_stamp = public_chat_witnesses(all_witnesses, limit=35)
-        stamped_md, _ = enrich_unstamped_citations(
-            stamp_citation_sources(enforce_standard_citations(clean_report_md), witness_for_stamp),
+        stamped_md = _stamp_hrl_markdown_preserving_headings(
+            clean_report_md,
+            witness_for_stamp,
             death_max=death_max,
         )
 

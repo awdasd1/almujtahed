@@ -1350,13 +1350,13 @@
           </button>
         </div>
         <div class="mcpe-field-box" style="margin-top:14px;">
-          <label style="display:flex;align-items:flex-start;gap:10px;cursor:pointer;">
-            <input type="checkbox" ${sp.harsh_referee !== false && (sp.harsh_referee === true || sp.output_format === 'academic_refereed' || sp.pace === 'deep') ? 'checked' : ''} onchange="mcpEngSetField('harsh_referee', this.checked, true)" style="margin-top:3px;width:16px;height:16px;">
+          <div style="display:flex;align-items:flex-start;gap:10px;opacity:0.9;">
+            <span>⚔️</span>
             <span>
-              <strong>⚔️ بوابة «المحكّم القاسي قبل التسليم» (منهج اختبار الحجة)</strong><br>
-              <small style="color:var(--text-muted);">قبل عرض البحث لك، يفحص محكّم أكاديمي قاسٍ مسودة مدير المشروع أمام نصوص الشاملة الكاملة لكشف أضعف 3 حلقات استدلالية وأي سوء فهم للسياق أو افتراضات مستترة، ثم يُحصّن المدير البحث ويغلق كل ثغرة.</small>
+              <strong>التحقق والتحكيم القاسي (بعد عرض البحث — مسار موحّد)</strong><br>
+              <small style="color:var(--text-muted);">يتولّى «الناقد الصامت + الحقن الجراحي» ضبط المسودة قبل العرض بسرعة، وبعد عرض الإجابة الكاملة يتاح لك تبويب <strong>«⚔️ التحقق والتحكيم»</strong> لفحص جميع الحواشي النهائية أمام صفحات الشاملة بـ 3 جولات MCP حيّة وإرسال البنود المختارة أو كامل التقرير للاستدراك الرسمي.</small>
             </span>
-          </label>
+          </div>
         </div>
         <div class="mcpe-field-box" style="margin-top:14px;">
           <label>عنوان المشروع (اختياري — يُولّد تلقائيًا إن تُرك فارغًا):</label>

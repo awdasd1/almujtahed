@@ -1311,11 +1311,10 @@ def run_unified_mcp_research(
     output_format = str(mcp_contract.get("output_format") or ("footnotes" if req.print_format else "narrative")).strip().lower()
     is_academic_refereed = (output_format == "academic_refereed")
     want_print = (output_format != "narrative")
-    want_harsh_referee = bool(
-        getattr(req, "harsh_referee", False)
-        or mcp_contract.get("harsh_referee")
-        or grp.get("harsh_referee")
-    )
+    # v1.15.72: إيقاف المحكّم القاسي قبل العرض (الاكتفاء بالناقد الصامت + الحقن الجراحي الموضعي)،
+    # والاعتماد على تبويب «⚔️ التحقق والتحكيم» المستقل بعد العرض لفحص الحواشي النهائية بـ 3 جولات MCP حيّة
+    # منعًا لتضييع +6 دقائق وإعادة الكتابة العمياء التي تُدخل إحالات جديدة غير مفحوصة.
+    want_harsh_referee = False
 
     _sc_flag = mcp_contract.get("silent_pre_critic")
     if _sc_flag is None:

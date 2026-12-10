@@ -5067,9 +5067,25 @@ class McpSearchUpgradeTests(unittest.TestCase):
             '<p>نص.<sup id="r1"><small>(١)</small></sup></p><table class="academic-table"><tr><td>أ</td></tr></table>'
             '<hr><ol><li id="fn1"><sup><small>(١)</small></sup> '
             '<span class="cit-src" data-book="لسان العرب" data-book-id="1462" data-part="1" data-page="10">لسان العرب (1-10)</span>.</li></ol>',
-            allow_tables=True,
+            round_log=[
+                {"round": 1, "tools": ["bayt_panorama", "interdisciplinary_radar", "arabic_root_atlas"], "tool_errors": 0, "round_sec": 12.0},
+                {"round": 2, "tools": ["read_pages_batch"], "tool_errors": 0, "round_sec": 8.0},
+            ],
         )
         self.assertFalse(any("وجود جدول" in (w.get("title") or "") for w in (aud_ok.get("warnings") or [])))
+        self.assertFalse(any("لم يبدأ البحث بدوسيه" in (w.get("title") or "") for w in (aud_ok.get("warnings") or [])))
+
+        # 5) حماية عناوين الماركداون داخل تقرير «التحقق والتحكيم» + إيقاف المحكّم القاسي قبل العرض (v1.15.72)
+        md_preserved = srv._stamp_hrl_markdown_preserving_headings(
+            "### ١. مغالطة دمج الصحاح (2-468)\n"
+            "### ٢. وهم تعدد الشواهد في شرح المعلقات التسع (ص 65)\n"
+            "- النص في الصحاح تاج اللغة وصحاح العربية (2-468) يختلف.",
+            [],
+        )
+        self.assertIn("### ١. مغالطة دمج الصحاح (2-468)", md_preserved)
+        self.assertIn("### ٢. وهم تعدد الشواهد في شرح المعلقات التسع (ص 65)", md_preserved)
+        eng_src = (root / "unified_mcp_engine.py").read_text(encoding="utf-8")
+        self.assertIn("want_harsh_referee = False", eng_src)
 
 
 if __name__ == "__main__":
