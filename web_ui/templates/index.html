@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.67">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.68">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.67 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.68 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -7679,11 +7679,12 @@
                     <button type="button" class="ra-btn-close" onclick="closeResearchAuditModal()" aria-label="إغلاق">✕</button>
                 </div>
             </div>
-            <!-- شريط التبويبات الموحّد: تقرير + حواشٍ + تعقب علمي محكّم + مقارنة نقدية -->
+            <!-- شريط التبويبات الموحّد: تقرير + حواشٍ + تعقب علمي محكّم + تحكيم قاسٍ أمام الشاملة + مقارنة نقدية -->
             <div class="ra-tabs-bar" id="raTabsBar" role="tablist">
                 <button type="button" class="ra-tab-btn is-active" data-ra-tab="overview" onclick="switchResearchAuditTab('overview')">📊 الملخص والمؤشرات</button>
                 <button type="button" class="ra-tab-btn" data-ra-tab="footnotes" onclick="switchResearchAuditTab('footnotes')">📚 الحواشي والتوثيق الآلي <span class="ra-tab-badge" id="raTabFnBadge"></span></button>
                 <button type="button" class="ra-tab-btn" data-ra-tab="critique" onclick="switchResearchAuditTab('critique')">🧠 التعقب العلمي المحكّم <span class="ra-tab-badge" id="raTabCritBadge"></span></button>
+                <button type="button" class="ra-tab-btn" data-ra-tab="harsh_referee" onclick="switchResearchAuditTab('harsh_referee')">⚔️ التحكيم القاسي أمام الشاملة <span class="ra-tab-badge" id="raTabHrlBadge"></span></button>
                 <button type="button" class="ra-tab-btn" data-ra-tab="critical_compare" onclick="switchResearchAuditTab('critical_compare')">⚖️ المقارنة النقدية <span class="ra-tab-badge" id="raTabCritCompBadge"></span></button>
             </div>
             <div class="ra-modal-body" id="raModalBody">
@@ -7779,8 +7780,8 @@
                         <div class="ra-critique-card" id="raCritiqueCard">
                             <div class="ra-critique-head">
                                 <div class="ra-critique-title-wrap">
-                                    <span class="ra-critique-title">🧠 التعقب العلمي المحكّم</span>
-                                    <span class="ra-critique-sub">مراجعة علمية دقيقة للفجوات ودقة النسبة والتحرير — حدّد ما تراه مناسبًا لإرساله للاستدراك والمعالجة مع بقاء القرار الكامل بيدك</span>
+                                    <span class="ra-critique-title">🧠 التعقب العلمي المحكّم (تقييم سريع للشمول)</span>
+                                    <span class="ra-critique-sub">مراجعة سريعة بدون فتح الشاملة لحساب درجة الشمول وكشف المذاهب أو الأدلة الغائبة — وللمحاكمة الصارمة أمام صفحات الشاملة الفعلية انتقل إلى تبويب <b>«⚔️ التحكيم القاسي أمام الشاملة»</b></span>
                                 </div>
                                 <div class="ra-critique-controls">
                                     <select id="raCritiqueModelSelect" class="ra-critique-select" title="النموذج المكلّف بالتحليل والنقد العلمي"></select>
@@ -7789,11 +7790,108 @@
                             </div>
                             <div id="raCritiqueStatus" class="ra-critique-status" style="display:none;"></div>
                             <div id="raCritiqueBody" class="ra-critique-body">
-                                <div class="ra-critique-empty">اضغط <b>«بدء التحليل والنقد»</b> لاستدعاء مراجعة علمية تكشف الفجوات والأقوال الغائبة وملاحظات النسبة، ثم حدّد منها ما تريد إرساله للاستدراك والمعالجة أو تجاهله كما ترى.</div>
+                                <div class="ra-critique-empty">اضغط <b>«بدء التحليل والنقد»</b> لاستدعاء مراجعة علمية سريعة تكشف الفجوات والأقوال الغائبة والدرجة الرقمية للشمول، ثم حدّد ما تريد إرساله للاستدراك والمعالجة أو تجاهله كما ترى.</div>
                             </div>
                             <div id="raCritiqueGovBar" class="ra-gov-action-bar" style="display:none;">
                                 <span id="raCritiqueSelSummary">لم تُحدد ملاحظات بعد</span>
                                 <button type="button" class="ra-btn-action is-primary" onclick="sendUnifiedGovernanceItems()">🧠 إرسال التعقبات المحدّدة للاستدراك والمعالجة</button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- تبويب 4: التحكيم القاسي أمام الشاملة (مختبر نقد مسودّتك المدمج — v1.15.68) -->
+                    <div class="ra-tab-panel" data-ra-panel="harsh_referee">
+                        <div class="ra-critique-card hrl-embedded-card" id="raHarshRefereeCard">
+                            <div class="ra-critique-head">
+                                <div class="ra-critique-title-wrap">
+                                    <span class="ra-critique-title" style="color:#991b1b;">⚔️ التحكيم القاسي أمام الشاملة (مختبر نقد المسودة)</span>
+                                    <span class="ra-critique-sub">يفتح الصفحات الفعلية لإحالات هذا البحث في الشاملة (<code>read_pages_batch</code> + جولات MCP حيّة) لكشف أضعف 3 حلقات، وأخطاء الطبقات والنسبة والسياق، والافتراضات المستترة — دون إعادة الكتابة نيابة عنك.</span>
+                                </div>
+                                <div class="ra-critique-controls">
+                                    <select id="hrlModelSelect" class="ra-critique-select" title="نموذج المحكّم القاسي (يُقترح تلقائيًا نموذج مغاير للمنتج)"></select>
+                                    <button type="button" id="hrlRunBtn" class="ra-critique-run-btn hrl-run-btn" onclick="runHarshRefereeLab()">⚔️ بدء التحكيم القاسي</button>
+                                </div>
+                            </div>
+
+                            <div class="hrl-embedded-toolbar">
+                                <div class="hrl-mode-switch" role="tablist">
+                                    <button type="button" class="hrl-mode-btn is-active" id="hrlModeCurrentBtn" onclick="hrlSetSourceMode('current')">📑 تحكيم هذا البحث</button>
+                                    <button type="button" class="hrl-mode-btn" id="hrlModeCustomBtn" onclick="hrlSetSourceMode('custom')">✍️ نقد مسودّة شخصية خارجية</button>
+                                </div>
+                                <div class="hrl-inline-opts">
+                                    <select id="hrlDisciplineSelect" class="ra-critique-select" title="الفن العلمي لتوجيه أداة الشاملة">
+                                        <option value="auto">الفن: تلقائي عابر للفنون (رادار التقاطع)</option>
+                                        <option value="fiqh">الفن: الفقه المقارن والمذاهب</option>
+                                        <option value="hadith">الفن: الحديث والعلل والرجال</option>
+                                        <option value="tafsir">الفن: التفسير وعلوم القرآن</option>
+                                        <option value="aqidah">الفن: العقيدة والفرق</option>
+                                        <option value="usul">الفن: أصول الفقه والقواعد والمقاصد</option>
+                                        <option value="lugha">الفن: اللغة والأدب والشعر</option>
+                                        <option value="tarikh">الفن: التاريخ والسيرة والحوليات</option>
+                                    </select>
+                                    <input type="number" id="hrlDeathMaxInput" class="hrl-death-input" min="1" max="1500" placeholder="سقف الوفاة (هـ)">
+                                </div>
+                            </div>
+
+                            <div id="hrlLinkBadge" class="hrl-link-badge" style="display:none;"></div>
+
+                            <div id="hrlCustomDraftBox" class="hrl-custom-box" style="display:none;">
+                                <div class="hrl-field">
+                                    <label for="hrlTopicInput">عنوان المسألة أو المقالة (اختياري):</label>
+                                    <input type="text" id="hrlTopicInput" placeholder="مثال: حكم بيع العينة عند المذاهب الأربعة، أو دلالة بيت طرفة…">
+                                </div>
+                                <div class="hrl-field">
+                                    <div class="hrl-label-bar">
+                                        <label for="hrlDraftTextarea">نص مسودّتك أو فكرتك الأولية:</label>
+                                        <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlClearDraft()">مسح المسودة</button>
+                                    </div>
+                                    <textarea id="hrlDraftTextarea" rows="6" placeholder="ضع هنا فكرتك غير الناضجة أو مسودة مقالتك ليحاكمها المغني أمام نصوص الشاملة الحقيقية…"></textarea>
+                                </div>
+                            </div>
+
+                            <div class="hrl-stages-bar">
+                                <span class="hrl-stages-title">محاور المحاكمة:</span>
+                                <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageWeak" checked> <span>⚔️ أضعف 3 حلقات</span></label>
+                                <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageSources" checked> <span>📚 محاكمة نصوص الشاملة</span></label>
+                                <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageAssumptions" checked> <span>🧠 الافتراضات المستترة</span></label>
+                                <label class="hrl-stage-pill hrl-stage-mcp"><input type="checkbox" id="hrlLiveMcpToggle" checked> <span>🔍 فحص حيّ عبر الشاملة (MCP)</span></label>
+                            </div>
+
+                            <div id="hrlStatusText" class="ra-critique-status" style="display:none;"></div>
+
+                            <div id="hrlChecklistWrap" class="hrl-checklist-wrap" style="display:none;">
+                                <div class="hrl-checklist-head">
+                                    <div>
+                                        <strong>🎯 بنود الاستدراك القابلة للإرسال إلى النموذج المنتج</strong>
+                                        <span class="hrl-checklist-sub">حدّد الملاحظات التي تعتمدها فقط ليُجري النموذج المنتج جولة استدراك موثّقة عبر MCP (مع حق الرد الموثّق) ويظهر زر «✅ إغلاق البحث» للدمج النهائي.</span>
+                                    </div>
+                                    <div class="hrl-mini-actions">
+                                        <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlToggleAllItems(true)">تحديد الكل</button>
+                                        <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlToggleAllItems(false)">إلغاء التحديد</button>
+                                    </div>
+                                </div>
+                                <div id="hrlChecklistBody" class="hrl-checklist-body"></div>
+                                <div class="hrl-amend-bar">
+                                    <span id="hrlSelectedCount" class="hrl-sel-count">0 ملاحظة محددة</span>
+                                    <div class="hrl-mini-actions">
+                                        <button type="button" id="hrlOfficialAmendBtn" class="ra-btn-action is-primary hrl-amend-btn" onclick="hrlSendOfficialAmendment()">🧠 إرسال المحدّد للاستدراك الرسمي إلى النموذج المنتج</button>
+                                        <button type="button" class="ra-btn-action" onclick="hrlSendReportToChat()">📩 إدراج في المحادثة للتعديل</button>
+                                    </div>
+                                </div>
+                            </div>
+
+                            <div id="hrlResultWrap" class="hrl-result-wrap" style="display:none;">
+                                <div class="hrl-result-head">
+                                    <div id="hrlResultMeta" class="hrl-result-meta"></div>
+                                    <div class="hrl-mini-actions">
+                                        <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlCopyReport()">📋 نسخ التقرير كاملًا</button>
+                                    </div>
+                                </div>
+                                <div id="hrlResultBody" class="hrl-result-body markdown-body"></div>
+                            </div>
+
+                            <div id="hrlEmptyHint" class="ra-critique-empty">
+                                اضغط <b>«⚔️ بدء التحكيم القاسي»</b> لفتح صفحات إحالات هذا البحث فعليًا من المكتبة الشاملة (<code>read_pages_batch</code> + <code>heading_chain</code>) ومحاكمة الحجة بقسوة علمية — أو بدّل إلى <b>«✍️ نقد مسودّة شخصية خارجية»</b> لتحكيم مسودّتك الخاصة.
                             </div>
                         </div>
                     </div>
@@ -8119,7 +8217,7 @@
     <script src="/static/js/force3d.js?v=1.15.47"></script>
     <script src="/static/js/share.js?v=1.10.983"></script>
     <script src="/static/js/research_compare.js?v=1.15.44"></script>
-    <script src="/static/js/chat.js?v=1.15.60"></script>
+    <script src="/static/js/chat.js?v=1.15.68"></script>
     <script src="/static/js/documents.js?v=1.10.983"></script>
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
@@ -8129,7 +8227,7 @@
     <script src="/static/js/shamela_link.js?v=1.14.9"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.60"></script>
-    <script src="/static/js/harsh_referee_lab.js?v=1.15.67"></script>
+    <script src="/static/js/harsh_referee_lab.js?v=1.15.68"></script>
     <script src="/static/js/manuscript_engineer.js?v=1.15.55"></script>
     <script src="/static/js/manuscripts.js?v=1.15.55"></script>
     <script src="/static/js/reading.js?v=1.10.983"></script>

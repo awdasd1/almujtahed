@@ -13406,9 +13406,12 @@ function _raRenderAuditData(audit, msg) {
     fnBadge.textContent = _issN > 0 ? `${m.stamps || 0} (⚠${_issN})` : `${m.stamps || 0}`;
   }
 
-  // تهيئة قسم «تحليل ونقد» والمقارنة النقدية بعد اكتمال البحث (1.12.5)
+  // تهيئة قسم «تحليل ونقد» والتحكيم القاسي أمام الشاملة والمقارنة النقدية (1.15.68)
   _raPopulateCritiqueModels(msg && msg.model ? msg.model : (m.model || ''));
   _raRenderCritique(audit.critique || null);
+  if (typeof window._raInitHarshRefereeTab === 'function') {
+    window._raInitHarshRefereeTab(msg, audit);
+  }
   _raInitCriticalCompareTab(msg, audit);
 
   // إظهار التبويب الافتراضي (أو الحالي) ورسم ECharts بعد إظهار الحاوية
@@ -13631,9 +13634,12 @@ async function openResearchAuditDashboard(idx, forceRefresh = false, initialTab 
     });
     if (!resp.ok) throw new Error('تعذر تدقيق الإجابة');
     const audit = await resp.json();
-    // الحفاظ على «تحليل ونقد» والمقارنة النقدية عند إعادة الفحص الحتمي
+    // الحفاظ على «تحليل ونقد» والتحكيم القاسي والمقارنة النقدية عند إعادة الفحص الحتمي
     if (msg.research_audit && msg.research_audit.critique && !audit.critique) {
       audit.critique = msg.research_audit.critique;
+    }
+    if (msg.research_audit && msg.research_audit.harsh_referee && !audit.harsh_referee) {
+      audit.harsh_referee = msg.research_audit.harsh_referee;
     }
     const prevCC = msg.critical_comparison || (msg.research_audit && msg.research_audit.critical_comparison) || null;
     if (prevCC && !audit.critical_comparison) {

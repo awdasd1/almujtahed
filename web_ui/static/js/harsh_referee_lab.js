@@ -1,7 +1,7 @@
 // =============================================================================
-// ⚔️ مختبر نقد مسودّتك — التحكيم القاسي أمام المكتبة الشاملة (v1.15.67)
-// يحاكم فكر الباحث ومسودته أمام الصفحات الحقيقية للمكتبة الشاملة (read_pages_batch + MCP حي)،
-// ويتيح انتقاء الملاحظات (Checkboxes) وإرسالها رسميًا للاستدراك إلى النموذج المنتج مع تفعيل «إغلاق البحث».
+// ⚔️ التحكيم القاسي أمام الشاملة (مختبر نقد المسودة المدمج في لوحة تدقيق البحث — v1.15.68)
+// يعمل كالتبويب الرابع داخل #researchAuditModal مباشرةً بعد «🧠 التعقب العلمي المحكّم»
+// بلا نافذة مكررة، مع حفظ التقرير على الرسالة وربط البنود رسميًا بالاستدراك وإغلاق البحث.
 // =============================================================================
 
 (function () {
@@ -24,6 +24,7 @@
 
   const _state = {
     busy: false,
+    mode: 'current', // 'current' (تحكيم هذا البحث) | 'custom' (مسودة خارجية)
     lastReportMd: '',
     lastMeta: null,
     actionableItems: [],
@@ -31,6 +32,8 @@
     sourceMsgIdx: null,
     sourceSessionId: null,
     sourceRawHtml: '',
+    sourceReadableText: '',
+    sourceTopic: '',
     sourceModel: '',
   };
 
@@ -54,201 +57,6 @@
     return '<div style="white-space:pre-wrap;line-height:1.9;">' + _esc(md) + '</div>';
   }
 
-  function _updateLinkBadge() {
-    const badge = document.getElementById('hrlLinkBadge');
-    if (!badge) return;
-    if (typeof _state.sourceMsgIdx === 'number' && _state.sourceSessionId) {
-      const mInfo = _state.sourceModel ? ` (${_esc(_state.sourceModel)})` : '';
-      badge.style.display = 'inline-flex';
-      badge.innerHTML = `🔗 مربوط بالإجابة الأخيرة في المحادثة${mInfo} — سيُفحص نص إحالاتها مباشرةً ويُنبَّه النموذج المنتج للاستدراك <button type="button" class="hrl-unlink-btn" onclick="hrlUnlinkSource()" title="فك الربط عن المحادثة">✕</button>`;
-    } else {
-      badge.style.display = 'none';
-      badge.innerHTML = '';
-    }
-  }
-
-  function _pickDifferentRefereeModel(producerModel) {
-    const sel = document.getElementById('hrlModelSelect');
-    if (!sel) return;
-    const prod = String(producerModel || '').toLowerCase();
-    if (!prod) return;
-    if (prod.includes('gemini-4-neon') || prod.includes('gemini')) {
-      sel.value = 'anthropic/claude-sonnet-5.5';
-    } else if (prod.includes('claude')) {
-      sel.value = 'google/gemini-4-neon';
-    } else if (prod.includes('gpt-5')) {
-      sel.value = 'anthropic/claude-sonnet-5.5';
-    } else {
-      sel.value = 'google/gemini-4-neon';
-    }
-  }
-
-  function _ensureModal() {
-    let modal = document.getElementById('harshRefereeLabModal');
-    if (modal) return modal;
-    modal = document.createElement('div');
-    modal.id = 'harshRefereeLabModal';
-    modal.className = 'modal-overlay';
-    modal.style.display = 'none';
-
-    const modelOpts = _REFEREE_MODELS
-      .map(([id, lbl]) => `<option value="${_esc(id)}">${_esc(lbl)}</option>`)
-      .join('');
-
-    modal.innerHTML = `
-      <div class="modal-card hrl-modal-card" dir="rtl" onclick="event.stopPropagation()">
-        <div class="hrl-header">
-          <div>
-            <h3>⚔️ مختبر نقد مسودّتك (التحكيم القاسي أمام الشاملة)</h3>
-            <p class="hrl-sub">يفتح الصفحات الفعلية لإحالات مسودّتك في الشاملة (read_pages_batch + MCP حي)، ويكشف أضعف 3 حلقات وأخطاء النسبة والافتراضات المستترة، ثم يتيح تنبيه النموذج المنتج رسميًا للاستدراك وإغلاق البحث.</p>
-          </div>
-          <button type="button" class="mcpe-close-btn" onclick="closeHarshRefereeLab()" title="إغلاق">✕</button>
-        </div>
-
-        <div class="hrl-body">
-          <div class="hrl-row-top">
-            <div class="hrl-field" style="flex:2;min-width:210px;">
-              <label for="hrlTopicInput">عنوان المسألة أو المقالة (اختياري):</label>
-              <input type="text" id="hrlTopicInput" placeholder="مثال: حكم بيع العينة عند المذاهب الأربعة، أو دلالة بيت طرفة…">
-            </div>
-            <div class="hrl-field" style="flex:1.2;min-width:170px;">
-              <label for="hrlDisciplineSelect">الفن العلمي:</label>
-              <select id="hrlDisciplineSelect">
-                <option value="auto">تلقائي عابر للفنون (رادار التقاطع)</option>
-                <option value="fiqh">الفقه المقارن والمذاهب</option>
-                <option value="hadith">الحديث والعلل والرجال</option>
-                <option value="tafsir">التفسير وعلوم القرآن</option>
-                <option value="aqidah">العقيدة والفرق</option>
-                <option value="usul">أصول الفقه والقواعد والمقاصد</option>
-                <option value="lugha">اللغة والأدب والشعر</option>
-                <option value="tarikh">التاريخ والسيرة والحوليات</option>
-              </select>
-            </div>
-            <div class="hrl-field" style="flex:1.3;min-width:190px;">
-              <label for="hrlModelSelect">نموذج المحكّم (يفضّل مغايرته للمنتج):</label>
-              <select id="hrlModelSelect">${modelOpts}</select>
-            </div>
-            <div class="hrl-field" style="width:115px;">
-              <label for="hrlDeathMaxInput">سقف الوفاة (هـ):</label>
-              <input type="number" id="hrlDeathMaxInput" min="1" max="1500" placeholder="اختياري">
-            </div>
-          </div>
-
-          <div class="hrl-field">
-            <div class="hrl-label-bar">
-              <label for="hrlDraftTextarea">مسودّتك أو إجابة المحادثة المراد تحكيمها:</label>
-              <div class="hrl-mini-actions">
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlPullLastAssistantReply()">📋 جلب آخر إجابة من المحادثة</button>
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlClearDraft()">مسح</button>
-              </div>
-            </div>
-            <div id="hrlLinkBadge" class="hrl-link-badge" style="display:none;"></div>
-            <textarea id="hrlDraftTextarea" rows="7" placeholder="ضع هنا فكرتك غير الناضجة، أو مسودة مقالتك/بحثك، أو اضغط «جلب آخر إجابة من المحادثة» لتحكيمها أمام نصوص الشاملة الحقيقية…"></textarea>
-          </div>
-
-          <div class="hrl-stages-bar">
-            <span class="hrl-stages-title">مراحل التحكيم:</span>
-            <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageWeak" checked> <span>⚔️ أضعف 3 حلقات استدلالية</span></label>
-            <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageSources" checked> <span>📚 المحاكمة أمام نصوص الشاملة</span></label>
-            <label class="hrl-stage-pill"><input type="checkbox" id="hrlStageAssumptions" checked> <span>🧠 الافتراضات المستترة وأسئلة المناقشة</span></label>
-            <label class="hrl-stage-pill hrl-stage-mcp"><input type="checkbox" id="hrlLiveMcpToggle" checked> <span>🔍 فحص حيّ عبر الشاملة (MCP)</span></label>
-          </div>
-
-          <div class="hrl-actions-row">
-            <button type="button" id="hrlRunBtn" class="btn-flat-primary" onclick="runHarshRefereeLab()">⚔️ ابدأ التحكيم القاسي أمام الشاملة</button>
-            <span id="hrlStatusText" class="hrl-status"></span>
-          </div>
-
-          <div id="hrlChecklistWrap" class="hrl-checklist-wrap" style="display:none;">
-            <div class="hrl-checklist-head">
-              <div>
-                <strong>🎯 بنود الاستدراك القابلة للإرسال إلى النموذج المنتج</strong>
-                <span class="hrl-checklist-sub">حدّد الملاحظات التي توافق عليها فقط ليُجري النموذج المنتج جولة استدراك موثّقة عبر MCP (مع حق الرد الموثّق) ويظهر زر «✅ إغلاق البحث» للدمج النهائي.</span>
-              </div>
-              <div class="hrl-mini-actions">
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlToggleAllItems(true)">تحديد الكل</button>
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlToggleAllItems(false)">إلغاء التحديد</button>
-              </div>
-            </div>
-            <div id="hrlChecklistBody" class="hrl-checklist-body"></div>
-            <div class="hrl-amend-bar">
-              <span id="hrlSelectedCount" class="hrl-sel-count">0 ملاحظة محددة</span>
-              <div class="hrl-mini-actions">
-                <button type="button" id="hrlOfficialAmendBtn" class="btn-flat-primary hrl-amend-btn" onclick="hrlSendOfficialAmendment()">🧠 إرسال المحدّد للاستدراك الرسمي إلى النموذج المنتج</button>
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlSendReportToChat()">📩 إدراج في حقل المحادثة للتعديل</button>
-              </div>
-            </div>
-          </div>
-
-          <div id="hrlResultWrap" class="hrl-result-wrap" style="display:none;">
-            <div class="hrl-result-head">
-              <div id="hrlResultMeta" class="hrl-result-meta"></div>
-              <div class="hrl-mini-actions">
-                <button type="button" class="btn-flat-secondary hrl-mini-btn" onclick="hrlCopyReport()">📋 نسخ التقرير كاملًا</button>
-              </div>
-            </div>
-            <div id="hrlResultBody" class="hrl-result-body markdown-body"></div>
-          </div>
-        </div>
-      </div>
-    `;
-    document.body.appendChild(modal);
-
-    // إذا ألصق المستخدم مسودة خارجية يدويًا، نفصل الربط القديم تلقائيًا إن تغيّر النص جذريًا
-    const ta = modal.querySelector('#hrlDraftTextarea');
-    if (ta) {
-      ta.addEventListener('paste', () => {
-        setTimeout(() => {
-          if (_state.sourceRawHtml && ta.value.trim().length > 0 && ta.value.trim().length < 80) {
-            hrlUnlinkSource();
-          }
-        }, 30);
-      });
-    }
-    return modal;
-  }
-
-  function openHarshRefereeLab(prefillText) {
-    const modal = _ensureModal();
-    modal.style.display = 'flex';
-    const ta = document.getElementById('hrlDraftTextarea');
-    if (ta && typeof prefillText === 'string' && prefillText.trim()) {
-      ta.value = prefillText.trim();
-      hrlUnlinkSource();
-    }
-    _updateLinkBadge();
-    setTimeout(() => { try { if (ta && !ta.value.trim()) ta.focus(); } catch (e) {} }, 60);
-  }
-
-  function closeHarshRefereeLab() {
-    const modal = document.getElementById('harshRefereeLabModal');
-    if (modal) modal.style.display = 'none';
-  }
-
-  function hrlUnlinkSource() {
-    _state.sourceMsgIdx = null;
-    _state.sourceSessionId = null;
-    _state.sourceRawHtml = '';
-    _state.sourceModel = '';
-    _updateLinkBadge();
-  }
-
-  function hrlClearDraft() {
-    const ta = document.getElementById('hrlDraftTextarea');
-    if (ta) ta.value = '';
-    hrlUnlinkSource();
-    _state.lastReportMd = '';
-    _state.lastMeta = null;
-    _state.actionableItems = [];
-    _state.selectedItemIds.clear();
-    const rw = document.getElementById('hrlResultWrap');
-    if (rw) rw.style.display = 'none';
-    const cw = document.getElementById('hrlChecklistWrap');
-    if (cw) cw.style.display = 'none';
-    const st = document.getElementById('hrlStatusText');
-    if (st) st.textContent = '';
-  }
-
   function _htmlToReadableText(raw) {
     const s = String(raw || '');
     if (!s.trim()) return '';
@@ -265,96 +73,226 @@
     }
   }
 
-  function hrlPullLastAssistantReply() {
-    const ta = document.getElementById('hrlDraftTextarea');
-    if (!ta) return;
-    let txt = '';
-    let autoTopic = '';
-    let foundIdx = null;
-    let foundSessId = null;
-    let foundRawHtml = '';
-    let foundModel = '';
+  function _populateModels(producerModel) {
+    const sel = document.getElementById('hrlModelSelect');
+    if (!sel) return;
+    if (!sel.options.length) {
+      sel.innerHTML = _REFEREE_MODELS
+        .map(([id, lbl]) => `<option value="${_esc(id)}">${_esc(lbl)}</option>`)
+        .join('');
+    }
+    const prod = String(producerModel || '').toLowerCase();
+    if (!prod) return;
+    if (prod.includes('gemini-4-neon') || prod.includes('gemini')) {
+      sel.value = 'anthropic/claude-sonnet-5.5';
+    } else if (prod.includes('claude')) {
+      sel.value = 'google/gemini-4-neon';
+    } else if (prod.includes('gpt-5')) {
+      sel.value = 'anthropic/claude-sonnet-5.5';
+    } else {
+      sel.value = 'google/gemini-4-neon';
+    }
+  }
+
+  function _updateLinkBadge() {
+    const badge = document.getElementById('hrlLinkBadge');
+    if (!badge) return;
+    if (_state.mode === 'current' && typeof _state.sourceMsgIdx === 'number' && _state.sourceSessionId) {
+      const mInfo = _state.sourceModel ? ` · النموذج المنتج: <code>${_esc(_state.sourceModel)}</code>` : '';
+      const citCount = (_state.sourceRawHtml.match(/class="[^"]*cit-src[^"]*"/gi) || []).length;
+      const citInfo = citCount ? ` · <strong>${citCount}</strong> إحالة مختومة جاهزة للفتح والتحقق` : '';
+      badge.style.display = 'inline-flex';
+      badge.innerHTML = `🔗 مرتبط تلقائيًا بهذا البحث${mInfo}${citInfo} — ستُرسَل الملاحظات المحددة رسميًا للاستدراك وإغلاق البحث`;
+    } else if (_state.mode === 'custom') {
+      badge.style.display = 'inline-flex';
+      badge.innerHTML = '✍️ وضع نقد المسودة الشخصية/الخارجية — ألصق نصك أدناه ليُحاكم أمام أمهات الشاملة';
+    } else {
+      badge.style.display = 'none';
+      badge.innerHTML = '';
+    }
+  }
+
+  function hrlSetSourceMode(mode) {
+    _state.mode = (mode === 'custom') ? 'custom' : 'current';
+    const curBtn = document.getElementById('hrlModeCurrentBtn');
+    const cusBtn = document.getElementById('hrlModeCustomBtn');
+    const cusBox = document.getElementById('hrlCustomDraftBox');
+    if (curBtn) curBtn.classList.toggle('is-active', _state.mode === 'current');
+    if (cusBtn) cusBtn.classList.toggle('is-active', _state.mode === 'custom');
+    if (cusBox) cusBox.style.display = (_state.mode === 'custom') ? 'flex' : 'none';
+    _updateLinkBadge();
+  }
+
+  function _updateTabBadge(data) {
+    const badge = document.getElementById('raTabHrlBadge');
+    if (!badge) return;
+    if (data && Array.isArray(data.actionable_items) && data.actionable_items.length) {
+      badge.textContent = `${data.actionable_items.length}`;
+    } else {
+      badge.textContent = '';
+    }
+  }
+
+  function _renderSavedResult(data) {
+    const resultWrap = document.getElementById('hrlResultWrap');
+    const resultBody = document.getElementById('hrlResultBody');
+    const resultMeta = document.getElementById('hrlResultMeta');
+    const emptyHint = document.getElementById('hrlEmptyHint');
+    const btn = document.getElementById('hrlRunBtn');
+    const statusEl = document.getElementById('hrlStatusText');
+    if (statusEl) statusEl.style.display = 'none';
+
+    if (!data || !data.report_markdown) {
+      _state.lastReportMd = '';
+      _state.lastMeta = null;
+      _state.actionableItems = [];
+      _state.selectedItemIds.clear();
+      if (resultWrap) resultWrap.style.display = 'none';
+      const cw = document.getElementById('hrlChecklistWrap');
+      if (cw) cw.style.display = 'none';
+      if (emptyHint) emptyHint.style.display = '';
+      if (btn) btn.textContent = '⚔️ بدء التحكيم القاسي';
+      _updateTabBadge(null);
+      return;
+    }
+
+    _state.lastReportMd = data.report_markdown || '';
+    _state.lastMeta = data;
+    if (btn) btn.textContent = '🔄 إعادة التحكيم القاسي';
+    if (emptyHint) emptyHint.style.display = 'none';
+    if (resultMeta) {
+      const draftCitN = Number(data.draft_citations_verified || 0);
+      const mcpRoundsN = Number(data.mcp_rounds || 0);
+      const modelUsed = _esc(data.model_used || '');
+      resultMeta.innerHTML =
+        `✅ فُحصت <strong>${draftCitN}</strong> صفحة من إحالات المسودة + <strong>${data.sources_checked || 0}</strong> شاهدًا إجمالًا`
+        + (mcpRoundsN ? ` · <strong>${mcpRoundsN}</strong> جولات MCP حيّة` : '')
+        + (modelUsed ? ` · المحكّم: <code>${modelUsed}</code>` : '')
+        + ` · <strong>${data.elapsed_sec || 0} ث</strong>`;
+    }
+    if (resultBody) {
+      resultBody.innerHTML = _renderMarkdownSafe(_state.lastReportMd);
+    }
+    if (resultWrap) resultWrap.style.display = 'block';
+    _renderChecklist(data.actionable_items || []);
+    _updateTabBadge(data);
+  }
+
+  // تُستدعى تلقائيًا من _raRenderAuditData في chat.js عند فتح لوحة تقرير وتدقيق البحث
+  function _raInitHarshRefereeTab(msg, audit) {
+    const sess = (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions) && typeof activeSessionId !== 'undefined')
+      ? chatSessions.find((s) => s && s.id === activeSessionId)
+      : null;
+    const msgIdx = (typeof _raState !== 'undefined' && typeof _raState.msgIdx === 'number') ? _raState.msgIdx : null;
+    const rawHtml = String((msg && (msg.content || msg.text)) || '');
+    const readable = _htmlToReadableText(rawHtml);
+
+    let topic = '';
+    if (sess && Array.isArray(sess.messages) && typeof msgIdx === 'number') {
+      for (let j = msgIdx - 1; j >= 0; j--) {
+        if (sess.messages[j] && sess.messages[j].role === 'user') {
+          topic = _htmlToReadableText(sess.messages[j].content || sess.messages[j].text || '').slice(0, 180);
+          break;
+        }
+      }
+      if (!topic && sess.title) topic = String(sess.title).slice(0, 180);
+    }
+
+    _state.sourceMsgIdx = msgIdx;
+    _state.sourceSessionId = sess ? sess.id : null;
+    _state.sourceRawHtml = rawHtml;
+    _state.sourceReadableText = readable;
+    _state.sourceTopic = topic;
+    _state.sourceModel = String((msg && msg.model) || '');
+
+    _populateModels(_state.sourceModel);
+    hrlSetSourceMode(readable.length >= 20 ? 'current' : 'custom');
+
+    const saved = (audit && audit.harsh_referee) || (msg && msg.harsh_referee) || null;
+    _renderSavedResult(saved);
+  }
+
+  // زر شريط الأدوات ⚔️ يفتح الآن لوحة تدقيق البحث مباشرةً على تبويب «⚔️ التحكيم القاسي أمام الشاملة»
+  function openHarshRefereeLab(prefillText) {
+    const hasCustomPrefill = (typeof prefillText === 'string' && prefillText.trim().length > 0);
+    let lastAssistantIdx = null;
     try {
-      // 1) المصدر الأدق: الجلسة النشطة في chatSessions
       if (typeof chatSessions !== 'undefined' && Array.isArray(chatSessions) && typeof activeSessionId !== 'undefined') {
         const sess = chatSessions.find((s) => s && s.id === activeSessionId);
         const msgs = (sess && Array.isArray(sess.messages)) ? sess.messages : [];
         for (let i = msgs.length - 1; i >= 0; i--) {
-          const m = msgs[i];
-          if (m && m.role === 'assistant') {
-            const rawContent = String(m.content || m.text || '');
-            const candidate = _htmlToReadableText(rawContent);
-            if (candidate.length >= 20) {
-              txt = candidate;
-              foundIdx = i;
-              foundSessId = sess.id;
-              foundRawHtml = rawContent;
-              foundModel = String(m.model || '');
-              for (let j = i - 1; j >= 0; j--) {
-                if (msgs[j] && msgs[j].role === 'user') {
-                  autoTopic = _htmlToReadableText(msgs[j].content || msgs[j].text || '').slice(0, 180);
-                  break;
-                }
-              }
-              break;
-            }
+          if (msgs[i] && msgs[i].role === 'assistant' && _htmlToReadableText(msgs[i].content || '').length >= 20) {
+            lastAssistantIdx = i;
+            break;
           }
-        }
-        if (!autoTopic && sess && sess.title) {
-          autoTopic = String(sess.title).slice(0, 180);
         }
       }
     } catch (e) {}
 
-    // 2) احتياطي من الـ DOM
-    if (!txt) {
-      try {
-        const bubbles = document.querySelectorAll('#chatMessagesContainer .message-bubble.assistant .message-content, .message-bubble.assistant .message-content, .chat-message.assistant .message-content');
-        for (let i = bubbles.length - 1; i >= 0; i--) {
-          const clone = bubbles[i].cloneNode(true);
-          clone.querySelectorAll('.chat-msg-actions-bar, button').forEach((n) => n.remove());
-          const cand = (clone.innerText || clone.textContent || '').trim();
-          if (cand.length >= 20) {
-            txt = cand;
-            foundRawHtml = bubbles[i].innerHTML || '';
-            break;
-          }
-        }
-      } catch (e) {}
-    }
-
-    if (!txt) {
-      if (typeof showToast === 'function') showToast('لا توجد إجابة حديثة في المحادثة الحالية.', 2500);
+    if (typeof lastAssistantIdx === 'number' && !hasCustomPrefill && typeof window.openResearchAuditDashboard === 'function') {
+      window.openResearchAuditDashboard(lastAssistantIdx, false, 'harsh_referee');
       return;
     }
-    ta.value = txt.slice(0, 42000);
-    _state.sourceMsgIdx = foundIdx;
-    _state.sourceSessionId = foundSessId;
-    _state.sourceRawHtml = foundRawHtml;
-    _state.sourceModel = foundModel;
-    _updateLinkBadge();
-    if (foundModel) {
-      _pickDifferentRefereeModel(foundModel);
-    }
 
-    const topicInp = document.getElementById('hrlTopicInput');
-    if (topicInp && !topicInp.value.trim() && autoTopic) {
-      topicInp.value = autoTopic;
+    // حالة فتح اللوحة لنقد مسودّة خارجية قبل وجود أي إجابة في المحادثة
+    const modal = document.getElementById('researchAuditModal');
+    const loading = document.getElementById('raLoadingBox');
+    const wrap = document.getElementById('raContentWrap');
+    if (modal) {
+      modal.style.display = 'flex';
+      if (loading) loading.style.display = 'none';
+      if (wrap) wrap.style.display = '';
+      if (typeof window.switchResearchAuditTab === 'function') {
+        window.switchResearchAuditTab('harsh_referee', true);
+      }
+      _populateModels('');
+      _state.sourceMsgIdx = lastAssistantIdx;
+      _state.sourceSessionId = (typeof activeSessionId !== 'undefined') ? activeSessionId : null;
+      _state.sourceRawHtml = '';
+      _state.sourceReadableText = '';
+      hrlSetSourceMode('custom');
+      const ta = document.getElementById('hrlDraftTextarea');
+      if (ta && hasCustomPrefill) ta.value = prefillText.trim();
+      setTimeout(() => { try { if (ta) ta.focus(); } catch (e) {} }, 60);
     }
-    if (typeof showToast === 'function') {
-      showToast('✅ تم جلب آخر إجابة وإحالاتها وربطها بدورة الاستدراك الرسمية.', 2800);
+  }
+
+  function closeHarshRefereeLab() {
+    if (typeof window.closeResearchAuditModal === 'function') {
+      window.closeResearchAuditModal();
+    } else {
+      const modal = document.getElementById('researchAuditModal');
+      if (modal) modal.style.display = 'none';
     }
+  }
+
+  function hrlClearDraft() {
+    const ta = document.getElementById('hrlDraftTextarea');
+    if (ta) ta.value = '';
+    const ti = document.getElementById('hrlTopicInput');
+    if (ti) ti.value = '';
+    _renderSavedResult(null);
   }
 
   function _updateSelectionSummary() {
     const cnt = _state.selectedItemIds.size;
+    const critExtra = (typeof document !== 'undefined')
+      ? document.querySelectorAll('.ra-crit-gov-check:checked').length
+      : 0;
+    const total = cnt + critExtra;
     const el = document.getElementById('hrlSelectedCount');
-    if (el) el.textContent = cnt ? `${cnt} ملاحظة محددة للاستدراك` : 'لم تُحدد ملاحظات بعد';
+    if (el) {
+      if (cnt && critExtra) {
+        el.textContent = `${cnt} من التحكيم القاسي + ${critExtra} من التعقب العلمي (${total} إجمالًا)`;
+      } else {
+        el.textContent = cnt ? `${cnt} ملاحظة محددة للاستدراك` : 'لم تُحدد ملاحظات بعد';
+      }
+    }
     const btn = document.getElementById('hrlOfficialAmendBtn');
     if (btn) {
-      btn.disabled = cnt === 0;
-      btn.textContent = cnt
-        ? `🧠 إرسال المحدّد (${cnt}) للاستدراك الرسمي إلى النموذج المنتج`
+      btn.disabled = total === 0;
+      btn.textContent = total
+        ? `🧠 إرسال المحدّد (${total}) للاستدراك الرسمي إلى النموذج المنتج`
         : '🧠 إرسال المحدّد للاستدراك الرسمي إلى النموذج المنتج';
     }
   }
@@ -390,7 +328,7 @@
       `;
     }).join('');
     body.innerHTML = html;
-    wrap.style.display = 'block';
+    wrap.style.display = 'flex';
     _updateSelectionSummary();
   }
 
@@ -415,7 +353,7 @@
     _updateSelectionSummary();
   }
 
-  function _collectSelectedDirectives() {
+  function _collectSelectedDirectives(includeCritiqueTab) {
     const out = [];
     for (let i = 0; i < _state.actionableItems.length; i++) {
       const it = _state.actionableItems[i];
@@ -424,20 +362,31 @@
         const cat = (_CAT_LABELS[it.category] || _CAT_LABELS.weakest_link).label;
         const t = String(it.title || '').trim();
         const d = String(it.directive || '').trim();
-        out.push(t && d && !d.startsWith(t) ? `[${cat}] ${t}: ${d}` : `[${cat}] ${d || t}`);
+        out.push(t && d && !d.startsWith(t) ? `[تحكيم قاسٍ · ${cat}] ${t}: ${d}` : `[تحكيم قاسٍ · ${cat}] ${d || t}`);
       }
+    }
+    if (includeCritiqueTab) {
+      document.querySelectorAll('.ra-crit-gov-check:checked').forEach((el) => {
+        const txt = String(el.getAttribute('data-crit-text') || '').trim();
+        if (txt) out.push(txt);
+      });
     }
     return out;
   }
 
   async function runHarshRefereeLab() {
     if (_state.busy) return;
-    const draft = (document.getElementById('hrlDraftTextarea')?.value || '').trim();
+    const isCurrent = (_state.mode === 'current' && _state.sourceReadableText.length >= 30);
+    const draft = isCurrent
+      ? _state.sourceReadableText.slice(0, 42000)
+      : (document.getElementById('hrlDraftTextarea')?.value || '').trim();
     if (draft.length < 30) {
-      if (typeof showToast === 'function') showToast('أدخل نص مسودة أو فكرة لا تقل عن 30 حرفًا.', 2800);
+      if (typeof showToast === 'function') showToast('أدخل نص مسودة لا يقل عن 30 حرفًا أو انتقل لوضع «تحكيم هذا البحث».', 2800);
       return;
     }
-    const topic = (document.getElementById('hrlTopicInput')?.value || '').trim();
+    const topic = isCurrent
+      ? (_state.sourceTopic || '')
+      : (document.getElementById('hrlTopicInput')?.value || '').trim();
     const discipline = document.getElementById('hrlDisciplineSelect')?.value || 'auto';
     const model = document.getElementById('hrlModelSelect')?.value || 'google/gemini-4-neon';
     const deathMaxVal = (document.getElementById('hrlDeathMaxInput')?.value || '').trim();
@@ -450,17 +399,19 @@
 
     const btn = document.getElementById('hrlRunBtn');
     const statusEl = document.getElementById('hrlStatusText');
-    const resultWrap = document.getElementById('hrlResultWrap');
-    const resultBody = document.getElementById('hrlResultBody');
-    const resultMeta = document.getElementById('hrlResultMeta');
     const checkWrap = document.getElementById('hrlChecklistWrap');
+    const emptyHint = document.getElementById('hrlEmptyHint');
 
     _state.busy = true;
-    if (btn) { btn.disabled = true; btn.textContent = '⏳ جارٍ فتح إحالات المسودة والتحكيم القاسي…'; }
-    if (statusEl) statusEl.textContent = enableLiveMcp
-      ? 'يفتح المغني صفحات إحالات المسودة في الشاملة (read_pages_batch) ويشغّل المحكّم القاسي بجولات MCP حيّة…'
-      : 'يفتح المغني صفحات إحالات المسودة في الشاملة ويجري المراحل الثلاث القاسية…';
+    if (btn) { btn.disabled = true; btn.textContent = '⏳ جارٍ فتح إحالات الشاملة والتحكيم…'; }
+    if (statusEl) {
+      statusEl.style.display = 'block';
+      statusEl.textContent = enableLiveMcp
+        ? '⚔️ يفتح المغني صفحات إحالات البحث في الشاملة (read_pages_batch) ويشغّل المحكّم القاسي بجولات MCP حيّة…'
+        : '⚔️ يفتح المغني صفحات إحالات البحث في الشاملة ويجري المراحل الثلاث القاسية…';
+    }
     if (checkWrap) checkWrap.style.display = 'none';
+    if (emptyHint) emptyHint.style.display = 'none';
 
     try {
       const resp = await fetch('/api/research/harsh-referee', {
@@ -468,7 +419,7 @@
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           draft_text: draft,
-          draft_html: _state.sourceRawHtml || '',
+          draft_html: isCurrent ? (_state.sourceRawHtml || '') : '',
           topic,
           discipline,
           model,
@@ -481,34 +432,36 @@
       if (!resp.ok || data.status !== 'ok') {
         throw new Error(data.detail || data.message || 'تعذر إتمام التحكيم القاسي');
       }
-      _state.lastReportMd = data.report_markdown || '';
-      _state.lastMeta = data;
-      if (resultMeta) {
-        const draftCitN = Number(data.draft_citations_verified || 0);
-        const mcpRoundsN = Number(data.mcp_rounds || 0);
-        const modelUsed = _esc(data.model_used || model);
-        resultMeta.innerHTML =
-          `✅ فُحصت <strong>${draftCitN}</strong> صفحة من إحالات المسودة + <strong>${data.sources_checked || 0}</strong> شاهدًا إجمالًا`
-          + (mcpRoundsN ? ` · <strong>${mcpRoundsN}</strong> جولات MCP حيّة` : '')
-          + ` · النموذج: <code>${modelUsed}</code> · <strong>${data.elapsed_sec || 0} ث</strong>`;
+
+      // حفظ التقرير داخل msg.research_audit.harsh_referee إذا كنا في وضع تحكيم هذا البحث
+      if (isCurrent && typeof _state.sourceMsgIdx === 'number' && typeof chatSessions !== 'undefined') {
+        const sess = chatSessions.find((s) => s && s.id === _state.sourceSessionId);
+        const msg = sess && sess.messages && sess.messages[_state.sourceMsgIdx];
+        if (msg) {
+          if (!msg.research_audit) msg.research_audit = {};
+          msg.research_audit.harsh_referee = data;
+          if (typeof saveChatSessions === 'function') saveChatSessions();
+        }
       }
-      if (resultBody) {
-        resultBody.innerHTML = _renderMarkdownSafe(_state.lastReportMd);
-      }
-      if (resultWrap) resultWrap.style.display = 'block';
-      _renderChecklist(data.actionable_items || []);
-      if (statusEl) statusEl.textContent = 'اكتمل تقرير المحكّم القاسي — اختر الملاحظات وأرسلها للاستدراك الرسمي.';
+
+      _renderSavedResult(data);
     } catch (err) {
-      if (statusEl) statusEl.textContent = '⚠️ ' + (err.message || err);
+      if (statusEl) {
+        statusEl.style.display = 'block';
+        statusEl.textContent = '⚠️ ' + (err.message || err);
+      }
       if (typeof showToast === 'function') showToast('⚠️ ' + (err.message || err), 3500);
     } finally {
       _state.busy = false;
-      if (btn) { btn.disabled = false; btn.textContent = '⚔️ ابدأ التحكيم القاسي أمام الشاملة'; }
+      if (btn) {
+        btn.disabled = false;
+        btn.textContent = _state.lastReportMd ? '🔄 إعادة التحكيم القاسي' : '⚔️ بدء التحكيم القاسي';
+      }
     }
   }
 
   async function hrlSendOfficialAmendment() {
-    const selected = _collectSelectedDirectives();
+    const selected = _collectSelectedDirectives(true);
     if (!selected.length) {
       if (typeof showToast === 'function') showToast('حدّد ملاحظة واحدة على الأقل قبل الإرسال للاستدراك.', 2800);
       return;
@@ -521,7 +474,6 @@
       return;
     }
 
-    // تحديد رقم الإجابة الأصلية المرتبطة للاستدراك و«إغلاق البحث»
     let parentIdx = (typeof _state.sourceMsgIdx === 'number' && _state.sourceSessionId === session.id)
       ? _state.sourceMsgIdx
       : undefined;
@@ -538,7 +490,7 @@
     const listTxt = selected.map((it, idx) => `${idx + 1}. ${it}`).join('\n');
     session.messages.push({
       role: 'user',
-      content: `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «مختبر نقد مسودّتك»:\n${listTxt}`,
+      content: `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحكيم القاسي أمام الشاملة»:\n${listTxt}`,
     });
     closeHarshRefereeLab();
     if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
@@ -565,12 +517,11 @@
   }
 
   function hrlSendReportToChat() {
-    const selected = _collectSelectedDirectives();
+    const selected = _collectSelectedDirectives(true);
     if (!selected.length && !_state.lastReportMd) return;
     const inp = document.getElementById('chatInputText');
     if (!inp) return;
 
-    // ربط الإرسال القادم بالإجابة الأصلية ليظهر زر «✅ إغلاق البحث» حتى عند التعديل اليدوي
     try {
       if (typeof _raState !== 'undefined' && typeof _state.sourceMsgIdx === 'number' && typeof activeSessionId !== 'undefined') {
         _raState.pendingAmendment = {
@@ -582,23 +533,23 @@
 
     if (selected.length) {
       const listTxt = selected.map((it, idx) => `${idx + 1}. ${it}`).join('\n');
-      inp.value = `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «مختبر نقد مسودّتك»:\n${listTxt}`;
+      inp.value = `🧠 استدراك ومعالجة (${selected.length}) ملاحظة مختارة من «التحكيم القاسي أمام الشاملة»:\n${listTxt}`;
     } else {
-      inp.value = '🧠 استدراك ومعالجة ملاحظات «مختبر نقد مسودّتك»:\n\n' + _state.lastReportMd;
+      inp.value = '🧠 استدراك ومعالجة ملاحظات «التحكيم القاسي أمام الشاملة»:\n\n' + _state.lastReportMd;
     }
     inp.dispatchEvent(new Event('input', { bubbles: true }));
     closeHarshRefereeLab();
     inp.focus();
     if (typeof showToast === 'function') {
-      showToast('تم إدراج الملاحظات بصيغة الاستدراك — يمكنك تعديلها ثم إرسالها وسيظهر زر «✅ إغلاق البحث» في الجواب.', 3500);
+      showToast('تم إدراج الملاحظات بصيغة الاستدراك — بعد الإرسال سيظهر زر «✅ إغلاق البحث» في الجواب.', 3500);
     }
   }
 
+  window._raInitHarshRefereeTab = _raInitHarshRefereeTab;
   window.openHarshRefereeLab = openHarshRefereeLab;
   window.closeHarshRefereeLab = closeHarshRefereeLab;
-  window.hrlUnlinkSource = hrlUnlinkSource;
+  window.hrlSetSourceMode = hrlSetSourceMode;
   window.hrlClearDraft = hrlClearDraft;
-  window.hrlPullLastAssistantReply = hrlPullLastAssistantReply;
   window.hrlToggleItem = hrlToggleItem;
   window.hrlToggleAllItems = hrlToggleAllItems;
   window.runHarshRefereeLab = runHarshRefereeLab;

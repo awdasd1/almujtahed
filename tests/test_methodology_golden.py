@@ -5026,9 +5026,10 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertEqual(len(fallback_items), 1)
         self.assertEqual(fallback_items[0]["category"], "source_error")
 
-        # 3) فحص الواجهة في harsh_referee_lab.js
+        # 3) فحص الدمج داخل لوحة تدقيق البحث بعد «التعقب العلمي المحكّم» وإلغاء النافذة المكررة
         root = Path(srv.__file__).resolve().parent
         hrl_js = (root / "static" / "js" / "harsh_referee_lab.js").read_text(encoding="utf-8")
+        idx_html = (root / "templates" / "index.html").read_text(encoding="utf-8")
         for sym in (
             "hrlModelSelect",
             "hrlLiveMcpToggle",
@@ -5038,8 +5039,16 @@ class McpSearchUpgradeTests(unittest.TestCase):
             "audit_items: selected",
             "amendmentParentIdx",
             "draft_html:",
+            "_raInitHarshRefereeTab",
         ):
             self.assertIn(sym, hrl_js, f"ينقص رمز الترقية {sym} في harsh_referee_lab.js")
+        self.assertNotIn("harshRefereeLabModal", hrl_js, "يجب إلغاء النافذة العائمة المكررة بعد الدمج في researchAuditModal")
+        i_crit = idx_html.find('data-ra-tab="critique"')
+        i_hrl = idx_html.find('data-ra-tab="harsh_referee"')
+        i_cc = idx_html.find('data-ra-tab="critical_compare"')
+        self.assertGreater(i_hrl, i_crit, "يجب أن يأتي تبويب التحكيم القاسي مباشرةً بعد التعقب العلمي المحكّم")
+        self.assertLess(i_hrl, i_cc, "يجب أن يسبق تبويب التحكيم القاسي تبويب المقارنة النقدية")
+        self.assertIn('data-ra-panel="harsh_referee"', idx_html)
 
 
 if __name__ == "__main__":
