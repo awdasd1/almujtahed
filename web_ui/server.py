@@ -29735,6 +29735,8 @@ def _verify_and_repair_footnote_context(
     stats = {"checked": 0, "shifted_fixed": 0, "reassigned": 0, "mismatches": 0}
     if not text_html or 'id="fn' not in text_html or "cit-src" not in text_html:
         return text_html, stats
+    # نزع أي وسم data-verify="mismatch" موروث من نسخ سابقة قبل إعادة الفحص الحتمي من الصفر (v1.15.43)
+    text_html = re.sub(r'\s+data-verify="mismatch"', "", text_html)
 
     _ar_d = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
     _en_d = str.maketrans("٠١٢٣٤٥٦٧٨٩", "0123456789")
@@ -29907,6 +29909,11 @@ def _verify_and_repair_footnote_context(
                 stats["checked"] += 1
                 ch, _ = _score(info["body_norm"], c_toks)
                 if ch == 0:
+                    # إن كانت الجملة مجرد جملة عزو/إحالة قصيرة عقب بيت شعر أو شاهد في الفقرة السابقة مباشرة
+                    # (مثل: «وقد استشهد به الشيباني وابن طباطبا والجوهري»)، نفحص سياق النافذة السابقة (tail_seg) (v1.15.43)
+                    _seg_toks = _toks(tail_seg)
+                    if len(_seg_toks) > len(c_toks) and _score(info["body_norm"], _seg_toks)[0] >= 2:
+                        continue
                     _adj_hit = False
                     pg_en0 = info["page"].translate(_en_d)
                     if pg_en0.isdigit():
@@ -30433,14 +30440,41 @@ def _build_research_audit(
     _want_takhrij_audit = any(str(x).strip() in ("takhrij_grading", "takhrij", "hadith") for x in (aux_sciences or []))
 
     # 3) تغطية العزو المصدري للفقرات التحليلية (كشف الشرح المرسل غير المعلوم أهو منقول أم توليد)
+    # مع استثناء الفقرات التنظيمية المحضة (المقدمة/المنهج/الاحترازات/الخاتمة والنتائج، وما صرّح فيه أنه استنتاج الباحث) (v1.15.43)
     substantive_paragraphs = 0
     uncited_paragraphs = 0
-    for _pm_a in re.finditer(r"<p\b[^>]*>([\s\S]*?)</p>", body_html, re.I):
+    _in_non_cited_section = False
+    _intro_conc_heading_re = re.compile(
+        r"(?:الخاتمة|خاتمة\s+البحث|نتائج\s+البحث|أهم\s+النتائج|الخلاصة\s+الجامعة|الخلاصة\s+النهائية|"
+        r"مقدمة\s+البحث|تمهيد\s+منهجي|خطة\s+البحث|منهج\s+البحث|الاحترازات\s+المنهجية|حدود\s+البحث)"
+    )
+    _body_heading_re = re.compile(
+        r"^(?:المبحث|المسألة|الفصل|المطلب|الفرع|المحور|أولًا|أولا|ثانيًا|ثانيا|ثالثًا|ثالثا|رابعًا|رابعا|خامسًا|خامسا|سادسًا|سادسا|سابعًا|سابعا|ثامنًا|ثامنا)"
+    )
+    for _pm_a in re.finditer(r"<(?:p|h[1-6])\b[^>]*>([\s\S]*?)</(?:p|h[1-6])>", body_html, re.I):
         _p_raw = _pm_a.group(1)
         _p_txt = re.sub(r"\s+", " ", html.unescape(re.sub(r"<[^>]+>", " ", _p_raw))).strip()
-        if not _p_txt or len(_p_txt.split()) < 35:
+        if not _p_txt:
             continue
-        if re.match(r"^(?:الخلاصة|خاتمة|الخاتمة|ملخص|فالجواب المختصر)\s*[:：]", _p_txt):
+        _words_cnt = len(_p_txt.split())
+        # رصد العناوين القصيرة لتحديد الدخول في الخاتمة/المنهج أو الخروج منها لمباحث التحقيق
+        if _words_cnt <= 16 and (re.search(r"<(?:b|strong)\b", _p_raw, re.I) or _pm_a.group(0).lower().startswith("<h")):
+            if _intro_conc_heading_re.search(_p_txt):
+                _in_non_cited_section = True
+            elif _body_heading_re.search(_p_txt):
+                _in_non_cited_section = False
+            continue
+        if _words_cnt < 35:
+            continue
+        if _in_non_cited_section:
+            continue
+        if re.match(
+            r"^(?:الخلاصة|خاتمة|الخاتمة|ملخص|فالجواب المختصر|الاحتراز\s+(?:الأول|الثاني|الثالث)|"
+            r"في\s+(?:الثبوت|المسألة\s+(?:الأولى|الثانية|الثالثة|الرابعة|الخامسة)|البلاغة|الخاتمة))\s*[:：]",
+            _p_txt,
+        ):
+            continue
+        if re.search(r"(?:من\s+استنتاج\s+الباحث|توفيق\s+من\s+الباحث|من\s+جمع\s+الباحث|من\s+ترجيح\s+الباحث)", _p_txt):
             continue
         substantive_paragraphs += 1
         _has_cite = bool(
@@ -30540,10 +30574,12 @@ def _build_research_audit(
     pdf_score = pdf_pct if total_stamps else 0
 
     eff_score = 92
-    _is_consolidate_round = any("إغلاق البحث" in str(t) for t in first_round_tools)
+    _is_consolidate_round = any(("إغلاق البحث" in str(t) or "دمج البحثين" in str(t)) for t in first_round_tools)
     _is_unified_mcp = any("محرك MCP الموحد" in str(s) for s in (stages or []))
     if _is_consolidate_round:
-        eff_score = 96 if (not duration_sec or duration_sec <= 150) else 90
+        _is_dual_merge = any("دمج البحثين" in str(t) for t in first_round_tools)
+        _time_budget = 360 if _is_dual_merge else 150
+        eff_score = 96 if (not duration_sec or duration_sec <= _time_budget) else 90
         eff_score -= min(25, tool_errors * 12)
         eff_score = max(10, min(100, round(eff_score)))
     elif _is_unified_mcp and rounds_count > 0:
@@ -32589,6 +32625,7 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
         "   - اكتب المتن مباشرةً بـ HTML نظيف: عناوين المباحث بـ `<p><b>أولًا: ...</b></p>`، والفقرات بـ `<p style=\"text-indent:30px\">...</p>`.\n"
         "   - لا تكتب أي مقدمات إجرائية مثل «تم دمج البحثين» أو «بناءً على التوصية» — ابدأ مباشرةً بالبحث المحكم.\n"
         "   - ضع أرقام الحواشي في المتن متسلسلةً من `(١)` هكذا `<sup><small>(١)</small></sup>`، "
+        "واحرص على عزو كل فقرة تحليلية أو نقليّة بحاشية موثّقة من خزان البحثين دون ترك فقرات تحليلية طويلة عارية من الإحالة، "
         "واجمع جميع الحواشي الموحّدة والمرقّمة بالتسلسل في الذيل بعد `<hr>` داخل `<ol>` بصيغة `<li id=\"fn1\"><sup><small>(١)</small></sup> ...</li>` دون أي وسوم `cit-src` (فبوابة التوثيق ستختمها آليًا).\n"
         "   - احرص على إتمام آخر حاشية وإغلاق `</ol>` بالكامل دون بتر."
     )
@@ -33792,7 +33829,7 @@ def _restore_source_cit_stamps(
     ]
     for src_html in sources:
         for m in re.finditer(r'<span\b[^>]*class="[^"]*cit-src[^"]*"([^>]*)>([\s\S]*?)</span>', src_html, flags=re.I):
-            attrs = m.group(1) or ""
+            attrs = re.sub(r'\s*data-verify="[^"]*"', "", m.group(1) or "")
             inner = re.sub(r"<[^>]+>", "", m.group(2) or "").strip()
             bm = re.search(r'data-book="([^"]*)"', attrs)
             bidm = re.search(r'data-book-id="([^"]*)"', attrs)
