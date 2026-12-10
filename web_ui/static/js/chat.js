@@ -1007,21 +1007,129 @@ document.addEventListener('change', (event) => {
   }
 });
 
+let _chatHistoryFilterQuery = '';
+
+function _normChatFilterText(s) {
+  return String(s || '')
+    .replace(/[\u064B-\u065F\u0670\u0640]/g, '')
+    .replace(/[أإآٱ]/g, 'ا')
+    .replace(/ة/g, 'ه')
+    .replace(/ى/g, 'ي')
+    .toLowerCase()
+    .trim();
+}
+
+function _isGenericResearchHeading(rawTitle) {
+  const t = String(rawTitle || '').replace(/<[^>]+>/g, '').replace(/[*_`#]/g, '').replace(/\s+/g, ' ').trim();
+  if (!t || t.length < 4) return true;
+  if (/^(?:محادثة تراثية جديدة|محادثة جديدة|المقدمة|التمهيد|الخاتمة|النتيجة|الخلاصة|الإجابة|الجواب|بحث|دراسة|الفقه|أصول الفقه|العقيدة|الحديث|التفسير|اللغة العربية|الأدب|التاريخ|السيرة|التراجم|النحو|البلاغة|علوم القرآن|مصطلح الحديث)$/.test(t)) {
+    return true;
+  }
+  if (/^(?:[٠-٩0-9]+\s*[.\-–—)\]]|أولًا|أولا|ثانيًا|ثانيا|ثالثًا|ثالثا|رابعًا|رابعا|خامسًا|خامسا|القسم الأول|القسم الثاني|المبحث الأول|الفصل الأول|المحور الأول|المطلب الأول|تمهيد|مقدمة|الإطار المنهجي|البناء المنهجي|تحرير محل|تحرير المسألة|تحرير صيغة|سياق الرحلة|المسار والمراكز|بيان المراد|توثيق النص)(?:\s|[:：\-–—]|$)/.test(t)) {
+    return true;
+  }
+  return false;
+}
+
+function _extractUserTopicTitle(session) {
+  const msgs = (session && Array.isArray(session.messages)) ? session.messages : [];
+  const firstUser = msgs.find((m) => m && m.role === 'user' && String(m.content || '').trim() && !String(m.content).trim().startsWith('🔒 أقفل جلسة المناقشة'));
+  if (!firstUser) return '';
+  let txt = String(firstUser.content || '')
+    .replace(/📁\s*\[ملف مرفق[\s\S]*?\]/g, ' ')
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/[*_`#>]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!txt) return '';
+  if (txt.length > 72) {
+    const cut = txt.slice(0, 72);
+    const sp = cut.lastIndexOf(' ');
+    txt = (sp > 40 ? cut.slice(0, sp) : cut) + '…';
+  }
+  return txt;
+}
+
+function resolveChatDisplayTitle(session) {
+  if (!session) return 'محادثة جديدة';
+  const stored = String(session.title || '').trim();
+  const storedIsGeneric = _isGenericResearchHeading(stored);
+
+  // إن كان للعنوان المخزّن موضوع واضح غير عام وليس مسودة مؤقتة من أول 35 حرفًا
+  if (stored && !storedIsGeneric && !session.titleAuto) return stored;
+
+  // 1) استخراج عنوان البحث الحقيقي (<h1> أو # عنوان رئيسي غير هيكلي) من أول إجابة رئيسة
+  const msgs = Array.isArray(session.messages) ? session.messages : [];
+  const firstMainAsst = msgs.find((m) => m && m.role === 'assistant'
+    && !m.selection_research && m.stage !== 'discussion' && m.stage !== 'final'
+    && String(m.content || '').trim() && !String(m.content).startsWith('⚠️ تعذر'));
+  if (firstMainAsst) {
+    const draftTitle = extractDraftTitle(firstMainAsst.content);
+    if (draftTitle && !_isGenericResearchHeading(draftTitle)) {
+      return draftTitle;
+    }
+  }
+
+  // إن كان العنوان المخزّن واضحًا (حتى لو وُسم titleAuto سابقًا) نبقيه
+  if (stored && !storedIsGeneric) return stored;
+
+  // 2) موضوع سؤال الباحث الأول (واضح ومباشر للباحث)
+  const userTopic = _extractUserTopicTitle(session);
+  if (userTopic) return userTopic;
+
+  return stored || 'محادثة تراثية جديدة';
+}
+
+function filterChatHistorySidebar(query) {
+  _chatHistoryFilterQuery = String(query || '');
+  const clearBtn = document.getElementById('chatHistoryFilterClear');
+  if (clearBtn) clearBtn.style.display = _chatHistoryFilterQuery.trim() ? 'inline-block' : 'none';
+  renderChatHistorySidebar();
+}
+
+function clearChatHistoryFilter() {
+  _chatHistoryFilterQuery = '';
+  const inp = document.getElementById('chatHistoryFilterInput');
+  if (inp) { inp.value = ''; inp.focus(); }
+  const clearBtn = document.getElementById('chatHistoryFilterClear');
+  if (clearBtn) clearBtn.style.display = 'none';
+  renderChatHistorySidebar();
+}
+
 // عرض قائمة المحادثات في الشريط الجانبي
 function renderChatHistorySidebar() {
   const container = document.getElementById('chatHistoryList');
   const countBadge = document.getElementById('chatSessionsCountBadge');
-  if (countBadge) countBadge.textContent = chatSessions.length;
+  const qNorm = _normChatFilterText(_chatHistoryFilterQuery);
+
+  const visibleSessions = qNorm
+    ? chatSessions.filter((sess) => {
+        const displayTitle = resolveChatDisplayTitle(sess);
+        const userTopic = _extractUserTopicTitle(sess);
+        const hay = _normChatFilterText(`${displayTitle} ${sess.title || ''} ${userTopic}`);
+        return hay.includes(qNorm);
+      })
+    : chatSessions;
+
+  if (countBadge) {
+    countBadge.textContent = qNorm ? `${visibleSessions.length}/${chatSessions.length}` : String(chatSessions.length);
+  }
 
   if (!container) return;
 
-  container.innerHTML = chatSessions.map(sess => {
+  if (!visibleSessions.length && qNorm) {
+    container.innerHTML = `<div class="chat-history-empty-filter">لا توجد محادثة مطابقة لـ «${escapeHtml(_chatHistoryFilterQuery.trim())}»</div>`;
+    return;
+  }
+
+  container.innerHTML = visibleSessions.map(sess => {
     const isActive = sess.id === activeSessionId;
+    const displayTitle = resolveChatDisplayTitle(sess);
     return `
-      <div class="history-item ${isActive ? 'active' : ''}" onclick="selectChatSession('${sess.id}')" title="${escapeHtml(sess.title)}">
-        <span style="overflow: hidden; text-overflow: ellipsis;">${escapeHtml(sess.title)}</span>
+      <div class="history-item ${isActive ? 'active' : ''}" onclick="selectChatSession('${sess.id}')" title="${escapeHtml(displayTitle)}">
+        <span style="overflow: hidden; text-overflow: ellipsis;">${escapeHtml(displayTitle)}</span>
         <span class="history-item-actions">
-          <button type="button" class="history-share-btn" data-share-kind="chat" data-share-id="${escapeHtml(sess.id)}" data-share-label="${escapeHtml(sess.title)}" title="مشاركة">
+          <button type="button" class="history-share-btn" data-share-kind="chat" data-share-id="${escapeHtml(sess.id)}" data-share-label="${escapeHtml(displayTitle)}" title="مشاركة">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="m8.6 13.5 6.8 4M15.4 6.5l-6.8 4"/></svg>
           </button>
           <button onclick="deleteChatSession(event, '${sess.id}')" style="background: transparent; border: none; color: var(--text-light); cursor: pointer; padding: 2px 4px;" title="حذف">
@@ -4300,21 +4408,51 @@ async function sendChatMessage() {
 // دورة توليد الإجابة وإرسال الطلب للنموذج أو الوكلاء (مشتركة مع إعادة التوليد)
 // =============================================================================
 /* عنوان المسودة: أول إجابة رئيسة تمنح المحادثة والبحث عنوانًا
-   مختصرًا مشتقًا من عنوان الإجابة نفسها لا من نص السؤال */
+   واضحًا مشتقًا من عنوان البحث (<h1> أو #) متجاوزًا العناوين الهيكلية العامة */
 function extractDraftTitle(content) {
-  const head = String(content || '').slice(0, 1200);
-  let title = '';
-  const hm = head.match(/#{1,3}\s+([^\n<]{4,100})/) || head.match(/<h[1-3][^>]*>\s*([^<]{4,100}?)\s*<\/h[1-3]>/i);
-  if (hm) title = hm[1];
-  if (!title) {
-    const line = head.split(/\n+/).map((s) => s.replace(/<[^>]+>/g, '').trim())
-      .find((s) => s.length >= 4 && s.length <= 90 && !/^[#>\-*]/.test(s) && !s.endsWith('؟') && !/[.:؛،]$/.test(s));
-    if (line) title = line;
+  const head = String(content || '').slice(0, 1800);
+  const cleanTitle = (raw) => {
+    let t = String(raw || '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/[*_`#]/g, '')
+      .replace(/\s+/g, ' ')
+      .replace(/[؟?.:：،؛—\-]+$/, '')
+      .trim();
+    if (!t || t.length < 4 || t.endsWith('؟')) return '';
+    if (_isGenericResearchHeading(t)) return '';
+    if (t.length > 78) {
+      const cut = t.slice(0, 78);
+      const sp = cut.lastIndexOf(' ');
+      t = (sp > 42 ? cut.slice(0, sp) : cut) + '…';
+    }
+    return t;
+  };
+
+  // 1) أولوية قصوى لعنوان البحث الرئيسي (<h1> أو #) مهما كان طوله
+  const h1Match = head.match(/<h1[^>]*>([\s\S]{4,280}?)<\/h1>/i) || head.match(/^#\s+([^\n<]{4,240})/m);
+  if (h1Match) {
+    const t1 = cleanTitle(h1Match[1]);
+    if (t1) return t1;
   }
-  title = String(title || '').replace(/<[^>]+>/g, '').replace(/[*_`#]/g, '').replace(/\s+/g, ' ').replace(/[؟?.:：،؛]+$/, '').trim();
-  if (!title || title.length < 4 || title.endsWith('؟')) return '';
-  if (/^(المقدمة|التمهيد|الخاتمة|النتيجة|الخلاصة|الإجابة|الجواب|بحث|دراسة)$/.test(title)) return '';
-  return title.slice(0, 60);
+
+  // 2) عناوين فرعية <h2>/<h3> أو ##/### بشرط ألا تكون عناوين هيكلية عامة (أولًا: تحرير محل النزاع...)
+  const subMatches = [
+    ...head.matchAll(/<h[2-3][^>]*>([\s\S]{4,200}?)<\/h[2-3]>/gi),
+    ...head.matchAll(/^#{2,3}\s+([^\n<]{4,200})/gm),
+  ];
+  for (const m of subMatches) {
+    const ts = cleanTitle(m[1]);
+    if (ts) return ts;
+  }
+
+  // 3) أول سطر دال غير هيكلي (فقط إن لم يبدأ النص بعنوان هيكلي عام مثل «أولًا:» أو فقرة طويلة)
+  const lines = head.split(/\n+/).map((s) => s.replace(/<[^>]+>/g, '').trim()).filter(Boolean);
+  const firstLine = lines[0] || '';
+  if (firstLine && !_isGenericResearchHeading(firstLine) && firstLine.length >= 6 && firstLine.length <= 120 && !/^[#>\-*]/.test(firstLine) && !firstLine.endsWith('؟') && !/[.:؛،]$/.test(firstLine)) {
+    const tl = cleanTitle(firstLine);
+    if (tl) return tl;
+  }
+  return '';
 }
 
 function applyDraftTitle(session, message) {
@@ -4326,12 +4464,13 @@ function applyDraftTitle(session, message) {
   if (hasMainBefore) return;
   const firstUser = (session.messages || []).find((m) => m && m.role === 'user');
   const autoLike = session.titleAuto || session.titleDerived || !session.title
-    || ['محادثة تراثية جديدة', 'محادثة جديدة'].includes(session.title)
+    || _isGenericResearchHeading(session.title)
     || (firstUser && session.title === String(firstUser.content || '').slice(0, 35));
   if (!autoLike) return;
-  const title = extractDraftTitle(message.content);
+  const title = extractDraftTitle(message.content) || _extractUserTopicTitle(session);
   if (!title) return;
   session.title = title;
+  session.titleAuto = false;
   session.titleDerived = true;
   if (typeof renderChatHistorySidebar === 'function') renderChatHistorySidebar();
 }
@@ -7400,10 +7539,10 @@ window._webRefArrows = _webRefArrows;
 function _classScholarQuotes(html) {
   return String(html || '').replace(/<blockquote>([\s\S]*?)<\/blockquote>/g, (m, inner) => {
     const txt = inner.replace(/<[^>]+>/g, ' ');
-    let kind = 'saying', label = 'من كلام العلماء';
-    if (/﴿|قال الله|قوله تعالى|قال تعالى|يقول الله/.test(txt)) { kind = 'quran'; label = 'آية كريمة'; }
-    else if (/رسول الله|ﷺ|صلى الله عليه وسلم|قال النبي/.test(txt)) { kind = 'hadith'; label = 'حديث شريف'; }
-    return `<blockquote class="scholar-quote scholar-quote-${kind}"><span class="scholar-quote-label">${label}</span>${inner}</blockquote>`;
+    let kind = 'saying';
+    if (/﴿|قال الله|قوله تعالى|قال تعالى|يقول الله/.test(txt)) { kind = 'quran'; }
+    else if (/رسول الله|ﷺ|صلى الله عليه وسلم|قال النبي/.test(txt)) { kind = 'hadith'; }
+    return `<blockquote class="scholar-quote scholar-quote-${kind}">${inner}</blockquote>`;
   });
 }
 

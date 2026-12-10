@@ -1989,10 +1989,7 @@ function applyChatPrintTypography() {
       ${paint(s.printQuoteColor)}
     }
     ${scope} .scholar-quote-label {
-      font-family: var(--font-app) !important;
-      font-size: 11px !important;
-      font-weight: 800 !important;
-      color: #fff !important;
+      display: none !important;
     }
     ${scope} a.chat-fn-ref,
     ${scope} a.chat-fn-back {

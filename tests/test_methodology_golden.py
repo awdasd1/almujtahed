@@ -5149,6 +5149,15 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("function _ltRenderModelsBarChart", chat_js)
         self.assertIn("_LT_MODEL_COLORS", chat_js)
 
+        # 10) التحقق من عناوين البحوث وفلترة سجل المحادثات وإزالة شارات الاقتباس (v1.15.77)
+        self.assertIn('id="chatHistoryFilterInput"', idx_html)
+        self.assertIn("function resolveChatDisplayTitle", chat_js)
+        self.assertIn("function filterChatHistorySidebar", chat_js)
+        self.assertNotIn("من كلام العلماء", chat_js)
+        self.assertNotIn("حديث شريف", chat_js)
+        self.assertNotIn("آية كريمة", chat_js)
+        self.assertNotIn("scholar-quote-label\">", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()
