@@ -3585,6 +3585,109 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
+            "name": "madhhab_consensus_matrix",
+            "description": "ALMOGHNI COMPARATIVE FIQH & MADHHAB CHRONOLOGICAL MATRIX (مصفوفة الأقوال الفقهية المقارنة عبر السلف والمذاهب الأربعة والظاهرية) — START HERE for any comparative fiqh or nawazil question! Sweeps 6 fiqh canons IN PARALLEL ordered chronologically by jurist death year (oldest first — death_hijri ASC): (1) Salaf, Athar & Early Khilaf/Ijma', (2) Hanafi, (3) Maliki, (4) Shafi'i, (5) Hanbali, and (6) Comparative Fiqh, General Fiqh & Fatawa.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue": {"type": "string", "description": "عنوان المسألة الفقهية أو عبارتها التراثية المحورية (مثل: 'بيع العينة' أو 'إجارة العين لمن باعها')"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: ألفاظ تراثية أو فروع مصاحبة للمسألة لتوسيع التغطية داخل المذاهب"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية للمؤلفين"},
+                    "limit_per_madhhab": {"type": "integer", "description": "عدد الشواهد لكل محور مذهبي (الافتراضي 5، الأقصى 12)"}
+                },
+                "required": ["issue"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "ayah_sciences_panorama",
+            "description": "ALMOGHNI INTERDISCIPLINARY AYAH 7-SCIENCE PANORAMA (بانوراما الآية القرآنية العابرة للعلوم السبعة) — Sweeps a Quranic ayah across ALL 7 Islamic disciplines IN PARALLEL ordered chronologically by author death year (oldest first — death_hijri ASC): (1) Tafsir & Quranic Sciences, (2) Qira'at, Grammar & Rhetoric, (3) Ahkam al-Quran & Comparative Fiqh, (4) Aqidah & Kalam, (5) Usul al-Fiqh & Qawa'id, (6) Hadith & Sira, (7) Lexicons & Classical Literature. Pass `surah`+`ayah` and/or `ayah_text`.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "surah": {"type": "integer", "description": "رقم السورة (1..114) إن عُرف"},
+                    "ayah": {"type": "integer", "description": "رقم الآية إن عُرف"},
+                    "ayah_text": {"type": "string", "description": "مقطع مميز من نص الآية (يُستخلص تلقائيًا إذا مُرّر surah وayah)"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: مفردات محورية في الآية لتتبع استشهاد العلماء بها"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit_per_axis": {"type": "integer", "description": "عدد الشواهد لكل محور علمي (الافتراضي 5، الأقصى 12)"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "aqidah_trajectory_map",
+            "description": "ALMOGHNI AQIDAH & SECTS CHRONOLOGICAL TRAJECTORY MAP (خريطة المسألة العقدية وتطورها التاريخي عبر السلف والفرق) — Sweeps a theological/creedal issue across 4 tracks IN PARALLEL ordered chronologically (oldest author first — death_hijri ASC): (1) Early Salaf Musnad Creed Books (السنة، الشريعة، التوحيد، الإبانة، اللالكائي، الدارمي), (2) Sunni Theological Works, (3) Sects, Maqalat & Refutations (مقالات الإسلاميين، الملل والنحل، الفصل، درء التعارض، منهاج السنة), (4) Quranic & Hadith Creedal Anchors.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "issue": {"type": "string", "description": "المسألة العقدية أو المصطلح الكلامي (مثل: 'خلق أفعال العباد' أو 'الاستواء على العرش' أو 'رؤية الله')"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: مصطلحات عقدية أو أسماء فرق مرتبطة بالمسألة"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit_per_axis": {"type": "integer", "description": "عدد الشواهد لكل محور (الافتراضي 6، الأقصى 12)"}
+                },
+                "required": ["issue"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "usul_furu_bridge",
+            "description": "ALMOGHNI USUL, QAWA'ID & APPLIED FURU' BRIDGE (جسر الأصل والفرع بين مدارس الأصول والتفريعات الفقهية) — Compares a legal-theory principle (أصل أصولي) or legal maxim (قاعدة فقهية/مقصدية) IN PARALLEL across 4 chronologically ordered tracks (oldest first — death_hijri ASC): (1) Mutakallimin / Jumhur Usul School, (2) Hanafi Fuqaha Usul School, (3) Qawa'id, Furuq & Maqasid Works, and (4) Applied Fiqh Branches (تخريج الفروع على الأصول).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "principle": {"type": "string", "description": "الأصل الأصولي أو القاعدة الفقهية أو المقصد الشرعي (مثل: 'مفهوم المخالفة' أو 'المشقة تجلب التيسير' أو 'سد الذرائع')"},
+                    "keywords": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: صيغ بديلة أو فروع فقهية متفرعة عن الأصل"
+                    },
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية"},
+                    "limit_per_axis": {"type": "integer", "description": "عدد الشواهد لكل محور (الافتراضي 5، الأقصى 12)"}
+                },
+                "required": ["principle"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "annals_event_triangulator",
+            "description": "ALMOGHNI HISTORICAL ANNALS, TABAQAT & GEOGRAPHY TRIANGULATOR (مثلث التثبت الحولي والتاريخي والجغرافي) — Triangulates any historical event, Hijri year chronicle, or biographical figure IN PARALLEL ordered strictly by historian death year (oldest/contemporary eyewitness first — death_hijri ASC) across: (1) Chronological Annals (الطبري، المنتظم، الكامل، البداية والنهاية، تاريخ الإسلام، السلوك), (2) Sira & Genealogy, (3) Tabaqat & Biographies, (4) Historical Geography & Topography (معجم البلدان، مراصد الاطلاع، الخطط).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "الواقعة التاريخية أو اسم العَلَم أو القضية (مثل: 'سقوط بغداد' أو 'معركة حطين' أو 'بناء القيروان')"},
+                    "hijri_year": {"type": "integer", "description": "اختياري: السنة الهجرية للحادثة لتضييق المطابقة داخل الحوليات (مثل 656)"},
+                    "place": {"type": "string", "description": "اختياري: اسم البلد أو الموضع الجغرافي المرتبط بالواقعة"},
+                    "death_max": {"type": "integer", "description": "اختياري: أقصى سنة وفاة هجرية للمؤرخين"},
+                    "limit_per_axis": {"type": "integer", "description": "عدد الشواهد لكل محور (الافتراضي 6، الأقصى 12)"}
+                },
+                "required": ["query"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "hadith_dossier",
             "description": "DOSSIER OF ONE OR MULTIPLE HADITHS (ملف الحديث والتخريج المفرد والدفعي) — START HERE before citing, grading, or attributing ANY hadith, whether asked directly OR used as evidence inside a fiqh/creed answer. Pass `text` for one hadith OR `texts: [\"...\", \"...\"]` (up to 6 hadiths) to verify ALL proof hadiths IN PARALLEL in ONE call! NEVER quote a hadith from memory or secondhand from fiqh books: searches الصحيحان والسنن first and returns identity + verbatim primary_sources texts, numbers, citation_markdown links, and gradings.",
             "parameters": {
@@ -5866,7 +5969,7 @@ def _almoghni_ensure_book_caches() -> None:
             cat = str(r[4] or "").strip()
             dh = r[3]
             try:
-                dh_int = int(dh) if dh is not None and int(dh) > 0 else None
+                dh_int = int(dh) if dh is not None and 0 < int(dh) < 2000 else None
             except Exception:
                 dh_int = None
             _ALMOGHNI_BOOK_META_CACHE[bid] = {
@@ -6526,6 +6629,455 @@ def hadith_isnad_compass(hadith_text: str = "", narrator_name: str = "",
     return out
 
 
+_ALMOGHNI_SALAF_KHILAF_HINTS = [
+    "مصنف ابن أبي شيبة", "مصنف عبد الرزاق", "الأوسط في السنن والإجماع والاختلاف",
+    "الإشراف على مذاهب العلماء", "الإجماع لابن المنذر", "اختلاف الفقهاء",
+    "الاستذكار لابن عبد البر", "التمهيد لما في الموطأ", "المحلى بالآثار",
+    "بداية المجتهد", "مراتب الإجماع", "الإفصاح عن معاني الصحاح",
+]
+
+_ALMOGHNI_SALAF_CREED_HINTS = [
+    "السنة لعبد الله بن أحمد", "السنة لابن أبي عاصم", "الشريعة للآجري",
+    "التوحيد لابن خزيمة", "الإبانة الكبرى لابن بطة", "شرح أصول اعتقاد أهل السنة",
+    "الرد على الجهمية للدارمي", "الرد على المريسي", "خلق أفعال العباد",
+    "العقيدة الطحاوية", "التوحيد لابن منده", "الإيمان لابن تيمية", "الفتوى الحموية",
+]
+
+_ALMOGHNI_MAQALAT_HINTS = [
+    "مقالات الإسلاميين", "الملل والنحل للشهرستاني", "الفصل في الملل والأهواء والنحل",
+    "الفرق بين الفرق", "التبصير في الدين", "درء تعارض العقل والنقل",
+    "منهاج السنة النبوية", "بيان تلبيس الجهمية", "نقض تأسيس الجهمية",
+]
+
+_ALMOGHNI_USUL_MUTAKALLIMIN_HINTS = [
+    "الرسالة للشافعي", "البرهان في أصول الفقه", "المستصفى للغزالي",
+    "المحصول للرازي", "الإحكام في أصول الأحكام للآمدي", "البحر المحيط في أصول الفقه",
+    "الموافقات للشاطبي", "روضة الناظر وجنة المناظر", "شرح الكوكب المنير",
+    "العدة في أصول الفقه", "إعلام الموقعين",
+]
+
+_ALMOGHNI_USUL_HANAFI_HINTS = [
+    "الفصول في الأصول للجصاص", "تقويم الأدلة في أصول الفقه", "أصول السرخسي",
+    "كشف الأسرار شرح أصول البزدوي", "التقرير والتحبير", "تيسير التحرير",
+    "فواتح الرحموت", "أصول الشاشي", "التلويح على التوضيح",
+]
+
+_ALMOGHNI_ANNALS_HINTS = [
+    "تاريخ الطبري", "تاريخ خليفة بن خياط", "المنتظم في تاريخ الملوك والأمم",
+    "الكامل في التاريخ", "تاريخ الإسلام للذهبي", "البداية والنهاية",
+    "السلوك لمعرفة دول الملوك", "إنباء الغمر بأنباء العمر", "بدائع الزهور",
+    "تاريخ ابن خلدون", "النجوم الزاهرة",
+]
+
+
+def _almoghni_build_query_list(primary: str, keywords: List[str] = None, extra_pairs: List[str] = None) -> List[str]:
+    p_clean = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(primary or "")).strip()
+    qs: List[str] = []
+    if p_clean:
+        qs.append(p_clean)
+    toks = _almoghni_extract_distinctive_tokens(p_clean, max_tokens=5)
+    if len(toks) >= 2:
+        pair = f"{toks[0]} {toks[1]}"
+        if pair not in qs:
+            qs.append(pair)
+    for ep in (extra_pairs or []):
+        s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(ep or "")).strip()
+        if s and s not in qs:
+            qs.append(s)
+    for kw in (keywords or []):
+        s = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", str(kw or "")).strip()
+        if s and s not in _ALMOGHNI_STOPWORDS and s not in qs:
+            qs.append(s)
+    return qs[:6]
+
+
+def madhhab_consensus_matrix(issue: str, keywords: List[str] = None,
+                             death_max: int = None, limit_per_madhhab: int = 5) -> Dict[str, Any]:
+    """مصفوفة الأقوال الفقهية والمقارنة بين السلف والمذاهب الأربعة والظاهرية — حصرية للمغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    iss = str(issue or "").strip()
+    if not iss:
+        return {"status": "error", "message": "يلزم تمرير عنوان المسألة الفقهية في issue."}
+    cap = max(2, min(int(limit_per_madhhab or 5), 12))
+    qs = _almoghni_build_query_list(iss, keywords=keywords)
+
+    axes_spec = [
+        ("salaf_and_early_khilaf", "آثار السلف وكتب الإجماع والخلاف المبكر والظاهرية",
+         ["الفقه العام", "مسائل فقهية"], _ALMOGHNI_SALAF_KHILAF_HINTS),
+        ("hanafi", "المذهب الحنفي (مرتّبًا بوفيات الفقهاء)", ["الفقه الحنفي"], None),
+        ("maliki", "المذهب المالكي (مرتّبًا بوفيات الفقهاء)", ["الفقه المالكي"], None),
+        ("shafii", "المذهب الشافعي (مرتّبًا بوفيات الفقهاء)", ["الفقه الشافعي"], None),
+        ("hanbali", "المذهب الحنبلي (مرتّبًا بوفيات الفقهاء)", ["الفقه الحنبلي"], None),
+        ("comparative_and_fatawa", "الفقه المقارن والفتاوى والسياسة الشرعية",
+         ["الفقه العام", "مسائل فقهية", "الفتاوى", "السياسة الشرعية والقضاء"], None),
+    ]
+
+    def _run_ax(spec):
+        key, label, cats, hints = spec
+        eff_dmax = min(int(death_max), 650) if (key == "salaf_and_early_khilaf" and death_max is not None) else (650 if key == "salaf_and_early_khilaf" else death_max)
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=eff_dmax, limit=30)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(qs, categories=cats if not hint_bids else None, book_ids=hint_bids, death_max=eff_dmax, limit=cap)
+        if hint_bids and len(hits) < cap:
+            more = _almoghni_search_bucket(qs, categories=cats, death_max=eff_dmax, limit=cap)
+            hits, _, _ = _almoghni_enrich_and_sort_chrono(hits + more, death_max=eff_dmax, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    matrix: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=6) as ex:
+        for k, data in ex.map(_run_ax, axes_spec):
+            matrix[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "madhhab_consensus_matrix",
+        "issue": iss,
+        "queries_used": qs,
+        "death_max": death_max,
+        "total_hits": sum(v["count"] for v in matrix.values()),
+        "madhhabs": matrix,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "كل مذهب مرتّب زمنيًا بالأقدم وفاة؛ افتح النصوص المعتمدة عبر read_pages_batch لتحرير المعتمد في كل مذهب "
+            "ومقابل المعتمد ومأخذ الخلاف ومواضع الإجماع والاتفاق."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def ayah_sciences_panorama(surah: int = None, ayah: int = None, ayah_text: str = "",
+                           keywords: List[str] = None, death_max: int = None,
+                           limit_per_axis: int = 5) -> Dict[str, Any]:
+    """بانوراما الآية القرآنية العابرة للعلوم السبعة مرتّبةً بوفيات المؤلفين — حصرية للمغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    resolved_text = str(ayah_text or "").strip()
+    if surah and ayah:
+        try:
+            ut = _ayah_text(int(surah), int(ayah))
+            if ut and not resolved_text:
+                resolved_text = ut
+        except Exception:
+            pass
+    if not resolved_text:
+        return {"status": "error", "message": "يلزم تمرير surah وayah أو مقطع مميز من نص الآية في ayah_text."}
+    cap = max(2, min(int(limit_per_axis or 5), 12))
+
+    # تطبيع الرسم العثماني وتخطي فواتح النداء القرآنية الشائعة لاقتناص قلب الآية
+    _norm_ayah = re.sub(r"[\u064b-\u065f\u0670\u0640\u06d6-\u06ed]", "", resolved_text)
+    _norm_ayah = _norm_ayah.replace("أ", "ا").replace("إ", "ا").replace("آ", "ا").replace("ءا", "ا").replace("ٱ", "ا")
+    _quran_openers = {"يا", "ايها", "يايها", "الذين", "لذين", "امنوا", "الناس", "النبي", "قل", "واذ", "قال", "ان", "وما", "ولا", "انما"}
+    raw_words = [w for w in re.sub(r"[^\u0621-\u064a\s]", " ", _norm_ayah).split() if len(w) >= 2]
+    while raw_words and raw_words[0] in _quran_openers and len(raw_words) > 3:
+        raw_words.pop(0)
+    clean_words = raw_words
+    extra_pairs: List[str] = []
+    if len(clean_words) >= 2:
+        extra_pairs.append(" ".join(clean_words[:2]))
+    if len(clean_words) >= 4:
+        extra_pairs.append(" ".join(clean_words[:4]))
+    if len(clean_words) >= 6:
+        extra_pairs.append(" ".join(clean_words[len(clean_words)//2: len(clean_words)//2 + 3]))
+    qs = _almoghni_build_query_list(" ".join(clean_words[:3]) if len(clean_words) > 3 else " ".join(clean_words), keywords=keywords, extra_pairs=extra_pairs)
+
+    axes_spec = [
+        ("tafsir_chronological", "التفسير وعلوم القرآن (مرتّبًا بوفيات المفسرين)",
+         ["التفسير", "علوم القرآن وأصول التفسير"]),
+        ("qiraat_and_irab", "القراءات والوقف والإعراب والبلاغة",
+         ["التجويد والقراءات", "النحو والصرف", "البلاغة"]),
+        ("ahkam_and_fiqh", "أحكام القرآن والفقه المقارن",
+         ["الفقه الحنفي", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي", "الفقه العام", "مسائل فقهية"]),
+        ("aqidah_and_kalam", "العقيدة والملل والفرق",
+         ["العقيدة", "الفرق والردود"]),
+        ("usul_and_qawaid", "أصول الفقه والقواعد والمقاصد",
+         ["أصول الفقه", "علوم الفقه والقواعد الفقهية"]),
+        ("hadith_and_sira", "كتب السنة وشروح الحديث والسيرة",
+         ["كتب السنة", "شروح الحديث", "السيرة النبوية"]),
+        ("lexicon_and_literature", "المعاجم والغريب والأدب والشعر",
+         ["الغريب والمعاجم", "كتب اللغة", "الأدب"]),
+    ]
+
+    def _run_ax(spec):
+        key, label, cats = spec
+        hits = _almoghni_search_bucket(qs, categories=cats, death_max=death_max, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    axes_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=7) as ex:
+        for k, data in ex.map(_run_ax, axes_spec):
+            axes_out[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "ayah_sciences_panorama",
+        "surah": surah,
+        "ayah": ayah,
+        "ayah_text": resolved_text,
+        "queries_used": qs,
+        "death_max": death_max,
+        "total_hits": sum(v["count"] for v in axes_out.values()),
+        "axes": axes_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "النتائج مرتّبة زمنيًا بالأقدم وفاة عبر 7 علوم؛ اجمع المأثور عن السلف وأوجه القراءات والإعراب "
+            "واستثمار الفقهاء والمتكلمين والأصوليين للآية بعد قراءة الصفحات عبر read_pages_batch."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def aqidah_trajectory_map(issue: str, keywords: List[str] = None,
+                          death_max: int = None, limit_per_axis: int = 6) -> Dict[str, Any]:
+    """خريطة المسألة العقدية وتطورها التاريخي عبر السلف والفرق — حصرية للمغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    iss = str(issue or "").strip()
+    if not iss:
+        return {"status": "error", "message": "يلزم تمرير المسألة العقدية في issue."}
+    cap = max(2, min(int(limit_per_axis or 6), 12))
+    qs = _almoghni_build_query_list(iss, keywords=keywords)
+
+    axes_spec = [
+        ("salaf_musnad_creed", "كتب السنة والاعتقاد المسندة للسلف",
+         ["العقيدة"], _ALMOGHNI_SALAF_CREED_HINTS),
+        ("sunni_scholars_taqrir", "تقريرات أهل السنة والمحققين (مرتّبة بالوفيات)",
+         ["العقيدة"], None),
+        ("sects_and_maqalat", "مقالات الفرق المخالفة والردود العلمية",
+         ["الفرق والردود"], _ALMOGHNI_MAQALAT_HINTS),
+        ("tafsir_and_hadith_anchors", "الشواهد التفسيرية والحديثية للمسألة",
+         ["التفسير", "كتب السنة", "شروح الحديث"], None),
+    ]
+
+    def _run_ax(spec):
+        key, label, cats, hints = spec
+        eff_dmax = min(int(death_max), 500) if (key == "salaf_musnad_creed" and death_max is not None) else (500 if key == "salaf_musnad_creed" else death_max)
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=eff_dmax, limit=30)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(qs, categories=cats if not hint_bids else None, book_ids=hint_bids, death_max=eff_dmax, limit=cap)
+        if hint_bids and len(hits) < cap:
+            more = _almoghni_search_bucket(qs, categories=cats, death_max=eff_dmax, limit=cap)
+            hits, _, _ = _almoghni_enrich_and_sort_chrono(hits + more, death_max=eff_dmax, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    axes_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for k, data in ex.map(_run_ax, axes_spec):
+            axes_out[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "aqidah_trajectory_map",
+        "issue": iss,
+        "queries_used": qs,
+        "death_max": death_max,
+        "total_hits": sum(v["count"] for v in axes_out.values()),
+        "axes": axes_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "تتبّع تطور المسألة العقدية زمنيًا من نصوص السلف المسندة ثم المحققين، ووثّق مقالات الفرق بأمانة "
+            "من كتبهم وكتب المقالات مع قراءة السياق الكامل عبر read_pages_batch."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def usul_furu_bridge(principle: str, keywords: List[str] = None,
+                     death_max: int = None, limit_per_axis: int = 5) -> Dict[str, Any]:
+    """جسر الأصل والفرع بين مدارس الأصول والقواعد والتفريعات الفقهية — حصرية للمغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    pr = str(principle or "").strip()
+    if not pr:
+        return {"status": "error", "message": "يلزم تمرير الأصل الأصولي أو القاعدة الفقهية في principle."}
+    cap = max(2, min(int(limit_per_axis or 5), 12))
+    qs = _almoghni_build_query_list(pr, keywords=keywords)
+
+    axes_spec = [
+        ("usul_mutakallimin", "مدرسة المتكلمين / الجمهور في أصول الفقه",
+         ["أصول الفقه"], _ALMOGHNI_USUL_MUTAKALLIMIN_HINTS),
+        ("usul_hanafiyya", "مدرسة الفقهاء / الحنفية في أصول الفقه",
+         ["أصول الفقه"], _ALMOGHNI_USUL_HANAFI_HINTS),
+        ("qawaid_and_maqasid", "القواعد الفقهية والفروق والأشباه والمقاصد",
+         ["علوم الفقه والقواعد الفقهية", "أصول الفقه"], None),
+        ("applied_furu_branches", "تخريج الفروع التطبيقية في كتب المذاهب",
+         ["الفقه الحنفي", "الفقه المالكي", "الفقه الشافعي", "الفقه الحنبلي", "الفقه العام"], None),
+    ]
+
+    def _run_ax(spec):
+        key, label, cats, hints = spec
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=death_max, limit=25)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(qs, categories=cats if not hint_bids else None, book_ids=hint_bids, death_max=death_max, limit=cap)
+        if hint_bids and len(hits) < cap:
+            more = _almoghni_search_bucket(qs, categories=cats, death_max=death_max, limit=cap)
+            hits, _, _ = _almoghni_enrich_and_sort_chrono(hits + more, death_max=death_max, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    axes_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for k, data in ex.map(_run_ax, axes_spec):
+            axes_out[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "usul_furu_bridge",
+        "principle": pr,
+        "queries_used": qs,
+        "death_max": death_max,
+        "total_hits": sum(v["count"] for v in axes_out.values()),
+        "axes": axes_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "وازن بين تقرير الجمهور (المتكلمين) والحنفية (الفقهاء) مرتّبًا بوفيات الأصوليين، "
+            "وميّز الخلاف اللفظي من المعنوي ببيان الثمرة التطبيقية في applied_furu_branches."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
+def annals_event_triangulator(query: str, hijri_year: int = None, place: str = "",
+                              death_max: int = None, limit_per_axis: int = 6) -> Dict[str, Any]:
+    """مثلث التثبت الحولي والتاريخي والجغرافي — حصرية للمغني."""
+    import time as _time
+    import concurrent.futures as _cf
+    t0 = _time.monotonic()
+    q_s = str(query or "").strip()
+    if not q_s:
+        return {"status": "error", "message": "يلزم تمرير الواقعة التاريخية أو اسم العَلَم في query."}
+    cap = max(2, min(int(limit_per_axis or 6), 12))
+    extra_pairs: List[str] = []
+    if hijri_year:
+        extra_pairs.append(f"سنة {int(hijri_year)} {q_s.split()[0]}")
+    if place and str(place).strip():
+        extra_pairs.append(f"{q_s.split()[0]} {str(place).strip()}")
+    qs = _almoghni_build_query_list(q_s, keywords=[place] if place else None, extra_pairs=extra_pairs)
+    geo_qs = _almoghni_build_query_list(str(place).strip() if place else q_s, keywords=[q_s])
+
+    axes_spec = [
+        ("annals_chronological", "الحوليات التاريخية (مرتّبة بالأقدم وفاة — المعاصر قبل المتأخر)",
+         ["التاريخ"], _ALMOGHNI_ANNALS_HINTS, qs),
+        ("sira_and_early_maghazi", "السيرة والمغازي والأنساب",
+         ["السيرة النبوية", "الأنساب"], None, qs),
+        ("tabaqat_and_tarajim", "التراجم والطبقات وفهارس الكتب",
+         ["التراجم والطبقات", "فهارس الكتب والأدلة"], None, qs),
+        ("geography_and_topography", "البلدان والرحلات والجغرافيا التاريخية",
+         ["البلدان والرحلات"], ["معجم البلدان", "مراصد الاطلاع", "صفة جزيرة العرب", "أخبار مكة"], geo_qs),
+    ]
+
+    def _run_ax(spec):
+        key, label, cats, hints, q_list = spec
+        hint_bids = None
+        if hints:
+            try:
+                hint_bids = [int(b["book_id"]) for b in _ms_resolve_book_ids_by_titles(hints, death_max=death_max, limit=25)]
+            except Exception:
+                hint_bids = None
+        hits = _almoghni_search_bucket(q_list, categories=cats if not hint_bids else None, book_ids=hint_bids, death_max=death_max, limit=cap)
+        if hint_bids and len(hits) < cap:
+            more = _almoghni_search_bucket(q_list, categories=cats, death_max=death_max, limit=cap)
+            hits, _, _ = _almoghni_enrich_and_sort_chrono(hits + more, death_max=death_max, limit=cap)
+        earliest = hits[0] if hits else None
+        return key, {
+            "label_ar": label,
+            "count": len(hits),
+            "earliest_source": (
+                f"{earliest['title']} ({earliest['author']}، ت {earliest['death_hijri']}هـ)"
+                if earliest and earliest.get("death_hijri")
+                else (earliest["title"] if earliest else None)
+            ),
+            "hits": hits,
+        }
+
+    axes_out: Dict[str, Any] = {}
+    with _cf.ThreadPoolExecutor(max_workers=4) as ex:
+        for k, data in ex.map(_run_ax, axes_spec):
+            axes_out[k] = data
+
+    res = {
+        "notice": _MCP_TOOL_NOTICE,
+        "status": "ok",
+        "tool": "annals_event_triangulator",
+        "query": q_s,
+        "hijri_year": hijri_year,
+        "place": str(place or "").strip(),
+        "death_max": death_max,
+        "total_hits": sum(v["count"] for v in axes_out.values()),
+        "axes": axes_out,
+        "elapsed_sec": round(_time.monotonic() - t0, 3),
+        "guidance": (
+            "قدّم رواية المؤرخ المعاصر أو الأقرب زمنًا للواقعة على المتأخر، واضبط مطلع الحولية والشهر والمكان "
+            "بتقليب الصفحات عبر read_pages_batch مع التحقق الجغرافي في geography_and_topography."
+        ),
+    }
+    _stamp_markdown_citations(res)
+    return res
+
+
 def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
     """الموجّه التنفيذي الموحد: نتائج الملفات تُحفَظ حزمًا عند الخادم (pack_id)
     فتبقى الحالة الوسيطة هنا ويجلب الوكيل شرائحها بـget_pack_slice."""
@@ -6536,7 +7088,9 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "tarikh_dossier", "history_dossier", "nawazil_dossier",
                 "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier",
                 "manuscript_parallel_dossier", "manuscript_footnote_dossier",
-                "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass") \
+                "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+                "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
+                "usul_furu_bridge", "annals_event_triangulator") \
             and isinstance(result, dict) and result.get("status") == "ok":
         _store_pack(result)
     return result
@@ -6755,6 +7309,44 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             death_max=args.get("death_max"),
             limit=int(args.get("limit") or 10),
             offset=int(args.get("offset") or 0),
+        )
+    elif name == "madhhab_consensus_matrix":
+        return madhhab_consensus_matrix(
+            issue=args.get("issue") or args.get("query") or "",
+            keywords=args.get("keywords") or [],
+            death_max=args.get("death_max"),
+            limit_per_madhhab=int(args.get("limit_per_madhhab") or 5),
+        )
+    elif name == "ayah_sciences_panorama":
+        return ayah_sciences_panorama(
+            surah=args.get("surah"),
+            ayah=args.get("ayah"),
+            ayah_text=args.get("ayah_text") or args.get("query") or "",
+            keywords=args.get("keywords") or [],
+            death_max=args.get("death_max"),
+            limit_per_axis=int(args.get("limit_per_axis") or 5),
+        )
+    elif name == "aqidah_trajectory_map":
+        return aqidah_trajectory_map(
+            issue=args.get("issue") or args.get("query") or "",
+            keywords=args.get("keywords") or [],
+            death_max=args.get("death_max"),
+            limit_per_axis=int(args.get("limit_per_axis") or 6),
+        )
+    elif name == "usul_furu_bridge":
+        return usul_furu_bridge(
+            principle=args.get("principle") or args.get("query") or "",
+            keywords=args.get("keywords") or [],
+            death_max=args.get("death_max"),
+            limit_per_axis=int(args.get("limit_per_axis") or 5),
+        )
+    elif name == "annals_event_triangulator":
+        return annals_event_triangulator(
+            query=args.get("query") or args.get("event") or "",
+            hijri_year=args.get("hijri_year"),
+            place=args.get("place") or "",
+            death_max=args.get("death_max"),
+            limit_per_axis=int(args.get("limit_per_axis") or 6),
         )
     elif name == "get_pack_slice":
         return get_pack_slice(pack_id=args.get("pack_id", ""), field=args.get("field"),

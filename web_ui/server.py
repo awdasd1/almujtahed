@@ -13770,12 +13770,14 @@ async def execute_mcp_tool_route(req: MCPExecuteRequest, request: Request):
 
 
 _MCP_CURATED_SURFACE = (
-    # 1) الملفات الموضوعية الشاملة Dossiers + أدوات المغني البينية الحصرية — بوابة البداية لكل فن (11)
+    # 1) الملفات الموضوعية الشاملة Dossiers + أدوات المغني التخصصية الحصرية التسع لكل فن (16)
     # ملاحظة: fiqh_dossier يدعم discipline='fiqh'|'usul'|'aqeedah'|'qawaid'|'tafsir'
     # مع بقاء الأدوات المباشرة usul_dossier/aqeedah_dossier/qawaid_dossier/tafsir_dossier متاحة عبر _mcp_dispatch
     "fiqh_dossier", "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+    "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
+    "usul_furu_bridge", "annals_event_triangulator",
     # 2) الاستكشاف والبحث الشامل والدفعي والجرد الاستقصائي العام ومسح الفهارس الجماعي (7)
     "list_books", "search_library", "search_toc_across_books", "search_in_book", "scan_books_exhaustive", "search_batch", "search_headings",
     # 3) القراءة الدفعية والتحقق الدفعي والمرجعيات وفهرس الكتاب (4)
@@ -13791,6 +13793,8 @@ _MCP_INDEX_DEPENDENT_TOOLS = frozenset({
     "hadith_dossier", "ayah_dossier", "word_dossier", "creed_issue",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+    "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
+    "usul_furu_bridge", "annals_event_triangulator",
     "qawaid_search", "tarikh_search", "attestations",
     "dossier_topic", "ayah_loci", "hadith_loci", "creed_search", "lugha_search",
     "fiqh_topics", "fiqh_topic_locations",
@@ -27517,6 +27521,8 @@ _MCP_DEATH_MAX_TOOLS = frozenset({
     "hadith_dossier", "ayah_dossier", "word_dossier",
     "manuscript_parallel_dossier", "manuscript_footnote_dossier",
     "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+    "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
+    "usul_furu_bridge", "annals_event_triangulator",
     "search_library", "search_batch", "search_headings", "survey_topic", "dossier_topic",
     "hadith_loci", "ayah_loci", "attestations", "lugha_search", "fiqh_topic_locations",
     "creed_issue", "creed_search", "qawaid_search", "tarikh_search",
@@ -50937,8 +50943,9 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         })
 
     # 1) بناء الوكلاء التخصصيين حسب الفن واختيارات اللوحة الذكية بنماذج وتفكير وشواهد متنوعة
+    _is_inter_enc = "interdisciplinary_encyclopedic" in domain_opts
     if rtype == "fiqh":
-        if not domain_opts or "comparative" in domain_opts:
+        if not domain_opts or "comparative" in domain_opts or _is_inter_enc:
             chosen_md = ["salaf", "hanafi", "maliki", "shafii", "hanbali", "zahiri"]
         else:
             chosen_md = domain_opts
@@ -50963,7 +50970,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         if domain_custom:
             bks_c = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[domain_custom])
             _add_worker("ag_fiqh_custom", f"وكيل التخصيص الفقهي ({domain_custom[:28]})", f"البحث المخصّص في: {domain_custom}", "analytical", bks_c, f"حرّر المطلوب التخصصي بدقة وتوثيق كامل: {domain_custom}.{issue_ctx_line}")
-        if len(chosen_md) >= 2 or "comparative" in domain_opts:
+        if len(chosen_md) >= 2 or "comparative" in domain_opts or _is_inter_enc:
             kh_bks = _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=11)
             tarjih_note = (
                 "وازن بين الأدلة والمآخذ بإنصاف علمي وقرّر وجه الترجيح الراجح ومآل الخلاف."
@@ -50972,11 +50979,23 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             )
             _add_worker(
                 "ag_khilaf",
-                "محرر أسباب الخلاف والإجماع والمناظرة",
-                "تحرير محل النزاع وأسباب الخلاف من بداية المجتهد والأوسط والاستذكار وتوثيق دعاوى الإجماع والمناقشة العلمية",
+                "محرر أسباب الخلاف ومصفوفة المذاهب والإجماع",
+                "تحرير محل النزاع ومصفوفة المذاهب بالوفيات عبر madhhab_consensus_matrix وبداية المجتهد والأوسط والاستذكار وتوثيق دعاوى الإجماع",
                 "khilaf_debate",
                 kh_bks,
-                f"أنت محرر الخلاف العالي والإجماع والمناظرة. حرّر محل النزاع وأسباب الخلاف بدقة، ولا تقبل دعوى إجماع أو اتفاق إلا بنص صريح من كتب الإجماع والخلاف وإلا فلفظ «الجمهور» أسلم. {tarjih_note}{issue_ctx_line}",
+                f"ابدأ بأداة `madhhab_consensus_matrix(issue=...)` لرصد أقوال السلف والمذاهب الأربعة والظاهرية مرتّبةً بوفيات الفقهاء في مصفوفة واحدة، ثم حرّر محل النزاع وأسباب الخلاف ومآخذ الاستدلال ومواضع الإجماع بدقة. {tarjih_note}{issue_ctx_line}",
+                override_rounds=2,
+            )
+        if _is_inter_enc:
+            fiqh_inter_bks = _mcp_engineer_pick_books("usul", death_max=death_max, time_scope=time_scope, limit=8) + _mcp_engineer_pick_books("qawaid", death_max=death_max, time_scope=time_scope, limit=6)
+            _add_worker(
+                "ag_fiqh_interdisciplinary",
+                "وكيل التقاطع الأصولي والمقاصدي والعابر للعلوم",
+                "ربط المسألة الفقهية بجسر الأصل والفرع والمقاصد ورادار التقاطع المعرفي (اللغة، التاريخ، الطب، البلدان)",
+                "analytical",
+                fiqh_inter_bks,
+                f"استعمل أداتَي `usul_furu_bridge` و`interdisciplinary_radar` لربط المسألة الفقهية بجذورها الأصولية والقواعدية والمقاصدية، واستكشاف تقاطعاتها غير المألوفة في اللغة والطب والتاريخ والعرف والبلدان موثّقًا بـ `read_pages_batch`.{issue_ctx_line}",
+                override_rounds=2,
             )
 
     elif rtype == "hadith":
@@ -51039,6 +51058,17 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
                 f"أنت وكيل المصطلح والضوابط الحاكمة. ثبّت من كتب المصطلح (مقدمة ابن الصلاح، تدريب الراوي، فتح المغيث، نزهة النظر، الكفاية) القواعد الحاكمة لعناصر هذا الحديث بعينه (مراتب الضعيف وما ينجبر منها، عنعنة المدلس حسب مرتبته، الشذوذ والمخالفة، الرفع والوقف) دون إنزال الحكم النهائي بنفسك.{issue_ctx_line}{no_fiqh_guard}",
                 override_rounds=2,
             )
+        if _is_inter_enc:
+            h_inter_bks = _mcp_engineer_pick_books("hadith_gharib", death_max=death_max, time_scope=time_scope, limit=8)
+            _add_worker(
+                "ag_hadith_interdisciplinary",
+                "وكيل غريب الحديث وفقهه وتقاطعه مع التفسير والتاريخ",
+                "استقصاء غريب المتن عبر arabic_root_atlas وأثر الحديث في الشروح والتفسير والأصول والتاريخ عبر interdisciplinary_radar",
+                "analytical",
+                h_inter_bks,
+                f"استعمل `arabic_root_atlas` لضبط ألفاظ متن الحديث الغريبة وفروق ألفاظ الطرق من أمهات غريب الحديث والمعاجم مرتّبةً بالوفيات، واستعمل `interdisciplinary_radar` لتتبّع أثر الحديث واستثماره في الشروح والتفسير والأصول والتاريخ.{issue_ctx_line}",
+                override_rounds=2,
+            )
 
     elif rtype == "tafsir":
         t_mathur = _mcp_engineer_pick_books("tafsir_mathur", death_max=death_max, time_scope=time_scope, limit=12)
@@ -51048,10 +51078,10 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
         _add_worker(
             "ag_tafsir_mathur",
             "وكيل التفسير بالمأثور وأقوال السلف وأسباب النزول",
-            "استخراج أقوال الصحابة والتابعين وأسباب النزول من الطبري وابن كثير والبغوي والدر المنثور وابن أبي حاتم وعبد الرزاق",
+            "استخراج أقوال الصحابة والتابعين وأسباب النزول عبر ayah_sciences_panorama والطبري وابن كثير والبغوي والدر المنثور",
             "madhhab_collector",
             t_mathur,
-            f"أنت خبير التفسير بالمأثور وأقوال السلف في الآية. استخرج أقوال الصحابة والتابعين ومرويات أسباب النزول وقراءات مصاحف الصحابة (كابن مسعود وأبيّ) مسندةً من الطبري وابن أبي حاتم وعبد الرزاق وابن كثير والبغوي والدر المنثور، وميّز الثابت من الضعيف بدقة تامة.{issue_ctx_line}{athar_hint}",
+            f"أنت خبير التفسير بالمأثور وأقوال السلف في الآية. ابدأ بأداة `ayah_sciences_panorama(surah=..., ayah=..., ayah_text=...)` لجمع حضور الآية مرتّبًا بوفيات المفسرين والعلماء، ثم استخرج أقوال الصحابة والتابعين ومرويات أسباب النزول وقراءات مصاحف الصحابة مسندةً من الطبري وابن أبي حاتم وعبد الرزاق وابن كثير والبغوي والدر المنثور، وميّز الثابت من الضعيف بدقة تامة.{issue_ctx_line}{athar_hint}",
             override_rounds=2,
         )
         _add_worker(
@@ -51072,23 +51102,66 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             f"أنت خبير القراءات والوقف والابتداء وإعراب القرآن وعلومه. حرّر من كتب الوقف والابتداء (إيضاح ابن الأنباري، المكتفى للداني، القطع والائتناف للنحاس، منار الهدى) مراتبَ الوقف في الآية وأقوال القراء فيها، وحرّر من كتب الإعراب والمعاني (النحاس، الدر المصون، العكبري، الفراء، الزجاج، النشر لابن الجزري) أوجه الإعراب (العطف والاستئناف والحال والخبر) والقراءات المتواترة والشاذة ومصاحف الصحابة وأثر كل وجه في المعنى التفسيري.{issue_ctx_line}",
             override_rounds=2,
         )
+        if _is_inter_enc:
+            t_inter_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=8) + _mcp_engineer_pick_books("aqidah_salaf", death_max=death_max, time_scope=time_scope, limit=6)
+            _add_worker(
+                "ag_tafsir_interdisciplinary",
+                "وكيل استثمار الآية العابر للعلوم (الفقه، العقيدة، الأصول، الحديث، الأدب)",
+                "رصد استشهاد الفقهاء والمتكلمين والأصوليين والمحدثين والأدباء بالآية عبر ayah_sciences_panorama وarabic_root_atlas",
+                "analytical",
+                t_inter_bks,
+                f"تخصصك الحصري: تتبّع حضور الآية واستثمارها في سائر العلوم السبعة باستخدام `ayah_sciences_panorama` و`arabic_root_atlas` لمفرداتها النادرة: كيف استدلّ بها الفقهاء في أحكام القرآن، والمتكلمون في العقيدة، والأصوليون في الاستنباط، والأدباء والبلغاء في الشواهد — مرتّبًا زمنيًا بوفيات المؤلفين.{issue_ctx_line}",
+                override_rounds=3,
+            )
 
     elif rtype == "aqidah":
         aq_salaf = _mcp_engineer_pick_books("aqidah_salaf", death_max=death_max, time_scope=time_scope, limit=10)
         aq_sects = _mcp_engineer_pick_books("aqidah_sects", death_max=death_max, time_scope=time_scope, limit=10)
-        _add_worker("ag_aqidah_main", "وكيل أصول العقيدة ومذهب السلف المسند", "تحرير مذهب السلف والأدلة النقلية من كتب السنة والاعتقاد المسندة والمحققين", "analytical", aq_salaf, f"حرّر مذهب السلف والأدلة النقلية والعقلية من أمهات كتب السنة والعقيدة المسندة بضبط وتوثيق كامل؛ ولا تقلب المسألة العقدية إلى خلاف فقهي مذهبي.{issue_ctx_line}")
-        if not domain_opts or any(x in domain_opts for x in ("sects", "comparative", "comparative_sects", "kalam")):
-            _add_worker("ag_aqidah_sects", "وكيل المقالات والفرق ومناقشة الشبهات", "توثيق أقوال الفرق المخالفة من كتبها وكتب المقالات والرد العلمي عليها", "khilaf_debate", aq_sects, f"وثّق أقوال الفرق المخالفة بأمانة من كتبهم ومصادر المقالات ثم ناقش شبهاتهم نقليًا وعقليًا ولغويًا من الأصول.{issue_ctx_line}")
+        _add_worker(
+            "ag_aqidah_main",
+            "وكيل أصول العقيدة ومذهب السلف المسند",
+            "تحرير مذهب السلف والأدلة النقلية عبر aqidah_trajectory_map وكتب السنة والاعتقاد المسندة والمحققين",
+            "analytical",
+            aq_salaf,
+            f"ابدأ حتمًا بأداة `aqidah_trajectory_map(issue=...)` لرصد المسألة زمنيًا بدءًا من كتب السنة والاعتقاد المسندة للسلف (ت ≤ 500هـ) ثم تقريرات المحققين، وحرّر مذهب السلف والأدلة النقلية والعقلية بضبط وتوثيق كامل؛ ولا تقلب المسألة العقدية إلى خلاف فقهي مذهبي.{issue_ctx_line}",
+        )
+        if not domain_opts or _is_inter_enc or any(x in domain_opts for x in ("sects", "comparative", "comparative_sects", "kalam")):
+            _add_worker("ag_aqidah_sects", "وكيل المقالات والفرق ومناقشة الشبهات", "توثيق أقوال الفرق المخالفة من كتبها وكتب المقالات والرد العلمي عليها", "khilaf_debate", aq_sects, f"استثمر محور `sects_and_maqalat` في `aqidah_trajectory_map` لتوثيق أقوال الفرق المخالفة بأمانة من كتبهم ومصادر المقالات ثم ناقش شبهاتهم نقليًا وعقليًا ولغويًا من الأصول.{issue_ctx_line}")
+        if _is_inter_enc:
+            aq_inter_bks = _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=8) + _mcp_engineer_pick_books("tarikh_annals", death_max=death_max, time_scope=time_scope, limit=6)
+            _add_worker(
+                "ag_aqidah_interdisciplinary",
+                "وكيل التتبع التاريخي والدلالي للمصطلح العقدي",
+                "تتبع الجذر اللغوي للمصطلح العقدي وسياقه التاريخي عبر arabic_root_atlas وinterdisciplinary_radar",
+                "analytical",
+                aq_inter_bks,
+                f"استعمل `arabic_root_atlas` و`interdisciplinary_radar` لتتبّع تطور المصطلح العقدي دلاليًا في المعاجم القديمة، والسياق التاريخي لنشوء المقالات في الحوليات والطبقات، والربط بالآيات والأحاديث المسندة.{issue_ctx_line}",
+                override_rounds=2,
+            )
 
     elif rtype == "usul":
         us_mut = _mcp_engineer_pick_books("usul_mutakallimin", death_max=death_max, time_scope=time_scope, limit=10)
         us_han = _mcp_engineer_pick_books("usul_hanafiyya", death_max=death_max, time_scope=time_scope, limit=8)
-        _add_worker("ag_usul_mutakallimin", "وكيل أصول الجمهور (مدرسة المتكلمين)", "تحرير المسألة الأصولية ومذاهب الشافعية والمالكية والحنابلة من البحر المحيط والمحصول والموافقات والروضة", "analytical", us_mut, f"حرّر المسألة الأصولية عند مدرسة المتكلمين (الجمهور) وميز الخلاف اللفظي من المعنوي وأورد الأدلة النقلية والعقلية واللغوية من كتب الأصول لا من كتب الفروع.{issue_ctx_line}")
-        _add_worker("ag_usul_hanafiyya", "وكيل أصول الحنفية (مدرسة الفقهاء وتخريج الفروع)", "تحرير المسألة الأصولية عند الحنفية (السرخسي، كشف الأسرار، التحرير، التقرير والتحبير) وتخريج الفروع على الأصل", "khilaf_debate", us_han, f"حرّر المسألة الأصولية عند مدرسة الفقهاء (الحنفية) وقارنها بمدرسة الجمهور، وأبرز ثمرة الخلاف الأصولي وتخريج الفروع الفقهية المبنية عليه.{issue_ctx_line}")
+        _add_worker("ag_usul_mutakallimin", "وكيل أصول الجمهور (مدرسة المتكلمين)", "تحرير المسألة الأصولية ومذاهب الجمهور عبر usul_furu_bridge والبحر المحيط والمحصول والموافقات والروضة", "analytical", us_mut, f"ابدأ بأداة `usul_furu_bridge(principle=...)` وحرّر المسألة الأصولية عند مدرسة المتكلمين (الجمهور) مرتّبًا بوفيات الأصوليين وميز الخلاف اللفظي من المعنوي وأورد الأدلة النقلية والعقلية واللغوية من كتب الأصول.{issue_ctx_line}")
+        _add_worker("ag_usul_hanafiyya", "وكيل أصول الحنفية (مدرسة الفقهاء وتخريج الفروع)", "تحرير المسألة الأصولية عند الحنفية عبر usul_furu_bridge وتخريج الفروع على الأصل", "khilaf_debate", us_han, f"استثمر محوري `usul_hanafiyya` و`applied_furu_branches` في `usul_furu_bridge` لتحرير المسألة عند الحنفية ومقارنتها بالجمهور وإبراز ثمرة الخلاف الأصولي وتخريج الفروع الفقهية المبنية عليه.{issue_ctx_line}")
+        if _is_inter_enc:
+            us_inter_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10) + _mcp_engineer_pick_books("lugha", death_max=death_max, time_scope=time_scope, limit=6)
+            _add_worker(
+                "ag_usul_interdisciplinary",
+                "وكيل التطبيقات الفقهية والتأصيل الدلالي والمنطقي",
+                "موازنة الفروع الفقهية المبنية على الأصل عبر madhhab_consensus_matrix وarabic_root_atlas",
+                "analytical",
+                us_inter_bks,
+                f"استعمل `madhhab_consensus_matrix` و`arabic_root_atlas` لاستخراج أوسع التطبيقات الفقهية العملية المبنية على الأصل الأصولي في المذاهب الأربعة مع تحقيق دلالته اللغوية وتقاطعه مع التفسير والحديث.{issue_ctx_line}",
+                override_rounds=2,
+            )
 
     elif rtype == "qawaid":
         qw_bks = _mcp_engineer_pick_books("qawaid", death_max=death_max, time_scope=time_scope, limit=14)
-        _add_worker("ag_qawaid_main", "وكيل القواعد والفروق والأشباه والمقاصد", "تحرير القاعدة وصياغتها واستثناءاتها وتطبيقاتها الفقهية ومقاصدها", "khilaf_debate", qw_bks, f"حرّر القاعدة/الفرق/المقصد وتأصيله الشرعي وتطبيقاته واستثناءاته موثقًا من أصول الفن.{issue_ctx_line}")
+        _add_worker("ag_qawaid_main", "وكيل القواعد والفروق والأشباه والمقاصد", "تحرير القاعدة وصياغتها واستثناءاتها وتطبيقاتها عبر usul_furu_bridge وأصول الفن", "khilaf_debate", qw_bks, f"ابدأ بأداة `usul_furu_bridge(principle=...)` وحرّر القاعدة/الفرق/المقصد وتأصيله الشرعي وتطبيقاته واستثناءاته موثقًا من أصول الفن مرتّبًا بوفيات المصنفين.{issue_ctx_line}")
+        if _is_inter_enc:
+            qw_inter_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10)
+            _add_worker("ag_qawaid_interdisciplinary", "وكيل التطبيقات المذهبية العابرة للقاعدة", "تتبع تطبيقات القاعدة واستثناءاتها عبر المذاهب الأربعة بـ madhhab_consensus_matrix", "analytical", qw_inter_bks, f"استعمل `madhhab_consensus_matrix` و`interdisciplinary_radar` لرصد تطبيقات القاعدة الفقهية واستثناءاتها عبر المذاهب الأربعة والسياسة الشرعية والنوازل.{issue_ctx_line}", override_rounds=2)
 
     elif rtype == "lugha":
         _lg_all = not domain_opts
@@ -51171,12 +51244,16 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
             f" التزم بنطاق سنوات الحوادث ({event_year_min or ''}–{event_year_max or ''}هـ) مع ضبط مطلع الحولية والشهر بالتقليب العكسي لكل واقعة."
             if (event_year_min or event_year_max) else ""
         )
-        _add_worker("ag_tarikh_annals", "وكيل الحوليات والوقائع التاريخية", "رصد واستقصاء الوقائع التاريخية وضبط مطلع الحولية والشهر واليوم ومكان الرصد من أمهات الحوليات (الطبري، المنتظم، الكامل، البداية والنهاية، تاريخ الإسلام، السلوك، إنباء الغمر، بدائع الزهور)", "analytical", tr_ann, f"حقّق وارصد الوقائع التاريخية بتسلسل زمني استقصائي من أمهات الحوليات، واضبط لكل حادثة: السنة ومطلع الحولية (ثم دخلت سنة...) والشهر واليوم ويوم الأسبوع والتاريخ الميلادي التقريبي ومكان الرصد وقرائن الشدة والتمييز بين المعاصر والمتأخر.{ev_rng_note}{issue_ctx_line}")
+        _add_worker("ag_tarikh_annals", "وكيل الحوليات ومثلث التثبت التاريخي", "رصد واستقصاء الوقائع عبر annals_event_triangulator وأمهات الحوليات (الطبري، المنتظم، الكامل، البداية والنهاية، تاريخ الإسلام، السلوك)", "analytical", tr_ann, f"ابدأ حتمًا بأداة `annals_event_triangulator(query=..., hijri_year=..., place=...)` لمقارنة الحوليات المعاصرة والمتأخرة مرتّبةً بوفيات المؤرخين، واضبط لكل حادثة: السنة ومطلع الحولية (ثم دخلت سنة...) والشهر واليوم ومكان الرصد والتمييز بين المعاصر والمتأخر.{ev_rng_note}{issue_ctx_line}")
         _add_worker("ag_tarikh_tabaqat", "وكيل الطبقات والتراجم والسير ونقد الرواة الإخباريين", "توثيق التراجم والأعلام والسير ونقد الإخباريين من السير والطبقات وتاريخ بغداد ودمشق", "analytical", tr_tab, f"حرّر تراجم الأعلام والسير وقارن الروايات المتعارضة في التواريخ والأسماء ونقد الإخباريين من أمهات الطبقات والتراجم.{issue_ctx_line}")
+        if _is_inter_enc:
+            _add_worker("ag_tarikh_interdisciplinary", "وكيل الجغرافيا التاريخية والبلدان والتقاطع الحضاري", "تحقيق المواضع والبلدان والسياق الحضاري عبر annals_event_triangulator وinterdisciplinary_radar", "analytical", tr_tab[:6], f"استعمل `annals_event_triangulator` (محور الجغرافيا والبلدان) و`interdisciplinary_radar` لتحقيق الأماكن والخطط والمسالك والألفاظ الحضارية والتقاطع مع الفقه والأدب.{issue_ctx_line}", override_rounds=2)
 
     elif rtype == "fatawa":
         ft_bks = _mcp_engineer_pick_books("fatawa", death_max=death_max, time_scope=time_scope, limit=12) + _mcp_engineer_pick_books("khilaf", death_max=death_max, time_scope=time_scope, limit=6)
-        _add_worker("ag_fatawa_main", "وكيل التكييف الفقهي والفتاوى والنوازل", "تكييف النازلة وتخريجها على أصول المذاهب وقواعدها ومقاصدها", "analytical", ft_bks, f"صوّر النازلة بدقة، وحرّر تكييفها الفقهي وتخريجها على الأصول والفتاوى المعتبرة.{issue_ctx_line}")
+        _add_worker("ag_fatawa_main", "وكيل التكييف الفقهي والفتاوى والنوازل", "تكييف النازلة وتخريجها على أصول المذاهب وقواعدها عبر madhhab_consensus_matrix وusul_furu_bridge", "analytical", ft_bks, f"صوّر النازلة بدقة، واستعمل `madhhab_consensus_matrix` و`usul_furu_bridge` لتحرير تكييفها الفقهي وتخريجها على الأصول والفتاوى المعتبرة.{issue_ctx_line}")
+        if _is_inter_enc:
+            _add_worker("ag_fatawa_interdisciplinary", "وكيل التقاطع العلمي والواقعي للنازلة", "استكشاف الجوانب اللغوية والتاريخية والطبية والاجتماعية للنازلة عبر interdisciplinary_radar وarabic_root_atlas", "analytical", ft_bks[:8], f"استعمل `interdisciplinary_radar` و`arabic_root_atlas` لتحرير المصطلح وتصوير النازلة في أبعادها العلمية والتاريخية واللغوية قبل تنزيل الحكم.{issue_ctx_line}", override_rounds=2)
 
     else:
         c_bks = _mcp_engineer_pick_books("fiqh", death_max=death_max, time_scope=time_scope, limit=10, extra_keywords=[rtype_custom, domain_custom])
@@ -51235,11 +51312,11 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     all_core_books = list(dict.fromkeys(issue_book_labels + [b for w in workers for b in (w.get("books") or [])[:3]]))[:24]
     tm_prof = _mcp_engineer_role_profile("tools_manager", pace, depth)
     tm_prompt = (
-        f"أنت مدير الأدوات في هذا الفريق ({_disc_prof_c['ar']})، والوكيل المركزي الممسك بأدوات المغني التخصصية والتوثيقية الحصرية "
-        "(fiqh_dossier وhadith_dossier وhadith_isnad_compass وayah_dossier وbayt_panorama وarabic_root_atlas وinterdisciplinary_radar وlocate_in_book وread_pages_batch وverify_batch).\n"
+        f"أنت مدير الأدوات في هذا الفريق ({_disc_prof_c['ar']})، والوكيل المركزي الممسك بأدوات المغني التخصصية والتوثيقية الحصرية التسع "
+        "(madhhab_consensus_matrix وayah_sciences_panorama وaqidah_trajectory_map وusul_furu_bridge وannals_event_triangulator وhadith_isnad_compass وbayt_panorama وarabic_root_atlas وinterdisciplinary_radar، إلى جانب read_pages_batch وverify_batch وlocate_in_book).\n"
         + (_disc_prof_c.get("tools_directive") or "") + "\n"
         "مهمتك جلب حزم الشواهد الموثقة للمسألة لا تحليلها: (1) استعمل الألفاظ التراثية المعتمدة، "
-        "(2) استدعِ أدوات المغني التخصصية لفن المشروع: للشعر والشواهد `bayt_panorama`، وللجذور والمعاجم بالوفيات `arabic_root_atlas`، وللتقاطع العابر للعلوم `interdisciplinary_radar`، وللمدار وفروق الألفاظ ونقد الرجال `hadith_isnad_compass`، "
+        "(2) استدعِ الأداة الحصرية لفن المشروع: للفقه المقارن `madhhab_consensus_matrix`، وللتفسير والآيات `ayah_sciences_panorama`، وللعقيدة والفرق `aqidah_trajectory_map`، وللأصول والقواعد `usul_furu_bridge`، وللحديث والمدار والرجال `hadith_isnad_compass`، وللتاريخ والحوليات `annals_event_triangulator`، وللشعر والشواهد `bayt_panorama`، وللجذور والمعاجم بالوفيات `arabic_root_atlas`، وللتقاطع العابر للعلوم `interdisciplinary_radar`، "
         "(3) في الكتب الضخمة استشر locate_in_book لتحديد مدى الباب ثم اقرأ داخله بـ read_pages_batch مع التمييز الحتمي بين متن المؤلف وحاشية المحقق، (4) طابق كل نقل قبل إعادته بـ verify_batch. "
         "أعد لمدير المشروع حزمًا مرقمة مرتّبة زمنيًا بالأقدم وفاة: الدعوى، الإحالة (اسم الكتاب (الجزء-الصفحة) بأرقام لاتينية + سنة وفاة المؤلف هجريًا)، النص الحرفي، حالة المطابقة. "
         "حدودك الصارمة: لا تحليل ولا ترجيح ولا فتوى، ولا تنقل إلا ما حالته MATCH_EXACT أو MATCH_NORMALIZED (وتجنّب MATCH_FOOTNOTE إلا إذا صرّحت بأنه كلام المحقق)، "
