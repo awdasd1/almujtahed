@@ -51236,7 +51236,7 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     }.get(rtype, rtype)
     proj_title = str(spec.get("title") or "").strip() or (
         f"بحث {rtype_ar}: {issue_title}" if (issue_mode == "specific" and issue_title)
-        else f"مشروع بحث {rtype_ar} موحّد (MCP)"
+        else f"مشروع بحث {rtype_ar} متكامل"
     )
     dir_prof = _mcp_engineer_role_profile("director", pace, depth)
     if rtype == "hadith" and (pace == "deep" or depth == "detailed"):
@@ -51471,12 +51471,12 @@ async def mcp_engineer_compile(request: Request, payload: dict = Body(...)):
     unique_models = list(dict.fromkeys([a["model"] for a in full_agents_list if a.get("model")]))
     group_id = f"group_mcp_eng_{ts_id}"
     group_desc = (
-        f"محرك MCP الموحد التشاركي: {len(workers)} وكيلًا تخصصيًا ينطلقون بالتوازي داخل نطاق كتبهم لتسليم القائد ({director_agent['model']}) شواهدهم المحققة"
+        f"المحرك الموحّد التشاركي: {len(workers)} وكيلًا تخصصيًا ينطلقون بالتوازي داخل نطاق كتبهم لتسليم القائد ({director_agent['model']}) شواهدهم المحققة"
         + (" + خطة ومراسي قبلية" if pre_research_plan else "")
         + (" + تعقب صامت قبل العرض (Gemini 4 Neon)" if silent_pre_critic else "")
         + f" + توثيق حواشٍ حتمي ({'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
         if _eff_dispatch_engine == "unified_mcp" else
-        f"فريق MCP هندسي متكامل: مدير مشروع + مدير أدوات + {len(workers)} وكيلًا تخصصيًا "
+        f"فريق بحثي متكامل: مدير مشروع + مدير أدوات + {len(workers)} وكيلًا تخصصيًا "
         f"({len(unique_models)} نماذج متنوعة حسب الاختصاص، {'بترجيح' if allow_tarjih else 'بلا ترجيح'})"
     )
     agent_group = {

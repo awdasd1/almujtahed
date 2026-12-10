@@ -31,7 +31,7 @@
   const DOMAIN_OPTIONS_MAP = {
     fiqh: {
       title: 'المذاهب الفقهية المستهدفة',
-      subtitle: 'اختر مذهبًا أو أكثر أو «مقارن» ليُبنى لكل مذهب وكيل MCP مستقل بكتبه المحققة',
+      subtitle: 'اختر مذهبًا أو أكثر أو «مقارن» ليُبنى لكل مذهب وكيل مستقل بكتبه المحققة',
       multi: true,
       options: [
         { id: 'salaf', label: 'فقه السلف (الصحابة والتابعين)', desc: 'المصنفات والموطأ والأوسط والاستذكار' },
@@ -736,7 +736,7 @@
           <div style="display:flex; gap:10px; align-items:center;">
             <span style="font-size:12px; color:var(--text-muted);">اللوحة ${st.step} من 11</span>
             <button type="button" class="btn-primary-gradient" onclick="mcpEngNextStep()">
-              ${st.step === 11 ? (hasFinalAdj ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي وفريق MCP ⚡') : '← التالي'}
+              ${st.step === 11 ? (hasFinalAdj ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي والفريق ⚡') : '← التالي'}
             </button>
           </div>`;
       } else {
@@ -769,8 +769,8 @@
     return `
       <div class="mcpe-select-wrap">
         <div class="mcpe-hero-note">
-          <h3>كيف تريد هندسة بحثك الجديد عبر MCP؟</h3>
-          <p>سيبني المهندس فريقًا مخصصًا من وكلاء الشاملة (MCP) مضبوطًا بالسقف الزمني والمقارنة المرجعية (القدوة/Benchmark) والمقارنة النقدية بعد اكتمال البحث وأسلوب الإخراج.</p>
+          <h3>كيف تريد هندسة بحثك الجديد؟</h3>
+          <p>سيبني المهندس فريقًا مخصصًا من وكلاء الشاملة مضبوطًا بالسقف الزمني والمقارنة المرجعية (القدوة/Benchmark) والمقارنة النقدية بعد اكتمال البحث وأسلوب الإخراج.</p>
         </div>
 
         <div class="mcpe-mode-grid">
@@ -811,18 +811,18 @@
     const msgsHtml = st.autoMessages.length
       ? st.autoMessages.map(m => `
           <div class="mcpe-chat-msg ${m.role === 'user' ? 'is-user' : 'is-assistant'}">
-            <div class="mcpe-chat-role">${m.role === 'user' ? '👤 الباحث' : '🧭 مهندس المشاريع (MCP)'}</div>
+            <div class="mcpe-chat-role">${m.role === 'user' ? '👤 الباحث' : '🧭 مهندس الأبحاث'}</div>
             <div class="mcpe-chat-text">${esc(m.content).replace(/\n/g, '<br>')}</div>
           </div>
         `).join('')
       : `<div class="mcpe-chat-empty">
-          <strong>أهلًا بك في مهندس مشروع الأبحاث العلمية الآلي (MCP)</strong>
+          <strong>أهلًا بك في مهندس الأبحاث العلمية الآلي</strong>
           <p>اكتب موضوع بحثك ومطالبه بحرية، واضبط في الخطوة أسفله <strong>المقارنة المرجعية (القدوة / Benchmark)</strong> و<strong>المقارنة النقدية (بعد اكتمال البحث)</strong> سواء من الشاملة أو الإنترنت أو برفع ملفك.</p>
         </div>`;
 
     const specPreview = st.autoHasSpec ? `
       <div class="mcpe-auto-spec-banner">
-        <span>✅ مواصفات العقد المستخلصة: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحث MCP')}</strong>
+        <span>✅ مواصفات العقد المستخلصة: <strong>${esc(st.spec.title || st.spec.issue_title || 'مشروع بحثي')}</strong>
         (الفن: ${esc(typeLabel(st.spec.research_type))} · الوفاة: ${(st.spec.death_min || st.spec.death_max) ? `${st.spec.death_min ? 'من ' + st.spec.death_min + 'هـ ' : ''}${st.spec.death_max ? 'إلى ' + st.spec.death_max + 'هـ' : ''}` : 'مفتوح'}${(st.spec.event_year_min || st.spec.event_year_max) ? ` · الحوادث: ${st.spec.event_year_min || ''}–${st.spec.event_year_max || ''}هـ` : ''} · ${st.spec.allow_tarjih ? 'بترجيح' : 'بلا ترجيح'})</span>
       </div>` : '';
 
@@ -869,7 +869,7 @@
         ${_renderEngineerModelBar()}
         <div class="mcpe-chat-box" id="mcpeAutoChatBox">
           ${msgsHtml}
-          ${st.autoBusy ? '<div class="mcpe-loading-line">⏳ مهندس المشروع الإبداعي يدرس مسألتك ويستنبط المؤلفات الخاصة والنصوص المتقاطعة ويبني خطة MCP…</div>' : ''}
+          ${st.autoBusy ? '<div class="mcpe-loading-line">⏳ مهندس المشروع الإبداعي يدرس مسألتك ويستنبط المؤلفات الخاصة والنصوص المتقاطعة ويبني خطة المشروع…</div>' : ''}
         </div>
         ${specPreview}
         ${_renderCreativeSuggestionsCard(st.autoCreative)}
@@ -893,7 +893,7 @@
       return `
         <div class="mcpe-step-head">
           <h4>1️⃣ نوع البحث</h4>
-          <p>اختر الفن العلمي للبحث — وستتكيّف اللوحة الرابعة (التصنيف الذكي) وفريق وكلاء MCP تلقائيًا بناءً على اختيارك.</p>
+          <p>اختر الفن العلمي للبحث — وستتكيّف اللوحة الرابعة (التصنيف الذكي) وفريق الوكلاء تلقائيًا بناءً على اختيارك.</p>
         </div>
         <div class="mcpe-cards-grid cols-3">
           ${RESEARCH_TYPES.map(rt => `
@@ -915,7 +915,7 @@
       return `
         <div class="mcpe-step-head">
           <h4>2️⃣ حدود البحث الزمنية</h4>
-          <p>يُطبَّق سقف الوفاة برمجيًا وحتميًا داخل أدوات الشاملة (MCP) فلا يتسلل أي كتاب متأخر عن الحد المختار.</p>
+          <p>يُطبَّق سقف الوفاة برمجيًا وحتميًا داخل أدوات البحث في الشاملة فلا يتسلل أي كتاب متأخر عن الحد المختار.</p>
         </div>
         <div class="mcpe-cards-grid cols-2">
           ${TIME_SCOPES.map(ts => `
@@ -968,7 +968,7 @@
         { id: 'deep', label: 'فائق العمق (5–7 دقائق)', desc: 'توسيع الجولات واستعمال Claude Sonnet للوكلاء المحوريين' },
       ];
       const engines = [
-        { id: 'unified_mcp', icon: '⚡', label: 'محرك MCP الموحد التشاركي — موصى به (الافتراضي)', desc: 'ينطلق جميع الوكلاء التخصصيين المختارين بالتوازي داخل نطاق كتبهم (2/3/4 جولات حسب السعة) لتسليم النموذج القائد شواهدهم المحققة، ثم يحرر القائد البحث بأدوات الشاملة مع القدوة والخطة القبلية والتعقب الصامت.' },
+        { id: 'unified_mcp', icon: '⚡', label: 'المحرك الموحّد التشاركي — موصى به (الافتراضي)', desc: 'ينطلق جميع الوكلاء التخصصيين المختارين بالتوازي داخل نطاق كتبهم (2/3/4 جولات حسب السعة) لتسليم النموذج القائد شواهدهم المحققة، ثم يحرر القائد البحث بأدوات الشاملة مع القدوة والخطة القبلية والتعقب الصامت.' },
         { id: 'multi_agent', icon: '👥', label: 'فريق الوكلاء المتعددين (خيار متقدم)', desc: 'توزيع العمل على عدة وكلاء تخصصيين متوازين مع مدير مشروع (مناسب للمقارنات المذهبية الواسعة عند الحاجة).' },
       ];
       const curEng = sp.execution_mode || 'unified_mcp';
@@ -1061,7 +1061,7 @@
       return `
         <div class="mcpe-step-head">
           <h4>5️⃣ العلوم المساعدة (اختيار متعدد)</h4>
-          <p>يُنشئ المهندس لكل علم مساعد تختاره وكيلَ MCP متخصصًا بمصادره المعتمدة دون إثقال الفريق بما لا تحتاجه.</p>
+          <p>يُنشئ المهندس لكل علم مساعد تختاره وكيلًا متخصصًا بمصادره المعتمدة دون إثقال الفريق بما لا تحتاجه.</p>
         </div>
         <div class="mcpe-cards-grid cols-2">
           ${AUX_SCIENCES.map(a => {
@@ -1312,7 +1312,7 @@
     // Step 12 — بطاقة العقد البحثي
     if (st.compileBusy) {
       const hasAdj = !!(st.spec.final_adjustments && st.spec.final_adjustments.trim());
-      return `<div class="mcpe-loading-center">⚙️ ${hasAdj ? 'جارٍ تحليل طلب الضبط النهائي وإدراجه في مواضعه داخل المشروع وتجميع فريق MCP…' : 'جارٍ تجميع فريق MCP المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…'}</div>`;
+      return `<div class="mcpe-loading-center">⚙️ ${hasAdj ? 'جارٍ تحليل طلب الضبط النهائي وإدراجه في مواضعه داخل المشروع وتجميع فريق البحث…' : 'جارٍ تجميع فريق البحث المفصّل وانتقاء الكتب المحققة وبناء بطاقة العقد البحثي…'}</div>`;
     }
     if (!st.compiled) {
       return `<div class="mcpe-loading-center">اضغط «بناء العقد» للمعاينة.</div>`;
@@ -1328,7 +1328,7 @@
       <div class="mcpe-contract-card">
         <div class="mcpe-contract-banner">
           <div>
-            <span class="mcpe-badge-ok">✅ بطاقة العقد البحثي الموحّد (MCP)</span>
+            <span class="mcpe-badge-ok">✅ بطاقة العقد البحثي الموحّد</span>
             <h3>${esc(cs.title)}</h3>
           </div>
           <div class="mcpe-contract-meta">
@@ -1543,7 +1543,7 @@
                         <small>شاهد</small>
                       </label>
                       ${renderModeSel(i, a.search_mode)}
-                      <label class="mcpe-mini-ctrl" title="عدد جولات MCP لهذا الوكيل (1–9)">
+                      <label class="mcpe-mini-ctrl" title="عدد الجولات البحثية لهذا الوكيل (1–9)">
                         <span>🔁</span>
                         <input type="number" min="1" max="9" value="${effR}" onchange="mcpEngUpdateCompiledAgent(${i}, 'rounds', Number(this.value))">
                         <small>جولات</small>
@@ -1861,7 +1861,7 @@
 
       closeMcpResearchEngineer();
       if (typeof showToast === 'function') {
-        showToast(launchNow ? `🚀 تم بناء فريق MCP «${agent_group.name}» وفتح المحادثة البحثية` : `💾 تم حفظ المشروع والفريق «${agent_group.name}» بنجاح`, 4500);
+        showToast(launchNow ? `🚀 تم بناء الفريق «${agent_group.name}» وفتح المحادثة البحثية` : `💾 تم حفظ المشروع والفريق «${agent_group.name}» بنجاح`, 4500);
       }
 
       if (!launchNow) return;
@@ -1918,7 +1918,7 @@
               setTimeout(() => sendChatMessage(), 350);
             }
           } else if (chatInp) {
-            chatInp.placeholder = `فريق «${agent_group.name}» جاهز عبر MCP — اكتب مسألتك هنا…`;
+            chatInp.placeholder = `فريق «${agent_group.name}» جاهز — اكتب مسألتك هنا…`;
             chatInp.focus();
           }
         } catch (err) {
@@ -1948,7 +1948,7 @@
     st.spec.final_adjustments = String(v || '');
     const btn = document.querySelector('#mcpEngineerFooter .btn-primary-gradient');
     if (btn && st.step === 11) {
-      btn.textContent = st.spec.final_adjustments.trim() ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي وفريق MCP ⚡';
+      btn.textContent = st.spec.final_adjustments.trim() ? 'تطبيق الضبط وبناء العقد البحثي ⚡' : 'بناء بطاقة العقد البحثي والفريق ⚡';
     }
   };
   window.mcpEngClearFinalAdjustments = function () {
