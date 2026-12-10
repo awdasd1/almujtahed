@@ -32457,6 +32457,64 @@ async def api_research_compare(request: Request, payload: Dict[str, Any] = Body(
         raise HTTPException(status_code=502, detail=f"تعذر إتمام المقارنة بين البحثين: {str(exc)[:260]}")
 
 
+_RESEARCH_MERGE_JOBS: Dict[str, Dict[str, Any]] = {}
+
+
+def _set_research_merge_progress(
+    job_id: str,
+    *,
+    stage: str,
+    step_index: int,
+    percent: int,
+    label: str,
+    detail: str = "",
+    model: str = "",
+    t0: float = 0.0,
+    extra: Optional[Dict[str, Any]] = None,
+) -> None:
+    if not job_id:
+        return
+    now_ts = time.time()
+    # تنظيف المهام القديمة (> 30 دقيقة)
+    if len(_RESEARCH_MERGE_JOBS) > 40:
+        stale = [k for k, v in list(_RESEARCH_MERGE_JOBS.items()) if now_ts - float(v.get("updated_at", 0)) > 1800]
+        for k in stale:
+            _RESEARCH_MERGE_JOBS.pop(k, None)
+    entry: Dict[str, Any] = {
+        "job_id": job_id,
+        "stage": stage,
+        "step_index": int(step_index),
+        "percent": max(0, min(100, int(percent))),
+        "label": label,
+        "detail": detail,
+        "model": model,
+        "elapsed_sec": round(time.monotonic() - t0, 1) if t0 else 0.0,
+        "updated_at": now_ts,
+    }
+    if isinstance(extra, dict):
+        entry.update(extra)
+    _RESEARCH_MERGE_JOBS[job_id] = entry
+
+
+@app.get("/api/research/merge/status/{job_id}")
+async def api_research_merge_status(job_id: str):
+    """استعلام لحظي عن مرحلة ونسبة تقدم دمج البحثين (v1.15.42)."""
+    info = _RESEARCH_MERGE_JOBS.get(str(job_id or "").strip())
+    if not info:
+        return {
+            "job_id": job_id,
+            "stage": "prepare",
+            "step_index": 1,
+            "percent": 5,
+            "label": "جارٍ تجهيز عملية الدمج…",
+            "detail": "",
+            "elapsed_sec": 0.0,
+        }
+    out = dict(info)
+    out.pop("updated_at", None)
+    return out
+
+
 @app.post("/api/research/merge")
 async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(...)):
     """دمج بحثين كاملين وفق توصيات التحكيم لإنتاج نسخة محكمة تجمع الحسنيين (v1.15.40):
@@ -32464,6 +32522,7 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
     - يحظر اختلاق أي إحالة من الذاكرة (خزان إحالات مغلق من البحث «أ» والبحث «ب» فقط).
     - يستعيد أختام الشاملة الأصلية حتميًا ويمرّر الناتج على بوابة التوثيق والتحقق الحتمي."""
     p = payload or {}
+    job_id = re.sub(r"[^a-zA-Z0-9_-]", "", str(p.get("job_id") or "").strip())[:64]
     ans_a = p.get("answer_a") if isinstance(p.get("answer_a"), dict) else {}
     ans_b = p.get("answer_b") if isinstance(p.get("answer_b"), dict) else {}
     raw_a = str(ans_a.get("content") or "").strip()
@@ -32548,6 +32607,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
 
     def _run_merge():
         t0 = time.monotonic()
+        _set_research_merge_progress(
+            job_id,
+            stage="prepare",
+            step_index=1,
+            percent=8,
+            label="تجهيز البحثين وتوصيات التحكيم…",
+            detail=f"البحث «أ» ({model_a_name}) + البحث «ب» ({model_b_name})",
+            model=primary_model,
+            t0=t0,
+        )
         msgs = [
             {"role": "system", "content": sys_prompt},
             {"role": "user", "content": user_prompt},
@@ -32566,6 +32635,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
         for idx_m, cand_model in enumerate(model_chain):
             out_max_tok = resolve_model_max_output_tokens(cand_model)
             try:
+                _set_research_merge_progress(
+                    job_id,
+                    stage="llm_generate",
+                    step_index=2,
+                    percent=18,
+                    label=f"جارٍ الدمج والتحرير عبر {cand_model}…",
+                    detail=("نموذج احتياطي بعد تعثّر المحاولة السابقة — " if idx_m > 0 else "") + "جمع مزايا البحثين وسد الفجوات وتوحيد الحواشي…",
+                    model=cand_model,
+                    t0=t0,
+                )
                 if "/" not in cand_model and callable(globals().get("call_local_llm_raw")):
                     merged = call_local_llm_raw(model_id=cand_model, messages=msgs, temperature=0.18, max_tokens=min(out_max_tok, 32000))
                 else:
@@ -32592,6 +32671,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
                     if not needs_cont or ("/" not in cand_model):
                         break
                     try:
+                        _set_research_merge_progress(
+                            job_id,
+                            stage="continuation",
+                            step_index=2,
+                            percent=min(70, 62 + cont_rounds * 3),
+                            label=f"جولة استكمال الحواشي الناقصة ({cont_rounds + 1})…",
+                            detail=f"استكمال ذيل الحواشي عبر {cand_model} دون بتر…",
+                            model=cand_model,
+                            t0=t0,
+                        )
                         clean_prefix = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip()
                         clean_prefix = re.sub(r"</ol>\s*$", "", clean_prefix, flags=re.I).rstrip()
                         missing_str = "، ".join(str(n) for n in pre_chk["missing_fn_nums"])
@@ -32631,6 +32720,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
                     merged = re.sub(r"<li\b[^>]*>(?:(?!</li>)[\s\S])*$", "", merged, flags=re.I).rstrip() + "\n</ol>"
 
                 print(f"✨ [Research Merge] اكتمل توليد النص المدمج عبر {cand_model} ({len(merged)} حرف) — جارٍ استعادة الأختام والتدقيق الحتمي…", flush=True)
+                _set_research_merge_progress(
+                    job_id,
+                    stage="restore_stamps",
+                    step_index=3,
+                    percent=76,
+                    label="استعادة أختام المراجع الأصلية من البحثين…",
+                    detail=f"اكتمل توليد النص ({len(merged):,} حرف) — جارٍ مطابقة الأختام الموثّقة من «أ» و«ب»…",
+                    model=cand_model,
+                    t0=t0,
+                )
                 reply_text = _strip_procedural_meta_sections(merged)
                 # 1) استعادة الأختام الموثقة الأصلية من البحث «أ» والبحث «ب» حتميًا
                 try:
@@ -32639,6 +32738,17 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
                     print(f"⚠️ [Research Merge] تعذر استعادة الأختام الأصلية ({rst_exc}) — سيتولى الختم الطباعي ذلك", flush=True)
                     restored_stamps = 0
                 # 2) تمرير المدمج على بوابة التوثيق والختم والتحقق الحتمي الكاملة
+                _set_research_merge_progress(
+                    job_id,
+                    stage="print_finalize",
+                    step_index=4,
+                    percent=85,
+                    label="التدقيق الطباعي والتحقق الحتمي من الحواشي…",
+                    detail=f"تمت استعادة {restored_stamps} ختمًا أصليًا — جارٍ فحص المطابقة الحرفية ببطاقات الشاملة…",
+                    model=cand_model,
+                    t0=t0,
+                    extra={"restored_stamps": restored_stamps},
+                )
                 unres, pstats = 0, {}
                 if reply_text:
                     try:
@@ -32668,11 +32778,31 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
                 continue
 
         if best_res is None:
+            _set_research_merge_progress(
+                job_id,
+                stage="error",
+                step_index=2,
+                percent=100,
+                label="تعذر إتمام دمج البحثين",
+                detail=str(last_err or ""),
+                model=primary_model,
+                t0=t0,
+            )
             raise last_err or RuntimeError("تعذر إتمام دمج البحثين.")
 
         elapsed = round(time.monotonic() - t0, 1)
         reply_text = best_res["reply_text"]
         used_model = best_res["model"]
+        _set_research_merge_progress(
+            job_id,
+            stage="audit",
+            step_index=5,
+            percent=95,
+            label="بناء بطاقة الجودة وتدقيق سلامة الدمج…",
+            detail="حساب درجات التوثيق وفحص عدم اختلاق أي مرجع وحفظ البحث النهائي…",
+            model=used_model,
+            t0=t0,
+        )
         audit_obj = _build_research_audit(
             reply_text,
             round_log=[{
@@ -32700,6 +32830,16 @@ async def api_research_merge(request: Request, payload: Dict[str, Any] = Body(..
             f"الأختام={(audit_obj.get('metrics') or {}).get('stamps', 0)} | "
             f"الجودة={(audit_obj.get('scores') or {}).get('overall', 0)}%",
             flush=True,
+        )
+        _set_research_merge_progress(
+            job_id,
+            stage="done",
+            step_index=5,
+            percent=100,
+            label="اكتمل الدمج والتدقيق الحتمي بنجاح!",
+            detail=f"الحواشي: {(audit_obj.get('metrics') or {}).get('footnotes', 0)} · الأختام: {(audit_obj.get('metrics') or {}).get('stamps', 0)} · الجودة: {(audit_obj.get('scores') or {}).get('overall', 0)}%",
+            model=used_model,
+            t0=t0,
         )
         if merge_integrity.get("hallucinated_citations"):
             audit_obj.setdefault("warnings", []).insert(0, {

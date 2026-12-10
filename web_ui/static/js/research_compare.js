@@ -2037,7 +2037,65 @@
     overlay.style.display = 'flex';
   }
 
+  let _rcMergePollTimer = null;
+  let _rcMergeTickTimer = null;
+
+  function _stopMergeProgressTimers() {
+    if (_rcMergePollTimer) { clearInterval(_rcMergePollTimer); _rcMergePollTimer = null; }
+    if (_rcMergeTickTimer) { clearInterval(_rcMergeTickTimer); _rcMergeTickTimer = null; }
+  }
+
+  function _fmtMergeClock(sec) {
+    const s = Math.max(0, Math.floor(sec || 0));
+    const mm = String(Math.floor(s / 60)).padStart(2, '0');
+    const ss = String(s % 60).padStart(2, '0');
+    return `${mm}:${ss}`;
+  }
+
+  function _renderMergeProgressCard(progEl, state) {
+    if (!progEl) return;
+    const pct = Math.max(0, Math.min(100, Math.round(state.percent || 0)));
+    const step = Math.max(1, Math.min(5, Number(state.stepIndex || 1)));
+    const phases = [
+      { id: 1, title: 'تجهيز' },
+      { id: 2, title: 'الدمج والتحرير' },
+      { id: 3, title: 'الأختام' },
+      { id: 4, title: 'التدقيق الحتمي' },
+      { id: 5, title: 'الحفظ' },
+    ];
+    const doneAll = state.stage === 'done' || pct >= 100;
+    const phasesHtml = phases.map(ph => {
+      const cls = (doneAll || ph.id < step) ? 'is-done' : (ph.id === step ? 'is-active' : '');
+      const icon = (doneAll || ph.id < step) ? '✓' : (ph.id === step ? '●' : String(ph.id));
+      return `<span class="rc-mp-step ${cls}"><span class="rc-mp-dot">${icon}</span><span>${ph.title}</span></span>`;
+    }).join('');
+
+    progEl.style.display = 'block';
+    progEl.innerHTML = `
+      <div class="rc-merge-progress${doneAll ? ' is-complete' : ''}">
+        <div class="rc-mp-head">
+          <div class="rc-mp-title-wrap">
+            ${doneAll
+              ? '<span class="rc-mp-check-icon">✅</span>'
+              : '<div class="rc-spinner" style="width:20px;height:20px;margin:0;border-width:2.5px;flex-shrink:0;"></div>'}
+            <strong class="rc-mp-label">${_esc(state.label || 'جارٍ دمج البحثين…')}</strong>
+          </div>
+          <div class="rc-mp-meta">
+            <span class="rc-mp-timer">⏱ ${_fmtMergeClock(state.elapsedSec)}</span>
+            <span class="rc-mp-pct">${pct}%</span>
+          </div>
+        </div>
+        <div class="rc-mp-bar-track" role="progressbar" aria-valuenow="${pct}" aria-valuemin="0" aria-valuemax="100">
+          <div class="rc-mp-bar-fill${doneAll ? ' is-done' : ''}" style="width:${pct}%;"></div>
+        </div>
+        <div class="rc-mp-steps">${phasesHtml}</div>
+        ${state.detail ? `<p class="rc-mp-detail">${_esc(state.detail)}</p>` : ''}
+      </div>
+    `;
+  }
+
   function closeResearchMergeModal() {
+    _stopMergeProgressTimers();
     const overlay = document.getElementById('rcMergeModalOverlay');
     if (overlay) overlay.style.display = 'none';
     if (typeof hideModelHoverCard === 'function') hideModelHoverCard(true);
@@ -2051,29 +2109,70 @@
     const prog = document.getElementById('rcMergeProgressBox');
     const customNote = (document.getElementById('rcMergeCustomNote')?.value || '').trim();
     const modelId = _rcMergeModel || 'anthropic/claude-opus-5.5';
+    const jobId = `rcm_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`;
 
+    _stopMergeProgressTimers();
     if (btn) {
       btn.disabled = true;
       btn.innerHTML = '<span>⏳ جارٍ الدمج والتدقيق الحتمي…</span>';
     }
-    if (prog) {
-      prog.style.display = 'block';
-      prog.innerHTML = `
-        <div class="rc-merge-progress">
-          <div class="rc-spinner" style="width:32px;height:32px;margin:0;border-width:3px;flex-shrink:0;"></div>
-          <div>
-            <strong>جارٍ دمج البحثين بنموذج ${_esc(_modelTitle(modelId))}…</strong>
-            <p>يجمع النموذج مزايا «أ» و«ب» وفق توصية التحكيم، ثم تستعيد بوابة «المغني» جميع أختام الشاملة وتتحقق من كل حاشية حتميًا (قد يستغرق ١-٣ دقائق للبحوث المطوّلة).</p>
-          </div>
-        </div>
-      `;
-    }
+
+    const startedAt = Date.now();
+    const pState = {
+      stage: 'prepare',
+      stepIndex: 1,
+      percent: 6,
+      serverPercent: 6,
+      label: `جارٍ دمج البحثين بنموذج ${_modelTitle(modelId)}…`,
+      detail: 'تجهيز البحثين وتوصيات التحكيم وبدء التوليد المحكم…',
+      elapsedSec: 0,
+    };
+    _renderMergeProgressCard(prog, pState);
+
+    // تحديث عداد الزمن وانسياب الشريط بسلاسة خلال انتظار استجابة النموذج
+    _rcMergeTickTimer = setInterval(() => {
+      pState.elapsedSec = (Date.now() - startedAt) / 1000;
+      let ceiling = 72;
+      if (pState.stage === 'prepare') ceiling = 16;
+      else if (pState.stage === 'llm_generate') ceiling = 70;
+      else if (pState.stage === 'continuation') ceiling = 74;
+      else if (pState.stage === 'restore_stamps') ceiling = 83;
+      else if (pState.stage === 'print_finalize') ceiling = 93;
+      else if (pState.stage === 'audit') ceiling = 98;
+      if (pState.percent < pState.serverPercent) {
+        pState.percent = pState.serverPercent;
+      } else if (pState.percent < ceiling) {
+        // تقدم تدريجي متباطئ يقترب من سقف المرحلة دون أن يتجمد الشريط
+        const gap = ceiling - pState.percent;
+        const stepInc = pState.stage === 'llm_generate' ? Math.max(0.35, gap * 0.025) : Math.max(0.6, gap * 0.08);
+        pState.percent = Math.min(ceiling, pState.percent + stepInc);
+      }
+      _renderMergeProgressCard(prog, pState);
+    }, 650);
+
+    // استعلام حي كل ثانية عن المرحلة الحقيقية في الخادم
+    _rcMergePollTimer = setInterval(async () => {
+      try {
+        const sr = await fetch(`/api/research/merge/status/${encodeURIComponent(jobId)}`, { cache: 'no-store' });
+        if (!sr.ok) return;
+        const st = await sr.json();
+        if (!st || !st.stage) return;
+        pState.stage = st.stage;
+        pState.stepIndex = Number(st.step_index || pState.stepIndex);
+        pState.serverPercent = Math.max(pState.serverPercent, Number(st.percent || 0));
+        if (pState.percent < pState.serverPercent) pState.percent = pState.serverPercent;
+        if (st.label) pState.label = st.label;
+        if (st.detail) pState.detail = st.detail;
+        _renderMergeProgressCard(prog, pState);
+      } catch (_) {}
+    }, 950);
 
     try {
       const resp = await fetch('/api/research/merge', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
+          job_id: jobId,
           merge_model: modelId,
           answer_a: a,
           answer_b: b,
@@ -2085,6 +2184,15 @@
       if (!resp.ok || data.status !== 'ok' || !data.reply) {
         throw new Error(data.detail || 'تعذر إتمام دمج البحثين.');
       }
+
+      _stopMergeProgressTimers();
+      pState.stage = 'done';
+      pState.stepIndex = 5;
+      pState.percent = 100;
+      pState.elapsedSec = (Date.now() - startedAt) / 1000;
+      pState.label = 'اكتمل الدمج والتدقيق الحتمي بنجاح!';
+      pState.detail = `تم الحفظ في المحادثة عبر ${_modelTitle(data.model || modelId)}.`;
+      _renderMergeProgressCard(prog, pState);
 
       // إدراج النسخة المدمجة المحكمة مباشرة في الجلسة النشطة
       const session = _getCurrentSession(a.chatId) || _getCurrentSession();
@@ -2107,6 +2215,7 @@
         if (typeof saveChatSessions === 'function') saveChatSessions();
         if (typeof renderSessionMessages === 'function') renderSessionMessages(session.id);
 
+        await new Promise(r => setTimeout(r, 550));
         closeResearchMergeModal();
         closeResearchCompareResultsModal();
 
@@ -2124,6 +2233,7 @@
         throw new Error('تم الدمج لكن تعذر العثور على الجلسة النشطة لحفظ النتيجة.');
       }
     } catch (err) {
+      _stopMergeProgressTimers();
       if (prog) {
         prog.style.display = 'block';
         prog.innerHTML = `<div class="rc-merge-error">⚠️ ${_esc(err.message || 'تعذر إتمام الدمج — جرّب نموذجًا آخر مثل Claude Opus 5.5 أو Gemini 4 Carbon.')}</div>`;
