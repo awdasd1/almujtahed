@@ -5242,13 +5242,16 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("أوبن إيه آي", ar_name)
         self.assertIn("معاينة", ar_name)
 
-        # 15) التحقق من تضمين شعار المغني أعلى تقرير PDF وإصلاح شارة الاكتمال الخضراء في «دراسة ونقد» (v1.15.83–v1.15.84)
+        # 15) التحقق من تضمين شعار المغني أعلى تقرير PDF وإصلاح شارة الاكتمال الخضراء وزر النتيجة المدمجة في «دراسة ونقد» (v1.15.83–v1.15.85)
         self.assertIn("async function _loadBrandLogoDataUrl()", sc_js)
         self.assertIn('class="pdf-brand-logo"', sc_js)
         self.assertIn("/static/brand-mark.png", sc_js)
         self.assertIn("const stopTick = () => {", sc_js)
         self.assertIn('class="sc-done-check"', sc_js)
         self.assertIn(".sc-progress-box.is-done", css_text)
+        self.assertIn("function _syncSynthesizeBtn()", sc_js)
+        self.assertIn("نتيجة مدمجة", sc_js)
+        self.assertIn(".btn-flat-secondary.is-merged", css_text)
 
 
 if __name__ == "__main__":

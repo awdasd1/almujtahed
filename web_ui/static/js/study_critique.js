@@ -993,6 +993,7 @@
       const data = await res.json();
       if (!res.ok) throw new Error(data.detail || 'فشل التعقب العلمي');
       _scState.critique = data;
+      _scState.synthesis = null;
       if (_scState.discipline === 'auto' && data.discipline_detected && data.discipline_detected !== 'auto') {
         _scState.discipline = data.discipline_detected;
         const dSel = document.getElementById('scDisciplineSelect');
@@ -1072,6 +1073,7 @@
       stopTick();
       if (!res.ok) throw new Error(data.detail || 'تعذر إتمام التحقق والتحكيم');
       _scState.referee = data;
+      _scState.synthesis = null;
       const doneSummary = `في ${_esc(data.elapsed_sec)}ث · فُحصت ${_fmtInt(data.draft_citations_verified || 0)} صفحة محالة + ${_fmtInt(data.sources_checked || 0)} شاهدًا · ${_arNum(data.mcp_rounds || 0)} جولات MCP · ${_arNum((data.actionable_items || []).length)} بندًا نقديًا`;
       if (_scState.critique) {
         if (statusEl) {
@@ -1115,14 +1117,36 @@
     await scRunStep3Referee();
   }
 
+  function _hasSynthesisResult() {
+    const syn = _scState.synthesis;
+    return Boolean(syn && (syn.integrated_summary || syn.final_decision || (Number.isFinite(Number(syn.final_score)) && Number(syn.final_score) > 0)));
+  }
+
+  function _syncSynthesizeBtn() {
+    const btn = document.getElementById('scSynthesizeBtn');
+    if (!btn) return;
+    if (_hasSynthesisResult()) {
+      btn.classList.add('is-merged');
+      btn.innerHTML = '<span class="sc-done-check sc-btn-check" aria-hidden="true">✓</span> نتيجة مدمجة';
+      btn.title = 'اكتمل دمج التعقب والتحكيم — اضغط لإعادة الدمج';
+    } else {
+      btn.classList.remove('is-merged');
+      btn.innerHTML = '⚖️ دمج التعقب والتحكيم';
+      btn.title = 'دمج التعقب العلمي والتحقق والتحكيم في نتيجة نهائية موحدة';
+    }
+  }
+
   async function scRunStep4Synthesize(silent) {
     if (!_scState.critique && !_scState.referee) {
       if (!silent) _toast('شغّل التعقب العلمي والتحقق والتحكيم أولًا.');
       return false;
     }
     const btn = document.getElementById('scSynthesizeBtn');
-    const orig = btn ? btn.innerHTML : '';
-    if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ دمج النتيجة النهائية…'; }
+    if (btn) {
+      btn.disabled = true;
+      btn.classList.remove('is-merged');
+      btn.innerHTML = '⏳ جارٍ دمج النتيجة النهائية…';
+    }
     try {
       const model = document.getElementById('scRefereeModelSelect')?.value
         || document.getElementById('scCritiqueModelSelect')?.value
@@ -1150,7 +1174,8 @@
       if (!silent) _toast(err.message || 'تعذر دمج النتيجة النهائية');
       return false;
     } finally {
-      if (btn) { btn.disabled = false; btn.innerHTML = orig || '⚖️ دمج التعقب والتحكيم'; }
+      if (btn) btn.disabled = false;
+      _syncSynthesizeBtn();
     }
   }
 
@@ -1199,9 +1224,11 @@
     if (!sec || !body) return;
     if (!_scState.critique && !_scState.referee) {
       sec.style.display = 'none';
+      _syncSynthesizeBtn();
       return;
     }
     sec.style.display = 'block';
+    _syncSynthesizeBtn();
     _disposeCharts();
 
     const m = _computeCombinedMetrics();
@@ -1835,6 +1862,7 @@
     const wr = document.getElementById('scWebResults');
     if (wr) wr.innerHTML = '';
     scSelectSource('shamela');
+    _syncSynthesizeBtn();
     _updateStepper();
     scGoToStep(1);
   }
