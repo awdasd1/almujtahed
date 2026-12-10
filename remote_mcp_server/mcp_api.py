@@ -81,6 +81,7 @@ _ALLOWED_TOOLS = {
     "read_pages_batch",
     "locate_in_book",
     "verify_quote",
+    "verify_batch",
     "scan_books_exhaustive",
     "dossier_topic",
     "fiqh_dossier",
@@ -101,6 +102,19 @@ _ALLOWED_TOOLS = {
     "qiraat_dossier",
     "buldan_dossier",
     "raqaiq_dossier",
+    # أدوات تحقيق المخطوطات الحتمية (1.15.53)
+    "manuscript_parallel_dossier",
+    "manuscript_footnote_dossier",
+    # أدوات المغني التخصصية والبينية الحصرية التسع (1.15.56–1.15.57)
+    "bayt_panorama",
+    "arabic_root_atlas",
+    "interdisciplinary_radar",
+    "hadith_isnad_compass",
+    "madhhab_consensus_matrix",
+    "ayah_sciences_panorama",
+    "aqidah_trajectory_map",
+    "usul_furu_bridge",
+    "annals_event_triangulator",
 }
 
 _heavy_sem = threading.BoundedSemaphore(MAX_HEAVY_CONCURRENCY)

@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.15.58 (نسخة تجريبية)
+
+- **نشر وتفعيل جميع الأدوات الحصرية الجديدة على الخادم السحابي `https://mcp.almoghni.ai/mcp` وخادم MCP الخارجي** (`remote_mcp_server/mcp_api.py`, `web_ui/almoghni_mcp_server.py`, `web_ui/shamela_local_mcp.py`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):
+  - إضافة الأدوات التسع التخصصية والبينية الحصرية (`bayt_panorama`, `arabic_root_atlas`, `interdisciplinary_radar`, `hadith_isnad_compass`, `madhhab_consensus_matrix`, `ayah_sciences_panorama`, `aqidah_trajectory_map`, `usul_furu_bridge`, `annals_event_triangulator`) وأداتَي تحقيق المخطوطات (`manuscript_parallel_dossier`, `manuscript_footnote_dossier`) و`verify_batch` إلى قائمة الأدوات المسموحة (`_ALLOWED_TOOLS`) على الخادم السحابي وإلى خادم `almoghni_mcp_server.py` (بإجمالي **39 أداة** حيّة على `https://mcp.almoghni.ai/mcp`).
+  - إصلاح استيراد `Tuple` في `web_ui/shamela_local_mcp.py` ورفع ملف `quran_uthmani.json` إلى الخادم السحابي لضمان عمل `ayah_sciences_panorama` وسائر الأدوات مباشرة عبر HTTPS دون الحاجة للشاملة محليًا.
+
 ## 1.15.57 (نسخة تجريبية)
 
 - **تعميم منظومة التفوّق الموسوعي والأدوات التخصصية الحصرية على جميع الفنون الثمانية** (`web_ui/shamela_local_mcp.py`, `web_ui/server.py`, `web_ui/static/js/mcp_engineer.js`, `web_ui/templates/index.html`, `web_ui/templates/auth.html`):

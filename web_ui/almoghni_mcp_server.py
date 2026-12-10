@@ -96,6 +96,17 @@ TOOLS = [
     _tool("fiqh_topic_locations", "مواضع موضوع فقهي موسومة بالمذهب من عناوين أبواب كتب المذاهب.", {"topic": {"type": "string"}, "madhhab": {"type": "string"}, "per_madhhab": {"type": "integer"}}, ["topic"]),
     _tool("madhhab_authorities", "فهرس ضبط المذهب: الكتب المعتمدة بطبقاتها وقاموس الاصطلاح الموزون وقواعد الترجيح، باقتباسات موثّقة. استعمله قبل وصف قول بأنه «المذهب» أو «المقرر». (المذاهب الخمسة مبنية)", {"madhhab": {"type": "string"}}, ["madhhab"]),
     _tool("authority_books", "فهارس ضبط: كتب الإجماع الناقلة له (kind=ijma)، وكتب أسباب الخلاف (kind=asbab)، وكتب الخلاف العالي بين المذاهب (kind=khilaf) — طبقاتها وأدوارها ومبادئ موثّقة. قبل ادعاء إجماع راجع ijma.", {"kind": {"type": "string"}}, ["kind"]),
+    _tool("manuscript_parallel_dossier", "موازاة عبارات المخطوط بسائر كتب المؤلف نفسه وتحقيق نسبة الكتاب في الببليوغرافيا والطبقات.", {"author": {"type": "string"}, "phrase": {"type": "string"}, "manuscript_title": {"type": "string"}, "death_max": {"type": "integer"}, "limit": {"type": "integer"}}, ["author"]),
+    _tool("manuscript_footnote_dossier", "حاشية المحقّق الموثّقة لعزو الآيات وتخريج الأحاديث والتراجم والغريب والأشعار ونقول العلماء.", {"kind": {"type": "string"}, "query": {"type": "string"}, "book_hint": {"type": "string"}, "surah": {"type": "integer"}, "ayah": {"type": "integer"}, "death_max": {"type": "integer"}, "limit": {"type": "integer"}}, ["kind", "query"]),
+    _tool("bayt_panorama", "بانوراما الشاهد الشعري العابرة للعلوم السبعة (دواوين وعروض، معاجم، نحو وبلاغة، تفسير وحديث، فقه وأصول، بلدان وتاريخ، نبات وطب) مرتّبة بالأقدم وفاة.", {"verse": {"type": "string"}, "poet": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit_per_axis": {"type": "integer"}}, ["verse"]),
+    _tool("arabic_root_atlas", "أطلس الجذر العربي والمادة المعجمية الكاملة مرتّبًا بوفيات اللغويين من العين إلى تاج العروس مع الشواهد العابرة للتصنيفات.", {"root": {"type": "string"}, "extra_forms": {"type": "array", "items": {"type": "string"}}, "categories": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit": {"type": "integer"}, "offset": {"type": "integer"}}, ["root"]),
+    _tool("interdisciplinary_radar", "رادار التقاطع المعرفي العابر للفنون الستة (بلدان وجغرافيا، نبات وطب وحيوان، تاريخ وطبقات، فقه، حديث وتفسير، أدب وبلاغة) مرتّبًا بالأقدم وفاة.", {"terms": {"type": "array", "items": {"type": "string"}}, "focus_query": {"type": "string"}, "death_max": {"type": "integer"}, "limit_per_domain": {"type": "integer"}}, ["terms"]),
+    _tool("hadith_isnad_compass", "بوصلة التخريج على المدار وفروق الألفاظ ونقد الرجال مرتّبة بوفيات المصنفين والنقاد.", {"hadith_text": {"type": "string"}, "narrator_name": {"type": "string"}, "death_max": {"type": "integer"}, "limit": {"type": "integer"}, "offset": {"type": "integer"}}, []),
+    _tool("madhhab_consensus_matrix", "مصفوفة الأقوال الفقهية والمقارنة بين السلف والمذاهب الأربعة والظاهرية مرتّبة بوفيات الفقهاء.", {"issue": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit_per_madhhab": {"type": "integer"}}, ["issue"]),
+    _tool("ayah_sciences_panorama", "بانوراما الآية القرآنية العابرة للعلوم السبعة مرتّبة بوفيات المفسرين والعلماء.", {"surah": {"type": "integer"}, "ayah": {"type": "integer"}, "ayah_text": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit_per_axis": {"type": "integer"}}, []),
+    _tool("aqidah_trajectory_map", "خريطة المسألة العقدية وتطورها التاريخي عبر السلف والمحققين ومقالات الفرق مرتّبة بالأقدم وفاة.", {"issue": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit_per_axis": {"type": "integer"}}, ["issue"]),
+    _tool("usul_furu_bridge", "جسر الأصل والفرع بين مدرسة المتكلمين والحنفية والقواعد والمقاصد وتخريج الفروع التطبيقية.", {"principle": {"type": "string"}, "keywords": {"type": "array", "items": {"type": "string"}}, "death_max": {"type": "integer"}, "limit_per_axis": {"type": "integer"}}, ["principle"]),
+    _tool("annals_event_triangulator", "مثلث التثبت الحولي والتاريخي والجغرافي لمقارنة الحوليات المعاصرة والمتأخرة والطبقات والبلدان.", {"query": {"type": "string"}, "hijri_year": {"type": "integer"}, "place": {"type": "string"}, "death_max": {"type": "integer"}, "limit_per_axis": {"type": "integer"}}, ["query"]),
 ]
 
 TOOL_NAMES = [t["name"] for t in TOOLS]
@@ -192,6 +203,10 @@ def call_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "usul_dossier", "aqeedah_dossier", "qawaid_dossier", "tafsir_dossier",
                 "hadith_sciences_dossier", "lugha_dossier", "tarikh_dossier",
                 "nawazil_dossier", "qiraat_dossier", "buldan_dossier", "raqaiq_dossier",
+                "manuscript_parallel_dossier", "manuscript_footnote_dossier",
+                "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+                "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
+                "usul_furu_bridge", "annals_event_triangulator",
                 "get_pack_slice", "fiqh_topics", "fiqh_topic_locations", "madhhab_authorities", "authority_books"):
         return shamela.execute_mcp_tool(name, args)
     return shamela._error("UNKNOWN_TOOL", f"أداة غير معروفة: {name}")
