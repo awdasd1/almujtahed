@@ -1,6 +1,13 @@
 {
   "releases": [
     {
+      "version": "1.15.83",
+      "notes": [
+        "**إضافة شعار «المغني» في أعلى تقرير PDF بتبويب «📚 دراسة ونقد» (`study_critique.js`):**",
+        "تضمين شعار «المغني» النشط (`brand-mark.png`) بصيغة `data:image/png;base64` مدمجة في ترويسة التقرير أعلى الصفحة الأولى ليعمل بدقة كاملة في التصدير عبر الخادم (`/api/projects/export-pdf`) والطباعة المباشرة من المتصفح دون فقدان الصورة."
+      ]
+    },
+    {
       "version": "1.15.82",
       "notes": [
         "**إضافة أيقونتَين في الشريط العلوي لتحديثات المغني والنماذج الجديدة في OpenRouter (`index.html`, `updates_radar.js`, `claude_theme.css`, `server.py`, `website/assets/app.js`, `macos/launch.sh`):**",
