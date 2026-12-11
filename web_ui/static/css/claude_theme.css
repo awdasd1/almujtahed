@@ -16979,3 +16979,122 @@ html[data-visual-lab="on"] .sc-stepper {
   margin-bottom: 8px;
 }
 
+/* مساعد ومهندس السمات بالذكاء الاصطناعي */
+.sima-ai-assist-box {
+  background: linear-gradient(135deg, rgba(15, 110, 86, 0.08), rgba(184, 132, 36, 0.07));
+  border: 1.5px solid rgba(15, 110, 86, 0.28);
+  border-radius: 13px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.sima-ai-assist-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  font-size: 13px;
+  color: #0f6e56;
+}
+.sima-ai-model-select {
+  max-width: 280px;
+  padding: 5px 10px !important;
+  font-size: 12px !important;
+}
+.sima-ai-assist-row {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+.sima-ai-status {
+  font-size: 12.2px;
+  color: var(--text-muted);
+  min-height: 16px;
+}
+.sima-arch-toolbar {
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+}
+.sima-arch-chips {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+}
+.sima-arch-chip {
+  border: 1px solid rgba(15, 110, 86, 0.28);
+  background: rgba(15, 110, 86, 0.06);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 5px 11px;
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.15s ease;
+}
+.sima-arch-chip:hover {
+  background: #0f6e56;
+  color: #fff;
+  border-color: #0f6e56;
+}
+.sima-arch-chat-log {
+  min-height: 160px;
+  max-height: 250px;
+  overflow-y: auto;
+  border: 1px solid var(--border-subtle);
+  border-radius: 12px;
+  padding: 12px;
+  background: var(--bg-canvas, var(--bg-surface));
+  display: flex;
+  flex-direction: column;
+  gap: 9px;
+}
+.sima-arch-msg {
+  padding: 9px 12px;
+  border-radius: 11px;
+  font-size: 13px;
+  line-height: 1.75;
+  max-width: 92%;
+  white-space: pre-wrap;
+}
+.sima-arch-msg.user {
+  align-self: flex-start;
+  background: rgba(15, 110, 86, 0.12);
+  border: 1px solid rgba(15, 110, 86, 0.24);
+}
+.sima-arch-msg.assistant {
+  align-self: flex-end;
+  background: var(--bg-card, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+}
+.sima-arch-draft-panel {
+  border: 1.5px solid rgba(15, 110, 86, 0.36);
+  border-radius: 14px;
+  padding: 12px 14px;
+  background: rgba(15, 110, 86, 0.04);
+}
+.sima-arch-draft-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.sima-arch-skill-pre {
+  margin: 8px 0 0;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--bg-surface);
+  border: 1px solid var(--border-subtle);
+  max-height: 200px;
+  overflow: auto;
+  font-size: 12px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  font-family: inherit;
+}
+

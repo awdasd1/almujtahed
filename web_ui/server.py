@@ -42810,12 +42810,21 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
         "updated_at": datetime.now().isoformat(timespec="seconds"),
     }
     if existing_idx is not None:
-        if items[existing_idx].get("demo_sample"):
-            entry["demo_sample"] = items[existing_idx]["demo_sample"]
-            entry["demo_title"] = items[existing_idx].get("demo_title", "")
-            entry["demo_subtitle"] = items[existing_idx].get("demo_subtitle", "")
+        old_item = items[existing_idx]
+        if data.get("demo_sample"):
+            entry["demo_sample"] = str(data.get("demo_sample") or "").strip()
+            entry["demo_title"] = str(data.get("demo_title") or entry["name"]).strip()[:160]
+            entry["demo_subtitle"] = str(data.get("demo_subtitle") or entry["description"]).strip()[:240]
+        elif old_item.get("demo_sample"):
+            entry["demo_sample"] = old_item["demo_sample"]
+            entry["demo_title"] = old_item.get("demo_title", "")
+            entry["demo_subtitle"] = old_item.get("demo_subtitle", "")
         items[existing_idx] = entry
     else:
+        if data.get("demo_sample"):
+            entry["demo_sample"] = str(data.get("demo_sample") or "").strip()
+            entry["demo_title"] = str(data.get("demo_title") or entry["name"]).strip()[:160]
+            entry["demo_subtitle"] = str(data.get("demo_subtitle") or entry["description"]).strip()[:240]
         items.append(entry)
     _save_owner_simat(owner_id, items)
     return {"ok": True, "sima": entry, "safety": safety}
@@ -42922,6 +42931,121 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
     (out_dir / fname).write_text(rendered, encoding="utf-8")
     return {"ok": True, "html": rendered, "html_url": f"/uploads/{owner_id}/simat/{fname}",
             "sima_id": sima_id, "sima_name": target.get("name", "")}
+
+
+def _write_sima_draft_preview(owner_id: str, draft: Dict[str, Any]) -> str:
+    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد."""
+    import simat_engine
+    sample = str(draft.get("demo_sample") or "").strip()
+    if not sample:
+        mode = str(draft.get("output_mode") or "interactive_html")
+        if mode == "prompt_guide":
+            instr_preview = html.escape(str(draft.get("instructions") or "")[:2000]).replace("\n", "<br>")
+            sample = (
+                f"<h2>{html.escape(str(draft.get('name') or 'معاينة السمة'))}</h2>"
+                f"<p>{html.escape(str(draft.get('description') or ''))}</p>"
+                f"<div class='benefit-box'><strong>مقتطف من تعليمات SKILL.md:</strong><br>{instr_preview}</div>"
+            )
+        else:
+            sample = (
+                f"<h2>{html.escape(str(draft.get('name') or 'معاينة مسودة السمة'))}</h2>"
+                f"<p>{html.escape(str(draft.get('description') or 'معاينة تجريبية لمسودة السمة قبل الحفظ.'))}</p>"
+                f"<div class='benefit-box'>السمة جاهزة للتطبيق على أي بحث أو محادثة.</div>"
+            )
+    rendered = simat_engine.render_sima_html(
+        draft,
+        sample,
+        title=str(draft.get("demo_title") or draft.get("name") or "معاينة مسودة السمة"),
+        subtitle=str(draft.get("demo_subtitle") or draft.get("description") or "معاينة حية قبل الحفظ"),
+    )
+    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(draft.get("slug") or draft.get("id") or "draft"))[:32] or "draft"
+    fname = f"draft_{safe_slug}_{int(time.time())}.html"
+    (out_dir / fname).write_text(rendered, encoding="utf-8")
+    return f"/uploads/{owner_id}/simat/{fname}"
+
+
+@app.post("/api/simat/preview-draft")
+async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)):
+    """معاينة فورية لمسودة سمة (من المحرر أو مهندس السمات) قبل حفظها مع الفحص الأمني."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    draft = dict(data.get("draft") or data)
+    safety = simat_engine.scan_sima_safety(
+        str(draft.get("instructions") or ""),
+        str(draft.get("template_html") or ""),
+    )
+    if not safety["safe"]:
+        raise HTTPException(
+            status_code=400,
+            detail="رفض الفاحص الأمني معاينة القالب: " + "؛ ".join(safety["blocked_reasons"]),
+        )
+    html_url = _write_sima_draft_preview(owner_id, draft)
+    return {"ok": True, "html_url": html_url, "safety": safety, "sima_name": draft.get("name", "معاينة مسودة")}
+
+
+@app.post("/api/simat/architect")
+async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
+    """مهندس السمات بالذكاء الاصطناعي: توليد وتطوير سمة كاملة (SKILL.md + قالب HTML اختياري + عينة معاينة) من وصف عربي عادي."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    prompt = str(data.get("prompt") or "").strip()
+    if not prompt:
+        raise HTTPException(status_code=400, detail="اكتب وصف السمة أو التعديل المطلوب أولًا")
+    key = owner_openrouter_key(request, data.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+    model = str(data.get("model") or "google/gemini-3.8-flash").strip()
+    history = data.get("history") if isinstance(data.get("history"), list) else []
+    current_draft = data.get("current_draft") if isinstance(data.get("current_draft"), dict) else None
+    mode_hint = str(data.get("mode_hint") or "").strip()
+    started = time.time()
+
+    def _run_architect():
+        messages = simat_engine.build_sima_architect_messages(
+            prompt=prompt,
+            history=history,
+            current_draft=current_draft,
+            mode_hint=mode_hint,
+        )
+        raw_out = call_openrouter_raw(
+            model_id=model,
+            messages=messages,
+            api_key=key,
+            temperature=0.35,
+            max_tokens=9000,
+            timeout=150,
+            thinking_level="low",
+        )
+        if not (raw_out or "").strip():
+            raise RuntimeError("لم يرجع النموذج ردًا — حاول مرة أخرى أو جرّب نموذجًا آخر")
+        parsed = simat_engine.parse_sima_architect_response(raw_out, fallback_draft=current_draft)
+        preview_url = ""
+        if parsed.get("has_draft") and parsed.get("safety", {}).get("safe", False):
+            try:
+                preview_url = _write_sima_draft_preview(owner_id, parsed["draft"])
+            except Exception:
+                preview_url = ""
+        return {
+            "ok": True,
+            "reply": parsed["assistant_message"],
+            "draft": parsed["draft"],
+            "has_draft": parsed["has_draft"],
+            "safety": parsed["safety"],
+            "preview_url": preview_url,
+            "model": model,
+            "seconds": round(time.time() - started, 1),
+        }
+
+    try:
+        return await asyncio.to_thread(_run_architect)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر توليد السمة عبر مهندس السمات: {str(exc)[:260]}")
 
 
 @app.post("/api/simat/apply")

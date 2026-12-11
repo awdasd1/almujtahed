@@ -62,6 +62,35 @@ function _simaApiKey() {
   return '';
 }
 
+function _simaPopulateModelSelect(selectId) {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const prev = sel.value || _simaDefaultModel();
+  const seen = new Set();
+  const opts = [];
+  const addOpt = (id, label) => {
+    const cleanId = String(id || '').trim();
+    if (!cleanId || seen.has(cleanId)) return;
+    seen.add(cleanId);
+    opts.push({ id: cleanId, label: String(label || cleanId).trim() });
+  };
+  const chatSel = document.getElementById('chatModelSelect');
+  if (chatSel && chatSel.options && chatSel.options.length) {
+    Array.from(chatSel.options).forEach(o => {
+      if (o.value) addOpt(o.value, o.textContent || o.value);
+    });
+  }
+  if (!opts.length) {
+    addOpt('google/gemini-3.8-flash', 'Gemini 3.8 Flash (سريع ومتوازن)');
+    addOpt('google/gemini-2.5-flash', 'Gemini 2.5 Flash');
+    addOpt('anthropic/claude-sonnet-4.5', 'Claude Sonnet 4.5');
+    addOpt('openai/gpt-4.1', 'GPT-4.1');
+  }
+  sel.innerHTML = opts.map(o => `<option value="${_simaEsc(o.id)}">${_simaEsc(o.label)}</option>`).join('');
+  if (seen.has(prev)) sel.value = prev;
+  else if (seen.has(_simaDefaultModel())) sel.value = _simaDefaultModel();
+}
+
 // =============================================================================
 // 1) تهيئة تبويب «✨ سمات» وتحميل القائمة
 // =============================================================================
@@ -235,14 +264,26 @@ function _simaToggleModal(id, show) {
 }
 
 // =============================================================================
-// 2) نافذة إنشاء / تعديل سمة + استيراد ملف SKILL.md محلي
+// 2) نافذة إنشاء / تعديل سمة + المساعد الذكي + مهندس السمات 🧠 + استيراد SKILL.md
 // =============================================================================
-function openSimaEditorModal(simaId = null, prefill = null) {
-  const modal = _simaToggleModal('simaEditorModal', true);
-  if (!modal) return;
-  simatState.editingId = simaId;
-  const s = prefill || (simaId ? simatState.items.find(x => x.id === simaId) : null) || {};
-  document.getElementById('simaEditorTitle').textContent = simaId ? `✏️ تعديل السمة: ${s.name || ''}` : '✨ إنشاء سمة جديدة (SKILL.md)';
+function _readSimaEditorDraft() {
+  return {
+    id: simatState.editingId || undefined,
+    name: document.getElementById('simaEdName')?.value.trim() || '',
+    icon: document.getElementById('simaEdIcon')?.value.trim() || '✨',
+    category: document.getElementById('simaEdCategory')?.value || 'interactive_html',
+    output_mode: document.getElementById('simaEdMode')?.value || 'interactive_html',
+    description: document.getElementById('simaEdDesc')?.value.trim() || '',
+    tags: document.getElementById('simaEdTags')?.value.trim() || '',
+    instructions: document.getElementById('simaEdInstructions')?.value.trim() || '',
+    template_html: document.getElementById('simaEdTemplate')?.value.trim() || '',
+    demo_sample: document.getElementById('simaEdDemoSample')?.value.trim() || '',
+    source_url: document.getElementById('simaEdSourceUrl')?.value.trim() || '',
+    enabled: true,
+  };
+}
+
+function _fillSimaEditorFields(s = {}) {
   document.getElementById('simaEdName').value = s.name || '';
   document.getElementById('simaEdIcon').value = s.icon || '✨';
   document.getElementById('simaEdCategory').value = s.category || 'interactive_html';
@@ -251,7 +292,23 @@ function openSimaEditorModal(simaId = null, prefill = null) {
   document.getElementById('simaEdTags').value = Array.isArray(s.tags) ? s.tags.join('، ') : (s.tags || '');
   document.getElementById('simaEdInstructions').value = s.instructions || '';
   document.getElementById('simaEdTemplate').value = s.template_html || '';
+  const demoEl = document.getElementById('simaEdDemoSample');
+  if (demoEl) demoEl.value = s.demo_sample || '';
   document.getElementById('simaEdSourceUrl').value = s.source_url || '';
+}
+
+function openSimaEditorModal(simaId = null, prefill = null) {
+  const modal = _simaToggleModal('simaEditorModal', true);
+  if (!modal) return;
+  simatState.editingId = simaId;
+  const s = prefill || (simaId ? simatState.items.find(x => x.id === simaId) : null) || {};
+  document.getElementById('simaEditorTitle').textContent = simaId ? `✏️ تعديل السمة: ${s.name || ''}` : '✨ إنشاء سمة جديدة (SKILL.md)';
+  _fillSimaEditorFields(s);
+  _simaPopulateModelSelect('simaEdAiModelSelect');
+  const promptEl = document.getElementById('simaEdAiPrompt');
+  if (promptEl) promptEl.value = '';
+  const stEl = document.getElementById('simaEdAiStatus');
+  if (stEl) stEl.textContent = '';
 }
 window.openSimaEditorModal = openSimaEditorModal;
 
@@ -260,20 +317,74 @@ function closeSimaEditorModal() {
 }
 window.closeSimaEditorModal = closeSimaEditorModal;
 
+async function generateSimaFieldsWithAi() {
+  const promptEl = document.getElementById('simaEdAiPrompt');
+  const statusEl = document.getElementById('simaEdAiStatus');
+  const btn = document.getElementById('simaEdAiBtn');
+  const prompt = (promptEl?.value || '').trim();
+  if (!prompt) {
+    _simaToast('اكتب وصفًا مختصرًا للسمة أو التعديل الذي تريده أولًا');
+    promptEl?.focus();
+    return;
+  }
+  const model = document.getElementById('simaEdAiModelSelect')?.value || _simaDefaultModel();
+  const currentDraft = _readSimaEditorDraft();
+  if (btn) btn.disabled = true;
+  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-clay);">⏳ جارٍ صياغة تعليمات SKILL.md والقالب وعينة المعاينة بالذكاء الاصطناعي...</span>';
+  try {
+    const res = await fetch('/api/simat/architect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt,
+        current_draft: (currentDraft.name || currentDraft.instructions) ? currentDraft : null,
+        mode_hint: currentDraft.output_mode || '',
+        model,
+        api_key: _simaApiKey(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر التوليد');
+    if (data.draft) _fillSimaEditorFields(data.draft);
+    const safe = data.safety?.safe !== false;
+    if (statusEl) {
+      statusEl.innerHTML = safe
+        ? `<span style="color:#0f6e56;font-weight:700;">✅ اكتمل التوليد في ${data.seconds || 0} ث — ${_simaEsc(data.reply || 'يمكنك المعاينة قبل الحفظ أو تعديل أي حقل.')}</span>`
+        : `<span style="color:#b91c1c;font-weight:700;">⚠️ تنبيه الفاحص الأمني: ${_simaEsc((data.safety?.blocked_reasons || []).join('؛ '))}</span>`;
+    }
+    _simaToast('تم تعبئة حقول السمة بالذكاء الاصطناعي ✨');
+  } catch (err) {
+    if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">❌ ${_simaEsc(err.message)}</span>`;
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.generateSimaFieldsWithAi = generateSimaFieldsWithAi;
+
+async function previewSimaEditorDraft() {
+  const draft = _readSimaEditorDraft();
+  if (!draft.name && !draft.instructions && !draft.demo_sample) {
+    _simaToast('أدخل اسمًا أو تعليمات أو استخدم المساعد الذكي أولًا');
+    return;
+  }
+  try {
+    _simaToast('جارٍ تجهيز معاينة المسودة...');
+    const res = await fetch('/api/simat/preview-draft', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ draft }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذرت المعاينة');
+    openSimaArtifactViewer(data.html_url, draft.name || 'معاينة مسودة سمة');
+  } catch (err) {
+    _simaToast('خطأ في المعاينة: ' + err.message);
+  }
+}
+window.previewSimaEditorDraft = previewSimaEditorDraft;
+
 async function saveSimaFromEditor() {
-  const payload = {
-    id: simatState.editingId || undefined,
-    name: document.getElementById('simaEdName').value.trim(),
-    icon: document.getElementById('simaEdIcon').value.trim() || '✨',
-    category: document.getElementById('simaEdCategory').value,
-    output_mode: document.getElementById('simaEdMode').value,
-    description: document.getElementById('simaEdDesc').value.trim(),
-    tags: document.getElementById('simaEdTags').value.trim(),
-    instructions: document.getElementById('simaEdInstructions').value.trim(),
-    template_html: document.getElementById('simaEdTemplate').value.trim(),
-    source_url: document.getElementById('simaEdSourceUrl').value.trim(),
-    enabled: true,
-  };
+  const payload = _readSimaEditorDraft();
   if (!payload.name || !payload.instructions) {
     _simaToast('يرجى إدخال اسم السمة وتعليماتها المنهجية');
     return;
@@ -294,6 +405,197 @@ async function saveSimaFromEditor() {
   }
 }
 window.saveSimaFromEditor = saveSimaFromEditor;
+
+// نافذة «مهندس السمات 🧠» الحواري
+const simaArchitectState = {
+  history: [],
+  draft: null,
+  previewUrl: '',
+  safety: null,
+  busy: false,
+};
+
+function _simaArchitectWelcome() {
+  return 'أهلًا بك في «مهندس السمات 🧠»! صف لي السمة التي تريدها بكلام عربي عادي (أو اختر من الأفكار السريعة أعلاه)، وسأصوغ لك تعليمات SKILL.md المنهجية والقالب التفاعلي وعينة المعاينة الحية تلقائيًا، ثم نعدّلها سويًا حتى ترضيك تمامًا.';
+}
+
+function openSimaArchitectModal() {
+  const modal = _simaToggleModal('simaArchitectModal', true);
+  if (!modal) return;
+  _simaPopulateModelSelect('simaArchitectModelSelect');
+  if (!simaArchitectState.history.length) {
+    simaArchitectState.history.push({ role: 'assistant', content: _simaArchitectWelcome() });
+  }
+  renderSimaArchitectChat();
+  renderSimaArchitectDraft();
+}
+window.openSimaArchitectModal = openSimaArchitectModal;
+
+function closeSimaArchitectModal() {
+  _simaToggleModal('simaArchitectModal', false);
+}
+window.closeSimaArchitectModal = closeSimaArchitectModal;
+
+function resetSimaArchitect() {
+  simaArchitectState.history = [{ role: 'assistant', content: _simaArchitectWelcome() }];
+  simaArchitectState.draft = null;
+  simaArchitectState.previewUrl = '';
+  simaArchitectState.safety = null;
+  const inp = document.getElementById('simaArchitectInput');
+  if (inp) inp.value = '';
+  renderSimaArchitectChat();
+  renderSimaArchitectDraft();
+}
+window.resetSimaArchitect = resetSimaArchitect;
+
+function useSimaArchitectSuggestion(promptText) {
+  const inp = document.getElementById('simaArchitectInput');
+  if (!inp) return;
+  inp.value = promptText || '';
+  inp.focus();
+  sendSimaArchitectMessage();
+}
+window.useSimaArchitectSuggestion = useSimaArchitectSuggestion;
+
+function renderSimaArchitectChat() {
+  const log = document.getElementById('simaArchitectChatLog');
+  if (!log) return;
+  log.innerHTML = simaArchitectState.history.map(m => {
+    const cls = m.role === 'user' ? 'user' : 'assistant';
+    const prefix = m.role === 'user' ? '👤 أنت: ' : '🧠 مهندس السمات: ';
+    return `<div class="sima-arch-msg ${cls}"><strong>${prefix}</strong>${_simaEsc(m.content || '')}</div>`;
+  }).join('');
+  log.scrollTop = log.scrollHeight;
+}
+
+function renderSimaArchitectDraft() {
+  const panel = document.getElementById('simaArchitectDraftPanel');
+  const summary = document.getElementById('simaArchitectDraftSummary');
+  const skillPre = document.getElementById('simaArchitectSkillPreview');
+  const previewWrap = document.getElementById('simaArchitectPreviewWrap');
+  const frame = document.getElementById('simaArchitectPreviewFrame');
+  const fullBtn = document.getElementById('simaArchitectFullPreviewBtn');
+  const saveBtn = document.getElementById('simaArchitectSaveBtn');
+  if (!panel) return;
+  const d = simaArchitectState.draft;
+  if (!d || !d.name || !d.instructions) {
+    panel.hidden = true;
+    return;
+  }
+  panel.hidden = false;
+  const safe = simaArchitectState.safety?.safe !== false;
+  const modeLabel = d.output_mode === 'interactive_html' ? 'HTML تفاعلي' : 'توجيه منهجي';
+  const tplBadge = d.template_html ? 'قالب HTML مخصّص' : 'قالب المغني القياسي';
+  if (summary) {
+    summary.innerHTML = `
+      <div style="font-weight:800;font-size:14.5px;">${_simaEsc(d.icon || '✨')} ${_simaEsc(d.name)}</div>
+      <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
+        ${_simaEsc(modeLabel)} · ${_simaEsc(tplBadge)} · ${safe ? '<span style="color:#0f6e56;font-weight:700;">✅ آمنة ومفحوصة</span>' : `<span style="color:#b91c1c;font-weight:700;">⚠️ ${_simaEsc((simaArchitectState.safety?.blocked_reasons || []).join('؛ '))}</span>`}
+      </div>
+    `;
+  }
+  if (skillPre) skillPre.textContent = d.instructions || '';
+  if (saveBtn) saveBtn.disabled = !safe;
+  if (simaArchitectState.previewUrl && safe) {
+    if (previewWrap) previewWrap.hidden = false;
+    if (frame) frame.src = simaArchitectState.previewUrl;
+    if (fullBtn) fullBtn.hidden = false;
+  } else {
+    if (previewWrap) previewWrap.hidden = true;
+    if (fullBtn) fullBtn.hidden = true;
+  }
+}
+
+async function sendSimaArchitectMessage() {
+  if (simaArchitectState.busy) return;
+  const inp = document.getElementById('simaArchitectInput');
+  const btn = document.getElementById('simaArchitectSendBtn');
+  const text = (inp?.value || '').trim();
+  if (!text) return;
+
+  const model = document.getElementById('simaArchitectModelSelect')?.value || _simaDefaultModel();
+  const modeHint = document.getElementById('simaArchitectModeHint')?.value || '';
+  const priorHistory = simaArchitectState.history.slice(-12);
+
+  simaArchitectState.history.push({ role: 'user', content: text });
+  simaArchitectState.history.push({ role: 'assistant', content: '⏳ جارٍ تصميم السمة وكتابة تعليمات SKILL.md وتجهيز المعاينة التفاعلية...' });
+  if (inp) inp.value = '';
+  simaArchitectState.busy = true;
+  if (btn) btn.disabled = true;
+  renderSimaArchitectChat();
+
+  try {
+    const res = await fetch('/api/simat/architect', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        prompt: text,
+        history: priorHistory,
+        current_draft: simaArchitectState.draft,
+        mode_hint: modeHint,
+        model,
+        api_key: _simaApiKey(),
+      }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر توليد السمة');
+    simaArchitectState.history[simaArchitectState.history.length - 1] = {
+      role: 'assistant',
+      content: `${data.reply || 'تم تحديث مسودة السمة بنجاح.'}${data.seconds ? ` (${data.seconds} ث)` : ''}`,
+    };
+    if (data.draft) simaArchitectState.draft = data.draft;
+    simaArchitectState.safety = data.safety || { safe: true, blocked_reasons: [], warnings: [] };
+    simaArchitectState.previewUrl = data.preview_url || '';
+  } catch (err) {
+    simaArchitectState.history[simaArchitectState.history.length - 1] = {
+      role: 'assistant',
+      content: `❌ ${err.message}`,
+    };
+  } finally {
+    simaArchitectState.busy = false;
+    if (btn) btn.disabled = false;
+    renderSimaArchitectChat();
+    renderSimaArchitectDraft();
+  }
+}
+window.sendSimaArchitectMessage = sendSimaArchitectMessage;
+
+function openArchitectDraftInEditor() {
+  if (!simaArchitectState.draft) return;
+  closeSimaArchitectModal();
+  openSimaEditorModal(null, simaArchitectState.draft);
+}
+window.openArchitectDraftInEditor = openArchitectDraftInEditor;
+
+function openArchitectPreviewFullscreen() {
+  if (!simaArchitectState.previewUrl) return;
+  openSimaArtifactViewer(simaArchitectState.previewUrl, simaArchitectState.draft?.name || 'معاينة مهندس السمات');
+}
+window.openArchitectPreviewFullscreen = openArchitectPreviewFullscreen;
+
+async function saveSimaFromArchitect() {
+  const d = simaArchitectState.draft;
+  if (!d || !d.name || !d.instructions) return;
+  const btn = document.getElementById('simaArchitectSaveBtn');
+  if (btn) btn.disabled = true;
+  try {
+    const res = await fetch('/api/simat', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(d),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر الحفظ');
+    closeSimaArchitectModal();
+    await loadSimatList(true);
+    _simaToast(`تم اعتماد وحفظ السمة «${d.name}» بنجاح ✨`);
+  } catch (err) {
+    _simaToast('خطأ في الحفظ: ' + err.message);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+window.saveSimaFromArchitect = saveSimaFromArchitect;
 
 async function handleImportSimaFile(ev) {
   const file = ev?.target?.files?.[0];

@@ -101,12 +101,79 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="tabNavSimat"', index_html)
         self.assertIn('id="paneSimat"', index_html)
         self.assertIn('id="chatSimatPickerWrap"', index_html)
-        self.assertIn("simat.js?v=1.15.97", index_html)
+        self.assertIn('id="simaArchitectModal"', index_html)
+        self.assertIn('id="simaEdAiPrompt"', index_html)
+        self.assertIn("simat.js?v=1.15.99", index_html)
         simat_js = (WEB_UI / "static" / "js" / "simat.js").read_text(encoding="utf-8")
         self.assertIn("document.body.appendChild(menu)", simat_js)
         self.assertIn("menu.style.zIndex = '100060'", simat_js)
+        self.assertIn("generateSimaFieldsWithAi", simat_js)
+        self.assertIn("sendSimaArchitectMessage", simat_js)
         chat_js = (WEB_UI / "static" / "js" / "chat.js").read_text(encoding="utf-8")
         self.assertIn("sima_artifact: (data.sima_artifact", chat_js)
+
+    def test_sima_architect_engine_and_endpoints(self):
+        import asyncio
+        import json
+        from unittest import mock
+
+        msgs = simat_engine.build_sima_architect_messages(
+            prompt="أريد سمة خط زمني لتراجم العلماء",
+            history=[{"role": "assistant", "content": "مرحبًا"}],
+            current_draft={"name": "مسودة أولى", "instructions": "تعليمات أولى"},
+            mode_hint="interactive_html",
+        )
+        self.assertEqual(msgs[0]["role"], "system")
+        self.assertIn("المسودة الحالية", msgs[-1]["content"])
+        self.assertIn("خط زمني", msgs[-1]["content"])
+
+        fake_json = json.dumps({
+            "assistant_message": "تم بناء سمة الخط الزمني للتراجم مع شرح الغريب.",
+            "draft": {
+                "name": "الخط الزمني لتراجم العلماء",
+                "slug": "scholars-timeline",
+                "icon": "📜",
+                "category": "research",
+                "output_mode": "interactive_html",
+                "description": "عرض ترجمة العالم في خط زمني تفاعلي مع شرح الغريب",
+                "tags": ["تراجم", "خط زمني", "HTML"],
+                "instructions": "استخدم عناوين h2 ووسم .lex لشرح الغريب.",
+                "template_html": "",
+                "demo_title": "ترجمة الإمام الشافعي",
+                "demo_subtitle": "نموذج خط زمني تفاعلي",
+                "demo_sample": '<h2>النشأة والرحلة</h2><p>كان إمامًا في <span class="lex" data-root="ف-ق-ه" data-meaning="الفهم الدقيق للشريعة">الفقه</span>.</p>',
+            },
+        }, ensure_ascii=False)
+        parsed = simat_engine.parse_sima_architect_response(f"```json\n{fake_json}\n```")
+        self.assertTrue(parsed["has_draft"])
+        self.assertTrue(parsed["safety"]["safe"])
+        self.assertEqual(parsed["draft"]["slug"], "scholars-timeline")
+        self.assertEqual(parsed["draft"]["tags"], ["تراجم", "خط زمني", "HTML"])
+
+        # unsafe template must be caught by safety scanner
+        unsafe_json = json.dumps({
+            "draft": {
+                "name": "سمة غير آمنة",
+                "instructions": "اختبار",
+                "template_html": "<!DOCTYPE html><html><body>{{CONTENT}}<script>alert(document.cookie)</script></body></html>",
+            }
+        }, ensure_ascii=False)
+        parsed_bad = simat_engine.parse_sima_architect_response(unsafe_json)
+        self.assertFalse(parsed_bad["safety"]["safe"])
+
+        # test /api/simat/architect endpoint end-to-end with mocked LLM
+        fake_req = mock.MagicMock()
+        with mock.patch.object(server, "current_owner_id", return_value="admin"), \
+             mock.patch.object(server, "owner_openrouter_key", return_value="test-key"), \
+             mock.patch.object(server, "call_openrouter_raw", return_value=f"```json\n{fake_json}\n```"):
+            res = asyncio.run(server.sima_architect_endpoint(
+                fake_req,
+                {"prompt": "أريد سمة خط زمني لتراجم العلماء", "model": "google/gemini-3.8-flash"},
+            ))
+        self.assertTrue(res["ok"])
+        self.assertTrue(res["has_draft"])
+        self.assertTrue(res["preview_url"].startswith("/uploads/admin/simat/draft_"))
+        self.assertEqual(res["draft"]["name"], "الخط الزمني لتراجم العلماء")
 
     def test_simat_transform_short_circuits_without_reresearch(self):
         from unittest import mock

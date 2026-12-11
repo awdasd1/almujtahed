@@ -1498,3 +1498,213 @@ def build_simat_prompt_injection(
             f"{str(s.get('instructions') or '').strip()}"
         )
     return "\n".join(parts)
+
+
+# =============================================================================
+# 7) مهندس السمات بالذكاء الاصطناعي (Simat Architect)
+# =============================================================================
+
+_VALID_SIMA_CATEGORIES = {"interactive_html", "prosody", "research", "study", "imported", "custom"}
+_VALID_SIMA_MODES = {"interactive_html", "prompt_guide"}
+
+SIMA_ARCHITECT_SYSTEM_PROMPT = """أنت «مهندس السمات» الذكي داخل تطبيق «المغني» للبحث العلمي الشرعي والأدبي.
+مهمتك مساعدة المستخدم في تصميم وبناء **سمة متكاملة** (متوافقة مع معيار `SKILL.md`) انطلاقًا من وصفه العربي العادي، أو تعديل مسودة سمة قائمة وفق ملاحظاته.
+
+### أنواع السمات في المغني:
+1. **`interactive_html` (صفحة HTML عربية تفاعلية مستقلة بلا إنترنت):**
+   - **الخيار الافتراضي القياسي (اترك `template_html` فارغًا `""`):** عندما يلائم قالب المغني التفاعلي القياسي فكرة المستخدم، اترك `template_html` فارغًا ووجّه في `instructions` لاستخدام وسومه الجاهزة:
+     * عناوين `<h2>` و`<h3>` (تُبنى منها قائمة فهرس جانبية تلقائيًا) وفقرات `<p>`.
+     * معاني الكلمات المنبثقة: `<span class="lex" data-root="الجذر" data-meaning="المعنى" data-src="المصدر">الكلمة</span>`
+     * التقطيع العروضي التفاعلي: `<div class="verse" data-bahr="البحر" data-kitaba="الكتابة العروضية" data-taqti="التفعيلات" data-pattern="/0/0 ..." data-notes="ملاحظة">صدر *** عجز</div>`
+     * الصناديق الملوّنة: `<div class="ayah-box">` و`<div class="hadith-box">` و`<div class="benefit-box">` و`<div class="ikhtilaf-box">`
+     * الإحالات المنبثقة: `<span class="ref-chip" data-book="الكتاب" data-loc="الجزء والصفحة" data-note="الشاهد">الكتاب</span>`
+   - **الخيار المخصّص (اكتب `template_html` كاملًا):** عندما يطلب المستخدم شكلًا بصريًا أو تفاعلًا خاصًا غير موجود في القالب القياسي (مثل: خط زمني تفاعلي لتراجم العلماء، شجرة شيوخ وتلاميذ، جدول مقارنة مع تصفية وبحث، بطاقات مبوّبة، ألوان وهوية محددة كالكحلي والذهبي، اختبار تفاعلي...):
+     * اكتب في `template_html` صفحة HTML عربية `dir="rtl"` كاملة مستقلة بـ `<style>` و`<script>` داخليين، تحتوي بالضبط على المتغيرات: `{{TITLE}}` و`{{SUBTITLE}}` و`{{SIMA_NAME}}` و`{{DATE}}` و`{{CONTENT}}`.
+     * **ضوابط أمنية إلزامية (لا تخالفها أبدًا):** ممنوع استيراد أي سكربت خارجي `<script src="http...">`، وممنوع `document.cookie` أو `window.parent` أو `top.location` أو `eval(` أو `new Function(`.
+2. **`prompt_guide` (توجيه منهجي للنموذج دون صفحة HTML):**
+   - عندما يطلب المستخدم أسلوب تحرير أو تلخيص أو تدقيق أو بناء خطة بحثية نصية فقط، اضبط `output_mode` على `"prompt_guide"` واترك `template_html` فارغًا `""`.
+
+### بنية `instructions` المثالية (محتوى `SKILL.md` المنهجي):
+اكتب تعليمات عربية دقيقة ومباشرة من 4 أقسام واضحة:
+1. الدور والمهمة.
+2. خطوات وبنية الإخراج (والوسوم المطلوبة بدقة مع صفاتها `data-*` إن كان الإخراج HTML).
+3. الضوابط والممنوعات (مثل حفظ التوثيق وعدم المقدمات الإنشائية).
+4. مثال قصير واضح للشكل المتوقع.
+
+### صيغة الإجابة الإلزامية:
+أجب دائمًا بكائن JSON صالح داخل كتلة ```json ... ``` (ولا تكتب خارجه إلا ما يلزم) بهذا الشكل بالضبط:
+```json
+{
+  "assistant_message": "رسالة عربية موجزة وودودة تشرح للمستخدم ما بنيته أو عدّلته في السمة، وتقترح تعديلًا اختياريًا إن أحب.",
+  "draft": {
+    "name": "اسم عربي واضح وجذاب للسمة",
+    "slug": "short-english-slug",
+    "icon": "إيموجي واحد",
+    "category": "interactive_html",
+    "output_mode": "interactive_html",
+    "description": "وصف مختصر من سطرين يوضح متى تُستخدم السمة وماذا تُخرج",
+    "tags": ["وسم1", "وسم2", "وسم3"],
+    "instructions": "محتوى SKILL.md المنهجي الكامل والواضح...",
+    "template_html": "",
+    "demo_title": "عنوان عينة تجريبية واقعية",
+    "demo_subtitle": "وصف قصير للعينة التجريبية",
+    "demo_sample": "عينة HTML دلالية غنية وواقعية تطابق تمامًا الوسوم المذكورة في instructions حتى يراها المستخدم فورًا في المعاينة التفاعلية"
+  }
+}
+```
+احرص أن تكون `demo_sample` غنية وواقعية وتراثية/علمية وتعمل فورًا مع `template_html` (أو القالب القياسي إذا تُرك فارغًا)."""
+
+
+def build_sima_architect_messages(
+    prompt: str,
+    history: Optional[List[Dict[str, Any]]] = None,
+    current_draft: Optional[Dict[str, Any]] = None,
+    mode_hint: str = "",
+) -> List[Dict[str, str]]:
+    """بناء قائمة الرسائل لمهندس السمات (يدعم الإنشاء من الصفر والتعديل الحواري المتدرّج)."""
+    messages: List[Dict[str, str]] = [{"role": "system", "content": SIMA_ARCHITECT_SYSTEM_PROMPT}]
+    for item in (history or [])[-14:]:
+        if not isinstance(item, dict):
+            continue
+        role = item.get("role")
+        if role not in ("user", "assistant"):
+            continue
+        content = str(item.get("content") or "").strip()
+        if content:
+            messages.append({"role": role, "content": content[:6000]})
+
+    user_parts: List[str] = []
+    if current_draft and isinstance(current_draft, dict):
+        compact_draft = {
+            "name": str(current_draft.get("name") or "")[:120],
+            "icon": str(current_draft.get("icon") or "✨")[:6],
+            "category": str(current_draft.get("category") or "interactive_html"),
+            "output_mode": str(current_draft.get("output_mode") or "interactive_html"),
+            "description": str(current_draft.get("description") or "")[:400],
+            "tags": current_draft.get("tags") or [],
+            "instructions": str(current_draft.get("instructions") or "")[:4500],
+            "has_custom_template": bool(str(current_draft.get("template_html") or "").strip()),
+        }
+        tpl_snip = str(current_draft.get("template_html") or "").strip()
+        if tpl_snip:
+            compact_draft["template_html"] = tpl_snip[:8000]
+        if any(compact_draft.get(k) for k in ("name", "instructions", "description", "template_html")):
+            user_parts.append(
+                "المسودة الحالية للسمة (عدّل عليها وطوّرها وفق الطلب مع الإبقاء على الجيد منها):\n"
+                + json.dumps(compact_draft, ensure_ascii=False)
+            )
+
+    hint = str(mode_hint or "").strip()
+    if hint in _VALID_SIMA_MODES:
+        user_parts.append(f"تفضيل المستخدم لنمط الإخراج: {hint}")
+
+    user_parts.append(f"طلب المستخدم:\n{str(prompt or '').strip()[:6000]}")
+    messages.append({"role": "user", "content": "\n\n".join(user_parts)})
+    return messages
+
+
+def _extract_json_object(raw_text: str) -> Dict[str, Any]:
+    raw = str(raw_text or "").strip()
+    if not raw:
+        return {}
+    candidates: List[str] = []
+    for m in re.finditer(r"```(?:json)?\s*([\s\S]*?)```", raw, flags=re.IGNORECASE):
+        candidates.append(m.group(1).strip())
+    candidates.append(raw)
+    for cand in candidates:
+        s, e = cand.find("{"), cand.rfind("}")
+        if s < 0 or e <= s:
+            continue
+        chunk = cand[s:e + 1]
+        try:
+            obj = json.loads(chunk)
+            if isinstance(obj, dict):
+                return obj
+        except Exception:
+            pass
+    return {}
+
+
+def parse_sima_architect_response(
+    raw_text: str,
+    fallback_draft: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """تحليل رد «مهندس السمات» وتطبيع حقول السمة وفحصها أمنيًا تلقائيًا."""
+    obj = _extract_json_object(raw_text)
+    assistant_message = ""
+    raw_draft: Dict[str, Any] = {}
+
+    if obj:
+        assistant_message = str(obj.get("assistant_message") or obj.get("reply") or obj.get("message") or "").strip()
+        if isinstance(obj.get("draft"), dict):
+            raw_draft = dict(obj["draft"])
+        elif obj.get("name") or obj.get("instructions"):
+            raw_draft = dict(obj)
+    else:
+        # مسار احتياطي إذا أرجع النموذج SKILL.md نصيًا بدل JSON
+        parsed_md = parse_skill_md(raw_text)
+        if parsed_md.get("instructions"):
+            raw_draft = parsed_md
+            assistant_message = "تم توليد مسودة السمة بنجاح ويمكنك معاينتها أو تعديلها قبل الحفظ."
+
+    base = dict(fallback_draft or {}) if isinstance(fallback_draft, dict) else {}
+    merged = {**base, **{k: v for k, v in raw_draft.items() if v is not None}}
+
+    name = str(merged.get("name") or "").strip()[:120]
+    instructions = str(merged.get("instructions") or "").strip()
+    output_mode = str(merged.get("output_mode") or "interactive_html").strip()
+    if output_mode not in _VALID_SIMA_MODES:
+        output_mode = "interactive_html"
+    category = str(merged.get("category") or ("interactive_html" if output_mode == "interactive_html" else "custom")).strip()
+    if category not in _VALID_SIMA_CATEGORIES:
+        category = "interactive_html" if output_mode == "interactive_html" else "custom"
+
+    raw_tags = merged.get("tags")
+    if isinstance(raw_tags, str):
+        tags = [t.strip() for t in re.split(r"[,،]", raw_tags) if t.strip()][:8]
+    elif isinstance(raw_tags, list):
+        tags = [str(t).strip() for t in raw_tags if str(t).strip()][:8]
+    else:
+        tags = []
+
+    slug_src = str(merged.get("slug") or merged.get("id") or name or "custom-sima").strip().lower()
+    slug = re.sub(r"[^a-z0-9\u0600-\u06ff_-]+", "-", slug_src).strip("-") or f"sima-{int(time.time())}"
+    template_html = str(merged.get("template_html") or "").strip()
+    # إذا كتب النموذج قالبًا ناقصًا بلا {{CONTENT}} نحفظه فقط إذا كان HTML كاملًا وإلا نعود للقالب القياسي
+    if template_html and "{{CONTENT}}" not in template_html and not re.search(r"<body\b", template_html, flags=re.I):
+        template_html = ""
+
+    draft = {
+        "id": str(base.get("id") or slug),
+        "slug": slug,
+        "name": name,
+        "icon": str(merged.get("icon") or "✨").strip()[:6] or "✨",
+        "category": category,
+        "output_mode": output_mode,
+        "description": str(merged.get("description") or "").strip()[:400],
+        "tags": tags,
+        "instructions": instructions,
+        "template_html": template_html,
+        "demo_title": str(merged.get("demo_title") or name or "معاينة السمة").strip()[:160],
+        "demo_subtitle": str(merged.get("demo_subtitle") or merged.get("description") or "").strip()[:240],
+        "demo_sample": str(merged.get("demo_sample") or "").strip(),
+        "source_url": str(merged.get("source_url") or ""),
+        "author": str(merged.get("author") or "مهندس السمات — المغني"),
+        "version": str(merged.get("version") or "1.0.0"),
+        "enabled": True,
+    }
+
+    safety = scan_sima_safety(draft["instructions"], draft["template_html"])
+    if not assistant_message:
+        if draft["name"] and draft["instructions"]:
+            assistant_message = f"تم تصميم مسودة السمة «{draft['name']}» مع تعليمات SKILL.md وعينة جاهزة للمعاينة."
+        else:
+            assistant_message = str(raw_text or "").strip()[:1200]
+
+    return {
+        "assistant_message": assistant_message,
+        "draft": draft,
+        "has_draft": bool(draft["name"] and draft["instructions"]),
+        "safety": safety,
+    }
+
