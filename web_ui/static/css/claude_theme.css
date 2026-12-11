@@ -17098,3 +17098,42 @@ html[data-visual-lab="on"] .sc-stepper {
   font-family: inherit;
 }
 
+/* ضبط التمرير السلس لنوافذ نظام «سمات» مع بقاء الترويسة ثابتة */
+#simaEditorModal .modal-window,
+#simaArchitectModal .modal-window,
+#simaGithubModal .modal-window,
+#simaPlaygroundModal .modal-window,
+#applySimaChatModal .modal-window {
+  height: auto;
+  max-height: 92vh;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+#simaEditorModal .modal-header,
+#simaArchitectModal .modal-header,
+#simaGithubModal .modal-header,
+#simaPlaygroundModal .modal-header,
+#applySimaChatModal .modal-header {
+  flex: 0 0 auto;
+}
+#simaEditorModal .modal-body,
+#simaArchitectModal .modal-body,
+#simaGithubModal .modal-body,
+#simaPlaygroundModal .modal-body,
+#applySimaChatModal .modal-body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-x: hidden;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  -webkit-overflow-scrolling: touch;
+}
+#simaEditorModal .modal-body > *,
+#simaArchitectModal .modal-body > *,
+#simaGithubModal .modal-body > *,
+#simaPlaygroundModal .modal-body > *,
+#applySimaChatModal .modal-body > * {
+  flex-shrink: 0;
+}
+

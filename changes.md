@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.16.1 (نسخة تجريبية)
+
+- **إصلاح تعذّر التمرير للأسفل في نافذة «✨ إنشاء / تعديل سمة (SKILL.md)» وبقية نوافذ نظام «سمات» (`claude_theme.css`, `index.html`):**
+  - تجاوز قيود `height: 640px` و`overflow: hidden` الموروثة من `.modal-window` و`.modal-body` في نوافذ السمات (`#simaEditorModal`, `#simaArchitectModal`, `#simaGithubModal`, `#simaPlaygroundModal`, `#applySimaChatModal`) عبر تفعيل `height: auto; max-height: 92vh;` على النافذة و`flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain;` على `.modal-body` مع `flex-shrink: 0` لعناصرها الداخلية، ليكون التمرير سلسًا حتى أزرار الحفظ والمعاينة مع بقاء ترويسة النافذة ثابتة بالأعلى.
+
 ## 1.16.0 (نسخة تجريبية)
 
 - **دعم توليد وإدراج الصور بالذكاء الاصطناعي تلقائيًا داخل «✨ سمات» بنموذج الصور المحدد في الإعدادات + سمة بطاقة حالات الواتساب `9:16` (`simat_engine.py`, `server.py`, `simat.js`, `chat.js`, `index.html`):**
