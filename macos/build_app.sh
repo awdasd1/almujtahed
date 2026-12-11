@@ -31,6 +31,7 @@ cp -p "$ROOT/web_ui/unified_mcp_engine.py" "$STAGE/source/web_ui/unified_mcp_eng
 cp -p "$ROOT/web_ui/shamela_remote_client.py" "$STAGE/source/web_ui/shamela_remote_client.py"
 cp -p "$ROOT/web_ui/journey_motion.py" "$STAGE/source/web_ui/journey_motion.py"
 cp -p "$ROOT/web_ui/simat_engine.py" "$STAGE/source/web_ui/simat_engine.py"
+cp -p "$ROOT/web_ui/mcp_so_directory.py" "$STAGE/source/web_ui/mcp_so_directory.py"
 cp -p "$ROOT/web_ui/shamela_pdf.py" "$STAGE/source/web_ui/shamela_pdf.py"
 cp -p "$ROOT/web_ui/doc_convert.py" "$STAGE/source/web_ui/doc_convert.py"
 cp -p "$ROOT/web_ui/static/js/documents.js" "$STAGE/source/web_ui/static/js/documents.js"

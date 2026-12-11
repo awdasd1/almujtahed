@@ -17103,7 +17103,8 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaArchitectModal .modal-window,
 #simaGithubModal .modal-window,
 #simaPlaygroundModal .modal-window,
-#applySimaChatModal .modal-window {
+#applySimaChatModal .modal-window,
+#mcpSoModal .modal-window {
   height: auto;
   max-height: 92vh;
   overflow: hidden;
@@ -17114,14 +17115,16 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaArchitectModal .modal-header,
 #simaGithubModal .modal-header,
 #simaPlaygroundModal .modal-header,
-#applySimaChatModal .modal-header {
+#applySimaChatModal .modal-header,
+#mcpSoModal .modal-header {
   flex: 0 0 auto;
 }
 #simaEditorModal .modal-body,
 #simaArchitectModal .modal-body,
 #simaGithubModal .modal-body,
 #simaPlaygroundModal .modal-body,
-#applySimaChatModal .modal-body {
+#applySimaChatModal .modal-body,
+#mcpSoModal .modal-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
@@ -17133,7 +17136,8 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaArchitectModal .modal-body > *,
 #simaGithubModal .modal-body > *,
 #simaPlaygroundModal .modal-body > *,
-#applySimaChatModal .modal-body > * {
+#applySimaChatModal .modal-body > *,
+#mcpSoModal .modal-body > * {
   flex-shrink: 0;
 }
 

@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.1">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.7">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.6 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.7 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -3957,6 +3957,9 @@
                         </p>
                     </div>
                     <div class="tools-header-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <button type="button" class="btn-secondary-action" onclick="openMcpSoModal('all')" style="border-color:rgba(37,99,235,0.42);color:#1d4ed8;font-weight:700;" title="البحث والتصفية في دليل خوادم MCP الخارجية على mcp.so (باوربوينت، فيديو، مخططات، PDF...) مع الترجمة وتمييز المجاني والمدفوع">
+                            <span>دليل MCP (mcp.so) 🔌</span>
+                        </button>
                         <button type="button" class="btn-secondary-action" onclick="openSimatGithubModal('tavily')" style="border-color:rgba(184,93,59,0.45);color:var(--accent-clay);font-weight:700;" title="البحث عن السمات ومهارات SKILL.md في الويب عبر Tavily">
                             <span>بحث في الويب (Tavily) 🌐</span>
                         </button>
@@ -4156,6 +4159,50 @@
                     <button type="button" id="simaGhSearchBtn" class="btn-secondary-action" onclick="searchSimatOnGithub()">🐙 بحث في GitHub</button>
                 </div>
                 <div id="simaGithubResultsBox" style="max-height:48vh;overflow-y:auto;"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="mcpSoModal" hidden onclick="if(event.target.id==='mcpSoModal')closeMcpSoModal()">
+        <div class="modal-window" style="max-width:920px;">
+            <div class="modal-header">
+                <div class="modal-title">🔌 دليل خوادم MCP الخارجية — mcp.so (بحث عربي وترجمة تلقائية)</div>
+                <button type="button" class="btn-icon" onclick="closeMcpSoModal()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;padding:18px 22px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                    <input id="mcpSoSearchInput" class="form-input" style="flex:1;min-width:220px;" placeholder="ابحث بالعربية أو الإنجليزية (مثال: تحويل النتيجة إلى باوربوينت، فيديو، خريطة ذهنية، PDF)..." onkeydown="if(event.key==='Enter')searchMcpSoDirectory()">
+                    <button type="button" class="btn-primary-gradient" onclick="searchMcpSoDirectory()">🔍 بحث في mcp.so</button>
+                </div>
+                <div id="mcpSoCategoryPills" class="simat-filter-pills" style="display:flex;gap:6px;flex-wrap:wrap;">
+                    <button type="button" class="simat-pill active" data-cat="all" onclick="selectMcpSoCategory('all')">🌐 الكل</button>
+                    <button type="button" class="simat-pill" data-cat="powerpoint" onclick="selectMcpSoCategory('powerpoint')">📊 باوربوينت وعروض</button>
+                    <button type="button" class="simat-pill" data-cat="video" onclick="selectMcpSoCategory('video')">🎬 فيديو وصوت</button>
+                    <button type="button" class="simat-pill" data-cat="design" onclick="selectMcpSoCategory('design')">🖼️ صور ومخططات</button>
+                    <button type="button" class="simat-pill" data-cat="docs" onclick="selectMcpSoCategory('docs')">📄 مستندات وPDF وWord</button>
+                    <button type="button" class="simat-pill" data-cat="research" onclick="selectMcpSoCategory('research')">📚 بحث أكاديمي وويب</button>
+                    <button type="button" class="simat-pill" data-cat="productivity" onclick="selectMcpSoCategory('productivity')">⚙️ أدوات وإنتاجية</button>
+                </div>
+                <div style="display:flex;gap:12px;flex-wrap:wrap;align-items:center;justify-content:space-between;padding:8px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:12.5px;">
+                    <div style="display:flex;gap:10px;flex-wrap:wrap;align-items:center;">
+                        <label style="display:inline-flex;align-items:center;gap:6px;">
+                            <span>التسعير:</span>
+                            <select id="mcpSoPricingFilter" class="filter-select" style="height:30px;" onchange="searchMcpSoDirectory()">
+                                <option value="all">الكل (مجاني ومدفوع)</option>
+                                <option value="free">🟢 مجاني بالكامل فقط</option>
+                                <option value="freemium">🟡 مجاني بحدود / مفتاح API</option>
+                                <option value="paid">🔴 مدفوع / اشتراك</option>
+                            </select>
+                        </label>
+                        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+                            <input type="checkbox" id="mcpSoRemoteOnly" onchange="searchMcpSoDirectory()">
+                            <span>🌐 السحابي المباشر فقط (Remote HTTP/SSE)</span>
+                        </label>
+                    </div>
+                    <a href="https://mcp.so/" target="_blank" rel="noopener" style="color:var(--accent-clay);font-weight:700;text-decoration:underline;">زيارة موقع mcp.so ↗</a>
+                </div>
+                <div id="mcpSoStatus" style="font-size:12.5px;color:var(--text-muted);"></div>
+                <div id="mcpSoResultsBox" style="display:flex;flex-direction:column;gap:8px;"></div>
             </div>
         </div>
     </div>
@@ -5908,7 +5955,10 @@
                         <input type="url" id="mcpUrlInput" class="form-input" placeholder="https://example.com/mcp" autocomplete="off">
                         <button type="button" class="btn-flat-secondary" id="mcpVerifyBtn" onclick="verifyMcpUrl()">تحقق</button>
                     </div>
-                    <button type="button" class="btn-flat-secondary" style="margin-top: 8px;" onclick="useInternalMcp()">استخدام خادم المغني الداخلي</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:8px;">
+                        <button type="button" class="btn-flat-secondary" onclick="useInternalMcp()">استخدام خادم المغني الداخلي</button>
+                        <button type="button" class="btn-flat-secondary" style="border-color:rgba(37,99,235,0.45);color:#1d4ed8;font-weight:700;" onclick="openMcpSoModal('all')">🔌 تصفح والبحث في دليل mcp.so (مترجم)</button>
+                    </div>
                 </div>
                 <div id="mcpVerifyStatus" style="font-size: 12px; color: var(--text-muted); min-height: 18px;"></div>
                 <div id="mcpAdoptBlock" style="display: none;">
@@ -8884,10 +8934,11 @@
     <script src="/static/js/documents.js?v=1.10.983"></script>
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
-    <script src="/static/js/agents.js?v=1.15.54"></script>
+    <script src="/static/js/agents.js?v=1.16.7"></script>
     <script src="/static/js/providers.js?v=1.10.983"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
     <script src="/static/js/simat.js?v=1.16.6"></script>
+    <script src="/static/js/mcp_so.js?v=1.16.7"></script>
     <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>

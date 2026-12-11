@@ -13515,11 +13515,65 @@ def _manager_internal_tools() -> Tuple[List[dict], Dict[str, dict]]:
 
 class MCPInspectRequest(BaseModel):
     url: str
+    api_key: Optional[str] = None
+    translate: bool = True
+
+
+def _translate_mcp_tools_to_arabic(tools: List[Dict[str, Any]], api_key: str) -> Tuple[List[Dict[str, Any]], bool]:
+    """ترجمة أوصاف أدوات خادم MCP تلقائيًا إلى العربية مع ذاكرة مخبئية محلية."""
+    out = [dict(t) for t in (tools or [])]
+    if not out or not (api_key or "").strip():
+        return out, False
+    pending: List[Tuple[int, str, Dict[str, Any]]] = []
+    any_tr = False
+    for idx, t in enumerate(out):
+        name = str(t.get("name") or "").strip()
+        desc = str(t.get("description") or "").strip()
+        if not desc or not _text_needs_ar_translation(desc):
+            continue
+        ck = f"mcptool::{name}::{hashlib.sha1(desc.encode('utf-8')).hexdigest()[:12]}"
+        cached = simat_github_ar_cache.get(ck)
+        if isinstance(cached, dict) and cached.get("description_ar"):
+            t["description_ar"] = cached["description_ar"]
+            any_tr = True
+            continue
+        pending.append((idx, ck, {"idx": idx, "name": name[:80], "description": desc[:320]}))
+    if not pending:
+        return out, any_tr
+    system = (
+        "أنت مترجم تقني لأدوات خوادم MCP إلى العربية الفصحى المختصرة والواضحة. "
+        "ترجم وصف كل أداة (description) إلى العربية الواضحة بدقة دون اختصار مخل، "
+        "وأبقِ اسم الأداة التقني كما هو. أعد JSON صالحًا فقط بالشكل: "
+        "{\"items\":[{\"idx\":0,\"description_ar\":\"...\"}]}."
+    )
+    user_payload = json.dumps({"items": [p[2] for p in pending[:30]]}, ensure_ascii=False)
+    try:
+        raw, _used = _call_about_translator_chain(system, user_payload, api_key, max_tokens=3000, timeout=28)
+        s_i, e_i = raw.find("{"), raw.rfind("}")
+        if s_i >= 0 and e_i > s_i:
+            obj = json.loads(raw[s_i:e_i + 1])
+            by_idx = {int(x["idx"]): x for x in (obj.get("items") or []) if isinstance(x, dict) and "idx" in x}
+            dirty = False
+            for idx, ck, _p in pending[:30]:
+                tr = by_idx.get(idx)
+                if not tr:
+                    continue
+                d_ar = str(tr.get("description_ar") or "").strip()
+                if d_ar and re.search(r"[\u0600-\u06FF]", d_ar):
+                    out[idx]["description_ar"] = d_ar[:420]
+                    simat_github_ar_cache[ck] = {"description_ar": d_ar[:420]}
+                    any_tr = True
+                    dirty = True
+            if dirty:
+                _save_simat_github_ar_cache()
+    except Exception as exc:
+        print(f"⚠️ [MCP Tools Translate] تعذرت ترجمة أدوات MCP: {str(exc)[:180]}", flush=True)
+    return out, any_tr
 
 
 @app.post("/api/mcp/inspect")
-async def inspect_remote_mcp(req: MCPInspectRequest):
-    """يقرأ اسم أدوات خادم MCP البعيد من رابطه لعرضها فروعاً في الشات."""
+async def inspect_remote_mcp(req: MCPInspectRequest, request: Request):
+    """يقرأ اسم وأوصاف أدوات خادم MCP البعيد من رابطه مع ترجمة أوصافها تلقائيًا إلى العربية."""
     try:
         _url, _session, tools = await asyncio.to_thread(mcp_open_session, req.url)
     except Exception as exc:
@@ -13532,7 +13586,11 @@ async def inspect_remote_mcp(req: MCPInspectRequest):
             "name": str(tool["name"])[:120],
             "description": str(tool.get("description") or "")[:400],
         })
-    return {"status": "ok", "tools": brief}
+    key = owner_openrouter_key(request, req.api_key)
+    translated = False
+    if req.translate and key and brief:
+        brief, translated = await asyncio.to_thread(_translate_mcp_tools_to_arabic, brief, key)
+    return {"status": "ok", "tools": brief, "translated": translated}
 
 
 class MCPExecuteRequest(BaseModel):
@@ -43373,6 +43431,130 @@ async def search_sima_tavily_endpoint(request: Request, payload: Any = Body(defa
         raise
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر البحث عبر Tavily: {str(exc)[:220]}")
+
+
+def _translate_ar_query_for_mcp_so(query: str, category: str, api_key: str) -> str:
+    """ترجمة استعلام البحث العربي إلى 1-2 كلمة مفتاحية إنجليزية مثالية لمحرك بحث mcp.so."""
+    import mcp_so_directory
+    q = (query or "").strip()
+    if not q:
+        return mcp_so_directory.fallback_arabic_to_mcp_query("", category)
+    if not re.search(r"[\u0600-\u06FF]", q):
+        return q
+    # إذا طابق القاموس السريع كلمة واضحة (مثل باوربوينت / فيديو / PDF) نستعملها مباشرةً لسرعة البحث
+    quick = mcp_so_directory.fallback_arabic_to_mcp_query(q, category)
+    if quick and quick != "mcp tools":
+        return quick
+    if not (api_key or "").strip():
+        return quick
+    ck = "mcpsoq::" + hashlib.sha1(q.encode("utf-8")).hexdigest()[:14]
+    cached = simat_github_ar_cache.get(ck)
+    if isinstance(cached, dict) and cached.get("en_query"):
+        return str(cached["en_query"])
+    system = (
+        "أنت محوّل استعلامات بحث لموقع دليل خوادم mcp.so. "
+        "حوّل طلب المستخدم العربي إلى كلمة إنجليزية واحدة (أو كلمتين كحد أقصى) تناسب محرك بحث mcp.so "
+        "(مثال: «تحويل النتيجة إلى باوربوينت» -> powerpoint، «توليد فيديو» -> video، «خريطة ذهنية» -> mindmap). "
+        "أعد JSON فقط: {\"en_query\":\"...\"}."
+    )
+    try:
+        raw, _used = _call_about_translator_chain(system, q[:240], api_key, max_tokens=80, timeout=15)
+        s_i, e_i = raw.find("{"), raw.rfind("}")
+        if s_i >= 0 and e_i > s_i:
+            obj = json.loads(raw[s_i:e_i + 1])
+            en_q = re.sub(r"[^A-Za-z0-9\s\-_]", " ", str(obj.get("en_query") or "")).strip()
+            en_q = " ".join(en_q.split()[:2])
+            if en_q:
+                simat_github_ar_cache[ck] = {"en_query": en_q}
+                _save_simat_github_ar_cache()
+                return en_q
+    except Exception:
+        pass
+    return quick
+
+
+@app.post("/api/mcp-so/search")
+async def search_mcp_so_endpoint(request: Request, payload: Any = Body(default=None)):
+    """البحث والتصفية في دليل خوادم https://mcp.so/ بالعربية مع التصنيف وتمييز المجاني والمدفوع وترجمة البطاقات."""
+    import mcp_so_directory
+    data = dict(payload or {})
+    q = str(data.get("query") or "").strip()
+    category = str(data.get("category") or "all").strip()
+    pricing = str(data.get("pricing") or "all").strip()
+    remote_only = bool(data.get("remote_only"))
+    key = owner_openrouter_key(request, data.get("api_key"))
+
+    def _run():
+        en_q = _translate_ar_query_for_mcp_so(q, category, key)
+        res = mcp_so_directory.search_mcp_so(
+            en_query=en_q,
+            category=category,
+            pricing_filter=pricing,
+            remote_only=remote_only,
+            limit=24,
+        )
+        items = res.get("items") or []
+        any_tr = False
+        tr_model = ""
+        if items and key:
+            # _translate_github_simat_items_to_arabic يترجم name وdescription مع حفظ كل الحقول الأخرى
+            for it in items:
+                it.setdefault("repo", f"mcp.so/{it.get('slug', '')}")
+            items, any_tr, tr_model = _translate_github_simat_items_to_arabic(items, key)
+        return {
+            "ok": True,
+            "query": q,
+            "en_query": res.get("en_query") or en_q,
+            "source_url": res.get("source_url") or "https://mcp.so/servers",
+            "total": len(items),
+            "items": items,
+            "categories": res.get("categories") or mcp_so_directory.MCP_SO_CATEGORIES,
+            "translated": any_tr,
+            "translator_model": tr_model,
+        }
+
+    try:
+        return await asyncio.to_thread(_run)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر البحث في دليل mcp.so: {str(exc)[:220]}")
+
+
+@app.post("/api/mcp-so/detail")
+async def detail_mcp_so_endpoint(request: Request, payload: Any = Body(...)):
+    """جلب تفاصيل خادم واحد من https://mcp.so/servers/{slug} مع ترجمة الوصف والأدوات وتحديد التسعير ورابط MCP السحابي."""
+    import mcp_so_directory
+    data = dict(payload or {})
+    slug = str(data.get("slug") or "").strip()
+    if not slug:
+        raise HTTPException(status_code=400, detail="معرّف الخادم (slug) مطلوب")
+    key = owner_openrouter_key(request, data.get("api_key"))
+
+    def _run():
+        detail = mcp_so_directory.fetch_mcp_so_server_detail(slug)
+        any_tr = False
+        if key:
+            # ترجمة اسم الخادم ووصفه الكامل
+            stub = [{
+                "name": detail.get("name") or slug,
+                "repo": f"mcp.so/detail/{slug}",
+                "description": (detail.get("description") or detail.get("tagline") or "")[:600],
+            }]
+            tr_stub, tr_ok, _ = _translate_github_simat_items_to_arabic(stub, key)
+            if tr_ok and tr_stub:
+                detail["name_ar"] = tr_stub[0].get("name_ar") or detail.get("name")
+                detail["description_ar"] = tr_stub[0].get("description_ar") or detail.get("description")
+                any_tr = True
+            # ترجمة قائمة الأدوات (tools) إن كانت مرفقة في صفحة الخادم
+            if detail.get("tools"):
+                tr_tools, t_ok = _translate_mcp_tools_to_arabic(detail["tools"], key)
+                detail["tools"] = tr_tools
+                any_tr = any_tr or t_ok
+        return {"ok": True, "server": detail, "translated": any_tr}
+
+    try:
+        return await asyncio.to_thread(_run)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر جلب تفاصيل الخادم من mcp.so: {str(exc)[:220]}")
 
 
 def _hydrate_sima_html_images_sync(

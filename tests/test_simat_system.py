@@ -106,7 +106,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="simaEdAiPrompt"', index_html)
         self.assertIn("simat.js?v=1.16.6", index_html)
         self.assertIn("chat.js?v=1.16.0", index_html)
-        self.assertIn("claude_theme.css?v=1.16.1", index_html)
+        self.assertIn("claude_theme.css?v=1.16.7", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
         self.assertIn("#simaEditorModal .modal-body", theme_css)
         self.assertIn("overflow-y: auto;", theme_css)
@@ -594,6 +594,53 @@ tags: [عروض, شعر, HTML]
             )
         self.assertEqual(fallback_draft["name"], "مهارة بطاقات التلخيص")
         self.assertIn("تلخيص الأبحاث", fallback_draft["instructions"])
+
+    def test_mcp_so_directory_search_pricing_categories_and_packaging(self):
+        import mcp_so_directory
+        from unittest import mock
+
+        # 1) تحويل الاستعلام العربي إلى إنجليزي مناسب لـ mcp.so
+        self.assertEqual(mcp_so_directory.fallback_arabic_to_mcp_query("تحويل النتيجة الى باور بوينت"), "powerpoint")
+        self.assertEqual(mcp_so_directory.fallback_arabic_to_mcp_query("إنشاء فيديو من البحث"), "video")
+
+        # 2) تحليل SSR لصفحة بحث mcp.so وتصنيف الفئات والتسعير
+        fake_ssr = (
+            'servers:$R[27]=['
+            '$R[28]={id:"1",slug:"twistly-slides",name:"Twistly Slides",tagline:"Convert documents into PowerPoint decks and slides",'
+            'iconUrl:"",authorName:"Twistly",stars:42,verified:!0,featured:!0,categoryName:"Productivity",isRemote:!0,authType:"oauth"},'
+            '$R[29]={id:"2",slug:"clipkit-video",name:"Clipkit",tagline:"Open-source motion-graphics video generator for AI agents",'
+            'iconUrl:"",authorName:"clipkit",stars:19,verified:!0,featured:!1,categoryName:"Media",isRemote:!1,authType:""}'
+            ']'
+        )
+        items = mcp_so_directory.parse_mcp_so_search_html(fake_ssr)
+        self.assertEqual(len(items), 2)
+        self.assertEqual(items[0]["category"]["id"], "powerpoint")
+        self.assertEqual(items[0]["pricing"]["tier"], "freemium")
+        self.assertEqual(items[0]["page_url"], "https://mcp.so/servers/twistly-slides")
+        self.assertEqual(items[1]["category"]["id"], "video")
+        self.assertEqual(items[1]["pricing"]["tier"], "free")
+
+        # 3) استخراج تفاصيل خادم ورابط MCP السحابي والأدوات
+        fake_detail = (
+            '{id:"1",slug:"twistly-slides",name:"Twistly Slides",tagline:"PowerPoint MCP",'
+            'description:"Create native PPTX slides",content:"Connect via https://mcp.twistly.ai/mcp to build decks.",'
+            'repoUrl:"https://github.com/twistly/mcp",websiteUrl:"https://twistly.ai",docsUrl:"https://twistly.ai/docs",'
+            'authorName:"Twistly",license:"MIT",runtime:"node",isRemote:!0,authType:"api-key",config:"{}",'
+            'tools:"[{\\"name\\":\\"create_deck\\",\\"description\\":\\"Create a PowerPoint presentation\\"}]"}'
+        )
+        det = mcp_so_directory.parse_mcp_so_detail_html(fake_detail, "twistly-slides")
+        self.assertEqual(det["remote_mcp_url"], "https://mcp.twistly.ai/mcp")
+        self.assertEqual(len(det["tools"]), 1)
+        self.assertEqual(det["tools"][0]["name"], "create_deck")
+
+        # 4) التحقق من تضمين mcp_so_directory.py وmcp_so.js في حزم البناء والواجهة
+        mac_sh = (ROOT / "macos" / "build_app.sh").read_text(encoding="utf-8")
+        win_sh = (ROOT / "windows" / "build_app.sh").read_text(encoding="utf-8")
+        idx_html = (ROOT / "web_ui" / "templates" / "index.html").read_text(encoding="utf-8")
+        self.assertIn("mcp_so_directory.py", mac_sh)
+        self.assertIn("mcp_so_directory.py", win_sh)
+        self.assertIn("mcp_so.js?v=1.16.7", idx_html)
+        self.assertIn("id=\"mcpSoModal\"", idx_html)
 
 
 if __name__ == "__main__":

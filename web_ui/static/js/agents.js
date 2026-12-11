@@ -1368,11 +1368,17 @@ function renderMcpToolChoices(tools, selected) {
   const block = document.getElementById('mcpAdoptBlock');
   if (block) block.style.display = 'block';
   if (!list) return;
-  list.innerHTML = (tools || []).map(tool => `
-    <label style="display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 13px;">
+  list.innerHTML = (tools || []).map(tool => {
+    const descAr = tool.description_ar || '';
+    const descRaw = tool.description || '';
+    const shownDesc = descAr || descRaw;
+    const origTitle = (descAr && descRaw && descAr !== descRaw) ? ` title="${escapeHtml(descRaw)}"` : '';
+    return `
+    <label style="display: flex; gap: 8px; align-items: flex-start; padding: 4px 0; font-size: 13px;"${origTitle}>
       <input type="checkbox" value="${escapeHtml(tool.name)}" ${selected.has(tool.name) ? 'checked' : ''}>
-      <span><strong>${escapeHtml(tool.name)}</strong><br><span style="color: var(--text-muted);">${escapeHtml(tool.description || '')}</span></span>
-    </label>`).join('') || '<p>لا توجد فروع في هذا الخادم.</p>';
+      <span><strong>${escapeHtml(tool.name)}</strong><br><span style="color: var(--text-muted);">${escapeHtml(shownDesc)}</span></span>
+    </label>`;
+  }).join('') || '<p>لا توجد فروع في هذا الخادم.</p>';
 }
 
 function useInternalMcp() {
@@ -1396,10 +1402,11 @@ async function verifyMcpUrl() {
   const control = new AbortController();
   const timer = setTimeout(() => control.abort(), 45000);
   try {
+    const _orKey = (typeof readProviderKeys === 'function' ? (readProviderKeys()?.openrouter || '') : '') || '';
     const response = await fetch('/api/mcp/inspect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, api_key: _orKey, translate: true }),
       signal: control.signal
     });
     const data = await response.json();
@@ -1413,7 +1420,7 @@ async function verifyMcpUrl() {
       return;
     }
     renderMcpToolChoices(window._mcpInspectTools, new Set(window._mcpInspectTools.map(tool => tool.name)));
-    if (status) status.textContent = `تم العثور على ${window._mcpInspectTools.length} فرع. حدّد ما تريد ثم سمِّه.`;
+    if (status) status.textContent = `تم العثور على ${window._mcpInspectTools.length} فرع${data.translated ? ' (مترجمة للعربية 🌐)' : ''}. حدّد ما تريد ثم سمِّه.`;
   } catch (e) {
     if (status) status.textContent = e && e.name === 'AbortError'
       ? 'انتهت مهلة الاتصال بالخادم دون رد. تحقق من الرابط ثم أعد المحاولة.'
