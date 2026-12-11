@@ -13345,13 +13345,23 @@ def _mcp_parse_body(raw: str, content_type: str) -> dict:
     return data if isinstance(data, dict) else {}
 
 
-def _mcp_post(url: str, payload: dict, session_id: Optional[str] = None, timeout: int = 25) -> Tuple[dict, Optional[str]]:
+def _mcp_post(
+    url: str,
+    payload: dict,
+    session_id: Optional[str] = None,
+    timeout: int = 25,
+    auth_token: str = "",
+) -> Tuple[dict, Optional[str]]:
     headers = {
         "Content-Type": "application/json",
         "Accept": "application/json, text/event-stream",
+        "User-Agent": "Almoghni-MCP-Client/1.16",
     }
     if session_id:
         headers["Mcp-Session-Id"] = session_id
+    tok = (auth_token or "").strip()
+    if tok:
+        headers["Authorization"] = tok if tok.lower().startswith(("bearer ", "basic ", "token ")) else f"Bearer {tok}"
     request = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
     try:
         with urllib.request.urlopen(request, timeout=timeout) as resp:
@@ -13360,7 +13370,25 @@ def _mcp_post(url: str, payload: dict, session_id: Optional[str] = None, timeout
             return _mcp_parse_body(raw, resp.headers.get("Content-Type", "")), session
     except urllib.error.HTTPError as error:
         detail = error.read().decode("utf-8", errors="replace")[:300]
+        www_auth = str(error.headers.get("WWW-Authenticate") or "")
+        if error.code in (401, 403):
+            if "oauth" in www_auth.lower() or "oauth" in detail.lower():
+                raise RuntimeError(
+                    f"هذا الخادم يتطلب تسجيل دخول OAuth أو مفتاح Bearer Token ({error.code}) — "
+                    "افتح موقع الخادم أولًا للحصول على مفتاح الوصول، ثم ضعه في حقل «مفتاح التوثيق (اختياري)»."
+                ) from error
+            raise RuntimeError(
+                f"رفض الخادم الاتصال لغياب مفتاح التوثيق ({error.code}) — "
+                "أدخل مفتاح API / Bearer Token الخاص بالخادم في حقل «مفتاح التوثيق» ثم أعد التحقق."
+            ) from error
         raise RuntimeError(f"تعذر الاتصال بخادم MCP ({error.code}): {detail}") from error
+    except urllib.error.URLError as error:
+        reason_str = str(getattr(error, "reason", error))
+        if "nodename nor servname" in reason_str.lower() or "name or service not known" in reason_str.lower() or "errno 8" in reason_str.lower():
+            raise RuntimeError(
+                "تعذر العثور على عنوان النطاق (DNS) — تأكد أن الرابط حقيقي وليس رابطًا تمثيليًا (مثل <your-server>)، أو راجع صفحة الخادم على mcp.so."
+            ) from error
+        raise RuntimeError(f"تعذر الوصول إلى خادم MCP: {reason_str[:220]}") from error
 
 
 def _is_internal_mcp_url(url: str) -> bool:
@@ -13383,7 +13411,7 @@ def _is_internal_mcp_url(url: str) -> bool:
 _MCP_SERVER_INSTRUCTIONS: Dict[str, str] = {}
 
 
-def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
+def mcp_open_session(url: str, auth_token: str = "") -> Tuple[str, Optional[str], List[dict]]:
     clean = _mcp_url_ok(url)
     if _is_internal_mcp_url(clean):
         # اختصار داخل العملية: لا اتصال شبكياً بالذات حتى لا تتجمد حلقة الخادم.
@@ -13394,21 +13422,21 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
         "id": 1,
         "method": "initialize",
         "params": {
-            "protocolVersion": "2024-11-05",
+            "protocolVersion": "2025-03-26",
             "capabilities": {},
-            "clientInfo": {"name": "almoghni", "version": "1.10.936"},
+            "clientInfo": {"name": "almoghni", "version": "1.16.8"},
         },
-    })
+    }, auth_token=auth_token)
     if opened.get("error"):
         raise RuntimeError(str(opened["error"].get("message") or "رفض الخادم بدء الجلسة"))
     _inst = str(((opened.get("result") or {}).get("instructions")) or "").strip()
     if _inst:
         _MCP_SERVER_INSTRUCTIONS[clean] = _inst
     try:
-        _mcp_post(clean, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session)
+        _mcp_post(clean, {"jsonrpc": "2.0", "method": "notifications/initialized"}, session, auth_token=auth_token)
     except Exception:
         pass
-    listed, session = _mcp_post(clean, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}})
+    listed, session = _mcp_post(clean, {"jsonrpc": "2.0", "id": 2, "method": "tools/list", "params": {}}, session, auth_token=auth_token)
     if listed.get("error"):
         raise RuntimeError(str(listed["error"].get("message") or "تعذر قراءة أدوات الخادم"))
     tools = ((listed.get("result") or {}).get("tools") or [])
@@ -13417,7 +13445,7 @@ def mcp_open_session(url: str) -> Tuple[str, Optional[str], List[dict]]:
     return clean, session, tools
 
 
-def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments: dict) -> str:
+def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments: dict, auth_token: str = "") -> str:
     if session_id == "internal" or _is_internal_mcp_url(url or ""):
         try:
             internal = _mcp_dispatch(tool_name, arguments or {}, None)
@@ -13429,7 +13457,7 @@ def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments
         "id": 3,
         "method": "tools/call",
         "params": {"name": tool_name, "arguments": arguments or {}},
-    }, session_id, timeout=40)
+    }, session_id, timeout=40, auth_token=auth_token)
     if result.get("error"):
         return str(result["error"].get("message") or "فشل استدعاء الأداة")
     payload = result.get("result") or {}
@@ -13465,8 +13493,9 @@ def mcp_openai_tools(servers: List[dict], allow_internal: bool = False) -> Tuple
             print("🧭 [MCP Separation] تُرك خادم المغني الداخلي خارج كتالوج أدوات النماذج والوكلاء", flush=True)
             continue
         chosen = {str(name) for name in (server.get("tools") or []) if str(name).strip()}
+        auth_token = str(server.get("auth_token") or "").strip()
         try:
-            clean, session, tools = mcp_open_session(url)
+            clean, session, tools = mcp_open_session(url, auth_token=auth_token)
         except Exception as exc:
             print(f"MCP list failed: {type(exc).__name__}")
             continue
@@ -13488,6 +13517,7 @@ def mcp_openai_tools(servers: List[dict], allow_internal: bool = False) -> Tuple
             })
             mapping[safe] = {
                 "url": clean, "session": session, "name": original,
+                "auth_token": auth_token,
                 "server": server.get("name") or clean,
                 "instructions": _MCP_SERVER_INSTRUCTIONS.get(clean) or "",
             }
@@ -13515,6 +13545,7 @@ def _manager_internal_tools() -> Tuple[List[dict], Dict[str, dict]]:
 
 class MCPInspectRequest(BaseModel):
     url: str
+    auth_token: Optional[str] = None
     api_key: Optional[str] = None
     translate: bool = True
 
@@ -13575,9 +13606,15 @@ def _translate_mcp_tools_to_arabic(tools: List[Dict[str, Any]], api_key: str) ->
 async def inspect_remote_mcp(req: MCPInspectRequest, request: Request):
     """يقرأ اسم وأوصاف أدوات خادم MCP البعيد من رابطه مع ترجمة أوصافها تلقائيًا إلى العربية."""
     try:
-        _url, _session, tools = await asyncio.to_thread(mcp_open_session, req.url)
+        _url, _session, tools = await asyncio.to_thread(mcp_open_session, req.url, str(req.auth_token or "").strip())
     except Exception as exc:
-        return {"status": "error", "error": f"تعذر الاتصال بالخادم: {exc}", "tools": []}
+        err_msg = str(exc)
+        return {
+            "status": "error",
+            "error": err_msg if err_msg.startswith(("تعذر", "هذا الخادم", "رفض")) else f"تعذر الاتصال بالخادم: {err_msg}",
+            "auth_required": any(k in err_msg for k in ("401", "403", "OAuth", "Bearer", "التوثيق")),
+            "tools": [],
+        }
     brief = []
     for tool in tools:
         if not isinstance(tool, dict) or not tool.get("name"):
@@ -29505,7 +29542,7 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             content = json.dumps(_tav_out, ensure_ascii=False)
                     elif mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
                         content = mcp_call_tool(mapped["url"], mapped.get("session"),
-                                                mname, args)
+                                                mname, args, auth_token=str(mapped.get("auth_token") or ""))
                     else:
                         _res_obj = _mcp_dispatch(mname, args, request)
                         # إنقاذ ذكي ثلاثي المراحل عند 0 نتيجة في search_library (تخفيف كلمات + جذران نادران + استرجاع دلالي/هجين Qdrant)
@@ -38173,7 +38210,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                          model=ag_model, tool=mapped["name"])
                         _tm_err = False
                         try:
-                            output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args)
+                            output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args, auth_token=str(mapped.get("auth_token") or ""))
                         except Exception as exc:
                             _tm_err = True
                             output = f"تعذر استدعاء الأداة: {exc}"
@@ -39640,7 +39677,7 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                                              model=target_model, tool=mapped["name"])
                             _dm_err = False
                             try:
-                                output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args)
+                                output = mcp_call_tool(mapped["url"], mapped.get("session"), mapped["name"], args, auth_token=str(mapped.get("auth_token") or ""))
                             except Exception as exc:
                                 _dm_err = True
                                 output = f"تعذر استدعاء الأداة: {exc}"

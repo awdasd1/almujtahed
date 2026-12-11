@@ -1231,6 +1231,8 @@ function openAddMcpModal(agentId) {
   if (hidden) hidden.value = existing ? existing.id : '';
   if (urlInput) urlInput.value = existing ? (existing.url || '') : '';
   if (nameInput) nameInput.value = existing ? (existing.name || '') : '';
+  const authInput = document.getElementById('mcpAuthTokenInput');
+  if (authInput) authInput.value = existing ? (existing.auth_token || '') : '';
   document.getElementById('mcpModalTitle').textContent = existing ? `تعديل ${existing.name}` : 'إضافة MCP جديد';
   const thinkSel = document.getElementById('mcpThinkingSelect');
   if (thinkSel) thinkSel.value = (existing && existing.thinking) || 'medium';
@@ -1403,15 +1405,21 @@ async function verifyMcpUrl() {
   const timer = setTimeout(() => control.abort(), 45000);
   try {
     const _orKey = (typeof readProviderKeys === 'function' ? (readProviderKeys()?.openrouter || '') : '') || '';
+    const authToken = (document.getElementById('mcpAuthTokenInput')?.value || '').trim();
     const response = await fetch('/api/mcp/inspect', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, api_key: _orKey, translate: true }),
+      body: JSON.stringify({ url, auth_token: authToken, api_key: _orKey, translate: true }),
       signal: control.signal
     });
     const data = await response.json();
     if (!response.ok || data.status === 'error') {
-      if (status) status.textContent = data.error || 'تعذر قراءة الخادم';
+      if (status) {
+        status.textContent = data.error || 'تعذر قراءة الخادم';
+        if (data.auth_required) {
+          document.getElementById('mcpAuthTokenInput')?.focus();
+        }
+      }
       return;
     }
     window._mcpInspectTools = data.tools || [];
@@ -1454,6 +1462,7 @@ function adoptMcpBranches() {
     kind: 'mcp',
     name,
     url,
+    auth_token: (document.getElementById('mcpAuthTokenInput')?.value || '').trim(),
     tools: chosen,
     model: document.getElementById('mcpSelectedModelId')?.value || '',
     thinking: document.getElementById('mcpThinkingSelect')?.value || 'medium',

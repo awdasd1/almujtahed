@@ -129,9 +129,12 @@ async function searchMcpSoDirectory() {
     if (box) {
       box.innerHTML = items.map((it, idx) => {
         const cat = it.category || { icon: '⚙️', label: 'أدوات وإنتاجية' };
-        const connBadge = it.is_remote
-          ? '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(37,99,235,0.11);color:#1d4ed8;border:1px solid rgba(37,99,235,0.25);">🌐 سحابي جاهز</span>'
-          : '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--bg-surface);color:var(--text-muted);border:1px solid var(--border-subtle);">💻 محلي / تحقق من الرابط</span>';
+        const isOpenRemote = it.is_remote && (!it.auth_type || it.auth_type === 'none');
+        const connBadge = isOpenRemote
+          ? '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(15,110,86,0.14);color:#0f6e56;border:1px solid rgba(15,110,86,0.3);">🌐 سحابي مفتوح (فوري)</span>'
+          : (it.is_remote
+            ? '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(37,99,235,0.11);color:#1d4ed8;border:1px solid rgba(37,99,235,0.25);">🔐 سحابي (يحتاج توثيق/OAuth)</span>'
+            : '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--bg-surface);color:var(--text-muted);border:1px solid var(--border-subtle);">💻 محلي (stdio / npx)</span>');
         const verifiedBadge = it.verified ? '<span style="font-size:11px;color:#0f6e56;font-weight:700;" title="موثّق على mcp.so">✓ موثّق</span>' : '';
         const starsTxt = it.stars ? `<span style="font-size:11px;color:var(--accent-clay);">★ ${it.stars}</span>` : '';
         return `
@@ -196,13 +199,23 @@ function _renderMcpSoDetailHtml(s, idx) {
        </div>`
     : '<div style="margin-top:6px;color:var(--text-muted);">ستُجلب قائمة الأدوات وتُترجم تلقائيًا لحظة التحقق من رابط الخادم.</div>';
 
+  const reasonNoteMap = {
+    placeholder: '🔧 هذا الخادم يعتمد على رابط مخصّص لكل مستخدم (Self-hosted مثل <code>https://&lt;your-server&gt;/mcp</code>) وليس رابطًا عامًا جاهزًا — زر الموقع الرسمي أو GitHub أعلاه لتثبيته أولًا.',
+    local_stdio: '💻 هذا الخادم يعمل محليًا عبر الطرفية (<code>stdio / npx / docker</code>) ولا يوفّر رابط HTTP سحابيًا مباشرًا.',
+    missing: 'ℹ️ لم يعلن هذا الخادم رابط HTTP/SSE مباشرًا في صفحة mcp.so — افتح «الموقع الرسمي» أعلاه للحصول على رابط MCP أو مفتاح الوصول الخاص بحسابك.',
+  };
+  const cfgPreview = s.config_json
+    ? `<details style="margin-top:6px;"><summary style="cursor:pointer;color:var(--accent-clay);font-weight:700;">عرض إعدادات التشغيل (JSON)</summary><pre style="direction:ltr;text-align:left;background:var(--bg-surface);padding:8px;border-radius:8px;overflow:auto;font-size:11.5px;margin-top:4px;">${_mcpSoEsc(s.config_json)}</pre></details>`
+    : '';
   const endpointHtml = s.remote_mcp_url
     ? `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(15,110,86,0.08);border:1px solid rgba(15,110,86,0.22);">
          <strong style="color:#0f6e56;">🌐 رابط MCP السحابي المكتشف:</strong>
          <code style="direction:ltr;display:inline-block;margin-right:6px;">${_mcpSoEsc(s.remote_mcp_url)}</code>
+         ${s.auth_type && s.auth_type !== 'none' ? `<div style="margin-top:4px;font-size:12px;color:#b45309;">🔐 ملاحظة: يتطلب هذا الخادم توثيقًا (${_mcpSoEsc(s.auth_type)}) — قد تحتاج إلى إدخال مفتاح API / Bearer Token بعد فتح نافذة الإضافة.</div>` : ''}
        </div>`
     : `<div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:rgba(180,83,9,0.08);border:1px solid rgba(180,83,9,0.22);color:#92400e;">
-         💻 لم يُعثر على رابط HTTP/SSE مباشر في صفحة الخادم (قد يعمل محليًا عبر <code>stdio / npx</code> أو يتطلب إنشاء رابط حساب من موقعه الرسمي — افتح «زيارة الموقع» للتفاصيل).
+         ${reasonNoteMap[s.remote_url_reason] || reasonNoteMap.missing}
+         ${cfgPreview}
        </div>`;
 
   return `
@@ -250,7 +263,12 @@ async function applyMcpSoServer(idx) {
         box.dataset.loaded = '1';
       }
       if (statusEl) {
-        statusEl.innerHTML = `<span style="color:#b45309;font-weight:700;">⚠️ هذا الخادم لا يعلن رابط HTTP/SSE مباشرًا في صفحته (يعمل محليًا أو عبر حسابه) — زر الموقع الرسمي أعلاه للتأكد أو الصق رابطه يدويًا في نافذة إضافة MCP.</span>`;
+        const msgMap = {
+          placeholder: '⚠️ هذا الخادم يطلب تثبيتًا ذاتيًا على خادمك الخاص (رابطه في mcp.so مجرد نموذج مثل &lt;your-server&gt;) وليس خادمًا سحابيًا عامًا.',
+          local_stdio: '💻 هذا الخادم محلي (stdio / npx / docker) ولا يملك رابط HTTP سحابيًا مباشرًا — اختر خادمًا يحمل شارة «🌐 سحابي مفتوح (فوري)».',
+          missing: '⚠️ هذا الخادم لا يعلن رابط HTTP/SSE مباشرًا في صفحته — زر الموقع الرسمي أعلاه أو الصق رابطه يدويًا في نافذة إضافة MCP.',
+        };
+        statusEl.innerHTML = `<span style="color:#b45309;font-weight:700;">${msgMap[detail.remote_url_reason] || msgMap.missing}</span>`;
       }
       return;
     }
@@ -264,8 +282,10 @@ async function applyMcpSoServer(idx) {
     }
     const urlInp = document.getElementById('mcpUrlInput');
     const nameInp = document.getElementById('mcpNameInput');
+    const authInp = document.getElementById('mcpAuthTokenInput');
     if (urlInp) urlInp.value = detail.remote_mcp_url;
     if (nameInp) nameInp.value = detail.name_ar || item.name_ar || detail.name || item.name;
+    if (authInp) authInp.value = '';
     _mcpSoToast(`تم تجهيز الخادم «${detail.name_ar || detail.name}» — جارٍ فحص أدواته وترجمتها...`);
     if (typeof verifyMcpUrl === 'function') {
       verifyMcpUrl();

@@ -639,8 +639,30 @@ tags: [عروض, شعر, HTML]
         idx_html = (ROOT / "web_ui" / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn("mcp_so_directory.py", mac_sh)
         self.assertIn("mcp_so_directory.py", win_sh)
-        self.assertIn("mcp_so.js?v=1.16.7", idx_html)
+        self.assertIn("mcp_so.js?v=1.16.8", idx_html)
         self.assertIn("id=\"mcpSoModal\"", idx_html)
+        self.assertIn("id=\"mcpAuthTokenInput\"", idx_html)
+
+        # 5) رفض الروابط التمثيلية (مثل \x3Cyour-coral-server>) وروابط الشارات والخوادم المحلية stdio
+        coral_detail = (
+            '{id:"9",slug:"coral",name:"Coral",tagline:"Gateway",description:"Self-hosted",'
+            'content:"Use https://\\x3Cyour-coral-server>/mcp",repoUrl:"",websiteUrl:"",docsUrl:"",'
+            'authorName:"Coral",license:"MIT",runtime:"node",isRemote:!1,authType:"",'
+            'config:"{\\"mcpServers\\":{\\"coral\\":{\\"type\\":\\"http\\",\\"url\\":\\"https://\\x3Cyour-coral-server>/mcp\\"}}}",tools:"[]"}'
+        )
+        d_coral = mcp_so_directory.parse_mcp_so_detail_html(coral_detail, "coral")
+        self.assertEqual(d_coral["remote_mcp_url"], "")
+        self.assertEqual(d_coral["remote_url_reason"], "placeholder")
+
+        local_with_badge = (
+            '{id:"10",slug:"plur",name:"Plur",tagline:"Local MCP",description:"Local",'
+            'content:"Badge: https://glama.ai/mcp and https://insiders.vscode.dev/redirect/mcp",'
+            'repoUrl:"",websiteUrl:"",docsUrl:"",authorName:"P",license:"MIT",runtime:"node",isRemote:!1,authType:"",'
+            'config:"{\\"mcpServers\\":{\\"plur\\":{\\"command\\":\\"npx\\",\\"args\\":[\\"-y\\",\\"@plur/mcp\\"]}}}",tools:"[]"}'
+        )
+        d_local = mcp_so_directory.parse_mcp_so_detail_html(local_with_badge, "plur")
+        self.assertEqual(d_local["remote_mcp_url"], "")
+        self.assertEqual(d_local["remote_url_reason"], "local_stdio")
 
 
 if __name__ == "__main__":

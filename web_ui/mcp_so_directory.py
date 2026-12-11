@@ -199,6 +199,14 @@ def _read_js_quoted_string(src: str, start_quote_idx: int) -> Tuple[str, int]:
                     continue
                 except Exception:
                     buf.append("\\u")
+            elif nxt == "x" and i + 3 < n:
+                hx = src[i + 2:i + 4]
+                try:
+                    buf.append(chr(int(hx, 16)))
+                    i += 4
+                    continue
+                except Exception:
+                    buf.append("\\x")
             else:
                 buf.append(nxt)
             i += 2
@@ -310,8 +318,51 @@ def parse_mcp_so_search_html(raw_html: str) -> List[Dict[str, Any]]:
     return items
 
 
-def _extract_remote_mcp_url(config_str: str, content_str: str, website_url: str, is_remote: bool) -> str:
-    """استخلاص رابط خادم MCP السحابي (HTTP/SSE) من ملف config أو README إن وُجد."""
+_NON_MCP_DOMAINS = (
+    "github.com", "mcp.so", "npmjs.com", "pypi.org", "docs.", "/docs/",
+    "example.com", "localhost", "127.0.0.1", "0.0.0.0",
+    "vscode.dev", "cursor.com", "glama.ai", "shields.io", "badge",
+    "/storage/", "/assets/", "cdn.", "avatars.githubusercontent.com",
+)
+
+
+def _is_placeholder_url(u: str) -> bool:
+    """كشف الروابط التمثيلية مثل https://<your-server>/mcp أو {domain} التي تفشل في DNS."""
+    s = (u or "").strip()
+    if not s:
+        return True
+    low = s.lower()
+    if any(ch in s for ch in ("<", ">", "{", "}", "[", "]", " ", "\n", "\t", "...")):
+        return True
+    if any(tok in low for tok in ("your-", "your_", "my-server", "my-domain", "yourdomain", "your-coral", "x3c", "example.com", "placeholder", "replace-me", "tenant-id")):
+        return True
+    try:
+        p = urllib.parse.urlparse(s)
+        host = (p.hostname or "").lower()
+        if not host or "." not in host or not re.match(r"^[a-z0-9.-]+$", host):
+            return True
+    except Exception:
+        return True
+    return False
+
+
+def _is_valid_remote_mcp_url(u: str) -> bool:
+    s = (u or "").strip()
+    if not s.startswith(("http://", "https://")) or _is_placeholder_url(s):
+        return False
+    low = s.lower()
+    if any(bad in low for bad in _NON_MCP_DOMAINS):
+        return False
+    return True
+
+
+def _extract_remote_mcp_url(config_str: str, content_str: str, website_url: str, is_remote: bool) -> Tuple[str, str]:
+    """استخلاص رابط خادم MCP السحابي (HTTP/SSE) الحقيقي مع التمييز الدقيق بين السحابي والمحلي والرابط التمثيلي.
+    يرجع: (url, reason) حيث reason ∈ {'direct', 'placeholder', 'local_stdio', 'missing'}.
+    """
+    has_local_command = False
+    saw_placeholder = False
+
     # 1) فحص JSON config أولًا (أدق مصدر)
     if config_str:
         try:
@@ -321,39 +372,59 @@ def _extract_remote_mcp_url(config_str: str, content_str: str, website_url: str,
                 for _k, v in servers.items():
                     if not isinstance(v, dict):
                         continue
+                    if v.get("command"):
+                        has_local_command = True
                     for fld in ("url", "serverUrl", "sseUrl", "endpoint", "httpUrl"):
                         val = str(v.get(fld) or "").strip()
-                        if val.startswith(("http://", "https://")):
-                            return val
+                        if not val:
+                            continue
+                        if _is_placeholder_url(val):
+                            saw_placeholder = True
+                            continue
+                        if _is_valid_remote_mcp_url(val):
+                            return val, "direct"
                     # أحيانًا يُستخدم mcp-remote مع رابط HTTP في args
                     args = v.get("args") or []
                     if isinstance(args, list):
                         for a in args:
                             sa = str(a or "").strip()
-                            if sa.startswith(("http://", "https://")) and ("mcp" in sa.lower() or "sse" in sa.lower()):
-                                return sa
+                            if sa.startswith(("http://", "https://")):
+                                if _is_placeholder_url(sa):
+                                    saw_placeholder = True
+                                elif _is_valid_remote_mcp_url(sa) and ("mcp" in sa.lower() or "sse" in sa.lower()):
+                                    return sa, "direct"
         except Exception:
             pass
 
+    # إذا كان ملف config يحدّد أمر تشغيل محلي (npx / docker / uvx / python) دون رابط سحابي فهذا خادم محلي stdio
+    if has_local_command and not is_remote:
+        return "", ("placeholder" if saw_placeholder else "local_stdio")
+
     # 2) البحث في README/content عن روابط MCP صريحة مثل https://mcp.slideworks.io/mcp أو .../sse
     for pat in (
-        r"https?://[A-Za-z0-9._\-]+/(?:[A-Za-z0-9._\-/]*?)(?:mcp|sse)(?=[/?#`\'\"\s\)\.,;:]|$)",
-        r"https?://mcp\.[A-Za-z0-9._\-]+(?:/[A-Za-z0-9._\-/]*)?",
+        r"https?://[A-Za-z0-9._\-<>\{\}]+/(?:[A-Za-z0-9._\-/<>\{\}]*?)(?:mcp|sse)(?=[/?#`\'\"\s\)\.,;:]|$)",
+        r"https?://mcp\.[A-Za-z0-9._\-<>\{\}]+(?:/[A-Za-z0-9._\-/<>\{\}]*)?",
     ):
         for m in re.finditer(pat, content_str or "", flags=re.I):
             u = m.group(0).rstrip(".,);:`'\"")
+            if _is_placeholder_url(u):
+                saw_placeholder = True
+                continue
             low = u.lower()
             if not re.search(r"(^https?://mcp\.|/(?:mcp|sse)(?:$|[/?#]))", low):
                 continue
-            if any(bad in low for bad in ("github.com", "mcp.so", "npmjs.com", "pypi.org", "docs.", "/docs/", "example.com", "localhost")):
-                continue
-            return u
+            if _is_valid_remote_mcp_url(u):
+                return u, "direct"
 
     # 3) إذا كان websiteUrl نفسه يبدأ بـ https://mcp.
-    if is_remote and website_url and re.match(r"^https?://mcp\.", website_url, flags=re.I):
-        return website_url.rstrip("/")
+    if is_remote and website_url and re.match(r"^https?://mcp\.", website_url, flags=re.I) and _is_valid_remote_mcp_url(website_url):
+        return website_url.rstrip("/"), "direct"
 
-    return ""
+    if saw_placeholder:
+        return "", "placeholder"
+    if has_local_command:
+        return "", "local_stdio"
+    return "", "missing"
 
 
 def parse_mcp_so_detail_html(raw_html: str, slug: str) -> Dict[str, Any]:
@@ -396,9 +467,11 @@ def parse_mcp_so_detail_html(raw_html: str, slug: str) -> Dict[str, Any]:
         except Exception:
             pass
 
-    remote_mcp_url = _extract_remote_mcp_url(config_str, content, website_url, is_remote)
+    remote_mcp_url, remote_reason = _extract_remote_mcp_url(config_str, content, website_url, is_remote)
     if remote_mcp_url:
         is_remote = True
+    elif remote_reason in ("local_stdio", "placeholder"):
+        is_remote = False
 
     rec: Dict[str, Any] = {
         "slug": slug,
@@ -418,6 +491,7 @@ def parse_mcp_so_detail_html(raw_html: str, slug: str) -> Dict[str, Any]:
         "repo_url": repo_url,
         "docs_url": docs_url,
         "remote_mcp_url": remote_mcp_url,
+        "remote_url_reason": remote_reason,
         "config_json": config_str if config_str and config_str.strip() not in ("{}", "[]") else "",
         "tools": tools_list,
     }
@@ -467,10 +541,11 @@ def search_mcp_so(
                 continue
         filtered.append(item)
 
-    # ترتيب: السحابي الجاهز + الموثّق + المطابق للتصنيف أولًا
-    def _rank(it: Dict[str, Any]) -> Tuple[int, int, int, int]:
+    # ترتيب: السحابي المفتوح بلا تسجيل أولًا، ثم السحابي، ثم المطابق للتصنيف والموثّق
+    def _rank(it: Dict[str, Any]) -> Tuple[int, int, int, int, int]:
         cat_match = 1 if (category != "all" and it.get("category", {}).get("id") == category) else 0
-        return (cat_match, 1 if it.get("is_remote") else 0, 1 if it.get("verified") else 0, int(it.get("stars") or 0))
+        is_open_remote = 1 if (it.get("is_remote") and str(it.get("auth_type") or "").lower() in ("", "none")) else 0
+        return (cat_match, is_open_remote, 1 if it.get("is_remote") else 0, 1 if it.get("verified") else 0, int(it.get("stars") or 0))
 
     filtered.sort(key=_rank, reverse=True)
     return {
