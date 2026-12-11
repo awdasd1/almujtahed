@@ -62,6 +62,18 @@ function _simaApiKey() {
   return '';
 }
 
+function _simaImageModel() {
+  try {
+    if (typeof defaultModel === 'function') {
+      const im = defaultModel('image');
+      if (im) return im;
+    }
+    const sel = document.getElementById('dmImageSelect');
+    if (sel && sel.value) return sel.value;
+  } catch (e) {}
+  return 'openai/gpt-5.4-image-2';
+}
+
 function _simaPopulateModelSelect(selectId) {
   const sel = document.getElementById(selectId);
   if (!sel) return;
@@ -340,6 +352,7 @@ async function generateSimaFieldsWithAi() {
         current_draft: (currentDraft.name || currentDraft.instructions) ? currentDraft : null,
         mode_hint: currentDraft.output_mode || '',
         model,
+        image_model: _simaImageModel(),
         api_key: _simaApiKey(),
       }),
     });
@@ -372,7 +385,7 @@ async function previewSimaEditorDraft() {
     const res = await fetch('/api/simat/preview-draft', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draft }),
+      body: JSON.stringify({ draft, image_model: _simaImageModel(), api_key: _simaApiKey() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذرت المعاينة');
@@ -534,14 +547,17 @@ async function sendSimaArchitectMessage() {
         current_draft: simaArchitectState.draft,
         mode_hint: modeHint,
         model,
+        image_model: _simaImageModel(),
         api_key: _simaApiKey(),
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر توليد السمة');
+    const imgs = Array.isArray(data.generated_images) ? data.generated_images : [];
+    const imgBadge = imgs.length ? ` · 🎨 وُلّدت صورة تلقائيًا بـ ${imgs[0].model || _simaImageModel()}` : '';
     simaArchitectState.history[simaArchitectState.history.length - 1] = {
       role: 'assistant',
-      content: `${data.reply || 'تم تحديث مسودة السمة بنجاح.'}${data.seconds ? ` (${data.seconds} ث)` : ''}`,
+      content: `${data.reply || 'تم تحديث مسودة السمة بنجاح.'}${data.seconds ? ` (${data.seconds} ث${imgBadge})` : ''}`,
     };
     if (data.draft) simaArchitectState.draft = data.draft;
     simaArchitectState.safety = data.safety || { safe: true, blocked_reasons: [], warnings: [] };
@@ -726,7 +742,7 @@ async function previewSimaDemo(simaId) {
     const res = await fetch('/api/simat/preview-demo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sima_id: simaId }),
+      body: JSON.stringify({ sima_id: simaId, image_model: _simaImageModel(), api_key: _simaApiKey() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر العرض');
@@ -794,12 +810,15 @@ async function runSimaPlayground() {
         text,
         title,
         model: _simaDefaultModel(),
+        image_model: _simaImageModel(),
         api_key: _simaApiKey(),
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر التطبيق');
-    if (statusEl) statusEl.textContent = `✅ اكتمل الإخراج في ${data.seconds || 0} ثانية`;
+    const imgs = Array.isArray(data.generated_images) ? data.generated_images : [];
+    const imgInfo = imgs.length ? ` · 🎨 تم توليد ${imgs.length} صورة بنموذج ${imgs[0].model || _simaImageModel()}` : '';
+    if (statusEl) statusEl.textContent = `✅ اكتمل الإخراج في ${data.seconds || 0} ثانية${imgInfo}`;
     if (data.html_url) {
       document.getElementById('simaPgResultWrap').hidden = false;
       document.getElementById('simaPgFrame').src = data.html_url;
@@ -967,6 +986,7 @@ async function confirmApplySimaToChat() {
         title: session.title || 'بحث تفاعلي من المغني',
         note,
         model: _simaDefaultModel(),
+        image_model: _simaImageModel(),
         api_key: _simaApiKey(),
       }),
     });

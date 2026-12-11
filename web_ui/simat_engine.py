@@ -951,6 +951,274 @@ FLASHCARDS_STUDY_TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
+WHATSAPP_BENEFITS_STORY_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-overlay="emerald">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — بطاقة فوائد للواتساب</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&display=swap">
+<style>
+  :root {
+    --grad: linear-gradient(175deg, rgba(6, 46, 36, 0.72) 0%, rgba(10, 68, 53, 0.80) 48%, rgba(7, 29, 25, 0.94) 100%);
+    --gold: #f0c76e;
+    --card-bg: rgba(255, 255, 255, 0.11);
+    --card-border: rgba(240, 199, 110, 0.34);
+  }
+  [data-overlay="navy"] {
+    --grad: linear-gradient(175deg, rgba(11, 27, 56, 0.74) 0%, rgba(17, 45, 86, 0.82) 50%, rgba(7, 17, 38, 0.95) 100%);
+    --gold: #f5cd78;
+    --card-border: rgba(245, 205, 120, 0.36);
+  }
+  [data-overlay="burgundy"] {
+    --grad: linear-gradient(175deg, rgba(68, 16, 28, 0.74) 0%, rgba(92, 24, 38, 0.82) 50%, rgba(36, 9, 17, 0.95) 100%);
+    --gold: #f4cc82;
+    --card-border: rgba(244, 204, 130, 0.36);
+  }
+  [data-overlay="night"] {
+    --grad: linear-gradient(175deg, rgba(12, 14, 20, 0.72) 0%, rgba(20, 24, 34, 0.84) 50%, rgba(8, 10, 16, 0.96) 100%);
+    --gold: #e8c474;
+    --card-border: rgba(232, 196, 116, 0.34);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: #0d1413;
+    color: #fff;
+    font-family: "Almarai", system-ui, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding: 16px 14px 36px;
+    gap: 14px;
+  }
+  .story-toolbar {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    background: rgba(255, 255, 255, 0.08);
+    border: 1px solid rgba(255, 255, 255, 0.14);
+    border-radius: 999px;
+    padding: 6px 12px;
+    backdrop-filter: blur(10px);
+  }
+  .story-btn {
+    border: 1px solid rgba(255, 255, 255, 0.22);
+    background: rgba(255, 255, 255, 0.08);
+    color: #fff;
+    border-radius: 999px;
+    padding: 5px 12px;
+    font-family: "Almarai", sans-serif;
+    font-size: 12px;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .story-btn:hover, .story-btn.active {
+    background: var(--gold);
+    color: #111;
+    border-color: var(--gold);
+  }
+  .story-stage {
+    width: min(432px, 95vw);
+    aspect-ratio: 9 / 16;
+    position: relative;
+    border-radius: 28px;
+    overflow: hidden;
+    box-shadow: 0 28px 68px rgba(0, 0, 0, 0.58);
+    border: 1.5px solid rgba(240, 199, 110, 0.35);
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    padding: 28px 24px 22px;
+    background: #0d2b24;
+  }
+  .story-bg {
+    position: absolute;
+    inset: 0;
+    background-image: url('{{AI_IMAGE_URL}}');
+    background-size: cover;
+    background-position: center;
+    transform: scale(1.03);
+    z-index: 0;
+  }
+  .story-overlay {
+    position: absolute;
+    inset: 0;
+    background: var(--grad);
+    z-index: 1;
+  }
+  .story-frame {
+    position: absolute;
+    inset: 12px;
+    border: 1px solid rgba(240, 199, 110, 0.28);
+    border-radius: 20px;
+    pointer-events: none;
+    z-index: 2;
+  }
+  .story-content {
+    position: relative;
+    z-index: 3;
+    height: 100%;
+    display: flex;
+    flex-direction: column;
+    justify-content: space-between;
+    gap: 14px;
+  }
+  .story-head {
+    text-align: center;
+    padding-top: 6px;
+  }
+  .story-kicker {
+    display: inline-block;
+    padding: 4px 14px;
+    border-radius: 999px;
+    background: rgba(240, 199, 110, 0.16);
+    border: 1px solid rgba(240, 199, 110, 0.42);
+    color: var(--gold);
+    font-family: "Almarai", sans-serif;
+    font-size: 11.5px;
+    font-weight: 800;
+    margin-bottom: 10px;
+  }
+  .story-head h1 {
+    margin: 0;
+    font-family: "Almarai", sans-serif;
+    font-size: 22px;
+    font-weight: 800;
+    line-height: 1.45;
+    color: #fff;
+    text-shadow: 0 2px 12px rgba(0, 0, 0, 0.45);
+  }
+  .story-sub {
+    margin: 6px 0 0;
+    font-family: "Almarai", sans-serif;
+    font-size: 12px;
+    color: rgba(255, 255, 255, 0.80);
+  }
+  .story-benefits {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    flex: 1;
+    justify-content: center;
+  }
+  .benefit-item {
+    background: var(--card-bg);
+    border: 1px solid var(--card-border);
+    border-right: 4px solid var(--gold);
+    border-radius: 16px;
+    padding: 13px 15px;
+    backdrop-filter: blur(10px);
+    box-shadow: 0 10px 24px rgba(0, 0, 0, 0.22);
+  }
+  .benefit-item h3 {
+    margin: 0 0 6px;
+    font-family: "Almarai", sans-serif;
+    font-size: 14.5px;
+    font-weight: 800;
+    color: var(--gold);
+    display: flex;
+    align-items: center;
+    gap: 8px;
+  }
+  .benefit-num {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 50%;
+    background: var(--gold);
+    color: #10241d;
+    font-family: "Almarai", sans-serif;
+    font-size: 12.5px;
+    font-weight: 800;
+    flex-shrink: 0;
+  }
+  .benefit-item p {
+    margin: 0;
+    font-family: "Amiri", serif;
+    font-size: 18px;
+    line-height: 1.7;
+    color: rgba(255, 255, 255, 0.96);
+  }
+  .story-foot {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    font-family: "Almarai", sans-serif;
+    font-size: 11px;
+    color: rgba(255, 255, 255, 0.78);
+    border-top: 1px solid rgba(240, 199, 110, 0.24);
+    padding-top: 10px;
+  }
+  .story-foot strong { color: var(--gold); }
+  @media print {
+    body { background: #fff; padding: 0; }
+    .story-toolbar { display: none !important; }
+    .story-stage { box-shadow: none; border-radius: 0; }
+  }
+</style>
+</head>
+<body>
+  <div class="story-toolbar">
+    <button type="button" class="story-btn active" data-pick="emerald">زمردي</button>
+    <button type="button" class="story-btn" data-pick="navy">كحلي ملكي</button>
+    <button type="button" class="story-btn" data-pick="burgundy">عنابي تراثي</button>
+    <button type="button" class="story-btn" data-pick="night">ليلي هادئ</button>
+    <label style="font-size:11.5px;display:inline-flex;align-items:center;gap:5px;color:rgba(255,255,255,.85);">
+      التعتيم
+      <input id="overlayOpacity" type="range" min="45" max="100" value="92" style="width:70px;accent-color:#f0c76e;">
+    </label>
+    <button type="button" class="story-btn" onclick="window.print()">🖨️ طباعة / PDF</button>
+  </div>
+
+  <section class="story-stage" id="storyStage">
+    <div class="story-bg"></div>
+    <div class="story-overlay" id="storyOverlay"></div>
+    <div class="story-frame"></div>
+    <div class="story-content">
+      <header class="story-head">
+        <span class="story-kicker">✦ فوائد منتقاة · 9:16 ✦</span>
+        <h1>{{TITLE}}</h1>
+        <p class="story-sub">{{SUBTITLE}}</p>
+      </header>
+      <main class="story-benefits">
+        {{CONTENT}}
+      </main>
+      <footer class="story-foot">
+        <span><strong>المغني</strong> · {{SIMA_NAME}}</span>
+        <span>{{DATE}}</span>
+      </footer>
+    </div>
+  </section>
+
+<script>
+(function(){
+  document.querySelectorAll('[data-pick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.documentElement.setAttribute('data-overlay', btn.dataset.pick);
+      document.querySelectorAll('[data-pick]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+  const slider = document.getElementById('overlayOpacity');
+  const overlay = document.getElementById('storyOverlay');
+  if (slider && overlay) {
+    slider.addEventListener('input', () => { overlay.style.opacity = (Number(slider.value) / 100).toFixed(2); });
+  }
+})();
+</script>
+</body>
+</html>
+"""
+
+
 # =============================================================================
 # 2) السمات الأساسية المدمجة في المغني (Built-in Flagship Simat)
 # =============================================================================
@@ -1086,6 +1354,39 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
         "demo_sample": """<div class="flashcard" data-tag="أصول الفقه" data-q="ما الفرق بين الفرض والواجب عند الجمهور والحنفية؟" data-a="عند الجمهور هما مترادفان، وعند الحنفية: الفرض ما ثبت بدليل قطعي، والواجب ما ثبت بدليل ظني."></div>
 <div class="flashcard" data-tag="مصطلح الحديث" data-q="ما شروط الحديث الصحيح الخمسة؟" data-a="اتصال السند، وعدالة الرواة، وتمام الضبط، وانتفاء الشذوذ، وانتفاء العلة القادحة."></div>
 <div class="flashcard" data-tag="العروض" data-q="ما المقصود بالزحاف في علم العروض؟" data-a="تغيير مختص بثواني الأسباب يدخل الحشو والعروض والضرب، وإذا دخل لا يلزم في سائر أبيات القصيدة."></div>""",
+    },
+    {
+        "id": "whatsapp-benefits-story-card",
+        "slug": "whatsapp-benefits-story-card",
+        "name": "بطاقة 3 فوائد لحالات الواتساب (9:16 + خلفية AI)",
+        "icon": "📱",
+        "category": "interactive_html",
+        "description": "تستخلص أهم 3 فوائد من البحث وتضعها في بطاقة طولية 9:16 بخطوط جوجل (Almarai للعناوين وAmiri للفوائد) مع توليد صورة خلفية تلقائيًا بنموذج الصور المحدد في الإعدادات وطبقة لونية متدرجة.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني",
+        "tags": ["واتساب", "9:16", "فوائد", "صور AI", "بطاقة"],
+        "source_url": "",
+        "instructions": """أنت محرّر فوائد ومصمم محتوى علمي مختص ببطاقات حالات الواتساب الطولية (9:16).
+مهمتك استخلاص **أهم 3 فوائد علمية مركّزة** من البحث أو النص المعطى وإخراجها بصيغة HTML دلالي نظيف فقط (بدون <html> أو <style>) لقالب البطاقة الطولية:
+
+القواعد الإلزامية:
+1. في السطر الأول تمامًا، اكتب توجيه توليد صورة الخلفية التلقائي (سيُنفَّذ تلقائيًا بنموذج الصور المحدد في إعدادات المغني ويُحقن في خلفية البطاقة تحت الطبقة اللونية المتدرجة) بهذه الصيغة الحرفية:
+   `<!-- AI_IMAGE: aspect=9:16 | prompt=وصف إنجليزي بصري فني هادئ ومناسب لموضوع البحث لخلفية طولية 9:16 بلا أي نص أو حروف أو أشخاص -->`
+2. أخرج 3 بطاقات فوائد فقط بالصيغة الحرفية الآتية (كل فائدة سطرين إلى ثلاثة مركّزة وواضحة):
+   `<article class="benefit-item"><h3><span class="benefit-num">١</span> عنوان الفائدة الأولى</h3><p>نص الفائدة الأولى بصياغة عربية رصينة وموجزة...</p></article>`
+   `<article class="benefit-item"><h3><span class="benefit-num">٢</span> عنوان الفائدة الثانية</h3><p>نص الفائدة الثانية...</p></article>`
+   `<article class="benefit-item"><h3><span class="benefit-num">٣</span> عنوان الفائدة الثالثة</h3><p>نص الفائدة الثالثة...</p></article>`
+3. التزم بالاختصار البليغ (18–32 كلمة لكل فائدة) لتكون البطاقة أنيقة ومقروءة على شاشات الهواتف، ولا تضف مقدمات خارج الوسوم.""",
+        "template_html": WHATSAPP_BENEFITS_STORY_TEMPLATE,
+        "demo_title": "ثلاث فوائد منتقاة من آداب الطلب والتحقيق",
+        "demo_subtitle": "بطاقة طولية 9:16 · خطوط Almarai وAmiri · خلفية AI بطبقة متدرجة",
+        "demo_sample": """<!-- AI_IMAGE: aspect=9:16 | prompt=Serene Islamic library archway at warm twilight, soft golden lantern glow, blurred antique parchment shelves, deep emerald atmospheric lighting, vertical 9:16 background, no text, no letters, no people -->
+<article class="benefit-item"><h3><span class="benefit-num">١</span> تحرير محل النزاع قبل الترجيح</h3><p>أكثر ما يُخطئ فيه الباحثون إطلاق الخلاف قبل ضبط صورته؛ فمتى حُرِّر محل النزاع اتّضح وجه استدلال كل مذهب وزال توهّم التعارض.</p></article>
+<article class="benefit-item"><h3><span class="benefit-num">٢</span> التدرّج بالمتون المعتمدة</h3><p>البناء العلمي المتين يبدأ بضبط أصول الفن ومختصراته المحرّرة، ثم التوسّع في شروحها ومطوّلاتها مع التثبّت من العزو إلى مصادرها الأصلية.</p></article>
+<article class="benefit-item"><h3><span class="benefit-num">٣</span> قرنُ الرواية بالدراية والعمل</h3><p>لا تبلغ المعرفة تمامَ ثمرتها إلا حين يُقترن صحةُ النقل بدقّة الفهم، وتُثمر في السمت والعمل والإنصاف عند عرض أقوال أهل العلم.</p></article>""",
     },
 ]
 
@@ -1520,7 +1821,15 @@ SIMA_ARCHITECT_SYSTEM_PROMPT = """أنت «مهندس السمات» الذكي 
      * الإحالات المنبثقة: `<span class="ref-chip" data-book="الكتاب" data-loc="الجزء والصفحة" data-note="الشاهد">الكتاب</span>`
    - **الخيار المخصّص (اكتب `template_html` كاملًا):** عندما يطلب المستخدم شكلًا بصريًا أو تفاعلًا خاصًا غير موجود في القالب القياسي (مثل: خط زمني تفاعلي لتراجم العلماء، شجرة شيوخ وتلاميذ، جدول مقارنة مع تصفية وبحث، بطاقات مبوّبة، ألوان وهوية محددة كالكحلي والذهبي، اختبار تفاعلي...):
      * اكتب في `template_html` صفحة HTML عربية `dir="rtl"` كاملة مستقلة بـ `<style>` و`<script>` داخليين، تحتوي بالضبط على المتغيرات: `{{TITLE}}` و`{{SUBTITLE}}` و`{{SIMA_NAME}}` و`{{DATE}}` و`{{CONTENT}}`.
+     * يُسمح بتضمين خطوط Google Fonts عبر `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&display=swap">` عند طلب خطوط جوجل (مثل Almarai وAmiri).
      * **ضوابط أمنية إلزامية (لا تخالفها أبدًا):** ممنوع استيراد أي سكربت خارجي `<script src="http...">`، وممنوع `document.cookie` أو `window.parent` أو `top.location` أو `eval(` أو `new Function(`.
+   - **توليد وإدراج الصور بالذكاء الاصطناعي تلقائيًا (ميزة مدمجة في محرك المغني):**
+     * عندما يطلب المستخدم صورة خلفية أو صورة توضيحية مولّدة تلقائيًا بنموذج الصور المحدد في إعدادات المغني («النماذج الافتراضية → 🎨 نموذج رسم الصور»)، لا تطلب من المستخدم لصق رابط يدويًا! بل استخدم آلية الإدراج التلقائي المدمجة:
+       1. في `template_html` ضع المتغير `{{AI_IMAGE_URL}}` في الخلفية أو الصورة، مثل: `background-image: url('{{AI_IMAGE_URL}}');` وفوقه طبقة لونية متدرجة `linear-gradient(...)` عند الحاجة.
+       2. في `instructions` (وفي `demo_sample` كذلك!) اطلب من النموذج أن يبدأ مخرجه بهذا التوجيه الحرفي:
+          `<!-- AI_IMAGE: aspect=9:16 | prompt=وصف بصري إنجليزي دقيق ومناسب لموضوع المحتوى بدون أي نص أو حروف -->`
+          (يمكن تغيير `aspect` إلى `9:16` للبطاقات الطولية وحالات الواتساب، أو `16:9` للعروض الأفقية، أو `1:1` للبطاقات المربعة).
+       3. أو استخدم `data-ai-bg="وصف بصري..." data-ai-aspect="9:16"` على أي عنصر `<div>`، أو `<img data-ai-image="وصف بصري..." data-ai-aspect="16:9">` وسيتولى محرك المغني تلقائيًا استدعاء نموذج الصور المحدد في الإعدادات وحقن الصورة داخل HTML النهائي!
 2. **`prompt_guide` (توجيه منهجي للنموذج دون صفحة HTML):**
    - عندما يطلب المستخدم أسلوب تحرير أو تلخيص أو تدقيق أو بناء خطة بحثية نصية فقط، اضبط `output_mode` على `"prompt_guide"` واترك `template_html` فارغًا `""`.
 
@@ -1707,4 +2016,206 @@ def parse_sima_architect_response(
         "has_draft": bool(draft["name"] and draft["instructions"]),
         "safety": safety,
     }
+
+
+# =============================================================================
+# 8) توليد وحقن الصور التلقائي داخل مخرجات «سمات» (Auto AI Image Hydration)
+# =============================================================================
+
+SIMA_ASPECT_SIZES: Dict[str, str] = {
+    "9:16": "1024x1536",
+    "16:9": "1536x1024",
+    "1:1": "1024x1024",
+}
+
+_AI_IMAGE_COMMENT_RE = re.compile(
+    r"<!--\s*AI_(?:BG_)?IMAGE\s*:\s*([\s\S]*?)-->",
+    flags=re.IGNORECASE,
+)
+_AI_IMAGE_META_RE = re.compile(
+    r"<meta\b[^>]*name\s*=\s*['\"]ai-(?:bg-)?image-prompt['\"][^>]*>",
+    flags=re.IGNORECASE,
+)
+_AI_PLACEHOLDER_RE = re.compile(r"\{\{\s*AI_(?:BG_)?IMAGE(?:_URL)?\s*\}\}", flags=re.IGNORECASE)
+_DATA_AI_BG_TAG_RE = re.compile(
+    r"<([a-zA-Z][a-zA-Z0-9-]*)\b([^>]*?\bdata-ai-bg\s*=\s*(['\"])([\s\S]*?)\3[^>]*)>",
+    flags=re.IGNORECASE,
+)
+_DATA_AI_IMG_TAG_RE = re.compile(
+    r"<img\b([^>]*?\bdata-ai-image\s*=\s*(['\"])([\s\S]*?)\2[^>]*)>",
+    flags=re.IGNORECASE,
+)
+
+
+def _infer_sima_aspect(aspect_hint: str = "", prompt: str = "", html_text: str = "") -> str:
+    h = (aspect_hint or "").strip()
+    if h in SIMA_ASPECT_SIZES:
+        return h
+    if h in ("vertical", "portrait", "story", "9/16"):
+        return "9:16"
+    if h in ("landscape", "wide", "16/9"):
+        return "16:9"
+    if h in ("square", "1/1"):
+        return "1:1"
+    combined = f"{prompt} {html_text[:1500]}".lower()
+    if any(k in combined for k in ("9:16", "9 / 16", "9/16", "portrait", "vertical", "whatsapp", "واتساب", "طولية", "story")):
+        return "9:16"
+    if any(k in combined for k in ("1:1", "1 / 1", "1/1", "square", "مربع")):
+        return "1:1"
+    return "16:9"
+
+
+def _parse_ai_directive_body(body: str, html_text: str = "") -> Tuple[str, str]:
+    """استخلاص (prompt, aspect) من توجيه مثل: aspect=9:16 | prompt=..."""
+    raw = (body or "").strip()
+    aspect = ""
+    prompt = raw
+    m_asp = re.search(r"\baspect\s*=\s*([0-9:/a-zA-Z]+)", raw, flags=re.IGNORECASE)
+    if m_asp:
+        aspect = m_asp.group(1).strip()
+    m_pr = re.search(r"\bprompt\s*=\s*([\s\S]+)$", raw, flags=re.IGNORECASE)
+    if m_pr:
+        prompt = m_pr.group(1).strip()
+    else:
+        prompt = re.sub(r"\baspect\s*=\s*[0-9:/a-zA-Z]+\s*\|?", "", raw, flags=re.IGNORECASE).strip(" |")
+    prompt = prompt.strip().strip('"').strip("'")
+    return prompt, _infer_sima_aspect(aspect, prompt, html_text)
+
+
+def has_sima_image_directives(html_text: str) -> bool:
+    """التحقق سريعًا إن كان الـ HTML يحتوي على توجيهات أو متغيرات لتوليد صورة تلقائيًا."""
+    s = html_text or ""
+    return bool(
+        _AI_PLACEHOLDER_RE.search(s)
+        or _AI_IMAGE_COMMENT_RE.search(s)
+        or _AI_IMAGE_META_RE.search(s)
+        or _DATA_AI_BG_TAG_RE.search(s)
+        or _DATA_AI_IMG_TAG_RE.search(s)
+    )
+
+
+def _enhance_sima_image_prompt(prompt: str, aspect: str) -> str:
+    p = re.sub(r"\s+", " ", (prompt or "").strip())
+    if not p:
+        p = "Serene warm Islamic geometric architectural background, subtle golden ambient light, refined atmospheric depth"
+    if not re.search(r"no\s+text|without\s+text|بلا\s+نص|بدون\s+نص", p, flags=re.I):
+        framing = "vertical 9:16 portrait composition" if aspect == "9:16" else ("square 1:1 composition" if aspect == "1:1" else "wide 16:9 landscape composition")
+        p = f"{p}. {framing}, refined atmospheric background suitable for text overlay, absolutely no text, no letters, no words, no watermark."
+    return p[:1200]
+
+
+def hydrate_sima_images(
+    html_text: str,
+    generate_fn,
+    max_images: int = 3,
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """تنفيذ توجيهات الصور داخل HTML الناتج عن أي سمة واستدعاء نموذج الصور المحدد تلقائيًا.
+
+    generate_fn(prompt: str, aspect: str, size: str) -> Optional[Dict[str, Any]]
+    يجب أن يرجع قاموسًا يحوي {"src": "data:image/png;base64,..." أو رابط، "file_url": ..., "model": ...}.
+    """
+    out = str(html_text or "")
+    if not out or not has_sima_image_directives(out):
+        return out, []
+
+    generated_records: List[Dict[str, Any]] = []
+    cache: Dict[Tuple[str, str], Dict[str, Any]] = {}
+
+    def _run_one(prompt: str, aspect: str) -> Optional[Dict[str, Any]]:
+        clean_aspect = _infer_sima_aspect(aspect, prompt, out)
+        enhanced = _enhance_sima_image_prompt(prompt, clean_aspect)
+        key = (enhanced, clean_aspect)
+        if key in cache:
+            return cache[key]
+        if len(generated_records) >= max_images:
+            return None
+        size = SIMA_ASPECT_SIZES.get(clean_aspect, "1536x1024")
+        res = generate_fn(enhanced, clean_aspect, size)
+        if not isinstance(res, dict) or not res.get("src"):
+            return None
+        rec = {
+            "src": str(res["src"]),
+            "file_url": str(res.get("file_url") or ""),
+            "model": str(res.get("model") or ""),
+            "aspect": clean_aspect,
+            "size": size,
+            "prompt": enhanced,
+        }
+        cache[key] = rec
+        generated_records.append(rec)
+        return rec
+
+    # 1) توجيهات التعليق <!-- AI_IMAGE: aspect=9:16 | prompt=... --> أو <meta name="ai-image-prompt"> مع {{AI_IMAGE_URL}}
+    primary_prompt = ""
+    primary_aspect = ""
+    comment_match = _AI_IMAGE_COMMENT_RE.search(out)
+    if comment_match:
+        primary_prompt, primary_aspect = _parse_ai_directive_body(comment_match.group(1), out)
+        out = _AI_IMAGE_COMMENT_RE.sub("", out)
+    else:
+        meta_match = _AI_IMAGE_META_RE.search(out)
+        if meta_match:
+            tag = meta_match.group(0)
+            m_c = re.search(r"content\s*=\s*(['\"])([\s\S]*?)\1", tag, flags=re.I)
+            m_a = re.search(r"data-aspect\s*=\s*(['\"])([\s\S]*?)\1", tag, flags=re.I)
+            primary_prompt = (m_c.group(2) if m_c else "").strip()
+            primary_aspect = _infer_sima_aspect(m_a.group(2) if m_a else "", primary_prompt, out)
+
+    if _AI_PLACEHOLDER_RE.search(out):
+        if not primary_prompt:
+            m_t = re.search(r"<h1[^>]*>([\s\S]*?)</h1>|<title[^>]*>([\s\S]*?)</title>", out, flags=re.I)
+            topic = re.sub(r"<[^>]+>", "", (m_t.group(1) or m_t.group(2) or "")).strip() if m_t else ""
+            primary_prompt = f"Elegant serene Islamic scholarly artistic background inspired by: {topic or 'Islamic knowledge and heritage'}"
+            primary_aspect = _infer_sima_aspect("", primary_prompt, out)
+        rec = _run_one(primary_prompt, primary_aspect)
+        if rec:
+            out = _AI_PLACEHOLDER_RE.sub(lambda _m: rec["src"], out)
+        else:
+            out = _AI_PLACEHOLDER_RE.sub("", out)
+
+    # 2) عناصر ذات خلفية مباشرة data-ai-bg="..."
+    def _replace_bg_tag(m: re.Match) -> str:
+        tag_name, attrs, _q, raw_prompt = m.group(1), m.group(2), m.group(3), m.group(4)
+        m_asp = re.search(r"data-ai-aspect\s*=\s*(['\"])([^'\"]+)\1", attrs, flags=re.I)
+        rec = _run_one(raw_prompt, m_asp.group(2) if m_asp else "")
+        if not rec:
+            return m.group(0)
+        bg_css = f"background-image:url('{rec['src']}');background-size:cover;background-position:center;"
+        if re.search(r"\bstyle\s*=\s*(['\"])", attrs, flags=re.I):
+            new_attrs = re.sub(
+                r"\bstyle\s*=\s*(['\"])([\s\S]*?)\1",
+                lambda sm: f"style={sm.group(1)}{sm.group(2).rstrip(';')};{bg_css}{sm.group(1)}",
+                attrs,
+                count=1,
+                flags=re.I,
+            )
+        else:
+            new_attrs = f"{attrs} style=\"{bg_css}\""
+        return f"<{tag_name}{new_attrs} data-ai-bg-ready=\"1\">"
+
+    out = _DATA_AI_BG_TAG_RE.sub(_replace_bg_tag, out)
+
+    # 3) وسوم الصور <img data-ai-image="...">
+    def _replace_img_tag(m: re.Match) -> str:
+        attrs, _q, raw_prompt = m.group(1), m.group(2), m.group(3)
+        m_asp = re.search(r"data-ai-aspect\s*=\s*(['\"])([^'\"]+)\1", attrs, flags=re.I)
+        rec = _run_one(raw_prompt, m_asp.group(2) if m_asp else "")
+        if not rec:
+            return m.group(0)
+        if re.search(r"\bsrc\s*=\s*(['\"])", attrs, flags=re.I):
+            new_attrs = re.sub(
+                r"\bsrc\s*=\s*(['\"])[\s\S]*?\1",
+                lambda _sm: f"src=\"{rec['src']}\"",
+                attrs,
+                count=1,
+                flags=re.I,
+            )
+        else:
+            new_attrs = f" src=\"{rec['src']}\"{attrs}"
+        return f"<img{new_attrs} data-ai-image-ready=\"1\">"
+
+    out = _DATA_AI_IMG_TAG_RE.sub(_replace_img_tag, out)
+
+    return out, generated_records
+
 

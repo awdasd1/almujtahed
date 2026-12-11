@@ -18,6 +18,7 @@ class TestSimatSystem(unittest.TestCase):
         self.assertIn("arud-prosody-studio", ids)
         self.assertIn("comparative-madhhab-atlas", ids)
         self.assertIn("concept-cards-study", ids)
+        self.assertIn("whatsapp-benefits-story-card", ids)
         for s in simat_engine.BUILTIN_SIMAT:
             self.assertTrue(s["name"])
             self.assertTrue(s["instructions"])
@@ -103,14 +104,72 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.15.99", index_html)
+        self.assertIn("simat.js?v=1.16.0", index_html)
+        self.assertIn("chat.js?v=1.16.0", index_html)
         simat_js = (WEB_UI / "static" / "js" / "simat.js").read_text(encoding="utf-8")
         self.assertIn("document.body.appendChild(menu)", simat_js)
         self.assertIn("menu.style.zIndex = '100060'", simat_js)
         self.assertIn("generateSimaFieldsWithAi", simat_js)
         self.assertIn("sendSimaArchitectMessage", simat_js)
+        self.assertIn("_simaImageModel", simat_js)
         chat_js = (WEB_UI / "static" / "js" / "chat.js").read_text(encoding="utf-8")
         self.assertIn("sima_artifact: (data.sima_artifact", chat_js)
+        self.assertIn("defaultModel('image')", chat_js)
+
+    def test_auto_ai_image_hydration_and_whatsapp_story_card(self):
+        from unittest import mock
+
+        wa_sima = next(s for s in simat_engine.BUILTIN_SIMAT if s["id"] == "whatsapp-benefits-story-card")
+        rendered = simat_engine.render_sima_html(wa_sima, wa_sima["demo_sample"], title="فوائد علمية")
+        self.assertIn("Almarai", rendered)
+        self.assertIn("Amiri", rendered)
+        self.assertIn("9 / 16", rendered)
+        self.assertTrue(simat_engine.has_sima_image_directives(rendered))
+
+        calls = []
+
+        def fake_gen(prompt, aspect, size):
+            calls.append((prompt, aspect, size))
+            return {"src": "data:image/png;base64,FAKEIMGDATA", "file_url": "/uploads/admin/simat/fake.png", "model": "google/gemini-3-pro-image-preview"}
+
+        hydrated, records = simat_engine.hydrate_sima_images(rendered, fake_gen)
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(calls[0][1], "9:16")
+        self.assertEqual(calls[0][2], "1024x1536")
+        self.assertEqual(len(records), 1)
+        self.assertIn("data:image/png;base64,FAKEIMGDATA", hydrated)
+        self.assertNotIn("{{AI_IMAGE_URL}}", hydrated)
+        self.assertNotIn("AI_IMAGE:", hydrated)
+
+        # Also test data-ai-bg and <img data-ai-image>
+        mixed = (
+            '<div class="hero" style="color:#fff" data-ai-bg="Warm mosque courtyard at dawn" data-ai-aspect="9:16"></div>'
+            '<img data-ai-image="Antique brass astrolabe" data-ai-aspect="1:1" alt="astrolabe">'
+        )
+        mixed_calls = []
+        mixed_out, mixed_recs = simat_engine.hydrate_sima_images(
+            mixed,
+            lambda p, a, s: (mixed_calls.append((a, s)), {"src": f"data:image/png;base64,IMG_{a}", "model": "test-img"})[1],
+        )
+        self.assertEqual(len(mixed_recs), 2)
+        self.assertEqual(mixed_calls, [("9:16", "1024x1536"), ("1:1", "1024x1024")])
+        self.assertIn("background-image:url('data:image/png;base64,IMG_9:16')", mixed_out)
+        self.assertIn('src="data:image/png;base64,IMG_1:1"', mixed_out)
+
+        # Server helper uses user's configured Settings image_model
+        fake_png = b"\x89PNG\r\n\x1a\n" + (b"\x00" * 1200)
+        with mock.patch.object(server, "_openrouter_image_bytes", return_value=fake_png) as mock_or_img:
+            final_html, imgs = server._hydrate_sima_html_images_sync(
+                rendered,
+                owner_id="admin",
+                api_key="test-key",
+                image_model="google/gemini-3-pro-image-preview",
+            )
+        mock_or_img.assert_called_once()
+        self.assertEqual(mock_or_img.call_args.args[2], "google/gemini-3-pro-image-preview")
+        self.assertEqual(mock_or_img.call_args.args[3], "1024x1536")
+        self.assertEqual(len(imgs), 1)
+        self.assertIn("data:image/png;base64,", final_html)
 
     def test_sima_architect_engine_and_endpoints(self):
         import asyncio

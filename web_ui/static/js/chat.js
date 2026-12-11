@@ -4692,6 +4692,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         harsh_referee: chatResearchOption('harsh_referee'),
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel',
         active_simat: (typeof getActiveChatSimatIds === 'function') ? getActiveChatSimatIds() : [],
+        image_model: (typeof defaultModel === 'function') ? defaultModel('image') : '',
         attachments: (attachments || []).map(a => ({
           filename: a.name,
           safe_filename: a.safeName,

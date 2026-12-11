@@ -2379,6 +2379,7 @@ class ChatRequest(BaseModel):
     is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
     trace_id: Optional[str] = None  # معرّف تتبّع الطلب الحي في الوقت الفعلي (1.10.967)
     active_simat: Optional[List[str]] = None  # معرّفات «سمات» المغني المفعّلة صراحةً لهذا الطلب (Progressive Disclosure)
+    image_model: Optional[str] = None  # نموذج رسم الصور المختار من «النماذج الافتراضية» لتوليد الصور التلقائي في السمات
 
 
 class BookResolveRequest(BaseModel):
@@ -36067,6 +36068,10 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         _html_sima, res["reply"], title=_title,
                         subtitle=f"أُنتج بسمة «{_html_sima.get('name', '')}» داخل تطبيق المغني",
                     )
+                    _img_key = owner_openrouter_key(request, getattr(req, "api_key", None))
+                    _rendered, _gen_imgs = _hydrate_sima_html_images_sync(
+                        _rendered, _owner_id, _img_key, getattr(req, "image_model", None)
+                    )
                     _out_dir = UPLOADS_BUCKET_DIR / _owner_id / "simat"
                     _out_dir.mkdir(parents=True, exist_ok=True)
                     _slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(_html_sima.get("id") or "sima"))[:40] or "sima"
@@ -36079,6 +36084,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         "sima_name": _html_sima.get("name", ""),
                         "sima_icon": _html_sima.get("icon", "✨"),
                         "model": res.get("model", ""),
+                        "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in _gen_imgs],
                     }
             except Exception as _wrap_exc:
                 print(f"⚠️ [Simat Wrap] تعذر تغليف المخرج التفاعلي: {_wrap_exc}", flush=True)
@@ -36163,20 +36169,24 @@ def _apply_active_simat_to_existing_reply_sync(
             title=doc_title,
             subtitle=f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»",
         )
+        rendered, gen_imgs = _hydrate_sima_html_images_sync(
+            rendered, owner_id, key, getattr(req, "image_model", None)
+        )
+        secs = round(time.time() - started, 1)
         out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(primary_sima.get("id") or "sima"))[:40] or "sima"
         fname = f"sima_{safe_slug}_{int(time.time())}.html"
         (out_dir / fname).write_text(rendered, encoding="utf-8")
         html_url = f"/uploads/{owner_id}/simat/{fname}"
+        img_note = f" مع توليد {len(gen_imgs)} صورة تلقائيًا بنموذج `{gen_imgs[0]['model']}`" if gen_imgs else ""
         print(f"✨ [Simat Transform] أُخرج البحث السابق بسمة «{primary_sima.get('name', '')}» في {secs}ث دون إعادة بحث", flush=True)
         return {
             **base,
             "reply": (
                 f"✨ **تم ترتيب وإخراج البحث السابق وفق سمة «{primary_sima.get('name', '')}»** "
-                f"(دون إعادة البحث من جديد · خلال {secs} ثانية).\n\n"
-                "تصفّح الصفحة التفاعلية أدناه (انقر على الكلمات المظلّلة لمعانيها، وعلى زر «تقطيع عروضي» تحت الأبيات الشعرية)، "
-                "أو احفظها كملف HTML مستقل يعمل بلا إنترنت."
+                f"(دون إعادة البحث من جديد · خلال {secs} ثانية{img_note}).\n\n"
+                "تصفّح الصفحة التفاعلية أدناه، أو احفظها كملف HTML مستقل يعمل بلا إنترنت."
             ),
             "sima_artifact": {
                 "html_url": html_url,
@@ -36186,6 +36196,7 @@ def _apply_active_simat_to_existing_reply_sync(
                 "sima_icon": primary_sima.get("icon", "✨"),
                 "seconds": secs,
                 "model": model,
+                "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
             },
         }
     return {**base, "reply": raw_out}
@@ -42905,36 +42916,106 @@ async def search_sima_github_endpoint(request: Request, payload: Any = Body(defa
     return await asyncio.to_thread(simat_engine.search_github_simat, q)
 
 
+def _hydrate_sima_html_images_sync(
+    rendered_html: str,
+    owner_id: str,
+    api_key: str,
+    image_model: Optional[str] = None,
+    max_images: int = 3,
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """استدعاء نموذج رسم الصور المختار في إعدادات المغني تلقائيًا لحقن الصور داخل مخرج أي سمة."""
+    import simat_engine
+    if not rendered_html or not simat_engine.has_sima_image_directives(rendered_html):
+        return rendered_html, []
+    key = (api_key or "").strip() or OPENROUTER_DEFAULT_KEY
+    if not key:
+        return rendered_html, []
+
+    primary_model = _design_image_model_id(image_model)
+    candidate_models: List[str] = []
+    for m in (primary_model, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
+        if m and m not in candidate_models:
+            candidate_models.append(m)
+
+    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    counter = [0]
+
+    def _gen_one(prompt: str, aspect: str, size: str) -> Optional[Dict[str, Any]]:
+        for m_try in candidate_models:
+            sizes_to_try = [size] if size == "1024x1024" else [size, "1024x1024"]
+            for sz in sizes_to_try:
+                try:
+                    raw_img = _openrouter_image_bytes(key, prompt, m_try, sz)
+                    if raw_img and len(raw_img) > 512:
+                        counter[0] += 1
+                        fname = f"sima_img_{int(time.time())}_{counter[0]}.png"
+                        (out_dir / fname).write_bytes(raw_img)
+                        mime = "image/jpeg" if raw_img[:3] == b"\xff\xd8\xff" else ("image/webp" if raw_img[:4] == b"RIFF" else "image/png")
+                        b64 = base64.b64encode(raw_img).decode("ascii")
+                        print(f"🎨 [Simat AI Image] وُلّدت صورة ({aspect}/{sz}) بنموذج {m_try} ({len(raw_img)//1024} KB)", flush=True)
+                        return {
+                            "src": f"data:{mime};base64,{b64}",
+                            "file_url": f"/uploads/{owner_id}/simat/{fname}",
+                            "model": m_try,
+                        }
+                except Exception as exc:
+                    print(f"⚠️ [Simat AI Image] تعذر {m_try} ({sz}): {str(exc)[:140]}", flush=True)
+                    continue
+        return None
+
+    return simat_engine.hydrate_sima_images(rendered_html, _gen_one, max_images=max_images)
+
+
 @app.post("/api/simat/preview-demo")
 async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...)):
-    """معاينة فورية بلا تكلفة لأي سمة (تُظهر القالب التفاعلي الحقيقي فورًا)."""
+    """معاينة فورية لأي سمة (تُظهر القالب التفاعلي الحقيقي، وتولّد صورة الخلفية تلقائيًا إن احتوت السمة توجيه صور AI)."""
     import simat_engine
     owner_id = current_owner_id(request)
-    sima_id = str((payload or {}).get("sima_id") or "").strip()
+    data = dict(payload or {})
+    sima_id = str(data.get("sima_id") or "").strip()
     items = _load_owner_simat(owner_id)
     target = next((x for x in items if str(x.get("id")) == sima_id), None)
     if not target:
         raise HTTPException(status_code=404, detail="السمة غير موجودة")
-    sample = str((payload or {}).get("custom_html") or target.get("demo_sample") or "").strip()
-    if not sample:
-        sample = f"<h2>{html.escape(target.get('name', 'معاينة السمة'))}</h2><p>{html.escape(target.get('description', ''))}</p><div class='benefit-box'>هذه السمة جاهزة للتطبيق بالذكاء الاصطناعي على أي بحث أو نص من المحادثة.</div>"
-    rendered = simat_engine.render_sima_html(
-        target,
-        sample,
-        title=str((payload or {}).get("title") or target.get("demo_title") or target.get("name") or ""),
-        subtitle=str((payload or {}).get("subtitle") or target.get("demo_subtitle") or target.get("description") or ""),
-    )
-    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
-    out_dir.mkdir(parents=True, exist_ok=True)
-    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
-    fname = f"demo_{safe_slug}_{int(time.time())}.html"
-    (out_dir / fname).write_text(rendered, encoding="utf-8")
-    return {"ok": True, "html": rendered, "html_url": f"/uploads/{owner_id}/simat/{fname}",
-            "sima_id": sima_id, "sima_name": target.get("name", "")}
+    key = owner_openrouter_key(request, data.get("api_key"))
+    image_model = data.get("image_model")
+
+    def _build_demo():
+        sample = str(data.get("custom_html") or target.get("demo_sample") or "").strip()
+        if not sample:
+            sample = f"<h2>{html.escape(target.get('name', 'معاينة السمة'))}</h2><p>{html.escape(target.get('description', ''))}</p><div class='benefit-box'>هذه السمة جاهزة للتطبيق بالذكاء الاصطناعي على أي بحث أو نص من المحادثة.</div>"
+        rendered = simat_engine.render_sima_html(
+            target,
+            sample,
+            title=str(data.get("title") or target.get("demo_title") or target.get("name") or ""),
+            subtitle=str(data.get("subtitle") or target.get("demo_subtitle") or target.get("description") or ""),
+        )
+        rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, image_model, max_images=1)
+        out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
+        fname = f"demo_{safe_slug}_{int(time.time())}.html"
+        (out_dir / fname).write_text(rendered, encoding="utf-8")
+        return {
+            "ok": True,
+            "html": rendered,
+            "html_url": f"/uploads/{owner_id}/simat/{fname}",
+            "sima_id": sima_id,
+            "sima_name": target.get("name", ""),
+            "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
+        }
+
+    return await asyncio.to_thread(_build_demo)
 
 
-def _write_sima_draft_preview(owner_id: str, draft: Dict[str, Any]) -> str:
-    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد."""
+def _write_sima_draft_preview(
+    owner_id: str,
+    draft: Dict[str, Any],
+    api_key: str = "",
+    image_model: Optional[str] = None,
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع توليد الصور التلقائي إن وُجدت توجيهاتها)."""
     import simat_engine
     sample = str(draft.get("demo_sample") or "").strip()
     if not sample:
@@ -42958,17 +43039,18 @@ def _write_sima_draft_preview(owner_id: str, draft: Dict[str, Any]) -> str:
         title=str(draft.get("demo_title") or draft.get("name") or "معاينة مسودة السمة"),
         subtitle=str(draft.get("demo_subtitle") or draft.get("description") or "معاينة حية قبل الحفظ"),
     )
+    rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, api_key, image_model, max_images=1)
     out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(draft.get("slug") or draft.get("id") or "draft"))[:32] or "draft"
     fname = f"draft_{safe_slug}_{int(time.time())}.html"
     (out_dir / fname).write_text(rendered, encoding="utf-8")
-    return f"/uploads/{owner_id}/simat/{fname}"
+    return f"/uploads/{owner_id}/simat/{fname}", gen_imgs
 
 
 @app.post("/api/simat/preview-draft")
 async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)):
-    """معاينة فورية لمسودة سمة (من المحرر أو مهندس السمات) قبل حفظها مع الفحص الأمني."""
+    """معاينة فورية لمسودة سمة (من المحرر أو مهندس السمات) قبل حفظها مع الفحص الأمني وتوليد الصور التلقائي."""
     import simat_engine
     owner_id = current_owner_id(request)
     data = dict(payload or {})
@@ -42982,13 +43064,21 @@ async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)
             status_code=400,
             detail="رفض الفاحص الأمني معاينة القالب: " + "؛ ".join(safety["blocked_reasons"]),
         )
-    html_url = _write_sima_draft_preview(owner_id, draft)
-    return {"ok": True, "html_url": html_url, "safety": safety, "sima_name": draft.get("name", "معاينة مسودة")}
+    key = owner_openrouter_key(request, data.get("api_key"))
+    image_model = data.get("image_model")
+    html_url, gen_imgs = await asyncio.to_thread(_write_sima_draft_preview, owner_id, draft, key, image_model)
+    return {
+        "ok": True,
+        "html_url": html_url,
+        "safety": safety,
+        "sima_name": draft.get("name", "معاينة مسودة"),
+        "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
+    }
 
 
 @app.post("/api/simat/architect")
 async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
-    """مهندس السمات بالذكاء الاصطناعي: توليد وتطوير سمة كاملة (SKILL.md + قالب HTML اختياري + عينة معاينة) من وصف عربي عادي."""
+    """مهندس السمات بالذكاء الاصطناعي: توليد وتطوير سمة كاملة (SKILL.md + قالب HTML اختياري + عينة معاينة + توليد صور AI تلقائي) من وصف عربي عادي."""
     import simat_engine
     owner_id = current_owner_id(request)
     data = dict(payload or {})
@@ -42999,6 +43089,7 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
     model = str(data.get("model") or "google/gemini-3.8-flash").strip()
+    image_model = data.get("image_model")
     history = data.get("history") if isinstance(data.get("history"), list) else []
     current_draft = data.get("current_draft") if isinstance(data.get("current_draft"), dict) else None
     mode_hint = str(data.get("mode_hint") or "").strip()
@@ -43024,9 +43115,10 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
             raise RuntimeError("لم يرجع النموذج ردًا — حاول مرة أخرى أو جرّب نموذجًا آخر")
         parsed = simat_engine.parse_sima_architect_response(raw_out, fallback_draft=current_draft)
         preview_url = ""
+        gen_imgs: List[Dict[str, Any]] = []
         if parsed.get("has_draft") and parsed.get("safety", {}).get("safe", False):
             try:
-                preview_url = _write_sima_draft_preview(owner_id, parsed["draft"])
+                preview_url, gen_imgs = _write_sima_draft_preview(owner_id, parsed["draft"], key, image_model)
             except Exception:
                 preview_url = ""
         return {
@@ -43036,6 +43128,7 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
             "has_draft": parsed["has_draft"],
             "safety": parsed["safety"],
             "preview_url": preview_url,
+            "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
             "model": model,
             "seconds": round(time.time() - started, 1),
         }
@@ -43050,7 +43143,7 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
 
 @app.post("/api/simat/apply")
 async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
-    """تطبيق أي سمة على نص بحث أو إجابة محادثة بالذكاء الاصطناعي وتوليد صفحة HTML تفاعلية مستقلة."""
+    """تطبيق أي سمة على نص بحث أو إجابة محادثة بالذكاء الاصطناعي وتوليد صفحة HTML تفاعلية مستقلة (مع توليد صور AI تلقائيًا من نموذج الصور في الإعدادات)."""
     import simat_engine
     owner_id = current_owner_id(request)
     data = payload or {}
@@ -43068,6 +43161,7 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
     model = str(data.get("model") or "google/gemini-3.8-flash").strip()
+    image_model = data.get("image_model")
     started = time.time()
 
     def _run_apply():
@@ -43103,6 +43197,7 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
                 title=title or target.get("name") or "مخرج المغني التفاعلي",
                 subtitle=f"أُنتج بسمة «{target.get('name', '')}» داخل تطبيق المغني",
             )
+            rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, image_model)
             out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
             out_dir.mkdir(parents=True, exist_ok=True)
             safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
@@ -43119,6 +43214,7 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
                 "sima_name": target.get("name", ""),
                 "sima_icon": target.get("icon", "✨"),
                 "model": model,
+                "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
                 "seconds": round(time.time() - started, 1),
             }
         return {
