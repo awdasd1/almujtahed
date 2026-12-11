@@ -42894,26 +42894,273 @@ async def import_skill_md_endpoint(request: Request, payload: Any = Body(...)):
     return {"ok": True, "draft": parsed, "safety": safety}
 
 
+simat_github_ar_cache: Dict[str, Any] = {}
+SIMAT_GITHUB_AR_CACHE_PATH = BASE_DIR / "simat_github_ar_cache.json"
+
+
+def _load_simat_github_ar_cache() -> None:
+    if not SIMAT_GITHUB_AR_CACHE_PATH.exists():
+        return
+    try:
+        saved = json.loads(SIMAT_GITHUB_AR_CACHE_PATH.read_text(encoding="utf-8"))
+        if isinstance(saved, dict):
+            simat_github_ar_cache.update(saved)
+    except Exception as e:
+        print(f"Could not load Simat GitHub Arabic cache: {e}")
+
+
+def _save_simat_github_ar_cache() -> None:
+    try:
+        SIMAT_GITHUB_AR_CACHE_PATH.write_text(
+            json.dumps(simat_github_ar_cache, ensure_ascii=False, indent=2),
+            encoding="utf-8",
+        )
+    except Exception as e:
+        print(f"Could not save Simat GitHub Arabic cache: {e}")
+
+
+_load_simat_github_ar_cache()
+
+
+def _text_needs_ar_translation(text: str) -> bool:
+    s = str(text or "").strip()
+    if len(s) < 3:
+        return False
+    latin = len(re.findall(r"[A-Za-z]", s))
+    arabic = len(re.findall(r"[\u0600-\u06FF]", s))
+    return latin >= 4 and arabic * 2 < latin
+
+
+def _call_about_translator_chain(
+    system_prompt: str,
+    user_text: str,
+    api_key: str,
+    max_tokens: int = 2000,
+    timeout: int = 22,
+) -> Tuple[str, str]:
+    """استدعاء سلسلة نماذج ترجمة بطاقات OpenRouter نفسها (ABOUT_TRANSLATOR_MODELS) بسرعة وبلا تفكير مخفي."""
+    key = (api_key or "").strip()
+    if not key:
+        raise RuntimeError("missing owner provider key")
+    last_error: Exception | None = None
+    for model_id in ABOUT_TRANSLATOR_MODELS:
+        payload = {
+            "model": model_id,
+            "temperature": 0.1,
+            "max_tokens": max_tokens,
+            "reasoning": {"enabled": False},
+            "messages": [
+                {"role": "system", "content": system_prompt},
+                {"role": "user", "content": user_text},
+            ],
+        }
+        req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers={
+                "Authorization": f"Bearer {key}",
+                "Content-Type": "application/json",
+                "HTTP-Referer": "http://localhost:8085",
+                "X-Title": "Almoghni Simat Translator",
+            },
+            data=json.dumps(payload, ensure_ascii=False).encode("utf-8"),
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                resp_data = json.loads(resp.read().decode("utf-8"))
+            content = (((resp_data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+            if content:
+                return content, model_id
+        except Exception as e:
+            last_error = e
+            print(f"Simat GitHub translator failed with {model_id}: {e}")
+    raise RuntimeError(f"all about translators failed: {last_error}")
+
+
+def _translate_github_simat_items_to_arabic(
+    items: List[Dict[str, Any]],
+    api_key: str,
+) -> Tuple[List[Dict[str, Any]], bool, str]:
+    """ترجمة بطاقات مهارات GitHub (العنوان والوصف) دفعة واحدة عبر ABOUT_TRANSLATOR_MODELS مع ذاكرة مخبئية."""
+    out_items = [dict(it) for it in (items or []) if isinstance(it, dict)]
+    if not out_items:
+        return out_items, False, ""
+
+    to_translate: List[Dict[str, Any]] = []
+    any_translated = False
+    for idx, it in enumerate(out_items):
+        name = str(it.get("name") or "").strip()
+        desc = str(it.get("description") or "").strip()
+        repo = str(it.get("repo") or name).strip()
+        cache_key = f"gh::{repo}::{hashlib.sha1((name + '|' + desc).encode('utf-8')).hexdigest()[:12]}"
+        cached = simat_github_ar_cache.get(cache_key)
+        if isinstance(cached, dict) and cached.get("description_ar"):
+            it["name_ar"] = cached.get("name_ar") or it.get("name_ar") or name
+            it["description_ar"] = cached["description_ar"]
+            it["translated"] = True
+            any_translated = True
+            continue
+        if _text_needs_ar_translation(name) or _text_needs_ar_translation(desc):
+            to_translate.append({"idx": idx, "cache_key": cache_key, "name": name, "description": desc})
+        else:
+            it.setdefault("name_ar", name)
+            it.setdefault("description_ar", desc)
+
+    used_model = ""
+    if to_translate and (api_key or "").strip():
+        system = (
+            "أنت مترجم بطاقات مهارات وبرمجيات تقنية إلى العربية الفصحى السلسة (نفس أسلوب ترجمة بطاقات نماذج OpenRouter). "
+            "سأرسل لك مصفوفة JSON لعناصر من GitHub، لكل عنصر idx وname وdescription. "
+            "ترجم كل عنصر إلى عنوان عربي موجز وواضح (name_ar) ووصف عربي احترافي طبيعي (description_ar)، "
+            "مع إبقاء أسماء المنتجات والاختصارات اللاتينية الشهيرة كما هي عند اللزوم (مثل Claude وCursor وSKILL.md وMCP وHTML). "
+            "أعد JSON صالحًا فقط على شكل مصفوفة: [{\"idx\":0,\"name_ar\":\"...\",\"description_ar\":\"...\"}] بلا أي شرح."
+        )
+        req_payload = [{"idx": x["idx"], "name": x["name"], "description": x["description"]} for x in to_translate]
+        try:
+            raw, used_model = _call_about_translator_chain(
+                system,
+                json.dumps(req_payload, ensure_ascii=False),
+                api_key,
+                max_tokens=2200,
+                timeout=22,
+            )
+            m_arr = re.search(r"\[[\s\S]*\]", raw)
+            parsed = json.loads(m_arr.group(0) if m_arr else raw)
+            if isinstance(parsed, list):
+                by_idx = {x["idx"]: x for x in to_translate}
+                dirty = False
+                for entry in parsed:
+                    if not isinstance(entry, dict):
+                        continue
+                    i = entry.get("idx")
+                    if i not in by_idx:
+                        continue
+                    name_ar = str(entry.get("name_ar") or "").strip()
+                    desc_ar = str(entry.get("description_ar") or "").strip()
+                    if len(re.findall(r"[\u0600-\u06FF]", name_ar + desc_ar)) >= 4:
+                        it = out_items[i]
+                        if name_ar:
+                            it["name_ar"] = name_ar
+                        if desc_ar:
+                            it["description_ar"] = desc_ar
+                        it["translated"] = True
+                        any_translated = True
+                        simat_github_ar_cache[by_idx[i]["cache_key"]] = {
+                            "name_ar": it.get("name_ar") or it.get("name", ""),
+                            "description_ar": it.get("description_ar") or it.get("description", ""),
+                        }
+                        dirty = True
+                if dirty:
+                    _save_simat_github_ar_cache()
+        except Exception as exc:
+            print(f"⚠️ [Simat GitHub Translate] تعذرت ترجمة بطاقات GitHub: {str(exc)[:180]}", flush=True)
+
+    return out_items, any_translated, used_model
+
+
+def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str) -> Dict[str, Any]:
+    """ترجمة مسودة سمة SKILL.md المستوردة من GitHub إلى العربية عبر ABOUT_TRANSLATOR_MODELS مع حفظ الأكواد والوسوم."""
+    if not isinstance(draft, dict) or not (api_key or "").strip():
+        return draft
+    name = str(draft.get("name") or "").strip()
+    desc = str(draft.get("description") or "").strip()
+    instr = str(draft.get("instructions") or "").strip()
+    if not (_text_needs_ar_translation(name) or _text_needs_ar_translation(desc) or _text_needs_ar_translation(instr[:1200])):
+        return draft
+    cache_key = "draft::" + hashlib.sha1((name + "|" + desc + "|" + instr[:3000]).encode("utf-8")).hexdigest()[:16]
+    cached = simat_github_ar_cache.get(cache_key)
+    if isinstance(cached, dict) and cached.get("instructions"):
+        out = dict(draft)
+        out["name"] = cached.get("name") or name
+        out["description"] = cached.get("description") or desc
+        out["instructions"] = cached["instructions"]
+        out["translated"] = True
+        return out
+
+    system = (
+        "أنت مترجم مهارات SKILL.md تقنية إلى العربية الفصحى السلسة (بأسلوب مترجم بطاقات النماذج في المغني). "
+        "ترجم الحقول name وdescription وinstructions إلى العربية الاحترافية الواضحة، "
+        "مع الإبقاء التام على كل الشيفرات البرمجية ووسوم HTML وأسماء الأصناف (CSS classes) والأوامر والروابط والمصطلحات التقنية القياسية كما هي بلا تحريف. "
+        "أعد كائن JSON صالحًا فقط بالمفاتيح: {\"name\":\"...\",\"description\":\"...\",\"instructions\":\"...\"}."
+    )
+    user_payload = json.dumps(
+        {"name": name, "description": desc, "instructions": instr[:10000]},
+        ensure_ascii=False,
+    )
+    try:
+        raw, _used = _call_about_translator_chain(system, user_payload, api_key, max_tokens=4500, timeout=35)
+        s_i, e_i = raw.find("{"), raw.rfind("}")
+        if s_i >= 0 and e_i > s_i:
+            tr = json.loads(raw[s_i:e_i + 1])
+            if isinstance(tr, dict) and len(re.findall(r"[\u0600-\u06FF]", str(tr.get("instructions") or ""))) >= 20:
+                out = dict(draft)
+                if str(tr.get("name") or "").strip():
+                    out["name"] = str(tr["name"]).strip()[:120]
+                if str(tr.get("description") or "").strip():
+                    out["description"] = str(tr["description"]).strip()[:400]
+                out["instructions"] = str(tr["instructions"]).strip()
+                out["translated"] = True
+                simat_github_ar_cache[cache_key] = {
+                    "name": out["name"],
+                    "description": out["description"],
+                    "instructions": out["instructions"],
+                }
+                _save_simat_github_ar_cache()
+                return out
+    except Exception as exc:
+        print(f"⚠️ [Simat Import Translate] تعذرت ترجمة SKILL.md: {str(exc)[:180]}", flush=True)
+    return draft
+
+
 @app.post("/api/simat/import-github")
 async def import_sima_github_endpoint(request: Request, payload: Any = Body(...)):
-    """جلب وفحص مهارة SKILL.md مباشرة من رابط GitHub (Claude / Cursor Skills)."""
+    """جلب وفحص وترجمة مهارة SKILL.md مباشرة من رابط GitHub (Claude / Cursor Skills)."""
     import simat_engine
-    url = str((payload or {}).get("url") or "").strip()
+    data = dict(payload or {})
+    url = str(data.get("url") or "").strip()
     if not url:
         raise HTTPException(status_code=400, detail="يرجى إدخال رابط المهارة على GitHub")
+    key = owner_openrouter_key(request, data.get("api_key"))
+    should_translate = data.get("translate", True) is not False
+
+    def _fetch_and_translate():
+        draft = simat_engine.fetch_sima_from_github(url)
+        if should_translate and key:
+            draft = _translate_imported_sima_draft_to_arabic(draft, key)
+        return draft
+
     try:
-        draft = await asyncio.to_thread(simat_engine.fetch_sima_from_github, url)
+        draft = await asyncio.to_thread(_fetch_and_translate)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=str(exc)[:240])
-    return {"ok": True, "draft": draft, "safety": draft.get("safety") or {"safe": True, "warnings": [], "blocked_reasons": []}}
+    return {
+        "ok": True,
+        "draft": draft,
+        "translated": bool(draft.get("translated")),
+        "safety": draft.get("safety") or {"safe": True, "warnings": [], "blocked_reasons": []},
+    }
 
 
 @app.post("/api/simat/search-github")
 async def search_sima_github_endpoint(request: Request, payload: Any = Body(default=None)):
-    """البحث عن مهارات SKILL.md الجميلة على GitHub + قائمة منتقاة جاهزة للاستيراد."""
+    """البحث عن مهارات SKILL.md على GitHub مع ترجمة البطاقات تلقائيًا عبر نموذج ترجمة بطاقات OpenRouter."""
     import simat_engine
-    q = str((payload or {}).get("query") or "").strip()
-    return await asyncio.to_thread(simat_engine.search_github_simat, q)
+    data = dict(payload or {})
+    q = str(data.get("query") or "").strip()
+    key = owner_openrouter_key(request, data.get("api_key"))
+
+    def _search_and_translate():
+        res = simat_engine.search_github_simat(q)
+        live = res.get("github_results") or []
+        if live and key:
+            translated_live, any_tr, tr_model = _translate_github_simat_items_to_arabic(live, key)
+            res["github_results"] = translated_live
+            res["translated"] = any_tr
+            res["translator_model"] = tr_model
+        else:
+            res["translated"] = False
+        return res
+
+    return await asyncio.to_thread(_search_and_translate)
 
 
 def _hydrate_sima_html_images_sync(

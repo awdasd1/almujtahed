@@ -104,7 +104,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.0", index_html)
+        self.assertIn("simat.js?v=1.16.2", index_html)
         self.assertIn("chat.js?v=1.16.0", index_html)
         self.assertIn("claude_theme.css?v=1.16.1", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
@@ -174,6 +174,66 @@ tags: [عروض, شعر, HTML]
         self.assertEqual(mock_or_img.call_args.args[3], "1024x1536")
         self.assertEqual(len(imgs), 1)
         self.assertIn("data:image/png;base64,", final_html)
+
+    def test_github_simat_translation_via_openrouter_about_translator(self):
+        import json
+        from unittest import mock
+
+        for item in simat_engine.CURATED_GITHUB_SIMAT:
+            self.assertTrue(item.get("name_ar"))
+            self.assertTrue(item.get("description_ar"))
+
+        sample_items = [
+            {
+                "name": "awesome-claude-skills",
+                "repo": "user/awesome-claude-skills",
+                "description": "A curated collection of Claude Desktop and Cursor SKILL.md agent skills.",
+                "url": "https://github.com/user/awesome-claude-skills",
+                "stars": 999,
+            }
+        ]
+        fake_batch_resp = json.dumps(
+            [{"idx": 0, "name_ar": "مجموعة مهارات Claude المتميزة", "description_ar": "مجموعة منتقاة من مهارات SKILL.md لـ Claude Desktop وCursor."}],
+            ensure_ascii=False,
+        )
+        old_cache = dict(server.simat_github_ar_cache)
+        server.simat_github_ar_cache.clear()
+        try:
+            with mock.patch.object(server, "_call_about_translator_chain", return_value=(fake_batch_resp, server.ABOUT_TRANSLATOR_MODELS[0])) as mock_tr, \
+                 mock.patch.object(server, "_save_simat_github_ar_cache"):
+                out1, did_tr1, model1 = server._translate_github_simat_items_to_arabic(sample_items, "test-key")
+                self.assertTrue(did_tr1)
+                self.assertEqual(model1, server.ABOUT_TRANSLATOR_MODELS[0])
+                self.assertEqual(out1[0]["name_ar"], "مجموعة مهارات Claude المتميزة")
+                self.assertIn("مهارات SKILL.md", out1[0]["description_ar"])
+                self.assertEqual(mock_tr.call_count, 1)
+
+                # Second call must hit cache without calling translator again
+                out2, did_tr2, _ = server._translate_github_simat_items_to_arabic(sample_items, "test-key")
+                self.assertTrue(did_tr2)
+                self.assertEqual(out2[0]["name_ar"], "مجموعة مهارات Claude المتميزة")
+                self.assertEqual(mock_tr.call_count, 1)
+
+            # Imported English SKILL.md draft translation preserves code and translates instructions
+            draft_en = {
+                "name": "Diagram Builder",
+                "description": "Creates clean SVG diagrams from notes.",
+                "instructions": "You are a diagram designer. Output clean `<svg>` diagrams with RTL labels.",
+            }
+            fake_draft_tr = json.dumps({
+                "name": "منشئ الرسوم التوضيحية",
+                "description": "ينشئ رسومًا بيانية بصيغة SVG من الملاحظات.",
+                "instructions": "أنت مصمم رسوم توضيحية. أخرج رسوم `<svg>` نظيفة مع تسميات عربية.",
+            }, ensure_ascii=False)
+            with mock.patch.object(server, "_call_about_translator_chain", return_value=(fake_draft_tr, server.ABOUT_TRANSLATOR_MODELS[0])), \
+                 mock.patch.object(server, "_save_simat_github_ar_cache"):
+                tr_draft = server._translate_imported_sima_draft_to_arabic(draft_en, "test-key")
+            self.assertTrue(tr_draft.get("translated"))
+            self.assertEqual(tr_draft["name"], "منشئ الرسوم التوضيحية")
+            self.assertIn("<svg>", tr_draft["instructions"])
+        finally:
+            server.simat_github_ar_cache.clear()
+            server.simat_github_ar_cache.update(old_cache)
 
     def test_sima_architect_engine_and_endpoints(self):
         import asyncio

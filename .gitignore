@@ -59,6 +59,7 @@ web_ui/hyperframes_runtime/node_modules/
 # ملفات النسخ الاحتياطي ومرفوعات المستخدم والبيانات المؤقتة
 web_ui/backups/
 web_ui/model_about_ar_cache.json
+web_ui/simat_github_ar_cache.json
 web_ui/app_memory.db
 web_ui/app_memory.db-wal
 web_ui/app_memory.db-shm

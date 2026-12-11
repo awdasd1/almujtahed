@@ -1,5 +1,11 @@
 # سجل الإصدارات
 
+## 1.16.2 (نسخة تجريبية)
+
+- **ترجمة بطاقات ومهارات GitHub (Claude / Cursor) تلقائيًا إلى العربية عبر نموذج ترجمة بطاقات OpenRouter (`server.py`, `simat_engine.py`, `simat.js`):**
+  - ربط مساري البحث والاستيراد من GitHub (`/api/simat/search-github` و`/api/simat/import-github`) بسلسلة نماذج ترجمة بطاقات OpenRouter السريعة نفسها (`ABOUT_TRANSLATOR_MODELS`: `google/gemini-3.8-flash` ← `~openai/gpt-luna-latest` ← `google/gemini-2.5-flash-lite` بلا تفكير مخفي) مع ذاكرة مخبئية محلية (`simat_github_ar_cache.json`) لتفادي إعادة الترجمة.
+  - تعريب عناوين وأوصاف المهارات المنتقاة ونتائج البحث الحي في GitHub دفعة واحدة، وترجمة محتوى ملف `SKILL.md` المستورد (الاسم والوصف والتعليمات مع حفظ الأكواد والوسوم) تلقائيًا عند فتحه في محرر السمات.
+
 ## 1.16.1 (نسخة تجريبية)
 
 - **إصلاح تعذّر التمرير للأسفل في نافذة «✨ إنشاء / تعديل سمة (SKILL.md)» وبقية نوافذ نظام «سمات» (`claude_theme.css`, `index.html`):**

@@ -661,12 +661,12 @@ window.closeSimatGithubModal = closeSimatGithubModal;
 async function searchSimatOnGithub() {
   const q = (document.getElementById('simaGithubSearchInput')?.value || '').trim();
   const box = document.getElementById('simaGithubResultsBox');
-  if (box) box.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">جارٍ البحث في مستودعات مهارات GitHub (SKILL.md)...</div>';
+  if (box) box.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">⏳ جارٍ البحث في مستودعات مهارات GitHub (SKILL.md) وترجمة البطاقات إلى العربية...</div>';
   try {
     const res = await fetch('/api/simat/search-github', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ query: q }),
+      body: JSON.stringify({ query: q, api_key: _simaApiKey() }),
     });
     const data = await res.json();
     const curated = data.curated || [];
@@ -677,20 +677,24 @@ async function searchSimatOnGithub() {
       html += curated.map(c => `
         <div class="sima-gh-item">
           <div>
-            <strong>${_simaEsc(c.name)}</strong>
-            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(c.description)}</div>
+            <strong>${_simaEsc(c.name_ar || c.name)}</strong>
+            <span style="font-size:11px;color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">(${_simaEsc(c.name)})</span>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(c.description_ar || c.description)}</div>
           </div>
           <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="importSimaFromGithubUrl('${_simaEsc(c.url)}')">استيراد وفحص 📥</button>
         </div>
       `).join('');
     }
     if (live.length) {
-      html += '<div class="sima-gh-section-title" style="margin-top:14px;">🐙 نتائج البحث الحي في GitHub (Claude & Cursor Skills)</div>';
+      const trBadge = data.translated ? ' <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(15,110,86,0.12);color:#0f6e56;margin-right:6px;">🌐 مترجمة للعربية</span>' : '';
+      html += `<div class="sima-gh-section-title" style="margin-top:14px;">🐙 نتائج البحث الحي في GitHub (Claude & Cursor Skills)${trBadge}</div>`;
       html += live.map(r => `
         <div class="sima-gh-item">
           <div>
-            <strong>${_simaEsc(r.name)}</strong> <span style="font-size:11.5px;color:var(--accent-color);">★ ${r.stars || 0}</span>
-            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(r.description)}</div>
+            <strong>${_simaEsc(r.name_ar || r.name)}</strong>
+            <span style="font-size:11px;color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">${_simaEsc(r.repo || r.name)}</span>
+            <span style="font-size:11.5px;color:var(--accent-color);margin-right:6px;">★ ${r.stars || 0}</span>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(r.description_ar || r.description)}</div>
           </div>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="importSimaFromGithubUrl('${_simaEsc(r.url)}')">استيراد وفحص 📥</button>
         </div>
@@ -710,19 +714,19 @@ async function importSimaFromGithubUrl(directUrl = '') {
     return;
   }
   const statusEl = document.getElementById('simaGithubStatus');
-  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ جلب SKILL.md وإجراء الفحص الأمني...</span>';
+  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ جلب SKILL.md وفحصه أمنيًا وترجمته إلى العربية...</span>';
   try {
     const res = await fetch('/api/simat/import-github', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url }),
+      body: JSON.stringify({ url, api_key: _simaApiKey(), translate: true }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر الجلب');
     const safe = data.safety?.safe !== false;
     if (statusEl) {
       statusEl.innerHTML = safe
-        ? '<span style="color:#0f6e56;font-weight:700;">✅ اجتازت المهارة الفحص الأمني بنجاح — فُتحت في المحرر للمراجعة والحفظ.</span>'
+        ? `<span style="color:#0f6e56;font-weight:700;">✅ اجتازت المهارة الفحص الأمني${data.translated ? ' وتُرجمت إلى العربية' : ''} بنجاح — فُتحت في المحرر للمراجعة والحفظ.</span>`
         : `<span style="color:#b91c1c;font-weight:700;">⚠️ رُصدت مخاطر أمنية: ${_simaEsc((data.safety?.blocked_reasons || []).join('؛ '))}</span>`;
     }
     closeSimatGithubModal();
