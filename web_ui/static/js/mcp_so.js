@@ -8,6 +8,7 @@
 
 const mcpSoState = {
   category: 'all',
+  source: 'all',
   pricing: 'all',
   remoteOnly: false,
   items: [],
@@ -43,6 +44,7 @@ function openMcpSoModal(initialCategory = 'all') {
   modal.style.display = 'flex';
   if (initialCategory) mcpSoState.category = initialCategory;
   _syncMcpSoCategoryPills();
+  _syncMcpSoSourcePills();
   const inp = document.getElementById('mcpSoSearchInput');
   if (inp) inp.focus();
   searchMcpSoDirectory();
@@ -63,6 +65,19 @@ function _syncMcpSoCategoryPills() {
     btn.classList.toggle('active', btn.dataset.cat === mcpSoState.category);
   });
 }
+
+function _syncMcpSoSourcePills() {
+  document.querySelectorAll('#mcpSoSourcePills .simat-pill').forEach(btn => {
+    btn.classList.toggle('active', btn.dataset.src === mcpSoState.source);
+  });
+}
+
+function selectMcpSoSource(srcId) {
+  mcpSoState.source = srcId || 'all';
+  _syncMcpSoSourcePills();
+  searchMcpSoDirectory();
+}
+window.selectMcpSoSource = selectMcpSoSource;
 
 function selectMcpSoCategory(catId) {
   mcpSoState.category = catId || 'all';
@@ -93,7 +108,7 @@ async function searchMcpSoDirectory() {
   const statusEl = document.getElementById('mcpSoStatus');
   if (statusEl) statusEl.innerHTML = '';
   if (box) {
-    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--text-muted);">🌐 جارٍ ترجمة طلبك والبحث في دليل <strong>mcp.so</strong> وتصنيف النتائج وترجمتها للعربية...</div>';
+    box.innerHTML = '<div style="padding:26px;text-align:center;color:var(--text-muted);">🌍 جارٍ البحث المتوازي في أدلة MCP (<strong>mcp.so · السجل الرسمي · Glama.ai · Smithery.ai</strong>) وتصفية النتائج وترجمتها للعربية...</div>';
   }
 
   try {
@@ -103,20 +118,28 @@ async function searchMcpSoDirectory() {
       body: JSON.stringify({
         query: q,
         category: mcpSoState.category,
+        sources: mcpSoState.source === 'all' ? ['all'] : [mcpSoState.source],
         pricing,
         remote_only: remoteOnly,
         api_key: _mcpSoApiKey(),
       }),
     });
     const data = await res.json();
-    if (!res.ok) throw new Error(data.detail || 'تعذر البحث في mcp.so');
+    if (!res.ok) throw new Error(data.detail || 'تعذر البحث في أدلة MCP');
 
     const items = data.items || [];
     mcpSoState.items = items;
     if (statusEl) {
-      const enInfo = data.en_query ? ` · كلمة البحث على mcp.so: <code style="direction:ltr;display:inline-block;">${_mcpSoEsc(data.en_query)}</code>` : '';
+      const enInfo = data.en_query ? ` · كلمة البحث: <code style="direction:ltr;display:inline-block;">${_mcpSoEsc(data.en_query)}</code>` : '';
       const trBadge = data.translated ? ' · <span style="color:#0f6e56;font-weight:700;">🌐 مترجمة للعربية</span>' : '';
-      statusEl.innerHTML = `<span>عُثر على <strong>${items.length}</strong> خادم${enInfo}${trBadge}</span> · <a href="${_mcpSoEsc(data.source_url || 'https://mcp.so')}" target="_blank" rel="noopener" style="color:var(--accent-clay);text-decoration:underline;">فتح البحث في mcp.so ↗</a>`;
+      const sc = data.source_counts || {};
+      const srcLabels = { mcp_so: 'mcp.so', mcp_registry: 'السجل الرسمي', glama: 'Glama', smithery: 'Smithery' };
+      const breakdown = Object.entries(sc)
+        .filter(([, cnt]) => cnt > 0)
+        .map(([k, cnt]) => `${srcLabels[k] || k}: <strong>${cnt}</strong>`)
+        .join(' · ');
+      const breakdownHtml = breakdown ? `<div style="margin-top:4px;font-size:11.5px;">المصادر: ${breakdown}</div>` : '';
+      statusEl.innerHTML = `<span>عُثر على <strong>${items.length}</strong> خادم بعد توحيد النتائج وإزالة التكرار${enInfo}${trBadge}</span>${breakdownHtml}`;
     }
 
     if (!items.length) {
@@ -135,8 +158,16 @@ async function searchMcpSoDirectory() {
           : (it.is_remote
             ? '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(37,99,235,0.11);color:#1d4ed8;border:1px solid rgba(37,99,235,0.25);">🔐 سحابي (يحتاج توثيق/OAuth)</span>'
             : '<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--bg-surface);color:var(--text-muted);border:1px solid var(--border-subtle);">💻 محلي (stdio / npx)</span>');
-        const verifiedBadge = it.verified ? '<span style="font-size:11px;color:#0f6e56;font-weight:700;" title="موثّق على mcp.so">✓ موثّق</span>' : '';
-        const starsTxt = it.stars ? `<span style="font-size:11px;color:var(--accent-clay);">★ ${it.stars}</span>` : '';
+        const verifiedBadge = it.verified ? '<span style="font-size:11px;color:#0f6e56;font-weight:700;" title="موثّق">✓ موثّق</span>' : '';
+        const healthBadge = it.healthy === true
+          ? '<span style="font-size:11px;color:#0f6e56;font-weight:700;">● متصل</span>'
+          : (it.healthy === false ? '<span style="font-size:11px;color:#b91c1c;font-weight:700;">● غير مستجيب حاليًا</span>' : '');
+        const srcBadge = `<span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(124,58,237,0.10);color:#6d28d9;border:1px solid rgba(124,58,237,0.24);">${_mcpSoEsc(it.source_label || '🌐 mcp.so')}</span>`;
+        const alsoBadge = (Array.isArray(it.also_in) && it.also_in.length)
+          ? `<span style="font-size:10.5px;color:var(--text-muted);" title="موجود أيضًا في أدلة أخرى">+ ${it.also_in.map(_mcpSoEsc).join('، ')}</span>`
+          : '';
+        const starsTxt = it.stars ? `<span style="font-size:11px;color:var(--accent-clay);">★ ${it.stars}</span>`
+          : (it.uses ? `<span style="font-size:11px;color:var(--accent-clay);">⚡ ${Number(it.uses).toLocaleString()}</span>` : '');
         return `
           <div class="sima-gh-item" style="flex-direction:column;align-items:stretch;gap:8px;">
             <div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">
@@ -144,17 +175,19 @@ async function searchMcpSoDirectory() {
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                   <strong style="font-size:14px;">${_mcpSoEsc(it.name_ar || it.name)}</strong>
                   <span style="font-size:11px;color:var(--text-muted);direction:ltr;">(${_mcpSoEsc(it.name)})</span>
-                  ${verifiedBadge} ${starsTxt}
+                  ${verifiedBadge} ${healthBadge} ${starsTxt}
                 </div>
-                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;">
+                <div style="display:flex;gap:6px;flex-wrap:wrap;margin-top:5px;align-items:center;">
+                  ${srcBadge}
                   <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:var(--accent-subtle);color:var(--accent-clay);">${_mcpSoEsc(cat.icon)} ${_mcpSoEsc(cat.label)}</span>
                   ${_pricingBadgeHtml(it.pricing)}
                   ${connBadge}
+                  ${alsoBadge}
                 </div>
                 <div style="font-size:12.5px;color:var(--text-muted);margin-top:6px;line-height:1.6;">${_mcpSoEsc(it.description_ar || it.description || it.tagline || '')}</div>
               </div>
               <div style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;flex-shrink:0;">
-                <a class="btn-secondary-action sima-btn-sm" href="${_mcpSoEsc(it.page_url)}" target="_blank" rel="noopener" title="زيارة صفحة الخادم على mcp.so في نافذة جديدة قبل التطبيق">🔗 زيارة الموقع</a>
+                <a class="btn-secondary-action sima-btn-sm" href="${_mcpSoEsc(it.page_url || it.website_url || '#')}" target="_blank" rel="noopener" title="زيارة صفحة الخادم في نافذة جديدة قبل التطبيق">🔗 زيارة الموقع</a>
                 <button type="button" class="btn-secondary-action sima-btn-sm" onclick="toggleMcpSoDetail(${idx})">🔍 التفاصيل والأدوات</button>
                 <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="applyMcpSoServer(${idx})">⚡ تطبيق الخادم</button>
               </div>
@@ -170,23 +203,24 @@ async function searchMcpSoDirectory() {
 }
 window.searchMcpSoDirectory = searchMcpSoDirectory;
 
-async function _fetchMcpSoDetail(slug) {
-  if (mcpSoState.detailCache[slug]) return mcpSoState.detailCache[slug];
+async function _fetchMcpSoDetail(slug, source = 'mcp_so') {
+  const cacheKey = `${source}:${slug}`;
+  if (mcpSoState.detailCache[cacheKey]) return mcpSoState.detailCache[cacheKey];
   const res = await fetch('/api/mcp-so/detail', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ slug, api_key: _mcpSoApiKey() }),
+    body: JSON.stringify({ slug, source, api_key: _mcpSoApiKey() }),
   });
   const data = await res.json();
   if (!res.ok) throw new Error(data.detail || 'تعذر جلب التفاصيل');
-  mcpSoState.detailCache[slug] = data.server;
+  mcpSoState.detailCache[cacheKey] = data.server;
   return data.server;
 }
 
 function _renderMcpSoDetailHtml(s, idx) {
   const links = [];
-  if (s.page_url) links.push(`<a href="${_mcpSoEsc(s.page_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🌐 صفحة mcp.so ↗</a>`);
-  if (s.website_url) links.push(`<a href="${_mcpSoEsc(s.website_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🏠 الموقع الرسمي ↗</a>`);
+  if (s.page_url) links.push(`<a href="${_mcpSoEsc(s.page_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">${_mcpSoEsc(s.source_label || '🌐 صفحة الدليل')} ↗</a>`);
+  if (s.website_url && s.website_url !== s.page_url) links.push(`<a href="${_mcpSoEsc(s.website_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🏠 الموقع الرسمي ↗</a>`);
   if (s.repo_url) links.push(`<a href="${_mcpSoEsc(s.repo_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🐙 GitHub ↗</a>`);
   if (s.docs_url) links.push(`<a href="${_mcpSoEsc(s.docs_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">📖 التوثيق ↗</a>`);
 
@@ -236,9 +270,11 @@ async function toggleMcpSoDetail(idx) {
     return;
   }
   box.hidden = false;
-  box.innerHTML = '<div style="color:var(--accent-clay);">⏳ جارٍ جلب تفاصيل الخادم والتسعير والأدوات من mcp.so وترجمتها للعربية...</div>';
+  box.innerHTML = `<div style="color:var(--accent-clay);">⏳ جارٍ جلب تفاصيل الخادم والأدوات من ${_mcpSoEsc(item.source_label || 'الدليل')} وترجمتها للعربية...</div>`;
   try {
-    const detail = await _fetchMcpSoDetail(item.slug);
+    const detail = (item.source === 'mcp_registry' && item.remote_mcp_url)
+      ? item
+      : await _fetchMcpSoDetail(item.slug, item.source || 'mcp_so');
     box.innerHTML = _renderMcpSoDetailHtml(detail, idx);
     box.dataset.loaded = '1';
   } catch (err) {
@@ -253,7 +289,9 @@ async function applyMcpSoServer(idx) {
   const statusEl = document.getElementById('mcpSoStatus');
   if (statusEl) statusEl.innerHTML = `<span style="color:var(--accent-clay);">⏳ جارٍ فحص الخادم «${_mcpSoEsc(item.name_ar || item.name)}» واستخراج رابطه السحابي...</span>`;
   try {
-    const detail = await _fetchMcpSoDetail(item.slug);
+    const detail = item.remote_mcp_url
+      ? item
+      : await _fetchMcpSoDetail(item.slug, item.source || 'mcp_so');
     if (!detail.remote_mcp_url) {
       // عرض لوحة التفاصيل مع رابط الموقع ليعرف المستخدم كيفية تشغيله أو جلب رابطه
       const box = document.getElementById(`mcpSoDetailBox_${idx}`);

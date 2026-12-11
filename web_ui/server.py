@@ -43824,13 +43824,20 @@ def _translate_ar_query_for_mcp_so(query: str, category: str, api_key: str) -> s
 
 @app.post("/api/mcp-so/search")
 async def search_mcp_so_endpoint(request: Request, payload: Any = Body(default=None)):
-    """البحث والتصفية في دليل خوادم https://mcp.so/ بالعربية مع التصنيف وتمييز المجاني والمدفوع وترجمة البطاقات."""
+    """البحث والتصفية الموحّدة في أدلة خوادم MCP الأربعة (mcp.so · السجل الرسمي · Glama.ai · Smithery.ai) بالعربية."""
     import mcp_so_directory
     data = dict(payload or {})
     q = str(data.get("query") or "").strip()
     category = str(data.get("category") or "all").strip()
     pricing = str(data.get("pricing") or "all").strip()
     remote_only = bool(data.get("remote_only"))
+    raw_sources = data.get("sources")
+    if isinstance(raw_sources, str):
+        sources = [raw_sources.strip()] if raw_sources.strip() else ["all"]
+    elif isinstance(raw_sources, list):
+        sources = [str(s).strip() for s in raw_sources if str(s).strip()] or ["all"]
+    else:
+        sources = ["all"]
     key = owner_openrouter_key(request, data.get("api_key"))
 
     def _run():
@@ -43840,15 +43847,15 @@ async def search_mcp_so_endpoint(request: Request, payload: Any = Body(default=N
             category=category,
             pricing_filter=pricing,
             remote_only=remote_only,
-            limit=24,
+            limit=32,
+            sources=sources,
         )
         items = res.get("items") or []
         any_tr = False
         tr_model = ""
         if items and key:
-            # _translate_github_simat_items_to_arabic يترجم name وdescription مع حفظ كل الحقول الأخرى
             for it in items:
-                it.setdefault("repo", f"mcp.so/{it.get('slug', '')}")
+                it.setdefault("repo", f"{it.get('source', 'mcp_so')}/{it.get('slug', '')}")
             items, any_tr, tr_model = _translate_github_simat_items_to_arabic(items, key)
         return {
             "ok": True,
@@ -43858,6 +43865,10 @@ async def search_mcp_so_endpoint(request: Request, payload: Any = Body(default=N
             "total": len(items),
             "items": items,
             "categories": res.get("categories") or mcp_so_directory.MCP_SO_CATEGORIES,
+            "sources": res.get("sources") or mcp_so_directory.MCP_DIRECTORY_SOURCES,
+            "active_sources": res.get("active_sources") or [],
+            "source_counts": res.get("source_counts") or {},
+            "warnings": res.get("warnings") or [],
             "translated": any_tr,
             "translator_model": tr_model,
         }
@@ -43865,27 +43876,27 @@ async def search_mcp_so_endpoint(request: Request, payload: Any = Body(default=N
     try:
         return await asyncio.to_thread(_run)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"تعذر البحث في دليل mcp.so: {str(exc)[:220]}")
+        raise HTTPException(status_code=502, detail=f"تعذر البحث في أدلة MCP: {str(exc)[:220]}")
 
 
 @app.post("/api/mcp-so/detail")
 async def detail_mcp_so_endpoint(request: Request, payload: Any = Body(...)):
-    """جلب تفاصيل خادم واحد من https://mcp.so/servers/{slug} مع ترجمة الوصف والأدوات وتحديد التسعير ورابط MCP السحابي."""
+    """جلب تفاصيل خادم واحد من أيٍّ من الأدلة الأربعة (mcp.so · السجل الرسمي · Glama.ai · Smithery.ai)."""
     import mcp_so_directory
     data = dict(payload or {})
     slug = str(data.get("slug") or "").strip()
+    source = str(data.get("source") or "mcp_so").strip().lower()
     if not slug:
         raise HTTPException(status_code=400, detail="معرّف الخادم (slug) مطلوب")
     key = owner_openrouter_key(request, data.get("api_key"))
 
     def _run():
-        detail = mcp_so_directory.fetch_mcp_so_server_detail(slug)
+        detail = mcp_so_directory.fetch_mcp_so_server_detail(slug, source=source)
         any_tr = False
         if key:
-            # ترجمة اسم الخادم ووصفه الكامل
             stub = [{
                 "name": detail.get("name") or slug,
-                "repo": f"mcp.so/detail/{slug}",
+                "repo": f"{source}/detail/{slug}",
                 "description": (detail.get("description") or detail.get("tagline") or "")[:600],
             }]
             tr_stub, tr_ok, _ = _translate_github_simat_items_to_arabic(stub, key)
@@ -43893,7 +43904,6 @@ async def detail_mcp_so_endpoint(request: Request, payload: Any = Body(...)):
                 detail["name_ar"] = tr_stub[0].get("name_ar") or detail.get("name")
                 detail["description_ar"] = tr_stub[0].get("description_ar") or detail.get("description")
                 any_tr = True
-            # ترجمة قائمة الأدوات (tools) إن كانت مرفقة في صفحة الخادم
             if detail.get("tools"):
                 tr_tools, t_ok = _translate_mcp_tools_to_arabic(detail["tools"], key)
                 detail["tools"] = tr_tools
@@ -43903,7 +43913,7 @@ async def detail_mcp_so_endpoint(request: Request, payload: Any = Body(...)):
     try:
         return await asyncio.to_thread(_run)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"تعذر جلب تفاصيل الخادم من mcp.so: {str(exc)[:220]}")
+        raise HTTPException(status_code=502, detail=f"تعذر جلب تفاصيل الخادم ({source}): {str(exc)[:220]}")
 
 
 def _hydrate_sima_html_images_sync(

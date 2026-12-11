@@ -639,9 +639,46 @@ tags: [عروض, شعر, HTML]
         idx_html = (ROOT / "web_ui" / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn("mcp_so_directory.py", mac_sh)
         self.assertIn("mcp_so_directory.py", win_sh)
-        self.assertIn("mcp_so.js?v=1.16.9", idx_html)
+        self.assertIn("mcp_so.js?v=1.16.12", idx_html)
         self.assertIn("id=\"mcpSoModal\"", idx_html)
+        self.assertIn("id=\"mcpSoSourcePills\"", idx_html)
         self.assertIn("id=\"mcpAuthTokenInput\"", idx_html)
+
+        # 6) اختبار محلّلات الأدلة الثلاثة الجديدة: السجل الرسمي MCP + Glama + Smithery
+        off_payload = {
+            "servers": [
+                {
+                    "server": {
+                        "name": "ai.realhost/slides",
+                        "title": "RealHost Slides",
+                        "description": "Create PowerPoint slides fast",
+                        "websiteUrl": "https://realhost.ai",
+                        "remotes": [{"type": "streamable-http", "url": "https://slides.realhost.ai/mcp"}],
+                    },
+                    "_meta": {"io.modelcontextprotocol.registry/official": {"status": "active"}},
+                }
+            ]
+        }
+        off_items = mcp_so_directory.parse_official_registry_payload(off_payload)
+        self.assertEqual(len(off_items), 1)
+        self.assertEqual(off_items[0]["source"], "mcp_registry")
+        self.assertEqual(off_items[0]["remote_mcp_url"], "https://slides.realhost.ai/mcp")
+        self.assertTrue(off_items[0]["is_remote"])
+
+        sm_norm = mcp_so_directory._normalize_smithery_item({
+            "qualifiedName": "demo/tts",
+            "displayName": "Demo TTS",
+            "description": "Text to speech audio podcast server",
+            "remote": True,
+            "isDeployed": True,
+            "deploymentUrl": "https://tts.run.tools/mcp",
+            "useCount": 1200,
+            "verified": True,
+        })
+        self.assertIsNotNone(sm_norm)
+        self.assertEqual(sm_norm["source"], "smithery")
+        self.assertEqual(sm_norm["category"]["id"], "podcast")
+        self.assertEqual(sm_norm["remote_mcp_url"], "https://tts.run.tools/mcp")
         self.assertIn('class="custom-model-options-list" id="mcpCustomModelList"', idx_html)
         self.assertIn('id="mcpTargetGroupSelect"', idx_html)
         mcp_so_js = (ROOT / "web_ui" / "static" / "js" / "mcp_so.js").read_text(encoding="utf-8")
