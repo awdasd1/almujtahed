@@ -643,8 +643,12 @@ tags: [عروض, شعر, HTML]
         self.assertIn("id=\"mcpSoModal\"", idx_html)
         self.assertIn("id=\"mcpAuthTokenInput\"", idx_html)
         self.assertIn('class="custom-model-options-list" id="mcpCustomModelList"', idx_html)
+        self.assertIn('id="mcpTargetGroupSelect"', idx_html)
         mcp_so_js = (ROOT / "web_ui" / "static" / "js" / "mcp_so.js").read_text(encoding="utf-8")
         self.assertIn("openAddMcpModal()", mcp_so_js)
+        agents_js = (ROOT / "web_ui" / "static" / "js" / "agents.js").read_text(encoding="utf-8")
+        self.assertIn("mcpTargetGroupSelect", agents_js)
+        self.assertNotIn("const group = agentGroups.find(item => item.id === currentActiveGroupId);\n  if (!group) return;", agents_js)
 
         # 5) رفض الروابط التمثيلية (مثل \x3Cyour-coral-server>) وروابط الشارات والخوادم المحلية stdio
         coral_detail = (

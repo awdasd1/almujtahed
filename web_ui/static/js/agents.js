@@ -1244,6 +1244,7 @@ function openAddMcpModal(agentId) {
   }
   const hiddenModel = document.getElementById('mcpSelectedModelId');
   if (hiddenModel) hiddenModel.value = (existing && existing.model) || '';
+  populateMcpTargetGroupSelect(group ? group.id : null);
   populateMcpModelDropdown((existing && existing.model) || '');
   document.getElementById('mcpModalOverlay').classList.add('open');
   if (existing && Array.isArray(existing.tools) && existing.tools.length) {
@@ -1418,10 +1419,30 @@ function selectMcpAgentModel(modelId, modelName) {
   closeMcpModelDropdown();
 }
 
+function populateMcpTargetGroupSelect(preferredGroupId = null) {
+  const sel = document.getElementById('mcpTargetGroupSelect');
+  if (!sel) return;
+  const groups = Array.isArray(agentGroups) ? agentGroups : [];
+  const chosenId = preferredGroupId || currentActiveGroupId || (groups[0] && groups[0].id) || '';
+  if (!groups.length) {
+    sel.innerHTML = '<option value="__new_default__">مجموعة خوادم MCP والوكلاء (تُنشأ تلقائيًا)</option>';
+    return;
+  }
+  sel.innerHTML = groups.map(g => {
+    const label = g.name || g.id;
+    const count = Array.isArray(g.agents) ? g.agents.length : 0;
+    return `<option value="${escapeHtml(g.id)}" ${g.id === chosenId ? 'selected' : ''}>${escapeHtml(label)} (${count} وكيل)</option>`;
+  }).join('');
+  if (chosenId && groups.some(g => g.id === chosenId)) {
+    sel.value = chosenId;
+  }
+}
+
 function renderMcpToolChoices(tools, selected) {
   const list = document.getElementById('mcpToolList');
   const block = document.getElementById('mcpAdoptBlock');
   if (block) block.style.display = 'block';
+  populateMcpTargetGroupSelect();
   const modelListEl = document.getElementById('mcpCustomModelList');
   if (!modelListEl || !modelListEl.querySelector('.custom-model-item[data-model-id]')) {
     populateMcpModelDropdown(document.getElementById('mcpSelectedModelId')?.value || '');
@@ -1497,8 +1518,19 @@ async function verifyMcpUrl() {
 }
 
 function adoptMcpBranches() {
-  const group = agentGroups.find(item => item.id === currentActiveGroupId);
-  if (!group) return;
+  const targetGroupId = document.getElementById('mcpTargetGroupSelect')?.value || currentActiveGroupId || '';
+  let group = agentGroups.find(item => item.id === targetGroupId)
+    || agentGroups.find(item => item.id === currentActiveGroupId)
+    || agentGroups[0];
+  if (!group) {
+    group = {
+      id: 'group_mcp_' + Date.now(),
+      name: 'مجموعة خوادم MCP والوكلاء',
+      desc: 'مجموعة وكلاء وخوادم MCP المعتمدة',
+      agents: []
+    };
+    agentGroups.push(group);
+  }
   if (!group.agents) group.agents = [];
   const name = (document.getElementById('mcpNameInput')?.value || '').trim();
   const url = (document.getElementById('mcpUrlInput')?.value || '').trim();
@@ -1507,6 +1539,7 @@ function adoptMcpBranches() {
   ).filter(Boolean);
   if (!name) {
     showToast('سمِّ هذه الفروع، مثل: وكيل كتب السنة');
+    document.getElementById('mcpNameInput')?.focus();
     return;
   }
   if (!chosen.length) {
@@ -1514,6 +1547,9 @@ function adoptMcpBranches() {
     return;
   }
   const id = document.getElementById('editMcpId')?.value || ('mcp_agent_' + Date.now());
+  const selectedModel = document.getElementById('mcpSelectedModelId')?.value
+    || (window.SUGGESTED_MODELS && window.SUGGESTED_MODELS[0] && window.SUGGESTED_MODELS[0].id)
+    || 'anthropic/claude-3.7-sonnet';
   const record = {
     id,
     kind: 'mcp',
@@ -1521,7 +1557,7 @@ function adoptMcpBranches() {
     url,
     auth_token: (document.getElementById('mcpAuthTokenInput')?.value || '').trim(),
     tools: chosen,
-    model: document.getElementById('mcpSelectedModelId')?.value || '',
+    model: selectedModel,
     thinking: document.getElementById('mcpThinkingSelect')?.value || 'medium',
     context_tokens: parseInt(document.getElementById('mcpContextSelect')?.value || '1048576', 10) || 1048576,
     desc: `فروع MCP: ${chosen.map(tool => tool.name).join('، ')}`,
@@ -1534,9 +1570,11 @@ function adoptMcpBranches() {
   if (index === -1) group.agents.push(record);
   else group.agents[index] = { ...group.agents[index], ...record };
   saveAgentGroups();
-  renderAgentsGrid();
+  if (currentActiveGroupId === group.id) {
+    renderAgentsGrid();
+  }
   closeMcpModal();
-  showToast(`اعتُمد «${name}» ضمن المجموعة`);
+  showToast(`تم اعتماد «${name}» في مجموعة «${group.name || 'الوكلاء'}» بنجاح ✅`);
 }
 
 // حفظ الوكيل داخل المجموعة المحددة
