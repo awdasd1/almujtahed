@@ -104,9 +104,9 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.6", index_html)
+        self.assertIn("simat.js?v=1.16.13", index_html)
         self.assertIn("chat.js?v=1.16.11", index_html)
-        self.assertIn("claude_theme.css?v=1.16.7", index_html)
+        self.assertIn("claude_theme.css?v=1.16.13", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
         self.assertIn("#simaEditorModal .modal-body", theme_css)
         self.assertIn("overflow-y: auto;", theme_css)
@@ -792,6 +792,131 @@ tags: [عروض, شعر, HTML]
                 md_block = server._format_mcp_artifacts_markdown(arts2, "")
                 self.assertIn(arts2[0]["url"], md_block)
                 self.assertIn("10 شريحة", md_block)
+
+    def test_sima_architect_pdf_pptx_png_modes_and_background_options(self):
+        # 1) أنماط الإخراج الجديدة في محرك السمات
+        for mode in ("pdf", "pptx", "png", "interactive_html"):
+            self.assertIn(mode, simat_engine._VALID_SIMA_MODES)
+            self.assertTrue(simat_engine.is_visual_sima_mode(mode))
+        self.assertFalse(simat_engine.is_visual_sima_mode("prompt_guide"))
+
+        # 2) رسائل مهندس السمات مع نمط PPTX وخيار توليد خلفية بنموذج محدد
+        bg_ai = {
+            "background_mode": "ai",
+            "background_image_model": "google/gemini-3-pro-image-preview",
+            "background_aspect": "16:9",
+            "background_image_prompt": "مكتبة تراثية بإضاءة ذهبية",
+        }
+        msgs = simat_engine.build_sima_architect_messages(
+            prompt="أريد عرضًا تقديميًا عن علم الأصول",
+            mode_hint="pptx",
+            background_config=bg_ai,
+        )
+        user_content = msgs[-1]["content"]
+        self.assertIn("`pptx`", user_content)
+        self.assertIn("google/gemini-3-pro-image-preview", user_content)
+        self.assertIn("AI_IMAGE", user_content)
+
+        # 3) تحليل رد المهندس يحفظ نمط الإخراج وإعدادات الخلفية بدقة
+        fake_llm_json = '''```json
+{
+  "assistant_message": "تم تصميم سمة العرض التقديمي",
+  "draft": {
+    "name": "عرض أصول الفقه",
+    "slug": "usul-slides",
+    "icon": "📊",
+    "output_mode": "interactive_html",
+    "description": "شرائح عرض تقديمي",
+    "tags": ["عروض", "أصول"],
+    "instructions": "قسّم المحتوى إلى شرائح واضحة",
+    "demo_sample": "<section class=\\"sima-slide\\"><h2>المقدمة</h2><p>شرح أصول الفقه</p></section>"
+  }
+}
+```'''
+        parsed = simat_engine.parse_sima_architect_response(
+            fake_llm_json,
+            mode_hint="pptx",
+            background_config=bg_ai,
+        )
+        self.assertTrue(parsed["has_draft"])
+        self.assertEqual(parsed["draft"]["output_mode"], "pptx")
+        self.assertEqual(parsed["draft"]["background_mode"], "ai")
+        self.assertEqual(parsed["draft"]["background_image_model"], "google/gemini-3-pro-image-preview")
+        self.assertEqual(parsed["draft"]["background_aspect"], "16:9")
+
+        # 4) حقن خلفية مرفوعة وخلفية AI تلقائيًا داخل render_sima_html
+        sima_upload = {
+            "id": "pdf-card",
+            "name": "تقرير طباعي",
+            "output_mode": "pdf",
+            "background_mode": "upload",
+            "background_image_url": "/uploads/u1/simat/bg_demo.png",
+            "instructions": "أخرج تقريرًا طباعيًا",
+        }
+        rendered_up = simat_engine.render_sima_html(
+            sima_upload,
+            "<h2>مبحث</h2><p>نص تجريبي</p>",
+            bg_image_src="data:image/png;base64,AAAA",
+        )
+        self.assertIn("data:image/png;base64,AAAA", rendered_up)
+        self.assertIn("sima-custom-bg-style", rendered_up)
+
+        sima_ai = {
+            "id": "png-card",
+            "name": "بطاقة إنفوجرافيك",
+            "output_mode": "png",
+            "background_mode": "ai",
+            "background_image_model": "openai/gpt-5.4-image-2",
+            "background_aspect": "9:16",
+            "background_image_prompt": "زخرفة أندلسية هادئة",
+            "instructions": "أخرج بطاقة بصرية",
+        }
+        rendered_ai = simat_engine.render_sima_html(sima_ai, "<h2>فائدة</h2><p>نص قصير</p>")
+        self.assertTrue(simat_engine.has_sima_image_directives(rendered_ai))
+        self.assertIn("aspect=9:16", rendered_ai)
+
+        # 5) تصدير واستيراد SKILL.md يحافظ على خيارات الخلفية ونمط الإخراج
+        exported_md = simat_engine.serialize_skill_md(sima_ai)
+        reparsed_md = simat_engine.parse_skill_md(exported_md)
+        self.assertEqual(reparsed_md["output_mode"], "png")
+        self.assertEqual(reparsed_md["background_mode"], "ai")
+        self.assertEqual(reparsed_md["background_image_model"], "openai/gpt-5.4-image-2")
+        self.assertEqual(reparsed_md["background_aspect"], "9:16")
+
+        # 6) توليد PPTX احتياطي فعلي بـ python-pptx من شرائح HTML دون الاعتماد على Chrome
+        from unittest import mock
+        with mock.patch.object(server, "find_chrome_binary", return_value=None):
+            pptx_bytes = server._render_html_to_pptx_sync(
+                '<html><body><section class="sima-slide"><h2>الشريحة الأولى</h2><p>محتوى الشريحة</p></section></body></html>',
+                title="عرض تجريبي",
+            )
+        self.assertTrue(pptx_bytes.startswith(b"PK\x03\x04"))
+        self.assertGreater(len(pptx_bytes), 5000)
+
+        # 7) التحقق من عناصر الواجهة والـ JS للخيارات الجديدة
+        index_html = (WEB_UI / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in (
+            'id="simaArchitectModeHint"',
+            '<option value="pdf">',
+            '<option value="pptx">',
+            '<option value="png">',
+            'id="simaArchBgPillUpload"',
+            'id="simaArchBgPillAi"',
+            'id="simaArchBgImageModelSelect"',
+            'id="simaArchBgFileInput"',
+            'id="simaArchitectArtifactDownloadLink"',
+        ):
+            self.assertIn(needle, index_html)
+        simat_js = (WEB_UI / "static" / "js" / "simat.js").read_text(encoding="utf-8")
+        for needle in (
+            "_simaPopulateImageModelSelect",
+            "setSimaBgMode",
+            "handleSimaBgFileUpload",
+            "/api/simat/upload-bg",
+            "/api/simat/export-artifact",
+            "exportSimaCardAs",
+        ):
+            self.assertIn(needle, simat_js)
 
 
 if __name__ == "__main__":

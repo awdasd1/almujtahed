@@ -36467,25 +36467,37 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                 _owner_id = current_owner_id(request)
                 _owner_simat = _simat_eng.merge_owner_simat(_load_owned_list(_owner_id, "simat") or [])
                 _picked = _simat_eng.resolve_active_simat(_owner_simat, req.active_simat)
-                _html_sima = next((s for s in _picked if str(s.get("output_mode") or "") == "interactive_html"), None)
+                _html_sima = next((s for s in _picked if _simat_eng.is_visual_sima_mode(s.get("output_mode"))), None)
                 if _html_sima:
                     _title_m = re.search(r"^(?:#{1,3}\s+|<h[12][^>]*>)(.+?)(?:</h[12]>|$)", res["reply"].strip(), flags=re.MULTILINE | re.I)
                     _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")
+                    _bg_norm = _simat_eng.normalize_sima_background(_html_sima)
+                    _bg_uri, _bg_bytes = _resolve_sima_uploaded_bg_data_uri(_owner_id, _bg_norm["background_image_url"])
+                    _eff_img_model = _bg_norm["background_image_model"] or getattr(req, "image_model", None)
                     _rendered = _simat_eng.render_sima_html(
                         _html_sima, res["reply"], title=_title,
                         subtitle=f"أُنتج بسمة «{_html_sima.get('name', '')}» داخل تطبيق المغني",
+                        bg_image_src=_bg_uri,
                     )
                     _img_key = owner_openrouter_key(request, getattr(req, "api_key", None))
                     _rendered, _gen_imgs = _hydrate_sima_html_images_sync(
-                        _rendered, _owner_id, _img_key, getattr(req, "image_model", None)
+                        _rendered, _owner_id, _img_key, _eff_img_model
                     )
                     _out_dir = UPLOADS_BUCKET_DIR / _owner_id / "simat"
                     _out_dir.mkdir(parents=True, exist_ok=True)
                     _slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(_html_sima.get("id") or "sima"))[:40] or "sima"
                     _fname = f"sima_{_slug}_{int(time.time())}.html"
                     (_out_dir / _fname).write_text(_rendered, encoding="utf-8")
+                    _s_mode = str(_html_sima.get("output_mode") or "interactive_html").strip().lower()
+                    _art_url, _art_fmt = _export_sima_visual_artifact_sync(
+                        _rendered, _s_mode, _owner_id, base_slug=_slug, title=_title,
+                        aspect_hint=_bg_norm["background_aspect"], bg_image_bytes=_bg_bytes,
+                    )
                     res["sima_artifact"] = {
                         "html_url": f"/uploads/{_owner_id}/simat/{_fname}",
+                        "artifact_url": _art_url,
+                        "artifact_format": _art_fmt,
+                        "output_mode": _s_mode,
                         "title": _title,
                         "sima_id": _html_sima.get("id", ""),
                         "sima_name": _html_sima.get("name", ""),
@@ -36671,36 +36683,48 @@ def _apply_active_simat_to_existing_reply_sync(
     secs = round(time.time() - started, 1)
     if not (raw_out or "").strip():
         return {**base, "reply": "⚠️ لم يرجع النموذج محتوى بعد تطبيق السمة — جرّب المحاولة مرة أخرى."}
-    out_mode = str(primary_sima.get("output_mode") or "interactive_html")
-    if out_mode == "interactive_html" or primary_sima.get("template_html"):
+    out_mode = str(primary_sima.get("output_mode") or "interactive_html").strip().lower()
+    if simat_engine.is_visual_sima_mode(out_mode) or primary_sima.get("template_html"):
+        bg_norm = simat_engine.normalize_sima_background(primary_sima)
+        bg_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
+        eff_img_model = bg_norm["background_image_model"] or getattr(req, "image_model", None)
         rendered = simat_engine.render_sima_html(
             primary_sima,
             raw_out,
             title=doc_title,
             subtitle=f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»",
             initial_theme=simat_engine.detect_requested_theme_factory_slug(user_note) if simat_engine.is_theme_factory_sima(primary_sima) else "",
+            bg_image_src=bg_uri,
         )
         rendered, gen_imgs = _hydrate_sima_html_images_sync(
-            rendered, owner_id, key, getattr(req, "image_model", None)
+            rendered, owner_id, key, eff_img_model
         )
-        secs = round(time.time() - started, 1)
         out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(primary_sima.get("id") or "sima"))[:40] or "sima"
         fname = f"sima_{safe_slug}_{int(time.time())}.html"
         (out_dir / fname).write_text(rendered, encoding="utf-8")
         html_url = f"/uploads/{owner_id}/simat/{fname}"
+        art_url, art_fmt = _export_sima_visual_artifact_sync(
+            rendered, out_mode, owner_id, base_slug=safe_slug, title=doc_title,
+            aspect_hint=bg_norm["background_aspect"], bg_image_bytes=bg_bytes,
+        )
+        secs = round(time.time() - started, 1)
         img_note = f" مع توليد {len(gen_imgs)} صورة تلقائيًا بنموذج `{gen_imgs[0]['model']}`" if gen_imgs else ""
+        fmt_note = f" · بصيغة **{art_fmt.upper()}**" if art_fmt else ""
         print(f"✨ [Simat Transform] أُخرج البحث السابق بسمة «{primary_sima.get('name', '')}» في {secs}ث دون إعادة بحث", flush=True)
         return {
             **base,
             "reply": (
                 f"✨ **تم ترتيب وإخراج البحث السابق وفق سمة «{primary_sima.get('name', '')}»** "
-                f"(دون إعادة البحث من جديد · خلال {secs} ثانية{img_note}).\n\n"
-                "تصفّح الصفحة التفاعلية أدناه، أو احفظها كملف HTML مستقل يعمل بلا إنترنت."
+                f"(دون إعادة البحث من جديد · خلال {secs} ثانية{fmt_note}{img_note}).\n\n"
+                "تصفّح المخرج أدناه، أو احفظه بالصيغة المطلوبة مباشرةً."
             ),
             "sima_artifact": {
                 "html_url": html_url,
+                "artifact_url": art_url,
+                "artifact_format": art_fmt,
+                "output_mode": out_mode,
                 "title": doc_title,
                 "sima_id": primary_sima.get("id", ""),
                 "sima_name": primary_sima.get("name", ""),
@@ -43313,6 +43337,10 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
         tags = [t.strip() for t in re.split(r"[,،]", tags) if t.strip()]
     elif not isinstance(tags, list):
         tags = []
+    out_mode = str(data.get("output_mode") or "interactive_html").strip().lower()
+    if out_mode not in simat_engine._VALID_SIMA_MODES:
+        out_mode = "interactive_html"
+    bg_norm = simat_engine.normalize_sima_background(data)
     entry = {
         "id": raw_id,
         "slug": str(data.get("slug") or raw_id),
@@ -43320,7 +43348,12 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
         "icon": str(data.get("icon") or "✨")[:6],
         "category": str(data.get("category") or "custom").strip() or "custom",
         "description": str(data.get("description") or "").strip()[:400],
-        "output_mode": str(data.get("output_mode") or "interactive_html").strip(),
+        "output_mode": out_mode,
+        "background_mode": bg_norm["background_mode"],
+        "background_image_url": bg_norm["background_image_url"],
+        "background_image_model": bg_norm["background_image_model"],
+        "background_image_prompt": bg_norm["background_image_prompt"],
+        "background_aspect": bg_norm["background_aspect"],
         "enabled": bool(data.get("enabled", True)),
         "builtin": bool(items[existing_idx].get("builtin")) if existing_idx is not None else False,
         "version": str(data.get("version") or "1.0.0"),
@@ -44012,22 +44045,36 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
                 print(f"⚠️ [Simat Live Demo] تعذرت المعاينة الحية: {str(exc)[:180]}", flush=True)
         if not sample:
             sample = f"<h2>{html.escape(target.get('name', 'معاينة السمة'))}</h2><p>{html.escape(target.get('description', ''))}</p><div class='benefit-box'>هذه السمة جاهزة للتطبيق بالذكاء الاصطناعي على أي بحث أو نص من المحادثة.</div>"
+        bg_norm = simat_engine.normalize_sima_background(target)
+        bg_data_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
+        eff_image_model = bg_norm["background_image_model"] or image_model
         rendered = simat_engine.render_sima_html(
             target,
             sample,
             title=str(data.get("title") or target.get("demo_title") or target.get("name") or ""),
             subtitle=str(data.get("subtitle") or target.get("demo_subtitle") or target.get("description") or ""),
+            bg_image_src=bg_data_uri,
         )
-        rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, image_model, max_images=1)
+        rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, eff_image_model, max_images=1)
         out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
         out_dir.mkdir(parents=True, exist_ok=True)
         safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
         fname = f"demo_{safe_slug}_{int(time.time())}.html"
         (out_dir / fname).write_text(rendered, encoding="utf-8")
+        out_mode = str(target.get("output_mode") or "interactive_html").strip().lower()
+        art_url, art_fmt = _export_sima_visual_artifact_sync(
+            rendered, out_mode, owner_id, base_slug=f"demo_{safe_slug}",
+            title=str(data.get("title") or target.get("name") or ""),
+            aspect_hint=bg_norm["background_aspect"],
+            bg_image_bytes=bg_bytes,
+        )
         return {
             "ok": True,
             "html": rendered,
             "html_url": f"/uploads/{owner_id}/simat/{fname}",
+            "artifact_url": art_url,
+            "artifact_format": art_fmt,
+            "output_mode": out_mode,
             "sima_id": sima_id,
             "sima_name": target.get("name", ""),
             "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
@@ -44036,14 +44083,521 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
     return await asyncio.to_thread(_build_demo)
 
 
-def _write_sima_draft_preview(
+def _resolve_sima_uploaded_bg_data_uri(owner_id: str, bg_url: str) -> Tuple[str, Optional[bytes]]:
+    """تحويل رابط صورة الخلفية المرفوعة داخل مجلد سمات المستخدم إلى data URI مستقل للعرض والتصدير."""
+    raw_url = str(bg_url or "").strip()
+    if not raw_url:
+        return "", None
+    if raw_url.startswith("data:image/"):
+        try:
+            b64_part = raw_url.split(",", 1)[1]
+            return raw_url, base64.b64decode(b64_part)
+        except Exception:
+            return raw_url, None
+    prefix = f"/uploads/{owner_id}/simat/"
+    if raw_url.startswith(prefix):
+        rel = raw_url[len(prefix):].split("?", 1)[0].strip("/")
+        if rel and "/" not in rel and "\\" not in rel and ".." not in rel:
+            fpath = UPLOADS_BUCKET_DIR / owner_id / "simat" / rel
+            if fpath.is_file():
+                try:
+                    raw = fpath.read_bytes()
+                    ext = fpath.suffix.lower()
+                    mime = {
+                        ".png": "image/png",
+                        ".jpg": "image/jpeg",
+                        ".jpeg": "image/jpeg",
+                        ".webp": "image/webp",
+                        ".gif": "image/gif",
+                    }.get(ext, "image/png")
+                    return f"data:{mime};base64,{base64.b64encode(raw).decode('ascii')}", raw
+                except Exception:
+                    pass
+    return raw_url, None
+
+
+def _inline_local_sima_uploads_in_html(rendered_html: str, owner_id: str) -> str:
+    """تضمين أي صور مرفوعة من `/uploads/{owner_id}/simat/` داخل HTML كـ data URI حتى تظهر في Chrome headless وملفات HTML المستقلة."""
+    if not rendered_html:
+        return rendered_html
+    prefix = f"/uploads/{owner_id}/simat/"
+    if prefix not in rendered_html:
+        return rendered_html
+    pattern = re.compile(re.escape(prefix) + r"([A-Za-z0-9_.-]+\.(?:png|jpe?g|webp|gif))", flags=re.I)
+
+    def _repl(m):
+        uri, _ = _resolve_sima_uploaded_bg_data_uri(owner_id, prefix + m.group(1))
+        return uri or m.group(0)
+
+    return pattern.sub(_repl, rendered_html)
+
+
+def _sima_strip_html_text(fragment: str) -> str:
+    txt = re.sub(r"<(?:script|style)[^>]*>[\s\S]*?</(?:script|style)>", " ", fragment or "", flags=re.I)
+    txt = re.sub(r"<br\s*/?>", "\n", txt, flags=re.I)
+    txt = re.sub(r"</(?:p|div|li|h[1-6]|tr|section|article|blockquote)>", "\n", txt, flags=re.I)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = html.unescape(txt)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt.splitlines()]
+    return "\n".join(ln for ln in lines if ln)
+
+
+def _render_html_to_png_sync(rendered_html: str, aspect_hint: str = "auto") -> bytes:
+    """تصيير مخرج السمة إلى صورة PNG عالية الدقة عبر Chrome headless (مع بديل Pillow احتياطي)."""
+    chrome = find_chrome_binary()
+    width, height = 1200, 1600
+    low = (rendered_html or "")[:4000].lower()
+    if aspect_hint == "16:9" or any(k in low for k in ("16:9", "1440px", "1280px", "landscape")):
+        width, height = 1440, 900
+    elif aspect_hint == "1:1" or "1:1" in low or "square" in low:
+        width, height = 1080, 1080
+    elif aspect_hint == "9:16" or any(k in low for k in ("9:16", "whatsapp", "واتساب", "story", "portrait")):
+        width, height = 1080, 1920
+
+    if chrome:
+        with tempfile.TemporaryDirectory(prefix="almoghni-sima-png-") as folder:
+            folder_path = Path(folder)
+            for name in ("Amiri-Regular.ttf", "Amiri-Bold.ttf"):
+                src = AMIRI_FONT_DIR / name
+                if src.is_file():
+                    shutil.copyfile(src, folder_path / name)
+            html_path = folder_path / "card.html"
+            png_path = folder_path / "card.png"
+            profile = folder_path / "profile"
+            html_path.write_text(html_with_local_amiri(rendered_html), encoding="utf-8")
+
+            try:
+                import websockets
+
+                async def _cdp_capture() -> bytes:
+                    sock = socket.socket()
+                    sock.bind(("127.0.0.1", 0))
+                    port = sock.getsockname()[1]
+                    sock.close()
+                    proc = subprocess.Popen(
+                        [
+                            chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                            "--no-default-browser-check", "--disable-extensions",
+                            f"--remote-debugging-port={port}",
+                            f"--user-data-dir={profile}",
+                            f"--window-size={width},{height}",
+                            "about:blank",
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                    try:
+                        targets = None
+                        for _ in range(40):
+                            try:
+                                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as r:
+                                    targets = json.loads(r.read().decode("utf-8"))
+                                if targets:
+                                    break
+                            except Exception:
+                                await asyncio.sleep(0.2)
+                        page_target = next((t for t in (targets or []) if t.get("type") == "page"), None)
+                        if not page_target or not page_target.get("webSocketDebuggerUrl"):
+                            raise RuntimeError("no cdp page target")
+                        async with websockets.connect(page_target["webSocketDebuggerUrl"], max_size=64 * 1024 * 1024) as ws:
+                            seq = [0]
+
+                            async def call(method, **params):
+                                seq[0] += 1
+                                mid = seq[0]
+                                await ws.send(json.dumps({"id": mid, "method": method, "params": params}))
+                                while True:
+                                    msg = json.loads(await ws.recv())
+                                    if msg.get("id") == mid:
+                                        if "error" in msg:
+                                            raise RuntimeError(str(msg["error"])[:180])
+                                        return msg.get("result") or {}
+
+                            await call("Page.enable")
+                            await call("Runtime.enable")
+                            await call("Emulation.setDeviceMetricsOverride", width=width, height=height, deviceScaleFactor=2, mobile=False)
+                            await call("Page.navigate", url=html_path.as_uri())
+                            await asyncio.sleep(1.3)
+                            await call(
+                                "Runtime.evaluate",
+                                expression="(async()=>{try{if(document.fonts)await document.fonts.ready;}catch(e){}})()",
+                                awaitPromise=True,
+                            )
+                            box_res = await call(
+                                "Runtime.evaluate",
+                                expression="""(() => {
+                                  const el = document.querySelector('.sima-png-canvas, .story-card, .card-canvas, main, article');
+                                  if (el) {
+                                    const r = el.getBoundingClientRect();
+                                    if (r.width >= 320 && r.height >= 240) {
+                                      return { x: Math.max(0, r.left), y: Math.max(0, r.top), width: Math.min(2400, Math.ceil(r.width)), height: Math.min(4800, Math.ceil(r.height)) };
+                                    }
+                                  }
+                                  return {
+                                    x: 0, y: 0,
+                                    width: Math.min(2000, Math.max(800, document.documentElement.scrollWidth || 1080)),
+                                    height: Math.min(4800, Math.max(600, document.documentElement.scrollHeight || 1400))
+                                  };
+                                })()""",
+                                returnByValue=True,
+                            )
+                            box = (box_res.get("result") or {}).get("value") or {}
+                            cw = int(box.get("width") or width)
+                            ch = int(box.get("height") or height)
+                            cx = float(box.get("x") or 0)
+                            cy = float(box.get("y") or 0)
+                            shot = await call(
+                                "Page.captureScreenshot",
+                                format="png",
+                                captureBeyondViewport=True,
+                                clip={"x": cx, "y": cy, "width": cw, "height": ch, "scale": 2},
+                            )
+                            return base64.b64decode(shot["data"])
+                    finally:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=4)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+
+                raw_png = asyncio.run(_cdp_capture())
+                if raw_png and len(raw_png) > 512:
+                    return raw_png
+            except Exception:
+                pass
+
+            cmd = [
+                chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                "--no-default-browser-check", "--disable-extensions",
+                "--hide-scrollbars", "--virtual-time-budget=2000",
+                f"--window-size={width},{height}",
+                f"--user-data-dir={profile}",
+                f"--screenshot={png_path}",
+                html_path.as_uri(),
+            ]
+            subprocess.run(cmd, capture_output=True, timeout=25, check=False)
+            if png_path.is_file() and png_path.stat().st_size > 512:
+                return png_path.read_bytes()
+
+    import io
+    from PIL import Image, ImageDraw
+    img = Image.new("RGB", (width, min(height, 1400)), (248, 245, 238))
+    draw = ImageDraw.Draw(img)
+    draw.rectangle([36, 36, width - 36, min(height, 1400) - 36], outline=(15, 110, 86), width=4)
+    buf = io.BytesIO()
+    img.save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def _render_html_to_pptx_sync(
+    rendered_html: str,
+    title: str = "عرض تقديمي من المغني",
+    bg_image_bytes: Optional[bytes] = None,
+) -> bytes:
+    """توليد ملف PowerPoint حقيقي (.pptx) من شرائح السمة (.sima-slide عبر Chrome CDP أو شرائح أصلية بـ python-pptx)."""
+    import io
+    from pptx import Presentation
+    from pptx.util import Inches, Pt
+    from pptx.dml.color import RGBColor
+    from pptx.enum.text import PP_ALIGN
+
+    prs = Presentation()
+    prs.slide_width = Inches(13.333)
+    prs.slide_height = Inches(7.5)
+    blank_layout = prs.slide_layouts[6]
+
+    slide_pngs: List[Tuple[bytes, str]] = []
+    chrome = find_chrome_binary()
+    if chrome:
+        with tempfile.TemporaryDirectory(prefix="almoghni-sima-pptx-") as folder:
+            folder_path = Path(folder)
+            for name in ("Amiri-Regular.ttf", "Amiri-Bold.ttf"):
+                src = AMIRI_FONT_DIR / name
+                if src.is_file():
+                    shutil.copyfile(src, folder_path / name)
+            html_path = folder_path / "deck.html"
+            profile = folder_path / "profile"
+            html_path.write_text(html_with_local_amiri(rendered_html), encoding="utf-8")
+            try:
+                import websockets
+
+                async def _capture_slides() -> List[Tuple[bytes, str]]:
+                    sock = socket.socket()
+                    sock.bind(("127.0.0.1", 0))
+                    port = sock.getsockname()[1]
+                    sock.close()
+                    proc = subprocess.Popen(
+                        [
+                            chrome, "--headless=new", "--disable-gpu", "--no-first-run",
+                            "--no-default-browser-check", "--disable-extensions",
+                            f"--remote-debugging-port={port}",
+                            f"--user-data-dir={profile}",
+                            "--window-size=1280,720",
+                            "about:blank",
+                        ],
+                        stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                    out_slides: List[Tuple[bytes, str]] = []
+                    try:
+                        targets = None
+                        for _ in range(40):
+                            try:
+                                with urllib.request.urlopen(f"http://127.0.0.1:{port}/json/list", timeout=1.5) as r:
+                                    targets = json.loads(r.read().decode("utf-8"))
+                                if targets:
+                                    break
+                            except Exception:
+                                await asyncio.sleep(0.2)
+                        page_target = next((t for t in (targets or []) if t.get("type") == "page"), None)
+                        if not page_target or not page_target.get("webSocketDebuggerUrl"):
+                            return []
+                        async with websockets.connect(page_target["webSocketDebuggerUrl"], max_size=64 * 1024 * 1024) as ws:
+                            seq = [0]
+
+                            async def call(method, **params):
+                                seq[0] += 1
+                                mid = seq[0]
+                                await ws.send(json.dumps({"id": mid, "method": method, "params": params}))
+                                while True:
+                                    msg = json.loads(await ws.recv())
+                                    if msg.get("id") == mid:
+                                        if "error" in msg:
+                                            raise RuntimeError(str(msg["error"])[:180])
+                                        return msg.get("result") or {}
+
+                            await call("Page.enable")
+                            await call("Runtime.enable")
+                            await call("Emulation.setDeviceMetricsOverride", width=1280, height=720, deviceScaleFactor=2, mobile=False)
+                            await call("Page.navigate", url=html_path.as_uri())
+                            await asyncio.sleep(1.3)
+                            await call(
+                                "Runtime.evaluate",
+                                expression="(async()=>{try{if(document.fonts)await document.fonts.ready;}catch(e){}})()",
+                                awaitPromise=True,
+                            )
+                            info_res = await call(
+                                "Runtime.evaluate",
+                                expression="""(() => {
+                                  const nodes = Array.from(document.querySelectorAll('.sima-slide, section.slide, [data-slide-title]'));
+                                  if (nodes.length) {
+                                    return {
+                                      mode: 'nodes',
+                                      slides: nodes.slice(0, 30).map((el, idx) => {
+                                        const r = el.getBoundingClientRect();
+                                        return {
+                                          x: Math.max(0, r.left + window.scrollX),
+                                          y: Math.max(0, r.top + window.scrollY),
+                                          width: Math.max(640, Math.min(1920, Math.ceil(r.width || 1280))),
+                                          height: Math.max(360, Math.min(1200, Math.ceil(r.height || 720))),
+                                          text: (el.innerText || '').trim().slice(0, 2000),
+                                        };
+                                      }),
+                                    };
+                                  }
+                                  const totalH = Math.max(720, Math.min(720 * 15, document.documentElement.scrollHeight || 720));
+                                  const count = Math.max(1, Math.min(15, Math.ceil(totalH / 720)));
+                                  return {
+                                    mode: 'paged',
+                                    slides: Array.from({ length: count }, (_, idx) => ({
+                                      x: 0, y: idx * 720, width: 1280, height: 720,
+                                      text: idx === 0 ? (document.body.innerText || '').trim().slice(0, 2500) : '',
+                                    })),
+                                  };
+                                })()""",
+                                returnByValue=True,
+                            )
+                            info = (info_res.get("result") or {}).get("value") or {}
+                            for sl in (info.get("slides") or [])[:30]:
+                                shot = await call(
+                                    "Page.captureScreenshot",
+                                    format="png",
+                                    captureBeyondViewport=True,
+                                    clip={
+                                        "x": float(sl.get("x") or 0),
+                                        "y": float(sl.get("y") or 0),
+                                        "width": float(sl.get("width") or 1280),
+                                        "height": float(sl.get("height") or 720),
+                                        "scale": 2,
+                                    },
+                                )
+                                png_b = base64.b64decode(shot["data"])
+                                if png_b and len(png_b) > 512:
+                                    out_slides.append((png_b, str(sl.get("text") or "")))
+                        return out_slides
+                    finally:
+                        try:
+                            proc.terminate()
+                            proc.wait(timeout=4)
+                        except Exception:
+                            try:
+                                proc.kill()
+                            except Exception:
+                                pass
+
+                slide_pngs = asyncio.run(_capture_slides())
+            except Exception:
+                slide_pngs = []
+
+    if slide_pngs:
+        for png_bytes, notes_txt in slide_pngs:
+            slide = prs.slides.add_slide(blank_layout)
+            slide.shapes.add_picture(io.BytesIO(png_bytes), Inches(0), Inches(0), width=prs.slide_width, height=prs.slide_height)
+            if notes_txt:
+                try:
+                    slide.notes_slide.notes_text_frame.text = notes_txt[:3000]
+                except Exception:
+                    pass
+    else:
+        sections = re.findall(r"<section\b[^>]*>([\s\S]*?)</section>", rendered_html or "", flags=re.I)
+        if not sections:
+            body_m = re.search(r"<body\b[^>]*>([\s\S]*?)</body>", rendered_html or "", flags=re.I)
+            body_txt = body_m.group(1) if body_m else (rendered_html or "")
+            chunks = re.split(r"(?=<h[12]\b)", body_txt, flags=re.I)
+            sections = [c for c in chunks if _sima_strip_html_text(c)] or [body_txt]
+        for idx, sec in enumerate(sections[:25], 1):
+            slide = prs.slides.add_slide(blank_layout)
+            if bg_image_bytes:
+                try:
+                    slide.shapes.add_picture(io.BytesIO(bg_image_bytes), Inches(0), Inches(0), width=prs.slide_width, height=prs.slide_height)
+                except Exception:
+                    pass
+            h_m = re.search(r"<h[1-3][^>]*>([\s\S]*?)</h[1-3]>", sec, flags=re.I)
+            sl_title = _sima_strip_html_text(h_m.group(1)) if h_m else (title if idx == 1 else f"شريحة {idx}")
+            sl_body = _sima_strip_html_text(re.sub(r"<h[1-3][^>]*>[\s\S]*?</h[1-3]>", "", sec, count=1, flags=re.I))
+            tbox = slide.shapes.add_textbox(Inches(0.8), Inches(0.6), Inches(11.7), Inches(1.1))
+            tp = tbox.text_frame.paragraphs[0]
+            tp.text = sl_title[:140]
+            tp.alignment = PP_ALIGN.RIGHT
+            tp.font.size = Pt(28)
+            tp.font.bold = True
+            tp.font.color.rgb = RGBColor(15, 110, 86)
+            bbox = slide.shapes.add_textbox(Inches(0.8), Inches(1.85), Inches(11.7), Inches(5.1))
+            bbox.text_frame.word_wrap = True
+            for ln in (sl_body or title).splitlines()[:14]:
+                p = bbox.text_frame.add_paragraph() if bbox.text_frame.text else bbox.text_frame.paragraphs[0]
+                p.text = ln[:260]
+                p.alignment = PP_ALIGN.RIGHT
+                p.font.size = Pt(17)
+                p.font.color.rgb = RGBColor(30, 41, 59)
+
+    out_buf = io.BytesIO()
+    prs.save(out_buf)
+    return out_buf.getvalue()
+
+
+def _export_sima_visual_artifact_sync(
+    rendered_html: str,
+    output_mode: str,
+    owner_id: str,
+    base_slug: str,
+    title: str = "",
+    aspect_hint: str = "auto",
+    bg_image_bytes: Optional[bytes] = None,
+) -> Tuple[str, str]:
+    """تصدير ملف فعلي بصيغة pdf أو pptx أو png بجانب معاينة HTML للسمة."""
+    fmt = str(output_mode or "").strip().lower()
+    if fmt not in ("pdf", "pptx", "png"):
+        return "", ""
+    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(base_slug or "sima"))[:36] or "sima"
+    fname = f"sima_{safe_slug}_{int(time.time())}.{fmt}"
+    inlined = _inline_local_sima_uploads_in_html(rendered_html, owner_id)
+    try:
+        if fmt == "pdf":
+            raw = render_html_to_pdf_with_chrome(inlined)
+        elif fmt == "png":
+            raw = _render_html_to_png_sync(inlined, aspect_hint=aspect_hint)
+        else:
+            raw = _render_html_to_pptx_sync(inlined, title=title or base_slug, bg_image_bytes=bg_image_bytes)
+        if raw and len(raw) > 256:
+            (out_dir / fname).write_bytes(raw)
+            return f"/uploads/{owner_id}/simat/{fname}", fmt
+    except Exception as exc:
+        print(f"⚠️ [Simat Export {fmt.upper()}] تعذر التصدير التلقائي: {str(exc)[:200]}", flush=True)
+    return "", ""
+
+
+@app.post("/api/simat/upload-bg")
+async def upload_sima_background_endpoint(request: Request, file: UploadFile = File(...)):
+    """رفع صورة خلفية مخصّصة للاستخدام في مهندس السمات ومحرّر السمات."""
+    owner_id = current_owner_id(request)
+    raw = await file.read()
+    if not raw:
+        raise HTTPException(status_code=400, detail="الملف المرفوع فارغ")
+    if len(raw) > 12 * 1024 * 1024:
+        raise HTTPException(status_code=400, detail="حجم صورة الخلفية يتجاوز الحد الأقصى (12 ميجابايت)")
+    orig_name = str(file.filename or "background.png")
+    ext = Path(orig_name).suffix.lower()
+    if raw[:8] == b"\x89PNG\r\n\x1a\n":
+        ext = ".png"
+    elif raw[:3] == b"\xff\xd8\xff":
+        ext = ".jpg"
+    elif raw[:4] == b"RIFF" and raw[8:12] == b"WEBP":
+        ext = ".webp"
+    elif raw[:6] in (b"GIF87a", b"GIF89a"):
+        ext = ".gif"
+    elif ext not in (".png", ".jpg", ".jpeg", ".webp", ".gif"):
+        raise HTTPException(status_code=400, detail="يرجى رفع صورة صالحة بصيغة PNG أو JPG أو WEBP أو GIF")
+    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    fname = f"bg_{int(time.time())}_{uuid.uuid4().hex[:6]}{ext}"
+    (out_dir / fname).write_bytes(raw)
+    return {
+        "ok": True,
+        "file_url": f"/uploads/{owner_id}/simat/{fname}",
+        "filename": orig_name[:120],
+        "size": len(raw),
+    }
+
+
+@app.post("/api/simat/export-artifact")
+async def export_sima_artifact_endpoint(request: Request, payload: Any = Body(...)):
+    """تحويل أي مخرج سمة HTML إلى ملف PDF أو PPTX أو PNG فعلي جاهز للتحميل."""
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    fmt = str(data.get("format") or "pdf").strip().lower()
+    if fmt not in ("pdf", "pptx", "png"):
+        raise HTTPException(status_code=400, detail="صيغة التصدير المدعومة هي pdf أو pptx أو png")
+    title = str(data.get("title") or "مخرج-سمات-المغني").strip()[:120]
+    aspect_hint = str(data.get("aspect") or "auto").strip()
+    html_text = str(data.get("html") or "").strip()
+    html_url = str(data.get("html_url") or "").strip()
+    if not html_text and html_url:
+        prefix = f"/uploads/{owner_id}/simat/"
+        if html_url.startswith(prefix):
+            rel = html_url[len(prefix):].split("?", 1)[0].strip("/")
+            if rel and "/" not in rel and "\\" not in rel and ".." not in rel:
+                fpath = UPLOADS_BUCKET_DIR / owner_id / "simat" / rel
+                if fpath.is_file():
+                    html_text = fpath.read_text(encoding="utf-8", errors="ignore")
+    if not html_text:
+        raise HTTPException(status_code=400, detail="لم يُعثر على محتوى HTML لتصديره")
+
+    def _run_export():
+        art_url, art_fmt = _export_sima_visual_artifact_sync(
+            html_text, fmt, owner_id, base_slug=title or "sima", title=title, aspect_hint=aspect_hint
+        )
+        if not art_url:
+            raise RuntimeError(f"تعذر توليد ملف {fmt.upper()}")
+        return {"ok": True, "artifact_url": art_url, "artifact_format": art_fmt}
+
+    try:
+        return await asyncio.to_thread(_run_export)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"تعذر تصدير ملف {fmt.upper()}: {str(exc)[:220]}")
+
+
+def _write_sima_draft_preview_with_artifact(
     owner_id: str,
     draft: Dict[str, Any],
     api_key: str = "",
     image_model: Optional[str] = None,
     preview_model: str = "",
-) -> Tuple[str, List[Dict[str, Any]]]:
-    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع تطبيق السمة فعليًا على نص تجريبي إن خلت من demo_sample)."""
+) -> Tuple[str, List[Dict[str, Any]], str, str]:
+    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع تطبيق الخلفية وتصدير PDF/PPTX/PNG تلقائيًا عند اختيارها)."""
     import simat_engine
     sample = str(draft.get("demo_sample") or "").strip()
     if not sample and simat_engine.is_theme_factory_sima(draft):
@@ -44088,19 +44642,47 @@ def _write_sima_draft_preview(
                 f"<p>{html.escape(str(draft.get('description') or 'معاينة تجريبية لمسودة السمة قبل الحفظ.'))}</p>"
                 f"<div class='benefit-box'>السمة جاهزة للتطبيق على أي بحث أو محادثة.</div>"
             )
+    bg_norm = simat_engine.normalize_sima_background(draft)
+    bg_data_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
+    eff_image_model = bg_norm["background_image_model"] or image_model
     rendered = simat_engine.render_sima_html(
         draft,
         sample,
         title=str(draft.get("demo_title") or draft.get("name") or "معاينة مسودة السمة"),
         subtitle=str(draft.get("demo_subtitle") or draft.get("description") or "معاينة حية قبل الحفظ"),
+        bg_image_src=bg_data_uri,
     )
-    rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, api_key, image_model, max_images=1)
+    rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, api_key, eff_image_model, max_images=1)
     out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
     out_dir.mkdir(parents=True, exist_ok=True)
     safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(draft.get("slug") or draft.get("id") or "draft"))[:32] or "draft"
     fname = f"draft_{safe_slug}_{int(time.time())}.html"
     (out_dir / fname).write_text(rendered, encoding="utf-8")
-    return f"/uploads/{owner_id}/simat/{fname}", gen_imgs
+    out_mode = str(draft.get("output_mode") or "interactive_html").strip().lower()
+    art_url, art_fmt = _export_sima_visual_artifact_sync(
+        rendered,
+        out_mode,
+        owner_id,
+        base_slug=f"draft_{safe_slug}",
+        title=str(draft.get("demo_title") or draft.get("name") or "معاينة مسودة"),
+        aspect_hint=bg_norm["background_aspect"],
+        bg_image_bytes=bg_bytes,
+    )
+    return f"/uploads/{owner_id}/simat/{fname}", gen_imgs, art_url, art_fmt
+
+
+def _write_sima_draft_preview(
+    owner_id: str,
+    draft: Dict[str, Any],
+    api_key: str = "",
+    image_model: Optional[str] = None,
+    preview_model: str = "",
+) -> Tuple[str, List[Dict[str, Any]]]:
+    """واجهة متوافقة خلفيًا تُرجع (html_url, gen_imgs)."""
+    html_url, gen_imgs, _, _ = _write_sima_draft_preview_with_artifact(
+        owner_id, draft, api_key, image_model, preview_model
+    )
+    return html_url, gen_imgs
 
 
 @app.post("/api/simat/preview-draft")
@@ -44122,10 +44704,13 @@ async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)
     key = owner_openrouter_key(request, data.get("api_key"))
     image_model = data.get("image_model")
     preview_model = str(data.get("model") or "").strip()
-    html_url, gen_imgs = await asyncio.to_thread(_write_sima_draft_preview, owner_id, draft, key, image_model, preview_model)
+    html_url, gen_imgs, art_url, art_fmt = await asyncio.to_thread(_write_sima_draft_preview_with_artifact, owner_id, draft, key, image_model, preview_model)
     return {
         "ok": True,
         "html_url": html_url,
+        "artifact_url": art_url,
+        "artifact_format": art_fmt,
+        "output_mode": str(draft.get("output_mode") or "interactive_html"),
         "safety": safety,
         "sima_name": draft.get("name", "معاينة مسودة"),
         "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
@@ -44134,7 +44719,7 @@ async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)
 
 @app.post("/api/simat/architect")
 async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
-    """مهندس السمات بالذكاء الاصطناعي: توليد وتطوير سمة كاملة (SKILL.md + قالب HTML اختياري + عينة معاينة + توليد صور AI تلقائي) من وصف عربي عادي."""
+    """مهندس السمات بالذكاء الاصطناعي: توليد وتطوير سمة كاملة (SKILL.md + قالب HTML/PDF/PPTX/PNG + صورة خلفية مرفوعة أو مولّدة بالذكاء الاصطناعي)."""
     import simat_engine
     owner_id = current_owner_id(request)
     data = dict(payload or {})
@@ -44148,7 +44733,10 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
     image_model = data.get("image_model")
     history = data.get("history") if isinstance(data.get("history"), list) else []
     current_draft = data.get("current_draft") if isinstance(data.get("current_draft"), dict) else None
-    mode_hint = str(data.get("mode_hint") or "").strip()
+    mode_hint = str(data.get("mode_hint") or "").strip().lower()
+    raw_bg = data.get("background") if isinstance(data.get("background"), dict) else None
+    bg_config = simat_engine.normalize_sima_background(raw_bg) if raw_bg is not None else None
+    effective_img_model = (bg_config or {}).get("background_image_model") or image_model
     started = time.time()
 
     def _run_architect():
@@ -44157,6 +44745,7 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
             history=history,
             current_draft=current_draft,
             mode_hint=mode_hint,
+            background_config=bg_config,
         )
         raw_out = call_openrouter_raw(
             model_id=model,
@@ -44169,12 +44758,21 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
         )
         if not (raw_out or "").strip():
             raise RuntimeError("لم يرجع النموذج ردًا — حاول مرة أخرى أو جرّب نموذجًا آخر")
-        parsed = simat_engine.parse_sima_architect_response(raw_out, fallback_draft=current_draft)
+        parsed = simat_engine.parse_sima_architect_response(
+            raw_out,
+            fallback_draft=current_draft,
+            mode_hint=mode_hint,
+            background_config=bg_config,
+        )
         preview_url = ""
+        art_url = ""
+        art_fmt = ""
         gen_imgs: List[Dict[str, Any]] = []
         if parsed.get("has_draft") and parsed.get("safety", {}).get("safe", False):
             try:
-                preview_url, gen_imgs = _write_sima_draft_preview(owner_id, parsed["draft"], key, image_model)
+                preview_url, gen_imgs, art_url, art_fmt = _write_sima_draft_preview_with_artifact(
+                    owner_id, parsed["draft"], key, effective_img_model
+                )
             except Exception:
                 preview_url = ""
         return {
@@ -44184,6 +44782,8 @@ async def sima_architect_endpoint(request: Request, payload: Any = Body(...)):
             "has_draft": parsed["has_draft"],
             "safety": parsed["safety"],
             "preview_url": preview_url,
+            "artifact_url": art_url,
+            "artifact_format": art_fmt,
             "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in gen_imgs],
             "model": model,
             "seconds": round(time.time() - started, 1),
@@ -44270,25 +44870,37 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
         )
         if not (raw_out or "").strip():
             raise RuntimeError("لم يرجع النموذج محتوى بعد تطبيق السمة")
-        out_mode = str(target.get("output_mode") or "interactive_html")
-        if out_mode == "interactive_html" or target.get("template_html") or re.search(r"<(html|div|section|span|h2)\b", raw_out, flags=re.I):
+        out_mode = str(target.get("output_mode") or "interactive_html").strip().lower()
+        if simat_engine.is_visual_sima_mode(out_mode) or target.get("template_html") or re.search(r"<(html|div|section|span|h2)\b", raw_out, flags=re.I):
+            bg_norm = simat_engine.normalize_sima_background(target)
+            bg_data_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
+            eff_image_model = bg_norm["background_image_model"] or image_model
             rendered = simat_engine.render_sima_html(
                 target,
                 raw_out,
                 title=title or target.get("name") or "مخرج المغني التفاعلي",
                 subtitle=f"أُنتج بسمة «{target.get('name', '')}» داخل تطبيق المغني",
+                bg_image_src=bg_data_uri,
             )
-            rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, image_model)
+            rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, eff_image_model)
             out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
             out_dir.mkdir(parents=True, exist_ok=True)
             safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
             fname = f"sima_{safe_slug}_{int(time.time())}.html"
             (out_dir / fname).write_text(rendered, encoding="utf-8")
+            art_url, art_fmt = _export_sima_visual_artifact_sync(
+                rendered, out_mode, owner_id, base_slug=safe_slug,
+                title=title or target.get("name") or "مخرج المغني",
+                aspect_hint=bg_norm["background_aspect"],
+                bg_image_bytes=bg_bytes,
+            )
             return {
                 "ok": True,
-                "output_mode": "interactive_html",
+                "output_mode": out_mode if simat_engine.is_visual_sima_mode(out_mode) else "interactive_html",
                 "html": rendered,
                 "html_url": f"/uploads/{owner_id}/simat/{fname}",
+                "artifact_url": art_url,
+                "artifact_format": art_fmt,
                 "raw_text": raw_out,
                 "title": title or target.get("name") or "مخرج تفاعلي",
                 "sima_id": sima_id,

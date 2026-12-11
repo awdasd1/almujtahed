@@ -74,6 +74,249 @@ function _simaImageModel() {
   return 'openai/gpt-5.4-image-2';
 }
 
+function _simaModeLabel(mode) {
+  return {
+    interactive_html: 'صفحة HTML تفاعلية',
+    pdf: 'ملف PDF طباعي',
+    pptx: 'عرض تقديمي PPTX',
+    png: 'صورة عالية الدقة PNG',
+    prompt_guide: 'توجيه منهجي للنموذج',
+  }[String(mode || 'interactive_html').toLowerCase()] || 'صفحة HTML تفاعلية';
+}
+
+function _simaModeBadgeHtml(mode) {
+  const m = String(mode || 'interactive_html').toLowerCase();
+  if (m === 'pdf') return '<span class="sima-badge is-pdf">📄 PDF</span>';
+  if (m === 'pptx') return '<span class="sima-badge is-pptx">📊 PPTX</span>';
+  if (m === 'png') return '<span class="sima-badge is-png">🖼️ PNG</span>';
+  if (m === 'prompt_guide') return '<span class="sima-badge is-guide">توجيه منهجي</span>';
+  return '<span class="sima-badge is-html">HTML تفاعلي</span>';
+}
+
+function _simaCollectImageModels() {
+  const out = [];
+  const seen = new Set();
+  const add = (id, name) => {
+    const clean = String(id || '').trim();
+    if (!clean || seen.has(clean)) return;
+    seen.add(clean);
+    out.push({ id: clean, name: String(name || clean).trim() });
+  };
+  const defId = _simaImageModel();
+  if (defId) add(defId, `${defId} — (نموذج الصور الافتراضي)`);
+
+  // 1) من قائمة إعدادات النماذج الافتراضية dmImageSelect إن كانت معبّأة
+  const dmSel = document.getElementById('dmImageSelect');
+  if (dmSel && dmSel.options && dmSel.options.length) {
+    Array.from(dmSel.options).forEach(o => {
+      if (o.value) add(o.value, o.textContent || o.value);
+    });
+  }
+
+  // 2) من كتالوج OpenRouter المحمّل (كل نموذج يدعم إخراج image)
+  const catalog = Array.isArray(window.openrouterModelsList) ? window.openrouterModelsList : [];
+  catalog.forEach(m => {
+    if (!m || !m.id) return;
+    const outs = Array.isArray(m.output_modalities) ? m.output_modalities : [];
+    if (outs.includes('image')) {
+      add(m.id, m.name || m.id);
+    }
+  });
+
+  // 3) نماذج صور موثوقة احتياطية قبل اكتمال جلب الكتالوج
+  [
+    ['openai/gpt-5.4-image-2', 'GPT-5.4 Image 2'],
+    ['google/gemini-3-pro-image-preview', 'Gemini 3 Pro Image'],
+    ['openai/gpt-image-2.6-sunburst', 'GPT Image'],
+    ['meta/muse-image', 'Meta Muse Image'],
+    ['black-forest-labs/flux.2-pro', 'FLUX.2 Pro'],
+    ['black-forest-labs/flux.2-flex', 'FLUX.2 Flex'],
+  ].forEach(([id, label]) => add(id, label));
+
+  return out;
+}
+
+let _simaImageCatalogPromise = null;
+async function _simaPopulateImageModelSelect(selectId, preferredId = '') {
+  const sel = document.getElementById(selectId);
+  if (!sel) return;
+  const renderOpts = (targetVal) => {
+    const models = _simaCollectImageModels();
+    sel.innerHTML = models.map(m => `<option value="${_simaEsc(m.id)}">${_simaEsc(m.name)}</option>`).join('');
+    const want = String(targetVal || sel.value || _simaImageModel() || '').trim();
+    if (want && models.some(m => m.id === want)) {
+      sel.value = want;
+    } else if (want) {
+      const opt = document.createElement('option');
+      opt.value = want;
+      opt.textContent = want;
+      sel.insertBefore(opt, sel.firstChild);
+      sel.value = want;
+    }
+  };
+  renderOpts(preferredId);
+
+  // جلب كتالوج OpenRouter تلقائيًا إن لم يكن محمّلًا بعد لعرض جميع نماذج توليد الصور المتاحة
+  if (!Array.isArray(window.openrouterModelsList) || !window.openrouterModelsList.length) {
+    if (!_simaImageCatalogPromise) {
+      _simaImageCatalogPromise = (async () => {
+        try {
+          if (typeof ensureDefaultModelCatalog === 'function') {
+            await ensureDefaultModelCatalog();
+            return;
+          }
+          const key = _simaApiKey();
+          const res = await fetch(`/api/openrouter/models${key ? '?api_key=' + encodeURIComponent(key) : ''}`);
+          if (res.ok) {
+            const data = await res.json();
+            if (Array.isArray(data.models) && data.models.length) {
+              window.openrouterModelsList = data.models;
+            }
+          }
+        } catch (e) {}
+      })().finally(() => { _simaImageCatalogPromise = null; });
+    }
+    await _simaImageCatalogPromise;
+    renderOpts(preferredId || sel.value);
+  }
+}
+
+const _simaBgState = {
+  arch: { mode: 'none', uploadedUrl: '', uploadedName: '' },
+  ed: { mode: 'none', uploadedUrl: '', uploadedName: '' },
+};
+
+function _simaBgEls(scope) {
+  const p = scope === 'ed' ? 'simaEdBg' : 'simaArchBg';
+  return {
+    pillNone: document.getElementById(`${p}PillNone`),
+    pillUpload: document.getElementById(`${p}PillUpload`),
+    pillAi: document.getElementById(`${p}PillAi`),
+    uploadPanel: document.getElementById(`${p}UploadPanel`),
+    aiPanel: document.getElementById(`${p}AiPanel`),
+    fileInput: document.getElementById(`${p}FileInput`),
+    previewWrap: document.getElementById(`${p}PreviewWrap`),
+    thumb: document.getElementById(`${p}Thumb`),
+    fileName: document.getElementById(`${p}FileName`),
+    status: document.getElementById(`${p}UploadStatus`),
+    imageModelSelect: document.getElementById(`${p}ImageModelSelect`),
+    aspectSelect: document.getElementById(`${p}AspectSelect`),
+    promptInput: document.getElementById(`${p}PromptInput`),
+  };
+}
+
+function setSimaBgMode(scope, mode, opts = {}) {
+  const sc = scope === 'ed' ? 'ed' : 'arch';
+  const m = ['none', 'upload', 'ai'].includes(mode) ? mode : 'none';
+  _simaBgState[sc].mode = m;
+  const els = _simaBgEls(sc);
+  if (els.pillNone) els.pillNone.classList.toggle('is-active', m === 'none');
+  if (els.pillUpload) els.pillUpload.classList.toggle('is-active', m === 'upload');
+  if (els.pillAi) els.pillAi.classList.toggle('is-active', m === 'ai');
+  if (els.uploadPanel) els.uploadPanel.hidden = m !== 'upload';
+  if (els.aiPanel) els.aiPanel.hidden = m !== 'ai';
+  if (m === 'ai' && els.imageModelSelect) {
+    _simaPopulateImageModelSelect(els.imageModelSelect.id, opts.imageModel || els.imageModelSelect.value || '');
+  }
+}
+window.setSimaBgMode = setSimaBgMode;
+
+function _applySimaBgToScope(scope, src = {}) {
+  const sc = scope === 'ed' ? 'ed' : 'arch';
+  const mode = ['none', 'upload', 'ai'].includes(src.background_mode) ? src.background_mode : 'none';
+  const url = String(src.background_image_url || '').trim();
+  const els = _simaBgEls(sc);
+  _simaBgState[sc].uploadedUrl = mode === 'upload' ? url : '';
+  _simaBgState[sc].uploadedName = url ? (url.split('/').pop() || 'صورة خلفية') : '';
+  if (els.previewWrap && els.thumb) {
+    if (_simaBgState[sc].uploadedUrl) {
+      els.thumb.src = _simaBgState[sc].uploadedUrl;
+      if (els.fileName) els.fileName.textContent = _simaBgState[sc].uploadedName;
+      els.previewWrap.hidden = false;
+    } else {
+      els.thumb.removeAttribute('src');
+      if (els.fileName) els.fileName.textContent = '';
+      els.previewWrap.hidden = true;
+    }
+  }
+  if (els.status) els.status.textContent = '';
+  if (els.aspectSelect) els.aspectSelect.value = src.background_aspect || 'auto';
+  if (els.promptInput) els.promptInput.value = src.background_image_prompt || '';
+  setSimaBgMode(sc, mode, { imageModel: src.background_image_model || '' });
+}
+
+function _readSimaBgConfig(scope) {
+  const sc = scope === 'ed' ? 'ed' : 'arch';
+  const st = _simaBgState[sc];
+  const els = _simaBgEls(sc);
+  const mode = st.mode || 'none';
+  if (mode === 'upload') {
+    return {
+      background_mode: st.uploadedUrl ? 'upload' : 'none',
+      background_image_url: st.uploadedUrl || '',
+      background_image_model: '',
+      background_image_prompt: '',
+      background_aspect: 'auto',
+    };
+  }
+  if (mode === 'ai') {
+    return {
+      background_mode: 'ai',
+      background_image_url: '',
+      background_image_model: (els.imageModelSelect?.value || _simaImageModel() || '').trim(),
+      background_image_prompt: (els.promptInput?.value || '').trim(),
+      background_aspect: (els.aspectSelect?.value || 'auto').trim(),
+    };
+  }
+  return {
+    background_mode: 'none',
+    background_image_url: '',
+    background_image_model: '',
+    background_image_prompt: '',
+    background_aspect: 'auto',
+  };
+}
+
+async function handleSimaBgFileUpload(event, scope) {
+  const sc = scope === 'ed' ? 'ed' : 'arch';
+  const file = event?.target?.files?.[0];
+  if (!file) return;
+  const els = _simaBgEls(sc);
+  if (els.status) els.status.textContent = '⏳ جارٍ رفع صورة الخلفية...';
+  try {
+    const fd = new FormData();
+    fd.append('file', file);
+    const res = await fetch('/api/simat/upload-bg', { method: 'POST', body: fd });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر رفع الصورة');
+    _simaBgState[sc].uploadedUrl = data.file_url || '';
+    _simaBgState[sc].uploadedName = data.filename || file.name;
+    if (els.thumb) els.thumb.src = _simaBgState[sc].uploadedUrl;
+    if (els.fileName) els.fileName.textContent = _simaBgState[sc].uploadedName;
+    if (els.previewWrap) els.previewWrap.hidden = false;
+    if (els.status) els.status.textContent = '✅ جاهزة للتطبيق كخلفية للسمة';
+    setSimaBgMode(sc, 'upload');
+  } catch (err) {
+    if (els.status) els.status.textContent = '❌ ' + err.message;
+    _simaToast('تعذر رفع صورة الخلفية: ' + err.message);
+  } finally {
+    if (event?.target) event.target.value = '';
+  }
+}
+window.handleSimaBgFileUpload = handleSimaBgFileUpload;
+
+function clearSimaBgUpload(scope) {
+  const sc = scope === 'ed' ? 'ed' : 'arch';
+  const els = _simaBgEls(sc);
+  _simaBgState[sc].uploadedUrl = '';
+  _simaBgState[sc].uploadedName = '';
+  if (els.thumb) els.thumb.removeAttribute('src');
+  if (els.fileName) els.fileName.textContent = '';
+  if (els.previewWrap) els.previewWrap.hidden = true;
+  if (els.status) els.status.textContent = '';
+}
+window.clearSimaBgUpload = clearSimaBgUpload;
+
 function _simaPopulateModelSelect(selectId) {
   const sel = document.getElementById(selectId);
   if (!sel) return;
@@ -178,9 +421,7 @@ function renderSimatGrid() {
   grid.innerHTML = filtered.map(s => {
     const isEnabled = s.enabled !== false;
     const tagsHtml = (s.tags || []).slice(0, 4).map(t => `<span class="sima-tag">#${_simaEsc(t)}</span>`).join('');
-    const modeBadge = s.output_mode === 'interactive_html'
-      ? '<span class="sima-badge is-html">HTML تفاعلي</span>'
-      : '<span class="sima-badge is-guide">توجيه منهجي</span>';
+    const modeBadge = _simaModeBadgeHtml(s.output_mode);
     return `
       <div class="sima-card ${isEnabled ? '' : 'is-disabled'}" data-sima-id="${_simaEsc(s.id)}">
         <div class="sima-card-head">
@@ -279,6 +520,7 @@ function _simaToggleModal(id, show) {
 // 2) نافذة إنشاء / تعديل سمة + المساعد الذكي + مهندس السمات 🧠 + استيراد SKILL.md
 // =============================================================================
 function _readSimaEditorDraft() {
+  const bg = _readSimaBgConfig('ed');
   return {
     id: simatState.editingId || undefined,
     name: document.getElementById('simaEdName')?.value.trim() || '',
@@ -291,6 +533,11 @@ function _readSimaEditorDraft() {
     template_html: document.getElementById('simaEdTemplate')?.value.trim() || '',
     demo_sample: document.getElementById('simaEdDemoSample')?.value.trim() || '',
     source_url: document.getElementById('simaEdSourceUrl')?.value.trim() || '',
+    background_mode: bg.background_mode,
+    background_image_url: bg.background_image_url,
+    background_image_model: bg.background_image_model,
+    background_image_prompt: bg.background_image_prompt,
+    background_aspect: bg.background_aspect,
     enabled: true,
   };
 }
@@ -307,6 +554,7 @@ function _fillSimaEditorFields(s = {}) {
   const demoEl = document.getElementById('simaEdDemoSample');
   if (demoEl) demoEl.value = s.demo_sample || '';
   document.getElementById('simaEdSourceUrl').value = s.source_url || '';
+  _applySimaBgToScope('ed', s);
 }
 
 function openSimaEditorModal(simaId = null, prefill = null) {
@@ -361,8 +609,9 @@ async function generateSimaFieldsWithAi() {
         prompt,
         current_draft: (currentDraft.name || currentDraft.instructions) ? currentDraft : null,
         mode_hint: currentDraft.output_mode || '',
+        background: _readSimaBgConfig('ed'),
         model,
-        image_model: _simaImageModel(),
+        image_model: _readSimaBgConfig('ed').background_image_model || _simaImageModel(),
         api_key: _simaApiKey(),
       }),
     });
@@ -398,12 +647,12 @@ async function previewSimaEditorDraft() {
     const res = await fetch('/api/simat/preview-draft', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draft, model, image_model: _simaImageModel(), api_key: _simaApiKey() }),
+      body: JSON.stringify({ draft, model, image_model: draft.background_image_model || _simaImageModel(), api_key: _simaApiKey() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذرت المعاينة');
     if (stEl) stEl.innerHTML = '<span style="color:#0f6e56;font-weight:700;">✅ اكتملت المعاينة الحية للسمة.</span>';
-    openSimaArtifactViewer(data.html_url, draft.name || 'معاينة مسودة سمة');
+    openSimaArtifactViewer(data.html_url, draft.name || 'معاينة مسودة سمة', data.artifact_url || '', data.artifact_format || '');
   } catch (err) {
     if (stEl) stEl.innerHTML = `<span style="color:#b91c1c;">❌ ${_simaEsc(err.message)}</span>`;
     _simaToast('خطأ في المعاينة: ' + err.message);
@@ -439,18 +688,23 @@ const simaArchitectState = {
   history: [],
   draft: null,
   previewUrl: '',
+  artifactUrl: '',
+  artifactFormat: '',
   safety: null,
   busy: false,
 };
 
 function _simaArchitectWelcome() {
-  return 'أهلًا بك في «مهندس السمات 🧠»! صف لي السمة التي تريدها بكلام عربي عادي (أو اختر من الأفكار السريعة أعلاه)، وسأصوغ لك تعليمات SKILL.md المنهجية والقالب التفاعلي وعينة المعاينة الحية تلقائيًا، ثم نعدّلها سويًا حتى ترضيك تمامًا.';
+  return 'أهلًا بك في «مهندس السمات 🧠»! صف لي السمة التي تريدها بكلام عربي عادي (أو اختر نمط الإخراج المفضّل وخيار صورة الخلفية أعلاه)، وسأصوغ لك تعليمات SKILL.md المنهجية والقالب وعينة المعاينة الحية تلقائيًا، ثم نعدّلها سويًا حتى ترضيك تمامًا.';
 }
 
 function openSimaArchitectModal() {
   const modal = _simaToggleModal('simaArchitectModal', true);
   if (!modal) return;
   _simaPopulateModelSelect('simaArchitectModelSelect');
+  if (_simaBgState.arch.mode === 'ai') {
+    _simaPopulateImageModelSelect('simaArchBgImageModelSelect');
+  }
   if (!simaArchitectState.history.length) {
     simaArchitectState.history.push({ role: 'assistant', content: _simaArchitectWelcome() });
   }
@@ -468,9 +722,14 @@ function resetSimaArchitect() {
   simaArchitectState.history = [{ role: 'assistant', content: _simaArchitectWelcome() }];
   simaArchitectState.draft = null;
   simaArchitectState.previewUrl = '';
+  simaArchitectState.artifactUrl = '';
+  simaArchitectState.artifactFormat = '';
   simaArchitectState.safety = null;
   const inp = document.getElementById('simaArchitectInput');
   if (inp) inp.value = '';
+  const modeSel = document.getElementById('simaArchitectModeHint');
+  if (modeSel) modeSel.value = '';
+  _applySimaBgToScope('arch', { background_mode: 'none' });
   renderSimaArchitectChat();
   renderSimaArchitectDraft();
 }
@@ -503,6 +762,7 @@ function renderSimaArchitectDraft() {
   const previewWrap = document.getElementById('simaArchitectPreviewWrap');
   const frame = document.getElementById('simaArchitectPreviewFrame');
   const fullBtn = document.getElementById('simaArchitectFullPreviewBtn');
+  const artLink = document.getElementById('simaArchitectArtifactDownloadLink');
   const saveBtn = document.getElementById('simaArchitectSaveBtn');
   if (!panel) return;
   const d = simaArchitectState.draft;
@@ -512,18 +772,32 @@ function renderSimaArchitectDraft() {
   }
   panel.hidden = false;
   const safe = simaArchitectState.safety?.safe !== false;
-  const modeLabel = d.output_mode === 'interactive_html' ? 'HTML تفاعلي' : 'توجيه منهجي';
-  const tplBadge = d.template_html ? 'قالب HTML مخصّص' : 'قالب المغني القياسي';
+  const modeLabel = _simaModeLabel(d.output_mode);
+  const tplBadge = d.template_html ? 'قالب مخصّص' : 'قالب المغني القياسي';
+  const bgInfo = d.background_mode === 'upload'
+    ? ' · 🖼️ خلفية مرفوعة'
+    : (d.background_mode === 'ai' ? ` · 🎨 خلفية AI (${d.background_image_model || _simaImageModel()})` : '');
   if (summary) {
     summary.innerHTML = `
       <div style="font-weight:800;font-size:14.5px;">${_simaEsc(d.icon || '✨')} ${_simaEsc(d.name)}</div>
       <div style="font-size:12px;color:var(--text-muted);margin-top:3px;">
-        ${_simaEsc(modeLabel)} · ${_simaEsc(tplBadge)} · ${safe ? '<span style="color:#0f6e56;font-weight:700;">✅ آمنة ومفحوصة</span>' : `<span style="color:#b91c1c;font-weight:700;">⚠️ ${_simaEsc((simaArchitectState.safety?.blocked_reasons || []).join('؛ '))}</span>`}
+        ${_simaEsc(modeLabel)} · ${_simaEsc(tplBadge)}${_simaEsc(bgInfo)} · ${safe ? '<span style="color:#0f6e56;font-weight:700;">✅ آمنة ومفحوصة</span>' : `<span style="color:#b91c1c;font-weight:700;">⚠️ ${_simaEsc((simaArchitectState.safety?.blocked_reasons || []).join('؛ '))}</span>`}
       </div>
     `;
   }
   if (skillPre) skillPre.textContent = d.instructions || '';
   if (saveBtn) saveBtn.disabled = !safe;
+  if (artLink) {
+    if (simaArchitectState.artifactUrl && simaArchitectState.artifactFormat && safe) {
+      const ext = simaArchitectState.artifactFormat.toLowerCase();
+      artLink.href = simaArchitectState.artifactUrl;
+      artLink.download = `${String(d.name || 'sima').replace(/[\\/:*?"<>|\s]+/g, '-')}.${ext}`;
+      artLink.textContent = `⬇️ تحميل ${ext.toUpperCase()}`;
+      artLink.hidden = false;
+    } else {
+      artLink.hidden = true;
+    }
+  }
   if (simaArchitectState.previewUrl && safe) {
     if (previewWrap) previewWrap.hidden = false;
     if (frame) frame.src = simaArchitectState.previewUrl;
@@ -543,10 +817,12 @@ async function sendSimaArchitectMessage() {
 
   const model = document.getElementById('simaArchitectModelSelect')?.value || _simaDefaultModel();
   const modeHint = document.getElementById('simaArchitectModeHint')?.value || '';
+  const bgConfig = _readSimaBgConfig('arch');
+  const chosenImageModel = bgConfig.background_image_model || _simaImageModel();
   const priorHistory = simaArchitectState.history.slice(-12);
 
   simaArchitectState.history.push({ role: 'user', content: text });
-  simaArchitectState.history.push({ role: 'assistant', content: '⏳ جارٍ تصميم السمة وكتابة تعليمات SKILL.md وتجهيز المعاينة التفاعلية...' });
+  simaArchitectState.history.push({ role: 'assistant', content: '⏳ جارٍ تصميم السمة وكتابة تعليمات SKILL.md وتجهيز المعاينة...' });
   if (inp) inp.value = '';
   simaArchitectState.busy = true;
   if (btn) btn.disabled = true;
@@ -561,22 +837,26 @@ async function sendSimaArchitectMessage() {
         history: priorHistory,
         current_draft: simaArchitectState.draft,
         mode_hint: modeHint,
+        background: bgConfig,
         model,
-        image_model: _simaImageModel(),
+        image_model: chosenImageModel,
         api_key: _simaApiKey(),
       }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر توليد السمة');
     const imgs = Array.isArray(data.generated_images) ? data.generated_images : [];
-    const imgBadge = imgs.length ? ` · 🎨 وُلّدت صورة تلقائيًا بـ ${imgs[0].model || _simaImageModel()}` : '';
+    const imgBadge = imgs.length ? ` · 🎨 وُلّدت صورة تلقائيًا بـ ${imgs[0].model || chosenImageModel}` : '';
+    const artBadge = data.artifact_format ? ` · 📎 جُهّز ملف ${String(data.artifact_format).toUpperCase()}` : '';
     simaArchitectState.history[simaArchitectState.history.length - 1] = {
       role: 'assistant',
-      content: `${data.reply || 'تم تحديث مسودة السمة بنجاح.'}${data.seconds ? ` (${data.seconds} ث${imgBadge})` : ''}`,
+      content: `${data.reply || 'تم تحديث مسودة السمة بنجاح.'}${data.seconds ? ` (${data.seconds} ث${imgBadge}${artBadge})` : ''}`,
     };
     if (data.draft) simaArchitectState.draft = data.draft;
     simaArchitectState.safety = data.safety || { safe: true, blocked_reasons: [], warnings: [] };
     simaArchitectState.previewUrl = data.preview_url || '';
+    simaArchitectState.artifactUrl = data.artifact_url || '';
+    simaArchitectState.artifactFormat = data.artifact_format || '';
   } catch (err) {
     simaArchitectState.history[simaArchitectState.history.length - 1] = {
       role: 'assistant',
@@ -600,7 +880,12 @@ window.openArchitectDraftInEditor = openArchitectDraftInEditor;
 
 function openArchitectPreviewFullscreen() {
   if (!simaArchitectState.previewUrl) return;
-  openSimaArtifactViewer(simaArchitectState.previewUrl, simaArchitectState.draft?.name || 'معاينة مهندس السمات');
+  openSimaArtifactViewer(
+    simaArchitectState.previewUrl,
+    simaArchitectState.draft?.name || 'معاينة مهندس السمات',
+    simaArchitectState.artifactUrl || '',
+    simaArchitectState.artifactFormat || ''
+  );
 }
 window.openArchitectPreviewFullscreen = openArchitectPreviewFullscreen;
 
@@ -939,14 +1224,14 @@ async function previewSimaDemo(simaId) {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر العرض');
-    openSimaArtifactViewer(data.html_url, data.sima_name || 'معاينة سمة');
+    openSimaArtifactViewer(data.html_url, data.sima_name || 'معاينة سمة', data.artifact_url || '', data.artifact_format || '');
   } catch (e) {
     _simaToast('تعذرت المعاينة: ' + e.message);
   }
 }
 window.previewSimaDemo = previewSimaDemo;
 
-function openSimaArtifactViewer(htmlUrl, title = 'مخرج سمة تفاعلي') {
+function openSimaArtifactViewer(htmlUrl, title = 'مخرج سمة تفاعلي', artifactUrl = '', artifactFormat = '') {
   const modal = _simaToggleModal('simaViewerModal', true);
   if (!modal) return;
   document.getElementById('simaViewerTitle').textContent = `✨ ${title}`;
@@ -954,10 +1239,23 @@ function openSimaArtifactViewer(htmlUrl, title = 'مخرج سمة تفاعلي')
   frame.src = htmlUrl;
   const fullLink = document.getElementById('simaViewerFullLink');
   const dlLink = document.getElementById('simaViewerDownloadLink');
+  const artLink = document.getElementById('simaViewerArtifactDownloadLink');
   if (fullLink) fullLink.href = htmlUrl;
+  const baseName = String(title || 'sima').replace(/[\\/:*?"<>|\s]+/g, '-');
   if (dlLink) {
     dlLink.href = htmlUrl;
-    dlLink.download = `${String(title || 'sima').replace(/[\\/:*?"<>|\s]+/g, '-')}.html`;
+    dlLink.download = `${baseName}.html`;
+  }
+  if (artLink) {
+    if (artifactUrl && artifactFormat) {
+      const ext = String(artifactFormat).toLowerCase();
+      artLink.href = artifactUrl;
+      artLink.download = `${baseName}.${ext}`;
+      artLink.textContent = `⬇️ تحميل ${ext.toUpperCase()}`;
+      artLink.hidden = false;
+    } else {
+      artLink.hidden = true;
+    }
   }
 }
 window.openSimaArtifactViewer = openSimaArtifactViewer;
@@ -1017,6 +1315,18 @@ async function runSimaPlayground() {
       document.getElementById('simaPgFrame').src = data.html_url;
       document.getElementById('simaPgFullLink').href = data.html_url;
       document.getElementById('simaPgDlLink').href = data.html_url;
+      const artLink = document.getElementById('simaPgArtifactDlLink');
+      if (artLink) {
+        if (data.artifact_url && data.artifact_format) {
+          const ext = String(data.artifact_format).toLowerCase();
+          artLink.href = data.artifact_url;
+          artLink.download = `${String(data.title || 'sima-output').replace(/[\\/:*?"<>|\s]+/g, '-')}.${ext}`;
+          artLink.textContent = `⬇️ تحميل ${ext.toUpperCase()}`;
+          artLink.hidden = false;
+        } else {
+          artLink.hidden = true;
+        }
+      }
     }
   } catch (err) {
     if (statusEl) statusEl.textContent = '❌ ' + err.message;
@@ -1187,6 +1497,9 @@ async function confirmApplySimaToChat() {
     if (!res.ok) throw new Error(data.detail || 'تعذر تطبيق السمة');
     msg.sima_artifact = {
       html_url: data.html_url || '',
+      artifact_url: data.artifact_url || '',
+      artifact_format: data.artifact_format || '',
+      output_mode: data.output_mode || 'interactive_html',
       title: data.title || session.title || 'مخرج تفاعلي',
       sima_id: data.sima_id,
       sima_name: data.sima_name,
@@ -1197,7 +1510,7 @@ async function confirmApplySimaToChat() {
     if (typeof saveChatSessions === 'function') saveChatSessions();
     if (typeof renderChatMessages === 'function') renderChatMessages();
     closeApplySimaToChatModal();
-    _simaToast(`تم إخراج الصفحة التفاعلية بسمة «${data.sima_name}» ✨`);
+    _simaToast(`تم الإخراج بسمة «${data.sima_name}» ✨`);
   } catch (err) {
     if (statusEl) statusEl.textContent = '❌ ' + err.message;
   } finally {
@@ -1206,22 +1519,59 @@ async function confirmApplySimaToChat() {
 }
 window.confirmApplySimaToChat = confirmApplySimaToChat;
 
+async function exportSimaCardAs(htmlUrl, format, title, btnEl) {
+  if (!htmlUrl || !format) return;
+  const orig = btnEl ? btnEl.textContent : '';
+  if (btnEl) { btnEl.disabled = true; btnEl.textContent = `⏳ ${format.toUpperCase()}...`; }
+  try {
+    const res = await fetch('/api/simat/export-artifact', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ html_url: htmlUrl, format, title: title || 'مخرج-سمات-المغني' }),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.artifact_url) throw new Error(data.detail || 'تعذر التصدير');
+    const a = document.createElement('a');
+    a.href = data.artifact_url;
+    a.download = `${String(title || 'مخرج-سمات-المغني').replace(/[\\/:*?"<>|\s]+/g, '-')}.${format}`;
+    document.body.appendChild(a);
+    a.click();
+    a.remove();
+    _simaToast(`تم تصدير الملف بصيغة ${format.toUpperCase()} ✅`);
+  } catch (err) {
+    _simaToast('تعذر التصدير: ' + err.message);
+  } finally {
+    if (btnEl) { btnEl.disabled = false; btnEl.textContent = orig; }
+  }
+}
+window.exportSimaCardAs = exportSimaCardAs;
+
 function renderSimaArtifactCard(msg, idx) {
   if (!msg || !msg.sima_artifact || !msg.sima_artifact.html_url) return '';
   const a = msg.sima_artifact;
-  const dlName = `${String(a.title || 'مخرج-سمات-المغني').replace(/[\\/:*?"<>|\s]+/g, '-')}.html`;
+  const baseName = String(a.title || 'مخرج-سمات-المغني').replace(/[\\/:*?"<>|\s]+/g, '-');
+  const dlName = `${baseName}.html`;
+  const fmt = String(a.artifact_format || '').toLowerCase();
+  const modeLabel = _simaModeLabel(a.output_mode || (fmt || 'interactive_html'));
+  const primaryArtifactBtn = (a.artifact_url && fmt)
+    ? `<a class="btn-msg-export" style="background:#0f6e56;color:#fff;border-color:#0f6e56;font-weight:700;" href="${_simaEsc(a.artifact_url)}" download="${_simaEsc(baseName + '.' + fmt)}">⬇️ تحميل ${fmt.toUpperCase()}</a>`
+    : '';
   return `
     <div class="chat-audio-summary chat-sima-artifact" style="border:1.5px solid rgba(15,110,86,0.42);border-radius:14px;padding:12px;margin-top:12px;background:rgba(15,110,86,0.04);">
       <div class="chat-audio-summary-head" style="margin-bottom:8px;">
         <span>${_simaEsc(a.sima_icon || '✨')} سمة المغني: ${_simaEsc(a.sima_name || 'إخراج تفاعلي')}</span>
-        <span class="chat-audio-voice">HTML تفاعلي مستقل${a.seconds ? ` · ${a.seconds} ث` : ''}</span>
+        <span class="chat-audio-voice">${_simaEsc(modeLabel)}${a.seconds ? ` · ${a.seconds} ث` : ''}</span>
       </div>
       <div style="border-radius:10px;overflow:hidden;border:1px solid var(--border-subtle);background:#fff;">
         <iframe src="${_simaEsc(a.html_url)}" sandbox="allow-scripts allow-same-origin allow-modals" title="مخرج سمة المغني التفاعلي" style="width:100%;height:520px;border:0;display:block;"></iframe>
       </div>
       <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-        <button type="button" class="btn-msg-export" onclick="openSimaArtifactViewer('${_simaEsc(a.html_url)}','${_simaEsc(a.sima_name || a.title)}')">🔍 ملء الشاشة</button>
-        <a class="btn-msg-export" href="${_simaEsc(a.html_url)}" download="${_simaEsc(dlName)}" title="حفظ الصفحة كملف HTML واحد يعمل بلا إنترنت">⬇️ حفظ HTML مستقل</a>
+        ${primaryArtifactBtn}
+        <button type="button" class="btn-msg-export" onclick="openSimaArtifactViewer('${_simaEsc(a.html_url)}','${_simaEsc(a.sima_name || a.title)}','${_simaEsc(a.artifact_url || '')}','${_simaEsc(fmt)}')">🔍 ملء الشاشة</button>
+        <a class="btn-msg-export" href="${_simaEsc(a.html_url)}" download="${_simaEsc(dlName)}" title="حفظ الصفحة كملف HTML واحد يعمل بلا إنترنت">⬇️ حفظ HTML</a>
+        ${fmt !== 'pdf' ? `<button type="button" class="btn-msg-export" onclick="exportSimaCardAs('${_simaEsc(a.html_url)}','pdf','${_simaEsc(baseName)}',this)">📄 PDF</button>` : ''}
+        ${fmt !== 'pptx' ? `<button type="button" class="btn-msg-export" onclick="exportSimaCardAs('${_simaEsc(a.html_url)}','pptx','${_simaEsc(baseName)}',this)">📊 PPTX</button>` : ''}
+        ${fmt !== 'png' ? `<button type="button" class="btn-msg-export" onclick="exportSimaCardAs('${_simaEsc(a.html_url)}','png','${_simaEsc(baseName)}',this)">🖼️ PNG</button>` : ''}
         <button type="button" class="btn-msg-export" onclick="openApplySimaToChatModal(${idx})">✨ تطبيق سمة أخرى</button>
       </div>
     </div>

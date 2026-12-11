@@ -1442,6 +1442,10 @@ def parse_skill_md(raw_text: str, fallback_slug: str = "") -> Dict[str, Any]:
     ):
         inferred_mode = "interactive_html"
 
+    bg_mode = str(meta.get("background_mode") or "none").strip().lower()
+    if bg_mode not in ("none", "upload", "ai"):
+        bg_mode = "none"
+
     return {
         "id": slug,
         "slug": slug,
@@ -1453,6 +1457,11 @@ def parse_skill_md(raw_text: str, fallback_slug: str = "") -> Dict[str, Any]:
         "version": str(meta.get("version") or "1.0.0"),
         "author": str(meta.get("author") or "مستوردة"),
         "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+        "background_mode": bg_mode,
+        "background_image_url": str(meta.get("background_image_url") or "").strip(),
+        "background_image_model": str(meta.get("background_image_model") or "").strip(),
+        "background_image_prompt": str(meta.get("background_image_prompt") or "").strip(),
+        "background_aspect": str(meta.get("background_aspect") or "auto").strip() or "auto",
         "instructions": body,
     }
 
@@ -1461,6 +1470,7 @@ def serialize_skill_md(sima: Dict[str, Any]) -> str:
     """تصدير سمة من المغني إلى ملف SKILL.md معياري متوافق مع Claude Desktop وCursor."""
     tags = sima.get("tags") or []
     tags_str = "[" + ", ".join(str(t) for t in tags) + "]" if tags else "[]"
+    bg = normalize_sima_background(sima)
     lines = [
         "---",
         f'name: "{str(sima.get("name") or "").replace(chr(34), chr(39))}"',
@@ -1472,11 +1482,23 @@ def serialize_skill_md(sima: Dict[str, Any]) -> str:
         f'version: "{str(sima.get("version") or "1.0.0")}"',
         f'author: "{str(sima.get("author") or "المغني")}"',
         f"tags: {tags_str}",
+    ]
+    if bg["background_mode"] != "none":
+        lines.append(f'background_mode: "{bg["background_mode"]}"')
+        if bg["background_image_url"]:
+            lines.append(f'background_image_url: "{bg["background_image_url"].replace(chr(34), chr(39))}"')
+        if bg["background_image_model"]:
+            lines.append(f'background_image_model: "{bg["background_image_model"].replace(chr(34), chr(39))}"')
+        if bg["background_image_prompt"]:
+            lines.append(f'background_image_prompt: "{bg["background_image_prompt"].replace(chr(34), chr(39))}"')
+        if bg["background_aspect"] and bg["background_aspect"] != "auto":
+            lines.append(f'background_aspect: "{bg["background_aspect"]}"')
+    lines.extend([
         "---",
         "",
         str(sima.get("instructions") or "").strip(),
         "",
-    ]
+    ])
     return "\n".join(lines)
 
 
@@ -2473,6 +2495,65 @@ SIMA_PREVIEW_SAMPLE_TEXT = """# فضل طلب العلم وآدابه في ال�
 ينبغي لطالب العلم أن يجمع بين **التأصيل المتين** و**التوثيق الدقيق** و**حسن الإخراج والعرض** ليكون علمه نافعًا لنفسه وللناس."""
 
 
+_VALID_SIMA_CATEGORIES = {"interactive_html", "prosody", "research", "study", "imported", "custom"}
+_VALID_SIMA_MODES = {"interactive_html", "pdf", "pptx", "png", "prompt_guide"}
+_VISUAL_SIMA_MODES = {"interactive_html", "pdf", "pptx", "png"}
+_VALID_BG_MODES = {"none", "upload", "ai"}
+
+
+def is_visual_sima_mode(mode: Any) -> bool:
+    return str(mode or "interactive_html").strip().lower() in _VISUAL_SIMA_MODES
+
+
+def sima_output_mode_label(mode: Any) -> str:
+    m = str(mode or "interactive_html").strip().lower()
+    return {
+        "interactive_html": "صفحة HTML تفاعلية",
+        "pdf": "ملف PDF طباعي",
+        "pptx": "عرض تقديمي PPTX",
+        "png": "صورة عالية الدقة PNG",
+        "prompt_guide": "توجيه منهجي للنموذج",
+    }.get(m, "صفحة HTML تفاعلية")
+
+
+def normalize_sima_background(data: Optional[Dict[str, Any]] = None) -> Dict[str, str]:
+    """تطبيع إعدادات صورة الخلفية للسمة (بدون / رفع صورة / توليد بنموذج الصور)."""
+    src = data if isinstance(data, dict) else {}
+    mode = str(src.get("background_mode") or src.get("mode") or "none").strip().lower()
+    if mode not in _VALID_BG_MODES:
+        mode = "none"
+    url = str(src.get("background_image_url") or src.get("image_url") or src.get("uploaded_url") or "").strip()[:500]
+    if url and not (url.startswith("/uploads/") or url.startswith("data:image/") or url.startswith("https://") or url.startswith("http://")):
+        url = ""
+    img_model = str(src.get("background_image_model") or src.get("image_model") or "").strip()[:160]
+    img_prompt = str(src.get("background_image_prompt") or src.get("image_prompt") or src.get("prompt") or "").strip()[:800]
+    aspect = str(src.get("background_aspect") or src.get("aspect") or "auto").strip()
+    if aspect not in ("auto", "16:9", "9:16", "1:1"):
+        aspect = "auto"
+    if mode == "upload" and not url:
+        mode = "none"
+    return {
+        "background_mode": mode,
+        "background_image_url": url if mode == "upload" else "",
+        "background_image_model": img_model if mode == "ai" else "",
+        "background_image_prompt": img_prompt if mode == "ai" else "",
+        "background_aspect": aspect,
+    }
+
+
+def _default_aspect_for_mode(output_mode: str, aspect_pref: str = "auto") -> str:
+    if aspect_pref in ("16:9", "9:16", "1:1"):
+        return aspect_pref
+    m = str(output_mode or "").strip().lower()
+    if m == "pptx":
+        return "16:9"
+    if m == "pdf":
+        return "9:16"
+    if m == "png":
+        return "9:16"
+    return "16:9"
+
+
 def build_sima_execution_system_prompt(
     primary_sima: Dict[str, Any],
     picked_simat: Optional[List[Dict[str, Any]]] = None,
@@ -2483,10 +2564,11 @@ def build_sima_execution_system_prompt(
     combined = "\n\n".join(
         f"### {s.get('name', '')}\n{str(s.get('instructions') or '').strip()}" for s in items
     )
-    out_mode = str(primary_sima.get("output_mode") or "interactive_html")
+    out_mode = str(primary_sima.get("output_mode") or "interactive_html").strip().lower()
     has_custom_tpl = bool(str(primary_sima.get("template_html") or "").strip())
     is_scholarly_builtin = str(primary_sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
     is_tf = is_theme_factory_sima(primary_sima)
+    bg = normalize_sima_background(primary_sima)
 
     role_line = (
         f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لتوليد معاينة حيّة حقيقية تُظهر أثر السمة البصري والمنهجي على النص التجريبي المرفق."
@@ -2494,11 +2576,50 @@ def build_sima_execution_system_prompt(
         else f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لإعادة ترتيب وإخراج النص/البحث المرفق نفسه بدقة وأمانة علمية كاملة دون حذف فوائده أو إحالاته."
     )
 
+    bg_note = ""
+    if bg["background_mode"] == "upload" and bg["background_image_url"]:
+        bg_note = (
+            "\n- **صورة الخلفية المرفوعة من المستخدم:** اترك مسار الخلفية بالمتغير الحرفي `{{BG_IMAGE_URL}}` مع طبقة تباين شفافة مريحة للقراءة العربية (`linear-gradient(...)`) حتى تبرز النصوص بوضوح تام."
+        )
+    elif bg["background_mode"] == "ai":
+        asp = _default_aspect_for_mode(out_mode, bg["background_aspect"])
+        hint = bg["background_image_prompt"] or "خلفية بصرية راقية تلائم موضوع المحتوى بلا أي نصوص أو حروف"
+        bg_note = (
+            f"\n- **صورة الخلفية المولّدة بالذكاء الاصطناعي:** ابدأ المخرج بالتوجيه الحرفي:\n"
+            f"  `<!-- AI_IMAGE: aspect={asp} | prompt=وصف بصري إنجليزي متقن مستوحى من ({hint}) وموضوع المحتوى بدون أي نص أو حروف -->`\n"
+            f"  واستخدم `{{{{AI_IMAGE_URL}}}}` للخلفية مع طبقة لونية متدرجة تضمن وضوح النص العربي."
+        )
+
     if is_tf:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة داخل «المغني» لسمة «مصنع السمات»:\n"
             "- سيتولّى قالب «مصنع السمات» في المغني تلقائيًا جميع السمات العشر وألوانها وخطوطها وشريط التبديل التفاعلي بينها.\n"
             "- أخرج **محتوى HTML الداخلي فقط** (`<h2>`, `<h3>`, `<p>`, `<ul>`, `<ol>`, `<table>`, `<blockquote>`, `<sup>`) **دون** `<!DOCTYPE html>` أو `<style>` أو `<script>`، مع الحفاظ التام على كامل البحث وجميع فقراته وإحالاته دون أي اختصار أو بتر.\n"
+            + bg_note
+        )
+    elif out_mode == "pdf" and not has_custom_tpl:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ لإخراج **ملف PDF طباعي احترافي** داخل «المغني»:\n"
+            "1. أخرج **صفحة HTML عربية طباعية كاملة مستقلة** (`<!DOCTYPE html>`, `lang=\"ar\" dir=\"rtl\"`) مهيّأة للتحويل المباشر إلى PDF (`@page { size: A4; margin: 14mm; }`, `-webkit-print-color-adjust: exact; print-color-adjust: exact;`, `break-inside: avoid;`).\n"
+            "2. اجعل الإخراج شبيهًا بمجلة علمية/تقرير طباعي فاخر: ترويسة منظمة، عناوين واضحة، بطاقات وجداول منسّقة دون قصٍّ عند فواصل الصفحات، وخطوط جوجل عربية (`Amiri` و`Almarai`).\n"
+            "3. طبّق السمة فورًا على كامل النص المرفق دون بتر ودون أي نص تمهيدي خارج HTML."
+            + bg_note
+        )
+    elif out_mode == "pptx" and not has_custom_tpl:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ لإخراج **عرض تقديمي PowerPoint (PPTX)** داخل «المغني»:\n"
+            "1. أخرج **صفحة HTML عربية كاملة مستقلة** (`<!DOCTYPE html>`, `lang=\"ar\" dir=\"rtl\"`) تحتوي على سلسلة شرائح واضحة، كل شريحة داخل عنصر `<section class=\"sima-slide\" data-slide-title=\"عنوان الشريحة\">` بأبعاد عرضية ثابتة `16:9` (`width: 1280px; height: 720px; position: relative; overflow: hidden;`).\n"
+            "2. وزّع المحتوى على 5 إلى 10 شرائح متوازنة (شريحة غلاف + شرائح محتوى ببطاقات ونقاط مركزة وجداول مقارنة + شريحة خلاصة)، دون تكديس نص طويل يخرج خارج حدود الشريحة `720px`.\n"
+            "3. استخدم خطوط جوجل عربية (`Almarai` للعناوين و`Amiri` للنصوص)، واجعل التباين اللوني قويًا ومناسبًا للعرض على الشاشات، وأخرج HTML مباشرًا بلا مقدمات."
+            + bg_note
+        )
+    elif out_mode == "png" and not has_custom_tpl:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ لإخراج **صورة PNG عالية الدقة (بطاقة / إنفوجرافيك / بوستر)** داخل «المغني»:\n"
+            "1. أخرج **صفحة HTML عربية كاملة مستقلة** (`<!DOCTYPE html>`, `lang=\"ar\" dir=\"rtl\"`) تضع التصميم البصري الكامل داخل حاوية رئيسية واحدة `<div class=\"sima-png-canvas\">` بأبعاد مضبوطة (`width: 1080px` للبطاقات الطولية 9:16 أو المربعة 1:1، أو `1440px` للأفقية 16:9) متمركزة في الصفحة دون هوامش بيضاء زائدة.\n"
+            "2. اجعل الإخراج بصريًا مكثفًا وجذابًا ومناسبًا للحفظ الفوري كصورة PNG ومشاركته (بطاقة فوائد، إنفوجرافيك، ملصق علمي، خريطة مفاهيم) بخطوط عربية أنيقة وتباين ممتاز.\n"
+            "3. طبّق السمة فورًا دون أي مقدمات نصية خارج HTML."
+            + bg_note
         )
     elif out_mode == "interactive_html" and not has_custom_tpl and not is_scholarly_builtin:
         exec_contract = (
@@ -2507,11 +2628,13 @@ def build_sima_execution_system_prompt(
             "2. **طبّق السمة فعليًا وفورًا على كامل النص المرفق دون بتر أو اختصار**: ممنوع التوقف لسؤال المستخدم «اختر سمة من القائمة» وممنوع الاكتفاء بسرد أسماء السمات أو وصف المهارة وممنوع الإحالة إلى ملفات خارجية غير موجودة مثل `theme-showcase.pdf`.\n"
             "3. **مهم جدًا للسمات ذات الأنماط المتعددة:** إذا احتوت السمة على عدّة أنماط أو لوحات ألوان، فطبّق أنسب نمط فورًا كافتراضي وأدرج **شريط تبديل سمات تفاعلي (Interactive Theme Switcher)** يعمل بكود `<script>` فعلي يبدّل `data-theme` على `document.documentElement` و`document.body` فورًا.\n"
             "4. يُسمح باستخدام Google Fonts (`Almarai` و`Amiri` أو ما يناسب السمة)، ويُمنع منعًا باتًا استيراد أي `<script src=\"http...\">` خارجي أو استخدام `eval(` أو `document.cookie` أو `window.parent`.\n"
+            + bg_note
         )
-    elif out_mode == "interactive_html":
+    elif is_visual_sima_mode(out_mode):
         exec_contract = (
-            "\n\n### ضوابط التنفيذ داخل «المغني»:\n"
-            "- طبّق السمة فورًا على كامل النص المرفق وأخرج HTML نظيفًا جاهزًا للعرض داخل القالب دون توقف لطرح أسئلة اختيار على المستخدم.\n"
+            f"\n\n### ضوابط التنفيذ داخل «المغني» (نمط الإخراج: {sima_output_mode_label(out_mode)}):\n"
+            "- طبّق السمة فورًا على كامل النص المرفق وأخرج HTML نظيفًا جاهزًا للعرض والتحويل المباشر داخل القالب دون توقف لطرح أسئلة اختيار على المستخدم."
+            + bg_note
         )
     else:
         exec_contract = (
@@ -2661,17 +2784,91 @@ def _ensure_complete_standalone_html(doc: str) -> str:
     return s
 
 
+_BG_PLACEHOLDER_RE = re.compile(r"\{\{\s*BG_IMAGE(?:_URL)?\s*\}\}", flags=re.IGNORECASE)
+
+
+def _inject_before_head_close(doc: str, snippet: str) -> str:
+    if re.search(r"</head>", doc, flags=re.I):
+        return re.sub(r"</head>", lambda _: snippet + "\n</head>", doc, count=1, flags=re.I)
+    return snippet + "\n" + doc
+
+
+def _apply_sima_background_to_html(
+    doc: str,
+    sima: Dict[str, Any],
+    bg_image_src: str = "",
+) -> str:
+    """تطبيق صورة الخلفية المختارة للسمة (مرفوعة من المستخدم أو مولّدة بنموذج الصور) داخل HTML الناتج."""
+    out = str(doc or "")
+    if not out:
+        return out
+    bg = normalize_sima_background(sima)
+    mode = bg["background_mode"]
+    out_mode = str(sima.get("output_mode") or "interactive_html").strip().lower()
+
+    if mode == "upload":
+        src = str(bg_image_src or bg["background_image_url"] or "").strip()
+        if not src:
+            return out
+        had_placeholder = bool(_BG_PLACEHOLDER_RE.search(out) or _AI_PLACEHOLDER_RE.search(out))
+        out = _BG_PLACEHOLDER_RE.sub(lambda _: src, out)
+        out = _AI_PLACEHOLDER_RE.sub(lambda _: src, out)
+        if not had_placeholder and src not in out:
+            safe_css_src = src.replace("'", "%27").replace('"', "%22").replace("\n", "")
+            style_block = (
+                "<style id=\"sima-custom-bg-style\">"
+                f"body, .sima-png-canvas, .sima-slide {{"
+                f"  background-image: linear-gradient(180deg, rgba(255,255,255,0.78), rgba(255,255,255,0.86)), url('{safe_css_src}') !important;"
+                "  background-size: cover !important;"
+                "  background-position: center center !important;"
+                "  background-attachment: scroll !important;"
+                "  background-repeat: no-repeat !important;"
+                "}"
+                "</style>"
+            )
+            out = _inject_before_head_close(out, style_block)
+        return out
+
+    if mode == "ai":
+        if not has_sima_image_directives(out):
+            asp = _default_aspect_for_mode(out_mode, bg["background_aspect"])
+            raw_hint = bg["background_image_prompt"] or str(sima.get("name") or sima.get("description") or "")
+            prompt_en = (
+                f"Refined atmospheric background inspired by: {raw_hint}. "
+                "Elegant subtle lighting, rich artistic texture suitable for Arabic typography overlay, no text, no letters."
+                if raw_hint
+                else "Serene refined Islamic architectural and scholarly atmospheric background, warm ambient light, no text, no letters."
+            )
+            style_block = (
+                f"<!-- AI_IMAGE: aspect={asp} | prompt={prompt_en[:500]} -->\n"
+                "<style id=\"sima-custom-bg-style\">"
+                "body, .sima-png-canvas, .sima-slide {"
+                "  background-image: linear-gradient(180deg, rgba(255,255,255,0.76), rgba(255,255,255,0.85)), url('{{AI_IMAGE_URL}}') !important;"
+                "  background-size: cover !important;"
+                "  background-position: center center !important;"
+                "  background-repeat: no-repeat !important;"
+                "}"
+                "</style>"
+            )
+            out = _inject_before_head_close(out, style_block)
+        return out
+
+    return out
+
+
 def render_sima_html(
     sima: Dict[str, Any],
     content: str,
     title: str = "",
     subtitle: str = "",
     initial_theme: str = "",
+    bg_image_src: str = "",
 ) -> str:
     """حقن مخرج النموذج داخل قالب HTML المستقل الخاص بالسمة (أو إرجاع HTML الكامل كما هو)."""
     cleaned = _strip_code_fences(content)
     if re.search(r"^\s*(?:<!doctype\s+html|<html\b)", cleaned, flags=re.IGNORECASE):
-        return _ensure_complete_standalone_html(cleaned)
+        doc = _ensure_complete_standalone_html(cleaned)
+        return _apply_sima_background_to_html(doc, sima, bg_image_src=bg_image_src)
     body_html = _light_md_to_html(cleaned)
     custom_tpl = str(sima.get("template_html") or "").strip()
     if custom_tpl:
@@ -2692,7 +2889,7 @@ def render_sima_html(
     safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
     safe_theme = html.escape(str(initial_theme or "ocean-depths").strip())
     today = datetime.now().strftime("%Y-%m-%d")
-    return (
+    rendered = (
         tpl.replace("{{TITLE}}", safe_title)
         .replace("{{SUBTITLE}}", safe_sub)
         .replace("{{SIMA_NAME}}", safe_sima)
@@ -2700,6 +2897,7 @@ def render_sima_html(
         .replace("{{DATE}}", today)
         .replace("{{CONTENT}}", body_html)
     )
+    return _apply_sima_background_to_html(rendered, sima, bg_image_src=bg_image_src)
 
 
 def merge_owner_simat(saved_items: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
@@ -2748,8 +2946,8 @@ def resolve_active_simat(
 
 _SIMAT_TRANSFORM_RE = re.compile(
     r"(?:رتب|رتّب|نسق|نسّق|طبق|طبّق|أخرج|اخرج|إخراج|اخراج|حول|حوّل|اعرض|عرض|"
-    r"سمة|السمة|السمات|المهارة|تفاعلي|html|عروض|تقطيع|معاني|بطاقات|أطلس|"
-    r"ملون|ملوّن|صفحة|البحث\s*السابق|هذا\s*البحث|نفس\s*البحث|البحث|الإجابة|النتيجة)",
+    r"سمة|السمة|السمات|المهارة|تفاعلي|html|pdf|pptx|png|شرائح|بوربوينت|صورة|بوستر|ملف|"
+    r"عروض|تقطيع|معاني|بطاقات|أطلس|ملون|ملوّن|صفحة|البحث\s*السابق|هذا\s*البحث|نفس\s*البحث|البحث|الإجابة|النتيجة)",
     re.IGNORECASE,
 )
 _SIMAT_FORCE_NEW_RESEARCH_RE = re.compile(
@@ -2772,10 +2970,10 @@ def is_simat_transform_request(
         return True
     if _SIMAT_FORCE_NEW_RESEARCH_RE.search(q):
         return False
-    has_html_sima = any(str(s.get("output_mode") or "") == "interactive_html" for s in picked_simat)
+    has_visual_sima = any(is_visual_sima_mode(s.get("output_mode")) for s in picked_simat)
     if _SIMAT_TRANSFORM_RE.search(q):
         return True
-    if has_html_sima and len(q) <= 220:
+    if has_visual_sima and len(q) <= 220:
         return True
     return False
 
@@ -2803,13 +3001,10 @@ def build_simat_prompt_injection(
 # 7) مهندس السمات بالذكاء الاصطناعي (Simat Architect)
 # =============================================================================
 
-_VALID_SIMA_CATEGORIES = {"interactive_html", "prosody", "research", "study", "imported", "custom"}
-_VALID_SIMA_MODES = {"interactive_html", "prompt_guide"}
-
 SIMA_ARCHITECT_SYSTEM_PROMPT = """أنت «مهندس السمات» الذكي داخل تطبيق «المغني» للبحث العلمي الشرعي والأدبي.
 مهمتك مساعدة المستخدم في تصميم وبناء **سمة متكاملة** (متوافقة مع معيار `SKILL.md`) انطلاقًا من وصفه العربي العادي، أو تعديل مسودة سمة قائمة وفق ملاحظاته.
 
-### أنواع السمات في المغني:
+### أنماط الإخراج المدعومة في المغني (`output_mode`):
 1. **`interactive_html` (صفحة HTML عربية تفاعلية مستقلة بلا إنترنت):**
    - **الخيار الافتراضي القياسي (اترك `template_html` فارغًا `""`):** عندما يلائم قالب المغني التفاعلي القياسي فكرة المستخدم، اترك `template_html` فارغًا ووجّه في `instructions` لاستخدام وسومه الجاهزة:
      * عناوين `<h2>` و`<h3>` (تُبنى منها قائمة فهرس جانبية تلقائيًا) وفقرات `<p>`.
@@ -2817,24 +3012,36 @@ SIMA_ARCHITECT_SYSTEM_PROMPT = """أنت «مهندس السمات» الذكي 
      * التقطيع العروضي التفاعلي: `<div class="verse" data-bahr="البحر" data-kitaba="الكتابة العروضية" data-taqti="التفعيلات" data-pattern="/0/0 ..." data-notes="ملاحظة">صدر *** عجز</div>`
      * الصناديق الملوّنة: `<div class="ayah-box">` و`<div class="hadith-box">` و`<div class="benefit-box">` و`<div class="ikhtilaf-box">`
      * الإحالات المنبثقة: `<span class="ref-chip" data-book="الكتاب" data-loc="الجزء والصفحة" data-note="الشاهد">الكتاب</span>`
-   - **الخيار المخصّص (اكتب `template_html` كاملًا):** عندما يطلب المستخدم شكلًا بصريًا أو تفاعلًا خاصًا غير موجود في القالب القياسي (مثل: خط زمني تفاعلي لتراجم العلماء، شجرة شيوخ وتلاميذ، جدول مقارنة مع تصفية وبحث، بطاقات مبوّبة، ألوان وهوية محددة كالكحلي والذهبي، اختبار تفاعلي...):
+   - **الخيار المخصّص (اكتب `template_html` كاملًا):** عندما يطلب المستخدم شكلًا بصريًا أو تفاعلًا خاصًا غير موجود في القالب القياسي:
      * اكتب في `template_html` صفحة HTML عربية `dir="rtl"` كاملة مستقلة بـ `<style>` و`<script>` داخليين، تحتوي بالضبط على المتغيرات: `{{TITLE}}` و`{{SUBTITLE}}` و`{{SIMA_NAME}}` و`{{DATE}}` و`{{CONTENT}}`.
-     * يُسمح بتضمين خطوط Google Fonts عبر `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&display=swap">` عند طلب خطوط جوجل (مثل Almarai وAmiri).
+     * يُسمح بتضمين خطوط Google Fonts عبر `<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&display=swap">`.
      * **ضوابط أمنية إلزامية (لا تخالفها أبدًا):** ممنوع استيراد أي سكربت خارجي `<script src="http...">`، وممنوع `document.cookie` أو `window.parent` أو `top.location` أو `eval(` أو `new Function(`.
-   - **توليد وإدراج الصور بالذكاء الاصطناعي تلقائيًا (ميزة مدمجة في محرك المغني):**
-     * عندما يطلب المستخدم صورة خلفية أو صورة توضيحية مولّدة تلقائيًا بنموذج الصور المحدد في إعدادات المغني («النماذج الافتراضية → 🎨 نموذج رسم الصور»)، لا تطلب من المستخدم لصق رابط يدويًا! بل استخدم آلية الإدراج التلقائي المدمجة:
-       1. في `template_html` ضع المتغير `{{AI_IMAGE_URL}}` في الخلفية أو الصورة، مثل: `background-image: url('{{AI_IMAGE_URL}}');` وفوقه طبقة لونية متدرجة `linear-gradient(...)` عند الحاجة.
-       2. في `instructions` (وفي `demo_sample` كذلك!) اطلب من النموذج أن يبدأ مخرجه بهذا التوجيه الحرفي:
-          `<!-- AI_IMAGE: aspect=9:16 | prompt=وصف بصري إنجليزي دقيق ومناسب لموضوع المحتوى بدون أي نص أو حروف -->`
-          (يمكن تغيير `aspect` إلى `9:16` للبطاقات الطولية وحالات الواتساب، أو `16:9` للعروض الأفقية، أو `1:1` للبطاقات المربعة).
-       3. أو استخدم `data-ai-bg="وصف بصري..." data-ai-aspect="9:16"` على أي عنصر `<div>`، أو `<img data-ai-image="وصف بصري..." data-ai-aspect="16:9">` وسيتولى محرك المغني تلقائيًا استدعاء نموذج الصور المحدد في الإعدادات وحقن الصورة داخل HTML النهائي!
-2. **`prompt_guide` (توجيه منهجي للنموذج دون صفحة HTML):**
+2. **`pdf` (ملف PDF طباعي احترافي):**
+   - اضبط `output_mode` على `"pdf"` واكتب `template_html` طباعيًا عربيًا فاخرًا مهيّأً للتصدير المباشر إلى PDF عبر `@page { size: A4; margin: 14mm; }` و`-webkit-print-color-adjust: exact; print-color-adjust: exact;` و`break-inside: avoid;`، مع ترويسة وتذييل وبطاقات وجداول منسّقة لا تنقطع عند فواصل الصفحات.
+3. **`pptx` (عرض تقديمي PowerPoint — شرائح 16:9):**
+   - اضبط `output_mode` على `"pptx"` واكتب `template_html` مخصّصًا لعرض شرائح، حيث توضع كل شريحة داخل `<section class="sima-slide" data-slide-title="عنوان الشريحة">` بأبعاد `width: 1280px; height: 720px; position: relative; overflow: hidden;`، ويحرص في `instructions` و`demo_sample` على تقسيم المحتوى إلى شرائح واضحة ومنسّقة (غلاف + شرائح محتوى مركزة + خلاصة) لتُحوَّل تلقائيًا إلى ملف `.pptx` حقيقي.
+4. **`png` (صورة PNG عالية الدقة — بطاقة / إنفوجرافيك / بوستر):**
+   - اضبط `output_mode` على `"png"` واكتب `template_html` يضع التصميم داخل حاوية واحدة واضحة `<div class="sima-png-canvas">` بأبعاد مضبوطة (`width: 1080px` للبطاقات الطولية 9:16 أو المربعة 1:1، أو `1440px` للأفقية 16:9) متمركزة في الصفحة بلا فراغات زائدة حتى تُلتقط تلقائيًا كصورة `.png` عالية الدقة.
+5. **`prompt_guide` (توجيه منهجي للنموذج دون صفحة HTML):**
    - عندما يطلب المستخدم أسلوب تحرير أو تلخيص أو تدقيق أو بناء خطة بحثية نصية فقط، اضبط `output_mode` على `"prompt_guide"` واترك `template_html` فارغًا `""`.
+
+### خيارات صورة الخلفية المدمجة في محرك المغني:
+- **عندما يرفع المستخدم صورة خلفية مخصّصة (`background_mode = upload`):**
+  * ضع المتغير الحرفي `{{BG_IMAGE_URL}}` في `template_html` داخل الخلفية، مثل:
+    `background-image: linear-gradient(180deg, rgba(15,23,42,0.72), rgba(15,23,42,0.82)), url('{{BG_IMAGE_URL}}'); background-size: cover; background-position: center;`
+  * حافظ على طبقة تباين شفافة مريحة للقراءة العربية فوق الخلفية، وسيتولّى محرك المغني حقن الصورة المرفوعة تلقائيًا!
+- **عندما يختار المستخدم توليد صورة خلفية بنموذج توليد الصور (`background_mode = ai`):**
+  * لا تطلب من المستخدم لصق رابط يدويًا! بل استخدم آلية الإدراج التلقائي المدمجة:
+    1. في `template_html` ضع المتغير `{{AI_IMAGE_URL}}` في الخلفية أو الصورة، مثل: `background-image: url('{{AI_IMAGE_URL}}');` وفوقه طبقة لونية متدرجة `linear-gradient(...)` عند الحاجة.
+    2. في `instructions` (وفي `demo_sample` كذلك!) اطلب من النموذج أن يبدأ مخرجه بهذا التوجيه الحرفي:
+       `<!-- AI_IMAGE: aspect=9:16 | prompt=وصف بصري إنجليزي دقيق ومناسب لموضوع المحتوى بدون أي نص أو حروف -->`
+       (يمكن تغيير `aspect` إلى `9:16` للبطاقات الطولية وحالات الواتساب، أو `16:9` للعروض الأفقية وشرائح PPTX، أو `1:1` للبطاقات المربعة).
+    3. أو استخدم `data-ai-bg="وصف بصري..." data-ai-aspect="9:16"` على أي عنصر `<div>`، أو `<img data-ai-image="وصف بصري..." data-ai-aspect="16:9">` وسيتولى محرك المغني تلقائيًا استدعاء نموذج الصور المختار وحقن الصورة داخل المخرج النهائي!
 
 ### بنية `instructions` المثالية (محتوى `SKILL.md` المنهجي):
 اكتب تعليمات عربية دقيقة ومباشرة من 4 أقسام واضحة:
 1. الدور والمهمة.
-2. خطوات وبنية الإخراج (والوسوم المطلوبة بدقة مع صفاتها `data-*` إن كان الإخراج HTML).
+2. خطوات وبنية الإخراج (والوسوم المطلوبة بدقة مع صفاتها `data-*` إن كان الإخراج بصريًا).
 3. الضوابط والممنوعات (مثل حفظ التوثيق وعدم المقدمات الإنشائية).
 4. مثال قصير واضح للشكل المتوقع.
 
@@ -2867,8 +3074,9 @@ def build_sima_architect_messages(
     history: Optional[List[Dict[str, Any]]] = None,
     current_draft: Optional[Dict[str, Any]] = None,
     mode_hint: str = "",
+    background_config: Optional[Dict[str, Any]] = None,
 ) -> List[Dict[str, str]]:
-    """بناء قائمة الرسائل لمهندس السمات (يدعم الإنشاء من الصفر والتعديل الحواري المتدرّج)."""
+    """بناء قائمة الرسائل لمهندس السمات (يدعم الإنشاء من الصفر والتعديل الحواري المتدرّج + أنماط PDF/PPTX/PNG + خيارات الخلفية)."""
     messages: List[Dict[str, str]] = [{"role": "system", "content": SIMA_ARCHITECT_SYSTEM_PROMPT}]
     for item in (history or [])[-14:]:
         if not isinstance(item, dict):
@@ -2901,9 +3109,34 @@ def build_sima_architect_messages(
                 + json.dumps(compact_draft, ensure_ascii=False)
             )
 
-    hint = str(mode_hint or "").strip()
+    hint = str(mode_hint or "").strip().lower()
     if hint in _VALID_SIMA_MODES:
-        user_parts.append(f"تفضيل المستخدم لنمط الإخراج: {hint}")
+        mode_guidance = {
+            "pdf": "التزم بضبط `output_mode` على `\"pdf\"` وتصميم قالب طباعي A4 جاهز للتحويل المباشر إلى ملف PDF احترافي.",
+            "pptx": "التزم بضبط `output_mode` على `\"pptx\"` وتصميم شرائح 16:9 منظمة داخل `<section class=\"sima-slide\" data-slide-title=\"...\">` جاهزة للتصدير إلى ملف PowerPoint (.pptx).",
+            "png": "التزم بضبط `output_mode` على `\"png\"` وتصميم لوحة/بطاقة بصرية متكاملة داخل `<div class=\"sima-png-canvas\">` جاهزة للتصدير المباشر كصورة PNG عالية الدقة.",
+            "interactive_html": "التزم بضبط `output_mode` على `\"interactive_html\"`.",
+            "prompt_guide": "التزم بضبط `output_mode` على `\"prompt_guide\"` دون قالب HTML.",
+        }.get(hint, "")
+        user_parts.append(f"تفضيل المستخدم لنمط الإخراج المفضّل: `{hint}` ({sima_output_mode_label(hint)}). {mode_guidance}")
+
+    bg = normalize_sima_background(background_config or current_draft)
+    if bg["background_mode"] == "upload" and bg["background_image_url"]:
+        user_parts.append(
+            "تفضيل المستخدم لصورة الخلفية: **رفع صورة خلفية مخصّصة**.\n"
+            "- استخدم المتغير الحرفي `{{BG_IMAGE_URL}}` في `template_html` لخلفية الصفحة/البطاقة/الشرائح مع طبقة تباين شفافة أنيقة تضمن وضوح النص العربي.\n"
+            "- لا تستخدم `<!-- AI_IMAGE: ... -->` لأن الخلفية مرفوعة من المستخدم بالفعل."
+        )
+    elif bg["background_mode"] == "ai":
+        asp = _default_aspect_for_mode(hint or "interactive_html", bg["background_aspect"])
+        model_label = bg["background_image_model"] or "نموذج الصور المختار"
+        hint_prompt = bg["background_image_prompt"]
+        user_parts.append(
+            f"تفضيل المستخدم لصورة الخلفية: **توليد صورة خلفية تلقائيًا بنموذج توليد الصور ({model_label})** بنسبة أبعاد `{asp}`.\n"
+            + (f"- وصف الخلفية المطلوب من المستخدم: {hint_prompt}\n" if hint_prompt else "")
+            + "- استخدم `{{AI_IMAGE_URL}}` في `template_html` مع طبقة تباين متدرجة لوضوح النص العربي، وأدرج التوجيه الحرفي "
+            + f"`<!-- AI_IMAGE: aspect={asp} | prompt=... -->` في كل من `instructions` و`demo_sample`."
+        )
 
     user_parts.append(f"طلب المستخدم:\n{str(prompt or '').strip()[:6000]}")
     messages.append({"role": "user", "content": "\n\n".join(user_parts)})
@@ -2960,6 +3193,8 @@ def _salvage_architect_fields(raw_text: str) -> Dict[str, Any]:
 def parse_sima_architect_response(
     raw_text: str,
     fallback_draft: Optional[Dict[str, Any]] = None,
+    mode_hint: str = "",
+    background_config: Optional[Dict[str, Any]] = None,
 ) -> Dict[str, Any]:
     """تحليل رد «مهندس السمات» وتطبيع حقول السمة وفحصها أمنيًا تلقائيًا."""
     obj = _extract_json_object(raw_text)
@@ -2998,12 +3233,18 @@ def parse_sima_architect_response(
 
     name = str(merged.get("name") or "").strip()[:120]
     instructions = str(merged.get("instructions") or "").strip()
-    output_mode = str(merged.get("output_mode") or "interactive_html").strip()
-    if output_mode not in _VALID_SIMA_MODES:
+    hint_clean = str(mode_hint or "").strip().lower()
+    output_mode = str(merged.get("output_mode") or "").strip().lower()
+    if hint_clean in _VALID_SIMA_MODES:
+        output_mode = hint_clean
+    elif output_mode not in _VALID_SIMA_MODES:
         output_mode = "interactive_html"
-    category = str(merged.get("category") or ("interactive_html" if output_mode == "interactive_html" else "custom")).strip()
+    default_cat = "interactive_html" if is_visual_sima_mode(output_mode) else "custom"
+    category = str(merged.get("category") or default_cat).strip()
     if category not in _VALID_SIMA_CATEGORIES:
-        category = "interactive_html" if output_mode == "interactive_html" else "custom"
+        category = default_cat
+
+    bg_norm = normalize_sima_background(background_config if background_config is not None else merged)
 
     raw_tags = merged.get("tags")
     if isinstance(raw_tags, str):
@@ -3037,6 +3278,11 @@ def parse_sima_architect_response(
         "source_url": str(merged.get("source_url") or ""),
         "author": str(merged.get("author") or "مهندس السمات — المغني"),
         "version": str(merged.get("version") or "1.0.0"),
+        "background_mode": bg_norm["background_mode"],
+        "background_image_url": bg_norm["background_image_url"],
+        "background_image_model": bg_norm["background_image_model"],
+        "background_image_prompt": bg_norm["background_image_prompt"],
+        "background_aspect": bg_norm["background_aspect"],
         "enabled": True,
     }
 
