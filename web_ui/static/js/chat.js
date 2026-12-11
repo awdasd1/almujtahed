@@ -2639,10 +2639,43 @@ function renderSessionMessages(sessionId, options) {
           <span class="chat-audio-voice">${msg.presentation.slides ? `${msg.presentation.slides} شريحة${msg.presentation.voice ? ` بصوت ${escapeHtml(msg.presentation.voice)}` : ' — بلا شرح صوتي'}` : 'PowerPoint بصري صوتي'}</span>
         </div>
         <div class="chat-audio-summary-actions">
-          <a class="btn-msg-export" href="${escapeHtml(msg.presentation.url)}" download="عرض-تقديمي-المغني.pptx" title="تنزيل ملف العرض التقديمي">⬇️ تنزيل العرض</a>
+          <a class="btn-msg-export" href="${escapeHtml(msg.presentation.url)}" download="${escapeHtml(msg.presentation.filename || 'عرض-تقديمي-المغني.pptx')}" title="تنزيل ملف العرض التقديمي">⬇️ تنزيل العرض (.pptx)</a>
           <button type="button" class="btn-msg-export" onclick="sharePresentation(${idx})" title="مشاركة ملف العرض التقديمي">🔗 مشاركة</button>
           <button type="button" class="btn-msg-export" onclick="publishPresentationVideo(${idx}, this)" title="تحويل العرض إلى فيديو MP4 بشرائحه وأصواتها (٣٠ إطارًا/ثانية) ونشره في تيك توك وإكس وسائر المنصات">🎬 ${msg.presentation.video_url ? 'نشر الفيديو' : 'نشر كفيديو'}</button>
           ${msg.presentation.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.presentation.video_url)}" download="${escapeHtml((msg.presentation.title || 'عرض-تقديمي-المغني').replace(/[\\/:*?"<>|]+/g, '-'))}.mp4" title="تحميل فيديو العرض التقديمي بصيغة MP4">⬇️ تحميل الفيديو (MP4)</a>` : ''}
+        </div>
+      </div>
+    ` : '';
+
+    // مرفقات خوادم MCP الخارجية الأخرى (PDF / صور / فيديو / صوت / HTML / ملفات)
+    const _extraMcpArts = (!isUser && Array.isArray(msg.mcp_artifacts))
+      ? msg.mcp_artifacts.filter(a => a && a.url && !(msg.presentation && msg.presentation.url === a.url))
+      : [];
+    const mcpArtifactsHtml = _extraMcpArts.length ? `
+      <div class="chat-audio-summary" style="border-color:rgba(37,99,235,0.28);background:rgba(37,99,235,0.04);">
+        <div class="chat-audio-summary-head">
+          <span>🔌 مرفقات خادم MCP الجاهزة (${_extraMcpArts.length})</span>
+        </div>
+        <div style="display:flex;flex-direction:column;gap:8px;margin-top:6px;">
+          ${_extraMcpArts.map(a => {
+            const kb = Math.max(1, Math.round((a.size_bytes || 0) / 1024));
+            const icon = a.kind === 'pptx' ? '📊' : (a.kind === 'pdf' ? '📄' : (a.kind === 'image' ? '🖼️' : (a.kind === 'video' ? '🎬' : (a.kind === 'audio' ? '🔊' : '📎'))));
+            const preview = a.kind === 'image'
+              ? `<img src="${escapeHtml(a.url)}" alt="${escapeHtml(a.filename || '')}" style="max-width:100%;max-height:280px;border-radius:8px;border:1px solid var(--border-subtle);margin-top:4px;">`
+              : (a.kind === 'video'
+                ? `<video controls src="${escapeHtml(a.url)}" style="max-width:100%;max-height:280px;border-radius:8px;margin-top:4px;"></video>`
+                : (a.kind === 'audio'
+                  ? `<audio controls src="${escapeHtml(a.url)}" style="width:100%;margin-top:4px;"></audio>`
+                  : ''));
+            return `<div>
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:13px;font-weight:700;">${icon} ${escapeHtml(a.filename || 'ملف')}${a.slides ? ` (${a.slides} شريحة)` : ''} · ${kb} KB</span>
+                <a class="btn-msg-export" href="${escapeHtml(a.url)}" download="${escapeHtml(a.filename || 'mcp-file')}" style="background:rgba(15,110,86,0.12);border-color:#0f6e56;color:#0f6e56;font-weight:700;">⬇️ تنزيل</a>
+                ${(a.kind === 'pdf' || a.kind === 'html') ? `<a class="btn-msg-export" href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer">👁️ معاينة</a>` : ''}
+              </div>
+              ${preview}
+            </div>`;
+          }).join('')}
         </div>
       </div>
     ` : '';
@@ -2781,6 +2814,7 @@ function renderSessionMessages(sessionId, options) {
           ${podcastHtml}
           ${presentationHtml}
           ${motionGraphicsHtml}
+          ${mcpArtifactsHtml}
           ${typeof renderSimaArtifactCard === 'function' ? renderSimaArtifactCard(msg, idx) : ''}
           ${typeof smartTreesHtml === 'function' ? smartTreesHtml(msg, idx) : ''}
           ${typeof treeImagesHtml === 'function' ? treeImagesHtml(msg, idx) : ''}
@@ -4740,6 +4774,8 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       critical_comparison: (data.critical_comparison && typeof data.critical_comparison === 'object') ? data.critical_comparison : undefined,
       request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
       sima_artifact: (data.sima_artifact && typeof data.sima_artifact === 'object') ? data.sima_artifact : undefined,
+      presentation: (data.presentation && data.presentation.url) ? data.presentation : undefined,
+      mcp_artifacts: (Array.isArray(data.mcp_artifacts) && data.mcp_artifacts.length) ? data.mcp_artifacts : undefined,
       is_amendment_reply: !!(options && options.isAmendment),
       amendment_parent_idx: (options && options.isAmendment && typeof options.amendmentParentIdx === 'number') ? options.amendmentParentIdx : undefined,
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,

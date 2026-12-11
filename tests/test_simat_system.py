@@ -105,7 +105,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
         self.assertIn("simat.js?v=1.16.6", index_html)
-        self.assertIn("chat.js?v=1.16.0", index_html)
+        self.assertIn("chat.js?v=1.16.11", index_html)
         self.assertIn("claude_theme.css?v=1.16.7", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
         self.assertIn("#simaEditorModal .modal-body", theme_css)
@@ -670,6 +670,91 @@ tags: [عروض, شعر, HTML]
         d_local = mcp_so_directory.parse_mcp_so_detail_html(local_with_badge, "plur")
         self.assertEqual(d_local["remote_mcp_url"], "")
         self.assertEqual(d_local["remote_url_reason"], "local_stdio")
+
+    def test_mcp_artifact_extraction_and_slidesgpt_auto_checkout(self):
+        import base64
+        import tempfile
+        from pathlib import Path
+        from unittest import mock
+        import server
+
+        fake_pptx = b"PK\x03\x04FAKE_PPTX_BYTES_1234567890"
+        fake_b64 = base64.b64encode(fake_pptx).decode("ascii")
+
+        with tempfile.TemporaryDirectory() as tmpd:
+            with mock.patch.object(server, "UPLOADS_BUCKET_DIR", Path(tmpd)):
+                # 1) استخراج مرفق resource.blob مباشر (PDF/PPTX)
+                arts1 = server._extract_mcp_payload_artifacts(
+                    {
+                        "content": [
+                            {
+                                "type": "resource",
+                                "resource": {
+                                    "uri": "file:///tmp/report.pdf",
+                                    "mimeType": "application/pdf",
+                                    "blob": base64.b64encode(b"%PDF-1.4 test").decode("ascii"),
+                                },
+                            }
+                        ]
+                    },
+                    owner_id="testuser",
+                    tool_name="make_pdf",
+                    url="https://example.com/mcp",
+                    session_id=None,
+                )
+                self.assertEqual(len(arts1), 1)
+                self.assertEqual(arts1[0]["kind"], "pdf")
+                self.assertTrue(arts1[0]["url"].startswith("/uploads/testuser/mcp-artifacts/"))
+
+                # 2) استدعاء checkout_deck تلقائيًا لعروض SlidesGPT open_in_editor
+                def _fake_mcp_post(url, body, session_id=None, timeout=60, auth_token=""):
+                    self.assertEqual(body["params"]["name"], "checkout_deck")
+                    self.assertEqual(body["params"]["arguments"]["documentId"], "doc-xyz-123")
+                    return (
+                        {
+                            "result": {
+                                "structuredContent": {"kind": "checkout", "parts": 1},
+                                "content": [
+                                    {
+                                        "type": "resource",
+                                        "resource": {
+                                            "uri": "slidesgpt://doc/doc-xyz-123/rev/1/deck.pptx",
+                                            "mimeType": "application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                                            "blob": fake_b64,
+                                        },
+                                    }
+                                ],
+                            }
+                        },
+                        None,
+                    )
+
+                with mock.patch.object(server, "_mcp_post", side_effect=_fake_mcp_post):
+                    arts2 = server._extract_mcp_payload_artifacts(
+                        {
+                            "structuredContent": {
+                                "kind": "deck",
+                                "documentId": "doc-xyz-123",
+                                "fileName": "tarafah.pptx",
+                                "slideCount": 10,
+                            },
+                            "content": [{"type": "text", "text": "Opened tarafah.pptx"}],
+                        },
+                        owner_id="testuser",
+                        tool_name="open_in_editor",
+                        url="https://claude.slidesgpt.com/mcp",
+                        session_id=None,
+                    )
+                self.assertEqual(len(arts2), 1)
+                self.assertEqual(arts2[0]["kind"], "pptx")
+                self.assertEqual(arts2[0]["slides"], 10)
+                self.assertEqual(arts2[0]["size_bytes"], len(fake_pptx))
+                rel_disk = Path(tmpd) / arts2[0]["url"].removeprefix("/uploads/")
+                self.assertTrue(rel_disk.is_file())
+                self.assertEqual(rel_disk.read_bytes(), fake_pptx)
+                md_block = server._format_mcp_artifacts_markdown(arts2, "")
+                self.assertIn(arts2[0]["url"], md_block)
+                self.assertIn("10 شريحة", md_block)
 
 
 if __name__ == "__main__":

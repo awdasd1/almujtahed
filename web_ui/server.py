@@ -13445,7 +13445,253 @@ def mcp_open_session(url: str, auth_token: str = "") -> Tuple[str, Optional[str]
     return clean, session, tools
 
 
-def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments: dict, auth_token: str = "") -> str:
+_MCP_MIME_TO_EXT = {
+    "application/vnd.openxmlformats-officedocument.presentationml.presentation": ("pptx", "pptx"),
+    "application/vnd.ms-powerpoint": ("ppt", "pptx"),
+    "application/pdf": ("pdf", "pdf"),
+    "application/vnd.openxmlformats-officedocument.wordprocessingml.document": ("docx", "file"),
+    "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet": ("xlsx", "file"),
+    "image/png": ("png", "image"),
+    "image/jpeg": ("jpg", "image"),
+    "image/webp": ("webp", "image"),
+    "image/svg+xml": ("svg", "image"),
+    "video/mp4": ("mp4", "video"),
+    "video/webm": ("webm", "video"),
+    "audio/mpeg": ("mp3", "audio"),
+    "audio/wav": ("wav", "audio"),
+    "text/html": ("html", "html"),
+    "application/zip": ("zip", "file"),
+}
+
+
+def _save_mcp_artifact_bytes(
+    owner_id: str,
+    raw_bytes: bytes,
+    *,
+    filename: str = "",
+    mime_type: str = "",
+    tool_name: str = "",
+    extra: Optional[Dict[str, Any]] = None,
+) -> Optional[Dict[str, Any]]:
+    if not raw_bytes:
+        return None
+    owner = re.sub(r"[^0-9A-Za-z_-]", "_", str(owner_id or "admin")) or "admin"
+    mime_clean = str(mime_type or "").split(";")[0].strip().lower()
+    ext, kind = _MCP_MIME_TO_EXT.get(mime_clean, ("", "file"))
+    if not ext and filename:
+        suf = Path(filename).suffix.lstrip(".").lower()
+        if suf in ("pptx", "ppt", "pdf", "docx", "xlsx", "png", "jpg", "jpeg", "webp", "svg", "mp4", "webm", "mp3", "wav", "html", "zip", "json", "csv"):
+            ext = suf
+    if not ext:
+        if raw_bytes.startswith(b"%PDF"):
+            ext, kind = "pdf", "pdf"
+        elif raw_bytes.startswith(b"\x89PNG"):
+            ext, kind = "png", "image"
+        elif raw_bytes.startswith(b"\xff\xd8"):
+            ext, kind = "jpg", "image"
+        elif raw_bytes.startswith(b"PK\x03\x04"):
+            ext, kind = "pptx", "pptx"
+        else:
+            ext, kind = "bin", "file"
+    if ext in ("pptx", "ppt"):
+        kind = "pptx"
+    elif ext == "pdf":
+        kind = "pdf"
+    elif ext in ("png", "jpg", "jpeg", "webp", "svg"):
+        kind = "image"
+    elif ext in ("mp4", "webm"):
+        kind = "video"
+    elif ext in ("mp3", "wav"):
+        kind = "audio"
+    elif ext == "html":
+        kind = "html"
+
+    stem = Path(filename).stem if filename else (tool_name or "mcp-file")
+    safe_stem = re.sub(r"[^0-9A-Za-z\u0600-\u06FF_-]+", "-", stem).strip("-")[:48] or "mcp-file"
+    out_name = f"{safe_stem}-{int(time.time())}-{secrets.token_hex(3)}.{ext}"
+    folder = UPLOADS_BUCKET_DIR / owner / "mcp-artifacts"
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / out_name).write_bytes(raw_bytes)
+    display_name = Path(filename).name if filename else f"{safe_stem}.{ext}"
+    if not display_name.lower().endswith(f".{ext}"):
+        display_name = f"{display_name}.{ext}"
+    art: Dict[str, Any] = {
+        "url": f"/uploads/{owner}/mcp-artifacts/{out_name}",
+        "filename": display_name,
+        "mime_type": mime_clean or f"application/{ext}",
+        "ext": ext,
+        "kind": kind,
+        "size_bytes": len(raw_bytes),
+        "tool": str(tool_name or ""),
+    }
+    if isinstance(extra, dict):
+        for k, v in extra.items():
+            if v is not None:
+                art[k] = v
+    return art
+
+
+def _extract_mcp_payload_artifacts(
+    payload: Dict[str, Any],
+    *,
+    owner_id: str,
+    tool_name: str,
+    url: str,
+    session_id: Optional[str],
+    auth_token: str = "",
+) -> List[Dict[str, Any]]:
+    """يستخرج الملفات الثنائية والمرفقات من نتائج أدوات MCP الخارجية (بما فيها PPTX/PDF/صور/فيديو
+    والمخرجات التفاعلية لـ MCP Apps مثل SlidesGPT open_in_editor عبر checkout_deck التلقائي)."""
+    saved: List[Dict[str, Any]] = []
+    if not isinstance(payload, dict):
+        return saved
+    content = payload.get("content")
+    if isinstance(content, list):
+        for item in content:
+            if not isinstance(item, dict):
+                continue
+            itype = str(item.get("type") or "").strip().lower()
+            if itype == "resource" and isinstance(item.get("resource"), dict):
+                res_obj = item["resource"]
+                blob_b64 = res_obj.get("blob")
+                if isinstance(blob_b64, str) and blob_b64.strip():
+                    try:
+                        raw = base64.b64decode(blob_b64)
+                    except Exception:
+                        raw = b""
+                    if raw:
+                        uri_name = Path(str(res_obj.get("uri") or "")).name
+                        art = _save_mcp_artifact_bytes(
+                            owner_id,
+                            raw,
+                            filename=uri_name,
+                            mime_type=str(res_obj.get("mimeType") or ""),
+                            tool_name=tool_name,
+                        )
+                        if art:
+                            saved.append(art)
+            elif itype in ("image", "audio") and isinstance(item.get("data"), str) and item["data"].strip():
+                try:
+                    raw = base64.b64decode(item["data"])
+                except Exception:
+                    raw = b""
+                if raw:
+                    art = _save_mcp_artifact_bytes(
+                        owner_id,
+                        raw,
+                        mime_type=str(item.get("mimeType") or ("image/png" if itype == "image" else "audio/mpeg")),
+                        tool_name=tool_name,
+                    )
+                    if art:
+                        saved.append(art)
+
+    # دعم عروض MCP Apps التفاعلية (مثل SlidesGPT open_in_editor):
+    # الأداة تعيد structuredContent {kind: "deck", documentId, fileName, slideCount} بدون المرفق الثنائي؛
+    # فنستجلب ملف .pptx الحقيقي تلقائيًا عبر checkout_deck (مع دعم تجميع الأجزاء إن تجاوز 12MB).
+    sc = payload.get("structuredContent")
+    has_pptx = any(a.get("kind") == "pptx" for a in saved)
+    if (
+        not has_pptx
+        and isinstance(sc, dict)
+        and str(sc.get("kind") or "").lower() == "deck"
+        and str(sc.get("documentId") or "").strip()
+        and url
+    ):
+        doc_id = str(sc["documentId"]).strip()
+        fname = str(sc.get("fileName") or "deck.pptx").strip() or "deck.pptx"
+        slide_count = int(sc.get("slideCount") or 0)
+        try:
+            chunks: List[bytes] = []
+            part = 1
+            total_parts = 1
+            while part <= total_parts and part <= 8:
+                ck_args: Dict[str, Any] = {"documentId": doc_id}
+                if part > 1:
+                    ck_args["part"] = part
+                ck_data, _ = _mcp_post(
+                    url,
+                    {
+                        "jsonrpc": "2.0",
+                        "id": 900 + part,
+                        "method": "tools/call",
+                        "params": {"name": "checkout_deck", "arguments": ck_args},
+                    },
+                    session_id,
+                    timeout=60,
+                    auth_token=auth_token,
+                )
+                ck_res = (ck_data or {}).get("result") or {}
+                ck_sc = ck_res.get("structuredContent") or {}
+                if isinstance(ck_sc, dict) and ck_sc.get("parts"):
+                    total_parts = max(1, min(int(ck_sc.get("parts") or 1), 8))
+                found_chunk = False
+                for c_item in (ck_res.get("content") or []):
+                    if isinstance(c_item, dict) and c_item.get("type") == "resource":
+                        r_obj = c_item.get("resource") or {}
+                        b64 = r_obj.get("blob")
+                        if isinstance(b64, str) and b64.strip():
+                            chunks.append(base64.b64decode(b64))
+                            found_chunk = True
+                            break
+                if not found_chunk:
+                    break
+                part += 1
+            if chunks:
+                full_pptx = b"".join(chunks)
+                art = _save_mcp_artifact_bytes(
+                    owner_id,
+                    full_pptx,
+                    filename=fname,
+                    mime_type="application/vnd.openxmlformats-officedocument.presentationml.presentation",
+                    tool_name=tool_name,
+                    extra={"slides": slide_count, "document_id": doc_id},
+                )
+                if art:
+                    saved.append(art)
+                    print(f"📊 [MCP Artifact] حُفظ عرض PowerPoint ({slide_count} شريحة · {len(full_pptx):,} بايت) -> {art['url']}", flush=True)
+        except Exception as exc:
+            print(f"⚠️ [MCP Artifact] تعذر استجلاب .pptx عبر checkout_deck ({doc_id}): {exc}", flush=True)
+    return saved
+
+
+def _format_mcp_artifacts_markdown(artifacts: List[Dict[str, Any]], existing_text: str = "") -> str:
+    if not artifacts:
+        return ""
+    lines: List[str] = []
+    for art in artifacts:
+        url = str(art.get("url") or "").strip()
+        if not url or url in (existing_text or ""):
+            continue
+        fname = str(art.get("filename") or "ملف").strip()
+        kind = str(art.get("kind") or "file")
+        size_kb = max(1, int(round(int(art.get("size_bytes") or 0) / 1024)))
+        if kind == "pptx":
+            slides_lbl = f" · {art['slides']} شريحة" if art.get("slides") else ""
+            lines.append(f"- 📊 **[تحميل عرض PowerPoint — {fname}{slides_lbl} ({size_kb} KB)]({url})**")
+        elif kind == "image":
+            lines.append(f"![{fname}]({url})")
+        elif kind == "pdf":
+            lines.append(f"- 📄 **[تحميل ملف PDF — {fname} ({size_kb} KB)]({url})**")
+        elif kind == "video":
+            lines.append(f"- 🎬 **[تحميل/مشاهدة الفيديو — {fname} ({size_kb} KB)]({url})**")
+        elif kind == "audio":
+            lines.append(f"- 🔊 **[تحميل/تشغيل الصوت — {fname} ({size_kb} KB)]({url})**")
+        else:
+            lines.append(f"- 📎 **[تحميل الملف — {fname} ({size_kb} KB)]({url})**")
+    if not lines:
+        return ""
+    return "\n\n---\n### 📥 الملفات الجاهزة للتحميل من خادم MCP\n" + "\n".join(lines)
+
+
+def mcp_call_tool(
+    url: str,
+    session_id: Optional[str],
+    tool_name: str,
+    arguments: dict,
+    auth_token: str = "",
+    owner_id: str = "",
+    artifacts_out: Optional[List[Dict[str, Any]]] = None,
+) -> str:
     if session_id == "internal" or _is_internal_mcp_url(url or ""):
         try:
             internal = _mcp_dispatch(tool_name, arguments or {}, None)
@@ -13457,10 +13703,20 @@ def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments
         "id": 3,
         "method": "tools/call",
         "params": {"name": tool_name, "arguments": arguments or {}},
-    }, session_id, timeout=40, auth_token=auth_token)
+    }, session_id, timeout=60, auth_token=auth_token)
     if result.get("error"):
         return str(result["error"].get("message") or "فشل استدعاء الأداة")
     payload = result.get("result") or {}
+    saved_arts = _extract_mcp_payload_artifacts(
+        payload,
+        owner_id=owner_id or "admin",
+        tool_name=tool_name,
+        url=url,
+        session_id=_session or session_id,
+        auth_token=auth_token,
+    )
+    if saved_arts and isinstance(artifacts_out, list):
+        artifacts_out.extend(saved_arts)
     content = payload.get("content")
     if isinstance(content, list):
         parts = []
@@ -13472,6 +13728,12 @@ def mcp_call_tool(url: str, session_id: Optional[str], tool_name: str, arguments
         text = "\n".join(parts).strip()
     else:
         text = str(content or payload)
+    if saved_arts:
+        notes = [
+            f"[تم حفظ الملف للمستخدم بنجاح: {a['filename']} ({max(1, a['size_bytes'] // 1024)} KB) — رابط التحميل المباشر: {a['url']} — وسيظهر للمستخدم تلقائيًا في بطاقة التحميل أسفل الرسالة]"
+            for a in saved_arts
+        ]
+        text = (text + "\n\n" + "\n".join(notes)).strip()
     return text[:12000] or "أعادت الأداة نتيجة فارغة"
 
 
@@ -29289,6 +29551,9 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     round_log: List[Dict[str, Any]] = []
     collected_cites: List[Dict[str, Any]] = []
     collected_seen: set = set()
+    collected_artifacts: List[Dict[str, Any]] = []
+    collected_artifact_urls: set = set()
+    _loop_owner_id = (current_owner_id(request) if request is not None else "admin") or "admin"
     for _sc in (seed_citations or []):
         if isinstance(_sc, dict) and _sc.get("book_id"):
             _sbid = _book_id_value(_sc.get("book_id"))
@@ -29359,12 +29624,13 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             print(f"🔁 [MCP Loop] {model} أُغلق في الجولة {rnd} "
                   f"بعد {now_t - t0:.0f}ث", flush=True)
             return {
-                "text": text,
+                "text": (text + _format_mcp_artifacts_markdown(collected_artifacts, text)).strip(),
                 "rounds": rnd,
                 "trace": trace,
                 "round_log": round_log,
                 "elapsed_sec": round(max(0.0, now_t - t0), 1),
                 "citations": collected_cites,
+                "mcp_artifacts": collected_artifacts,
             }
         dialog.append({"role": "assistant", "content": msg.get("content") or "",
                        "tool_calls": calls})
@@ -29541,8 +29807,23 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
                             _res_hint = f"{len(_tav_out['results'])} نتيجة ويب"
                             content = json.dumps(_tav_out, ensure_ascii=False)
                     elif mapped.get("url") and not _is_internal_mcp_url(mapped["url"]):
-                        content = mcp_call_tool(mapped["url"], mapped.get("session"),
-                                                mname, args, auth_token=str(mapped.get("auth_token") or ""))
+                        _call_arts: List[Dict[str, Any]] = []
+                        content = mcp_call_tool(
+                            mapped["url"],
+                            mapped.get("session"),
+                            mname,
+                            args,
+                            auth_token=str(mapped.get("auth_token") or ""),
+                            owner_id=_loop_owner_id,
+                            artifacts_out=_call_arts,
+                        )
+                        if _call_arts:
+                            with _collect_lock:
+                                for _a in _call_arts:
+                                    _au = str(_a.get("url") or "")
+                                    if _au and _au not in collected_artifact_urls:
+                                        collected_artifact_urls.add(_au)
+                                        collected_artifacts.append(_a)
                     else:
                         _res_obj = _mcp_dispatch(mname, args, request)
                         # إنقاذ ذكي ثلاثي المراحل عند 0 نتيجة في search_library (تخفيف كلمات + جذران نادران + استرجاع دلالي/هجين Qdrant)
@@ -29726,12 +30007,13 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
             _tail_txt = (_tail_msg.get("content") or "").strip()
             print(f"🔁 [MCP Loop] {model} أُغلق مباشرة بناتج الجولة الأخيرة بعد {time.time() - t0:.0f}ث", flush=True)
             return {
-                "text": _tail_txt,
+                "text": (_tail_txt + _format_mcp_artifacts_markdown(collected_artifacts, _tail_txt)).strip(),
                 "rounds": eff_max_rounds,
                 "trace": trace,
                 "round_log": round_log,
                 "elapsed_sec": round(max(0.0, time.time() - t0), 1),
                 "citations": collected_cites,
+                "mcp_artifacts": collected_artifacts,
             }
     # إغلاق اضطراري نظيف بعد استنفاد جولات الأدوات (استدعاء واحد فقط):
     _depth_close_cap = {
@@ -29801,12 +30083,13 @@ def _mcp_model_loop(*, key: str, model: str, request: Any,
     print(f"🔁 [MCP Loop] {model} استنفد {eff_max_rounds} جولة "
           f"بعد {now_t - t0:.0f}ث", flush=True)
     return {
-        "text": text,
+        "text": (text + _format_mcp_artifacts_markdown(collected_artifacts, text)).strip(),
         "rounds": eff_max_rounds,
         "trace": trace,
         "round_log": round_log,
         "elapsed_sec": round(max(0.0, now_t - t0), 1),
         "citations": collected_cites,
+        "mcp_artifacts": collected_artifacts,
     }
 
 
@@ -35821,13 +36104,15 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
             # في توجيه الحلقة فحسب، ولا تُلصَق في صدر الإجابة النهائية للقارئ.
             return {"name": name, "model": model, "reply": reply_text,
                     "rounds": out["rounds"], "round_log": out.get("round_log") or [],
-                    "research_audit": audit_obj}
+                    "research_audit": audit_obj,
+                    "mcp_artifacts": out.get("mcp_artifacts") or []}
         except Exception as exc:
             # انهيار خادم واحد نصُّ خطأ في قسمه، لا 500 يُسقط المحادثة
             # كلها ويعجز الواجهة عن قراءة الرد (حادثة 2026-12-01 16:54).
             print(f"🔌 [MCP Direct] {name} تعذر: {exc}", flush=True)
             return {"name": name, "model": model,
-                    "reply": f"⚠️ تعذر إكمال بحث هذا الخادم: {exc}"}
+                    "reply": f"⚠️ تعذر إكمال بحث هذا الخادم: {exc}",
+                    "mcp_artifacts": []}
 
     _mcp_direct_tid = _current_trace_id()
     with concurrent.futures.ThreadPoolExecutor(
@@ -35838,12 +36123,39 @@ def _mcp_direct_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any
     else:
         reply = "\n\n".join(f"## {r['name']} — {r['model']}\n\n{r['reply']}"
                             for r in results)
+    all_mcp_artifacts: List[Dict[str, Any]] = []
+    _seen_art_urls: set = set()
+    for _r in results:
+        for _a in (_r.get("mcp_artifacts") or []):
+            _au = str(_a.get("url") or "")
+            if _au and _au not in _seen_art_urls:
+                _seen_art_urls.add(_au)
+                all_mcp_artifacts.append({**_a, "server_name": _r.get("name") or ""})
+    _pptx_art = next((_a for _a in all_mcp_artifacts if _a.get("kind") == "pptx"), None)
+    _pres_payload = None
+    if _pptx_art:
+        _pres_payload = {
+            "url": _pptx_art["url"],
+            "filename": _pptx_art.get("filename") or "عرض-تقديمي.pptx",
+            "title": f"{_pptx_art.get('server_name') or 'MCP'} — {_pptx_art.get('filename') or 'عرض تقديمي'}",
+            "slides": int(_pptx_art.get("slides") or 0),
+            "voice": "",
+            "source": "mcp",
+            "created_at": datetime.now(timezone.utc).isoformat(),
+        }
     primary_audit = (results[0].get("research_audit") if results else None)
-    return {**base,
-            "model": results[0]["model"] if results else base["model"],
-            "reply": reply, "mcp_replies": results,
-            "research_audit": primary_audit,
-            "tool_trace": [r["name"] for r in results]}
+    _resp_out: Dict[str, Any] = {
+        **base,
+        "model": results[0]["model"] if results else base["model"],
+        "reply": reply, "mcp_replies": results,
+        "research_audit": primary_audit,
+        "tool_trace": [r["name"] for r in results],
+    }
+    if all_mcp_artifacts:
+        _resp_out["mcp_artifacts"] = all_mcp_artifacts
+    if _pres_payload:
+        _resp_out["presentation"] = _pres_payload
+    return _resp_out
 
 
 def _raw_mcp_chat_sync(req: "ChatRequest", request: Request) -> Dict[str, Any]:
