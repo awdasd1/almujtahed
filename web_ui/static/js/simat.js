@@ -390,17 +390,22 @@ async function previewSimaEditorDraft() {
     _simaToast('أدخل اسمًا أو تعليمات أو استخدم المساعد الذكي أولًا');
     return;
   }
+  const stEl = document.getElementById('simaEdAiStatus');
+  const model = document.getElementById('simaEdAiModelSelect')?.value || _simaDefaultModel();
   try {
-    _simaToast('جارٍ تجهيز معاينة المسودة...');
+    if (stEl) stEl.innerHTML = '<span style="color:var(--accent-clay);">⏳ جارٍ تطبيق السمة فعليًا على نص تجريبي لعرض معاينة حيّة للسمة نفسها...</span>';
+    _simaToast('جارٍ تجهيز معاينة حيّة للسمة نفسها...');
     const res = await fetch('/api/simat/preview-draft', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ draft, image_model: _simaImageModel(), api_key: _simaApiKey() }),
+      body: JSON.stringify({ draft, model, image_model: _simaImageModel(), api_key: _simaApiKey() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذرت المعاينة');
+    if (stEl) stEl.innerHTML = '<span style="color:#0f6e56;font-weight:700;">✅ اكتملت المعاينة الحية للسمة.</span>';
     openSimaArtifactViewer(data.html_url, draft.name || 'معاينة مسودة سمة');
   } catch (err) {
+    if (stEl) stEl.innerHTML = `<span style="color:#b91c1c;">❌ ${_simaEsc(err.message)}</span>`;
     _simaToast('خطأ في المعاينة: ' + err.message);
   }
 }
@@ -823,7 +828,7 @@ async function previewSimaDemo(simaId) {
     const res = await fetch('/api/simat/preview-demo', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ sima_id: simaId, image_model: _simaImageModel(), api_key: _simaApiKey() }),
+      body: JSON.stringify({ sima_id: simaId, model: _simaDefaultModel(), image_model: _simaImageModel(), api_key: _simaApiKey() }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر العرض');

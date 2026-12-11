@@ -1692,6 +1692,57 @@ def discover_github_repo_skills(
     return {"multi_skill": False, "kind": "none", "repo": f"{owner}/{repo}", "branch": found_branch, "count": 0, "skills": []}
 
 
+def _fetch_github_skill_bundled_docs(resolved_url: str, timeout: int = 8) -> Tuple[str, List[str]]:
+    """جلب ملفات المراجع الفرعية (.md) المرفقة داخل مجلد المهارة على GitHub (مثل themes/*.md في theme-factory)."""
+    m = re.match(
+        r"^https?://raw\.githubusercontent\.com/([^/]+)/([^/]+)/([^/]+)/(.+)/skill\.md$",
+        (resolved_url or "").strip(),
+        flags=re.IGNORECASE,
+    )
+    if not m:
+        return "", []
+    owner, repo, branch, folder = m.groups()
+    api_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{branch}?recursive=1"
+    try:
+        tree = json.loads(_http_get_text(api_url, timeout=timeout, accept="application/vnd.github+json")).get("tree") or []
+    except Exception:
+        return "", []
+    prefix = f"{folder.strip('/')}/"
+    sub_mds = [
+        str(e.get("path") or "")
+        for e in tree
+        if e.get("type") == "blob"
+        and str(e.get("path") or "").startswith(prefix)
+        and str(e.get("path") or "").lower().endswith(".md")
+        and not str(e.get("path") or "").lower().endswith("/skill.md")
+        and "readme" not in str(e.get("path") or "").lower()
+    ]
+    if not sub_mds:
+        return "", []
+    chunks: List[str] = []
+    names: List[str] = []
+    total_chars = 0
+    for path in sorted(sub_mds)[:12]:
+        if total_chars >= 18000:
+            break
+        raw_u = f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"
+        try:
+            body = _http_get_text(raw_u, timeout=timeout).strip()
+            if not body:
+                continue
+            rel = path[len(prefix):]
+            snippet = body[:1800]
+            chunks.append(f"### مرجع مرفق: `{rel}`\n{snippet}")
+            names.append(rel)
+            total_chars += len(snippet)
+        except Exception:
+            continue
+    if not chunks:
+        return "", []
+    header = "\n\n---\n## المراجع والسمات الفرعية المرفقة في مجلد المهارة (مدمجة تلقائيًا)\n\n"
+    return header + "\n\n".join(chunks), names
+
+
 def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
     """جلب مهارة SKILL.md من رابط GitHub أو اكتشاف جميع المهارات تلقائيًا إن كان المستودع متعدد المهارات أو فهرس Marketplace."""
     candidates = _github_to_raw_candidates(url)
@@ -1729,6 +1780,10 @@ def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
 
     slug_hint = re.sub(r"\.md$", "", resolved_url.rstrip("/").split("/")[-2 if resolved_url.lower().endswith("skill.md") else -1], flags=re.I)
     parsed = parse_skill_md(raw_content, fallback_slug=slug_hint)
+    bundled_md, bundled_names = _fetch_github_skill_bundled_docs(resolved_url, timeout=min(timeout, 10))
+    if bundled_md:
+        parsed["instructions"] = (parsed.get("instructions") or "").rstrip() + bundled_md
+        parsed["bundled_docs"] = bundled_names
     parsed["source_url"] = url.strip()
     parsed["resolved_url"] = resolved_url
     parsed["category"] = "imported"
@@ -1822,34 +1877,241 @@ def search_github_simat(query: str = "", timeout: int = 12) -> Dict[str, Any]:
 # 6) محرك التجميع والعرض (Render HTML + Progressive Disclosure Injection)
 # =============================================================================
 
+UNIVERSAL_SIMA_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="parchment">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{TITLE}} — سمات المغني</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:wght@400;700&display=swap">
+  <style>
+    :root {
+      --bg: #f7f3eb; --surface: #fffdf9; --surface-soft: #f2ebe0;
+      --ink: #1e2421; --muted: #5a635e; --border: rgba(30,36,33,0.12);
+      --accent: #0f6e56; --accent-soft: rgba(15,110,86,0.10); --clay: #b85d3b;
+      --font-scale: 1;
+    }
+    html[data-theme="light"] { --bg: #f8fafc; --surface: #ffffff; --surface-soft: #f1f5f9; --ink: #0f172a; --muted: #475569; --border: rgba(15,23,42,0.11); }
+    html[data-theme="night"] { --bg: #0f1419; --surface: #171e26; --surface-soft: #1f2833; --ink: #eef2f6; --muted: #9aa7b4; --border: rgba(255,255,255,0.12); --accent: #34d399; --accent-soft: rgba(52,211,153,0.14); }
+    * { box-sizing: border-box; }
+    body { margin: 0; background: var(--bg); color: var(--ink); font-family: 'Amiri','Almarai',system-ui,sans-serif; line-height: 1.9; font-size: calc(18px * var(--font-scale)); }
+    .u-top { position: sticky; top: 0; z-index: 20; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px; padding: 10px 18px; background: var(--surface); border-bottom: 1px solid var(--border); }
+    .u-brand { display: flex; align-items: center; gap: 8px; font-family: 'Almarai',sans-serif; font-weight: 800; font-size: 14px; }
+    .u-pill { background: var(--accent-soft); color: var(--accent); padding: 3px 10px; border-radius: 999px; font-size: 12px; font-weight: 700; }
+    .u-ctrls { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+    .u-btn { border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink); border-radius: 8px; padding: 5px 10px; font: 700 12.5px 'Almarai',sans-serif; cursor: pointer; }
+    .u-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+    .u-wrap { max-width: 960px; margin: 24px auto 50px; padding: 0 18px; }
+    .u-card { background: var(--surface); border: 1px solid var(--border); border-radius: 18px; padding: 28px 30px; box-shadow: 0 10px 30px rgba(0,0,0,0.05); }
+    .u-hero { border-bottom: 1px solid var(--border); padding-bottom: 16px; margin-bottom: 20px; }
+    .u-badge { display: inline-block; font: 700 12px 'Almarai',sans-serif; color: var(--accent); background: var(--accent-soft); padding: 4px 12px; border-radius: 999px; margin-bottom: 10px; }
+    .u-hero h1 { margin: 0 0 8px; font-family: 'Almarai',sans-serif; font-size: 28px; line-height: 1.4; }
+    .u-hero p { margin: 0; color: var(--muted); font-size: 16px; }
+    .u-body h2 { font-family: 'Almarai',sans-serif; font-size: 22px; color: var(--accent); margin: 24px 0 10px; border-right: 4px solid var(--accent); padding-right: 10px; }
+    .u-body h3 { font-family: 'Almarai',sans-serif; font-size: 18.5px; color: var(--clay); margin: 18px 0 8px; }
+    .u-body p { margin: 0 0 14px; text-align: justify; }
+    .u-body ul, .u-body ol { padding-right: 22px; margin: 0 0 16px; }
+    .u-body li { margin-bottom: 6px; }
+    .u-body blockquote { margin: 16px 0; padding: 12px 16px; background: var(--surface-soft); border-right: 4px solid var(--clay); border-radius: 10px; }
+    .u-body hr { border: 0; border-top: 1px solid var(--border); margin: 20px 0; }
+    .u-body table { width: 100%; border-collapse: collapse; margin: 16px 0; font-family: 'Almarai',sans-serif; font-size: 14.5px; overflow: hidden; border-radius: 10px; border: 1px solid var(--border); }
+    .u-body th { background: var(--accent-soft); color: var(--accent); font-weight: 800; padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border); }
+    .u-body td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .u-body tr:nth-child(even) td { background: rgba(127,127,127,0.04); }
+    .u-body code { background: var(--surface-soft); padding: 2px 6px; border-radius: 6px; font-size: 0.88em; direction: ltr; display: inline-block; }
+    .benefit-box, .ayah-box, .hadith-box, .ikhtilaf-box { margin: 14px 0; padding: 14px 16px; border-radius: 12px; background: var(--surface-soft); border-right: 4px solid var(--accent); }
+    @media print { .u-top { display: none; } body { background: #fff; } .u-card { border: 0; box-shadow: none; padding: 0; } }
+  </style>
+</head>
+<body>
+  <header class="u-top">
+    <div class="u-brand"><span>✨ سمات المغني</span><span class="u-pill">{{SIMA_NAME}}</span></div>
+    <div class="u-ctrls">
+      <button class="u-btn" type="button" onclick="setScale(-0.1)">أ-</button>
+      <button class="u-btn" type="button" onclick="setScale(0.1)">أ+</button>
+      <button class="u-btn active" data-t="parchment" type="button" onclick="setT('parchment',this)">ورق</button>
+      <button class="u-btn" data-t="light" type="button" onclick="setT('light',this)">نهاري</button>
+      <button class="u-btn" data-t="night" type="button" onclick="setT('night',this)">ليلي</button>
+      <button class="u-btn" type="button" onclick="window.print()">🖨️ طباعة</button>
+    </div>
+  </header>
+  <main class="u-wrap">
+    <div class="u-card">
+      <div class="u-hero">
+        <div class="u-badge">✨ {{SIMA_NAME}} · {{DATE}}</div>
+        <h1>{{TITLE}}</h1>
+        <p>{{SUBTITLE}}</p>
+      </div>
+      <article class="u-body">{{CONTENT}}</article>
+    </div>
+  </main>
+  <script>
+    let sc = 1;
+    function setScale(d){ sc = Math.max(0.8, Math.min(1.4, sc + d)); document.documentElement.style.setProperty('--font-scale', sc); }
+    function setT(t, btn){ document.documentElement.setAttribute('data-theme', t); document.querySelectorAll('[data-t]').forEach(b=>b.classList.toggle('active', b===btn)); }
+  </script>
+</body>
+</html>"""
+
+
+SIMA_PREVIEW_SAMPLE_TEXT = """# فضل طلب العلم وآدابه في التراث الإسلامي
+
+يُعدّ طلب العلم من أعظم القربات التي حثّ عليها الشرع، وقد قرّر العلماء أنّ شرف العلم بشرف المعلوم، وأنّ بركة العلم تظهر في العمل به وتبليغه.
+
+## أركان تحصيل العلم النافع
+1. **إخلاص النية لله تعالى**: قال الإمام أحمد رحمه الله: «العلم لا يعدله شيء لمن صحّت نيته».
+2. **التدرّج في الطلب**: البدء بصغار العلم قبل كباره، وضبط المتون الأصولية والفقهية قبل التوسّع في المطوّلات.
+3. **ملازمة الشيوخ والمذاكرة**: فإنّ القراءة الفردية وحدها قد توقع في التصحيف وسوء الفهم، بخلاف العرض على أهل الاختصاص.
+
+## مقارنة بين مناهج التحصيل
+| المنهج | أبرز ميزة | التنبيه المنهجي |
+| :--- | :--- | :--- |
+| حفظ المتون المختصرة | يضبط الأصول ويجمع الشتات | يحتاج إلى شرح يبيّن القيود والاستثناءات |
+| القراءة الجردية للمطوّلات | توسّع الأفق وتنمّي الملكة | تُؤخّر حتى تتأسّس القواعد الكلية |
+| المذاكرة والبحث المقارن | ترسّخ المسائل وتكشف علل الخلاف | تفتقر إلى توثيق النقول من مصادرها الأصلية |
+
+## خلاصة وتطبيق عملي
+ينبغي لطالب العلم أن يجمع بين **التأصيل المتين** و**التوثيق الدقيق** و**حسن الإخراج والعرض** ليكون علمه نافعًا لنفسه وللناس."""
+
+
+def build_sima_execution_system_prompt(
+    primary_sima: Dict[str, Any],
+    picked_simat: Optional[List[Dict[str, Any]]] = None,
+    is_preview: bool = False,
+) -> str:
+    """بناء موجّه النظام الموحد لتطبيق السمة فعليًا على المحتوى (في المحادثة أو المختبر أو معاينة قبل الحفظ)."""
+    items = picked_simat or [primary_sima]
+    combined = "\n\n".join(
+        f"### {s.get('name', '')}\n{str(s.get('instructions') or '').strip()}" for s in items
+    )
+    out_mode = str(primary_sima.get("output_mode") or "interactive_html")
+    has_custom_tpl = bool(str(primary_sima.get("template_html") or "").strip())
+    is_scholarly_builtin = str(primary_sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
+
+    role_line = (
+        f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لتوليد معاينة حيّة حقيقية تُظهر أثر السمة البصري والمنهجي على النص التجريبي المرفق."
+        if is_preview
+        else f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لإعادة ترتيب وإخراج النص/البحث المرفق نفسه بدقة وأمانة علمية كاملة دون حذف فوائده أو إحالاته."
+    )
+
+    if out_mode == "interactive_html" and not has_custom_tpl and not is_scholarly_builtin:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ الحاسمة داخل تطبيق «المغني» (إلزامية وتُقدَّم على أي خطوات تفاعلية مؤجّلة في SKILL.md):\n"
+            "1. أخرج **صفحة HTML عربية كاملة مستقلة** تبدأ مباشرةً بـ `<!DOCTYPE html>` (`lang=\"ar\" dir=\"rtl\"`) بـ `<style>` و`<script>` داخليين دون أي نص تمهيدي خارج HTML ودون أسوار كود زائدة.\n"
+            "2. **طبّق السمة فعليًا وفورًا على كامل النص المرفق**: ممنوع التوقف لسؤال المستخدم «اختر سمة من القائمة» وممنوع الاكتفاء بسرد أسماء السمات أو وصف المهارة وممنوع الإحالة إلى ملفات خارجية غير موجودة مثل `theme-showcase.pdf`.\n"
+            "3. **مهم جدًا للسمات ذات الأنماط المتعددة (مثل «مصنع السمات / Theme Factory» وغيرها):** إذا احتوت السمة على عدّة سمات فرعية أو لوحات ألوان (مثل السمات العشر)، فطبّق أنسب سمة فورًا كافتراضي على كامل النص المرفق، وأدرج **شريط تبديل سمات تفاعلي (Interactive Theme Switcher)** أنيق أعلى الصفحة يحتوي أزرارًا بجميع تلك السمات الفرعية بحيث يبدّل المستخدم بين ألوانها وخطوطها وهويتها البصرية حيًّا بنقرة واحدة فوق المحتوى نفسه!\n"
+            "4. يُسمح باستخدام Google Fonts (`Almarai` و`Amiri` أو ما يناسب السمة)، ويُمنع منعًا باتًا استيراد أي `<script src=\"http...\">` خارجي أو استخدام `eval(` أو `document.cookie` أو `window.parent`.\n"
+        )
+    elif out_mode == "interactive_html":
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ داخل «المغني»:\n"
+            "- طبّق السمة فورًا على كامل النص المرفق وأخرج HTML نظيفًا جاهزًا للعرض داخل القالب دون توقف لطرح أسئلة اختيار على المستخدم.\n"
+        )
+    else:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ داخل «المغني»:\n"
+            "- طبّق توجيهات السمة فورًا على النص المرفق بلغة عربية واضحة ومنظمة دون التوقف لسؤال المستخدم عن ملفات محلية غير موجودة.\n"
+        )
+
+    return f"{role_line}{exec_contract}\n{combined}"
+
+
 def _strip_code_fences(text: str) -> str:
     s = (text or "").strip()
     m = re.match(r"^```(?:html|htm|markdown|md)?\s*\n(.*?)\n```\s*$", s, flags=re.DOTALL | re.IGNORECASE)
     if m:
         return m.group(1).strip()
+    # إذا أحاط النموذج صفحة HTML كاملة داخل سياج كود وسط مقدمة نصية قصيرة
+    m_doc = re.search(r"```(?:html|htm)\s*\n(\s*(?:<!doctype\s+html|<html\b)[\s\S]*?</html>)\s*```", s, flags=re.IGNORECASE)
+    if m_doc:
+        return m_doc.group(1).strip()
+    m_raw_doc = re.search(r"((?:<!doctype\s+html|<html\b)[\s\S]*?</html>)", s, flags=re.IGNORECASE)
+    if m_raw_doc:
+        return m_raw_doc.group(1).strip()
+    return s
+
+
+def _md_inline(text: str) -> str:
+    s = html.escape(text)
+    s = re.sub(r"`([^`]+)`", r"<code>\1</code>", s)
+    s = re.sub(r"\*\*([^\*]+)\*\*", r"<strong>\1</strong>", s)
+    s = re.sub(r"\*([^\*]+)\*", r"<em>\1</em>", s)
     return s
 
 
 def _light_md_to_html(text: str) -> str:
-    """تحويل خفيف لعناوين وفقرات Markdown فقط إذا لم يرجع النموذج HTML، مع الإبقاء على الوسوم التفاعلية."""
+    """تحويل Markdown (عناوين، جداول، قوائم، اقتباسات، خطوط، تنسيق مضمّن) إلى HTML نظيف عند عدم إرجاع HTML صريح."""
     s = (text or "").strip()
     if not s:
         return ""
     if re.search(r"<(h[1-4]|p|div|section|ul|ol|table)\b", s, flags=re.IGNORECASE):
         return s
-    blocks = []
-    for chunk in re.split(r"\n\s*\n", s):
-        c = chunk.strip()
-        if not c:
+
+    lines = s.splitlines()
+    blocks: List[str] = []
+    i = 0
+    n = len(lines)
+    while i < n:
+        ln = lines[i].strip()
+        if not ln:
+            i += 1
             continue
-        if c.startswith("### "):
-            blocks.append(f"<h3>{c[4:].strip()}</h3>")
-        elif c.startswith("## "):
-            blocks.append(f"<h2>{c[3:].strip()}</h2>")
-        elif c.startswith("# "):
-            blocks.append(f"<h2>{c[2:].strip()}</h2>")
-        else:
-            blocks.append(f"<p>{c.replace(chr(10), '<br>')}</p>")
+        if re.match(r"^[-*_]{3,}$", ln):
+            blocks.append("<hr>")
+            i += 1
+            continue
+        # جدول Markdown
+        if "|" in ln and i + 1 < n and re.match(r"^\|?[\s:\-|\+]+\|?$", lines[i + 1].strip()):
+            header_cells = [c.strip() for c in ln.strip("|").split("|")]
+            i += 2
+            rows_html: List[str] = []
+            while i < n and "|" in lines[i] and lines[i].strip():
+                rcells = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                rows_html.append("<tr>" + "".join(f"<td>{_md_inline(c)}</td>" for c in rcells) + "</tr>")
+                i += 1
+            thead = "<thead><tr>" + "".join(f"<th>{_md_inline(c)}</th>" for c in header_cells) + "</tr></thead>"
+            blocks.append(f"<table>{thead}<tbody>{''.join(rows_html)}</tbody></table>")
+            continue
+        # عناوين
+        m_h = re.match(r"^(#{1,4})\s+(.+)$", ln)
+        if m_h:
+            lvl = min(4, max(2, len(m_h.group(1))))
+            blocks.append(f"<h{lvl}>{_md_inline(m_h.group(2).strip())}</h{lvl}>")
+            i += 1
+            continue
+        # قائمة نقطية
+        if re.match(r"^[-*•]\s+", ln):
+            items_html: List[str] = []
+            while i < n and re.match(r"^[-*•]\s+", lines[i].strip()):
+                items_html.append(f"<li>{_md_inline(re.sub(r'^[-*•]\s+', '', lines[i].strip()))}</li>")
+                i += 1
+            blocks.append("<ul>" + "".join(items_html) + "</ul>")
+            continue
+        # قائمة مرقمة
+        if re.match(r"^\d+[.)]\s+", ln):
+            items_html = []
+            while i < n and re.match(r"^\d+[.)]\s+", lines[i].strip()):
+                items_html.append(f"<li>{_md_inline(re.sub(r'^\d+[.)]\s+', '', lines[i].strip()))}</li>")
+                i += 1
+            blocks.append("<ol>" + "".join(items_html) + "</ol>")
+            continue
+        # اقتباس
+        if ln.startswith(">"):
+            q_lines: List[str] = []
+            while i < n and lines[i].strip().startswith(">"):
+                q_lines.append(_md_inline(lines[i].strip().lstrip(">").strip()))
+                i += 1
+            blocks.append("<blockquote>" + "<br>".join(q_lines) + "</blockquote>")
+            continue
+        # فقرة عادية
+        p_lines: List[str] = [ln]
+        i += 1
+        while i < n and lines[i].strip() and not re.match(r"^(#{1,4}\s+|[-*•]\s+|\d+[.)]\s+|[-*_]{3,}$|>)", lines[i].strip()):
+            if "|" in lines[i] and i + 1 < n and re.match(r"^\|?[\s:\-|\+]+\|?$", lines[i + 1].strip()):
+                break
+            p_lines.append(lines[i].strip())
+            i += 1
+        blocks.append("<p>" + "<br>".join(_md_inline(x) for x in p_lines) + "</p>")
     return "\n".join(blocks)
 
 
@@ -1864,7 +2126,18 @@ def render_sima_html(
     if re.search(r"^\s*(?:<!doctype\s+html|<html\b)", cleaned, flags=re.IGNORECASE):
         return cleaned
     body_html = _light_md_to_html(cleaned)
-    tpl = str(sima.get("template_html") or "").strip() or SCHOLARLY_INTERACTIVE_TEMPLATE
+    custom_tpl = str(sima.get("template_html") or "").strip()
+    if custom_tpl:
+        tpl = custom_tpl
+    elif (
+        str(sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
+        or 'class="verse"' in body_html
+        or "class='verse'" in body_html
+        or 'class="lex"' in body_html
+    ):
+        tpl = SCHOLARLY_INTERACTIVE_TEMPLATE
+    else:
+        tpl = UNIVERSAL_SIMA_TEMPLATE
     safe_title = html.escape(str(title or sima.get("name") or "مخرج المغني التفاعلي").strip())
     safe_sub = html.escape(str(subtitle or sima.get("description") or "").strip())
     safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())

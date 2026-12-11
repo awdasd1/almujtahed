@@ -36133,12 +36133,8 @@ def _apply_active_simat_to_existing_reply_sync(
     # استخلاص عنوان مختصر من البحث السابق إن وُجد
     first_heading = re.search(r"^(?:#{1,3}\s+)(.+)$", prior_reply.strip(), flags=re.MULTILINE)
     doc_title = (first_heading.group(1).strip() if first_heading else primary_sima.get("name", "مخرج المغني التفاعلي"))[:140]
-    combined_instructions = "\n\n".join(
-        f"### {s.get('name', '')}\n{str(s.get('instructions') or '').strip()}" for s in picked_simat
-    )
-    sys_prompt = (
-        f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لإعادة ترتيب وإخراج البحث السابق نفسه بدقة وأمانة علمية كاملة، "
-        f"دون حذف فوائده أو إحالاته أو شواهده ودون إجراء بحث جديد من الصفر.\n\n{combined_instructions}"
+    sys_prompt = simat_engine.build_sima_execution_system_prompt(
+        primary_sima, picked_simat=picked_simat, is_preview=False
     )
     user_payload = (
         f"العنوان: {doc_title}\n"
@@ -43066,13 +43062,22 @@ def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str
     instr = str(draft.get("instructions") or "").strip()
     if not (_text_needs_ar_translation(name) or _text_needs_ar_translation(desc) or _text_needs_ar_translation(instr[:1200])):
         return draft
-    cache_key = "draft::" + hashlib.sha1((name + "|" + desc + "|" + instr[:3000]).encode("utf-8")).hexdigest()[:16]
+    bundled_marker = "\n\n---\n## المراجع والسمات الفرعية المرفقة في مجلد المهارة"
+    bundled_tail = ""
+    main_instr = instr
+    if bundled_marker in instr:
+        idx = instr.index(bundled_marker)
+        main_instr = instr[:idx].strip()
+        bundled_tail = instr[idx:]
+
+    cache_key = "draft::" + hashlib.sha1((name + "|" + desc + "|" + main_instr[:3000]).encode("utf-8")).hexdigest()[:16]
     cached = simat_github_ar_cache.get(cache_key)
     if isinstance(cached, dict) and cached.get("instructions"):
         out = dict(draft)
         out["name"] = cached.get("name") or name
         out["description"] = cached.get("description") or desc
-        out["instructions"] = cached["instructions"]
+        cached_instr = str(cached["instructions"])
+        out["instructions"] = cached_instr if (not bundled_tail or bundled_marker in cached_instr) else (cached_instr.rstrip() + bundled_tail)
         out["translated"] = True
         return out
 
@@ -43083,7 +43088,7 @@ def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str
         "أعد كائن JSON صالحًا فقط بالمفاتيح: {\"name\":\"...\",\"description\":\"...\",\"instructions\":\"...\"}."
     )
     user_payload = json.dumps(
-        {"name": name, "description": desc, "instructions": instr[:10000]},
+        {"name": name, "description": desc, "instructions": main_instr[:10000]},
         ensure_ascii=False,
     )
     try:
@@ -43097,12 +43102,13 @@ def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str
                     out["name"] = str(tr["name"]).strip()[:120]
                 if str(tr.get("description") or "").strip():
                     out["description"] = str(tr["description"]).strip()[:400]
-                out["instructions"] = str(tr["instructions"]).strip()
+                tr_main = str(tr["instructions"]).strip()
+                out["instructions"] = tr_main + bundled_tail
                 out["translated"] = True
                 simat_github_ar_cache[cache_key] = {
                     "name": out["name"],
                     "description": out["description"],
-                    "instructions": out["instructions"],
+                    "instructions": tr_main,
                 }
                 _save_simat_github_ar_cache()
                 return out
@@ -43238,7 +43244,7 @@ def _hydrate_sima_html_images_sync(
 
 @app.post("/api/simat/preview-demo")
 async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...)):
-    """معاينة فورية لأي سمة (تُظهر القالب التفاعلي الحقيقي، وتولّد صورة الخلفية تلقائيًا إن احتوت السمة توجيه صور AI)."""
+    """معاينة فورية لأي سمة (تُظهر القالب التفاعلي الحقيقي، وإذا خلت من demo_sample تُطبّق السمة حيًا على نص تجريبي)."""
     import simat_engine
     owner_id = current_owner_id(request)
     data = dict(payload or {})
@@ -43249,9 +43255,33 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
         raise HTTPException(status_code=404, detail="السمة غير موجودة")
     key = owner_openrouter_key(request, data.get("api_key"))
     image_model = data.get("image_model")
+    preview_model = normalize_model_id(str(data.get("model") or "google/gemini-3.8-flash"))
 
     def _build_demo():
         sample = str(data.get("custom_html") or target.get("demo_sample") or "").strip()
+        if not sample and key and str(target.get("instructions") or "").strip():
+            try:
+                sys_p = simat_engine.build_sima_execution_system_prompt(target, is_preview=True)
+                live_out = call_openrouter_raw(
+                    model_id=preview_model,
+                    messages=[
+                        {"role": "system", "content": sys_p},
+                        {
+                            "role": "user",
+                            "content": "طبّق هذه السمة فعليًا على النص التجريبي التالي لإنتاج معاينة حية كاملة للسمة:\n\n"
+                            + simat_engine.SIMA_PREVIEW_SAMPLE_TEXT,
+                        },
+                    ],
+                    api_key=key,
+                    temperature=0.25,
+                    max_tokens=8000,
+                    timeout=90,
+                    thinking_level="low",
+                )
+                if (live_out or "").strip():
+                    sample = live_out.strip()
+            except Exception as exc:
+                print(f"⚠️ [Simat Live Demo] تعذرت المعاينة الحية: {str(exc)[:180]}", flush=True)
         if not sample:
             sample = f"<h2>{html.escape(target.get('name', 'معاينة السمة'))}</h2><p>{html.escape(target.get('description', ''))}</p><div class='benefit-box'>هذه السمة جاهزة للتطبيق بالذكاء الاصطناعي على أي بحث أو نص من المحادثة.</div>"
         rendered = simat_engine.render_sima_html(
@@ -43283,10 +43313,35 @@ def _write_sima_draft_preview(
     draft: Dict[str, Any],
     api_key: str = "",
     image_model: Optional[str] = None,
+    preview_model: str = "",
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع توليد الصور التلقائي إن وُجدت توجيهاتها)."""
+    """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع تطبيق السمة فعليًا على نص تجريبي إن خلت من demo_sample)."""
     import simat_engine
     sample = str(draft.get("demo_sample") or "").strip()
+    if not sample and api_key and str(draft.get("instructions") or "").strip():
+        try:
+            chosen_model = normalize_model_id(preview_model or "google/gemini-3.8-flash")
+            sys_p = simat_engine.build_sima_execution_system_prompt(draft, is_preview=True)
+            live_out = call_openrouter_raw(
+                model_id=chosen_model,
+                messages=[
+                    {"role": "system", "content": sys_p},
+                    {
+                        "role": "user",
+                        "content": "طبّق هذه السمة فعليًا على النص التجريبي التالي لإنتاج معاينة حية كاملة تُظهر شكل السمة وتفاعلها الحقيقي:\n\n"
+                        + simat_engine.SIMA_PREVIEW_SAMPLE_TEXT,
+                    },
+                ],
+                api_key=api_key,
+                temperature=0.25,
+                max_tokens=8000,
+                timeout=90,
+                thinking_level="low",
+            )
+            if (live_out or "").strip():
+                sample = live_out.strip()
+        except Exception as exc:
+            print(f"⚠️ [Simat Draft Live Preview] تعذرت المعاينة الحية: {str(exc)[:180]}", flush=True)
     if not sample:
         mode = str(draft.get("output_mode") or "interactive_html")
         if mode == "prompt_guide":
@@ -43335,7 +43390,8 @@ async def preview_sima_draft_endpoint(request: Request, payload: Any = Body(...)
         )
     key = owner_openrouter_key(request, data.get("api_key"))
     image_model = data.get("image_model")
-    html_url, gen_imgs = await asyncio.to_thread(_write_sima_draft_preview, owner_id, draft, key, image_model)
+    preview_model = str(data.get("model") or "").strip()
+    html_url, gen_imgs = await asyncio.to_thread(_write_sima_draft_preview, owner_id, draft, key, image_model, preview_model)
     return {
         "ok": True,
         "html_url": html_url,
@@ -43434,10 +43490,7 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
     started = time.time()
 
     def _run_apply():
-        sys_prompt = (
-            f"أنت تنفّذ سمة المغني «{target.get('name', '')}» بدقة وإتقان عربي رفيع.\n\n"
-            f"{str(target.get('instructions') or '').strip()}"
-        )
+        sys_prompt = simat_engine.build_sima_execution_system_prompt(target, is_preview=False)
         user_msg = (
             f"العنوان المقترح: {title or 'إخراج تفاعلي من المغني'}\n"
             + (f"ملاحظة إضافية من الباحث: {extra_note}\n" if extra_note else "")

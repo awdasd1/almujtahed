@@ -104,7 +104,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.3", index_html)
+        self.assertIn("simat.js?v=1.16.4", index_html)
         self.assertIn("chat.js?v=1.16.0", index_html)
         self.assertIn("claude_theme.css?v=1.16.1", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
@@ -428,6 +428,75 @@ tags: [عروض, شعر, HTML]
         self.assertEqual(parsed["draft"]["name"], "سير العلماء التفاعلية")
         self.assertNotIn("```json", parsed["draft"]["instructions"])
         self.assertIn("اعرض سيرة العالم", parsed["draft"]["instructions"])
+
+    def test_universal_template_md_tables_live_preview_and_bundled_docs(self):
+        import json
+        from unittest import mock
+
+        # 1) سمة مستوردة بلا قالب خاص تستخدم القالب العام UNIVERSAL_SIMA_TEMPLATE (بلا تقطيعات شعرية!)
+        imported_sima = {
+            "id": "theme-factory",
+            "name": "مصنع السمات",
+            "description": "تنسيق المواد بعشر سمات",
+            "output_mode": "interactive_html",
+            "instructions": "## السمات المتاحة\n1. أعماق المحيط\n2. شارع الغروب",
+        }
+        md_content = "### معرض السمات\n\n| الرقم | السمة |\n| :--- | :--- |\n| **1** | **أعماق المحيط** |\n\n---\n\n- نقطة أولى\n- نقطة ثانية"
+        rendered = simat_engine.render_sima_html(imported_sima, md_content, title="تجربة")
+        self.assertNotIn("فتح كل التقطيعات", rendered)
+        self.assertNotIn("بيت مقطّع عروضيًا", rendered)
+        self.assertIn("<table>", rendered)
+        self.assertIn("<strong>أعماق المحيط</strong>", rendered)
+        self.assertIn("<ul><li>نقطة أولى</li>", rendered)
+        self.assertIn("<hr>", rendered)
+
+        # 2) استخراج صفحة HTML كاملة حتى لو سبقها سطر تمهيدي وسياج كود
+        fenced_html = "إليك الصفحة:\n```html\n<!DOCTYPE html><html lang='ar' dir='rtl'><body><h1>مخرج مخصص</h1></body></html>\n```"
+        rendered_full = simat_engine.render_sima_html(imported_sima, fenced_html)
+        self.assertTrue(rendered_full.startswith("<!DOCTYPE html>"))
+        self.assertIn("<h1>مخرج مخصص</h1>", rendered_full)
+
+        # 3) توجيه التنفيذ الفوري يأمر بشريط تبديل سمات تفاعلي ويمنع التوقف لسؤال المستخدم
+        exec_prompt = simat_engine.build_sima_execution_system_prompt(imported_sima, is_preview=True)
+        self.assertIn("<!DOCTYPE html>", exec_prompt)
+        self.assertIn("Interactive Theme Switcher", exec_prompt)
+
+        # 4) معاينة قبل الحفظ تشغّل النموذج حيًا على النص التجريبي بدل عرض الوصف فقط
+        fake_live_html = "<!DOCTYPE html><html lang='ar' dir='rtl'><body><nav>أعماق المحيط | شارع الغروب</nav><main><h1>فضل طلب العلم</h1></main></body></html>"
+        with mock.patch.object(server, "call_openrouter_raw", return_value=fake_live_html) as m_call:
+            url, _imgs = server._write_sima_draft_preview("admin", imported_sima, api_key="sk-test", preview_model="google/gemini-3.8-flash")
+        self.assertEqual(m_call.call_count, 1)
+        self.assertTrue(url.startswith("/uploads/admin/simat/draft_"))
+        written_path = server.UPLOADS_BUCKET_DIR / url.replace("/uploads/", "")
+        written_html = written_path.read_text(encoding="utf-8")
+        self.assertIn("فضل طلب العلم", written_html)
+        self.assertNotIn("فتح كل التقطيعات", written_html)
+
+        # 5) دمج المراجع الفرعية themes/*.md المرفقة داخل مجلد المهارة على GitHub
+        tree_resp = json.dumps({
+            "tree": [
+                {"path": "skills/theme-factory/SKILL.md", "type": "blob"},
+                {"path": "skills/theme-factory/themes/ocean-depths.md", "type": "blob"},
+                {"path": "skills/theme-factory/themes/sunset-boulevard.md", "type": "blob"},
+            ]
+        })
+
+        def fake_get(u, timeout=8, accept=""):
+            if "git/trees" in u:
+                return tree_resp
+            if "ocean-depths.md" in u:
+                return "# Ocean Depths\nPrimary: #1a2332"
+            if "sunset-boulevard.md" in u:
+                return "# Sunset Boulevard\nPrimary: #c85a32"
+            raise RuntimeError("404")
+
+        with mock.patch.object(simat_engine, "_http_get_text", side_effect=fake_get):
+            bundled, names = simat_engine._fetch_github_skill_bundled_docs(
+                "https://raw.githubusercontent.com/anthropics/skills/main/skills/theme-factory/SKILL.md"
+            )
+        self.assertEqual(names, ["themes/ocean-depths.md", "themes/sunset-boulevard.md"])
+        self.assertIn("#1a2332", bundled)
+        self.assertIn("#c85a32", bundled)
 
 
 if __name__ == "__main__":
