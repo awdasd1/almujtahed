@@ -2675,6 +2675,9 @@ function renderSessionMessages(sessionId, options) {
         <button type="button" class="btn-msg-export" onclick="openMotionGraphicsModal(${idx}, this)" title="تحويل هذه الإجابة إلى موشن جرافيك تعليمي متحرك بالعربية (خرائط قرار ومشاهد متتابعة) مع صوت عربي وتصدير MP4">
           🎬 موشن جرافيك
         </button>
+        <button type="button" class="btn-msg-export" onclick="openApplySimaToChatModal(${idx})" title="تطبيق سمة من سمات المغني (مثل الإخراج البحثي التفاعلي HTML مع تقطيع العروض ومعاني الكلمات عند النقر)">
+          ✨ تطبيق سمة
+        </button>
         <button type="button" class="btn-msg-export" onclick="copyChatMessageText(${idx})" title="نسخ نص الإجابة كاملاً">
           📋 نسخ
         </button>
@@ -2778,6 +2781,7 @@ function renderSessionMessages(sessionId, options) {
           ${podcastHtml}
           ${presentationHtml}
           ${motionGraphicsHtml}
+          ${typeof renderSimaArtifactCard === 'function' ? renderSimaArtifactCard(msg, idx) : ''}
           ${typeof smartTreesHtml === 'function' ? smartTreesHtml(msg, idx) : ''}
           ${typeof treeImagesHtml === 'function' ? treeImagesHtml(msg, idx) : ''}
           ${actionsBar}
@@ -4687,6 +4691,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
         tools_manager: chatResearchOption('tools'),
         harsh_referee: chatResearchOption('harsh_referee'),
         agent_dispatch_mode: window.chatAgentDispatchMode || 'parallel',
+        active_simat: (typeof getActiveChatSimatIds === 'function') ? getActiveChatSimatIds() : [],
         attachments: (attachments || []).map(a => ({
           filename: a.name,
           safe_filename: a.safeName,

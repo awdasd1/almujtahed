@@ -417,6 +417,14 @@ function switchMainTab(tabName) {
     if (typeof initToolsTab === 'function') {
       initToolsTab();
     }
+  } else if (tabName === 'simat') {
+    const pane = document.getElementById('paneSimat');
+    if (pane) pane.classList.add('active');
+    const btn = document.getElementById('tabNavSimat');
+    if (btn) btn.classList.add('active');
+    if (typeof initSimatTab === 'function') {
+      initSimatTab();
+    }
   } else if (tabName === 'providers') {
     document.getElementById('paneProviders').classList.add('active');
     document.getElementById('tabNavProviders').classList.add('active');

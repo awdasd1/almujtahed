@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.89">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.15.96">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.95 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.15.96 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -107,6 +107,11 @@
             <button class="nav-tab-btn" id="tabNavTools" onclick="switchMainTab('tools')">
                 <i data-lucide="wrench" class="icon" aria-hidden="true"></i>
                 <span>الأدوات</span>
+            </button>
+
+            <button class="nav-tab-btn" id="tabNavSimat" onclick="switchMainTab('simat')">
+                <i data-lucide="sparkles" class="icon" aria-hidden="true"></i>
+                <span>سمات</span>
             </button>
 
             <button class="nav-tab-btn" id="tabNavProviders" onclick="switchMainTab('providers')">
@@ -649,6 +654,17 @@
                                             <line x1="12" y1="19" x2="12" y2="22" />
                                         </svg>
                                     </button>
+
+                                    <!-- منتقي «سمات» المغني (Progressive Disclosure) -->
+                                    <div class="chat-simat-picker-wrap" id="chatSimatPickerWrap">
+                                        <button type="button" class="chat-simat-trigger" id="chatSimatDropdownBtn" onclick="toggleChatSimatDropdown(event)" title="تفعيل سمة أو أكثر من سمات المغني لهذا الطلب">
+                                            <span>✨</span>
+                                            <span id="chatSimatBtnLabel">سمات</span>
+                                        </button>
+                                        <div class="chat-simat-menu" id="chatSimatDropdownMenu" hidden>
+                                            <div id="chatSimatDropdownList"></div>
+                                        </div>
+                                    </div>
 
                                     <!-- فاصل عمودي أنيق -->
                                     <span class="chat-input-divider"></span>
@@ -3924,7 +3940,199 @@
             </div>
         </section>
 
+        <!-- =======================================================================
+             تبويب «✨ سمات» (Simat — نظام المهارات المعياري المتوافق مع SKILL.md)
+             ======================================================================= -->
+        <section class="tab-pane" id="paneSimat">
+            <div class="simat-container">
+                <div class="tools-header">
+                    <div class="tools-header-info">
+                        <h2>
+                            <span class="tools-header-icon">✨</span>
+                            سمات المغني (Simat — Agent Skills)
+                            <span id="simatTotalCount" style="font-size:12.5px;font-weight:700;padding:3px 10px;border-radius:999px;background:var(--accent-subtle);color:var(--accent-clay);margin-right:8px;"></span>
+                        </h2>
+                        <p class="tools-header-desc">
+                            حِزم مهارات ذكية متوافقة مع معيار <code>SKILL.md</code> (Claude Desktop وCursor): إخراج بحثي تفاعلي HTML ملون، تقطيع عروضي للشعر، معاني الكلمات عند النقر، أطلس المقارنة الفقهية، واستيراد المهارات الجاهزة من GitHub مع فحص أمني تلقائي.
+                        </p>
+                    </div>
+                    <div class="tools-header-actions" style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+                        <button type="button" class="btn-secondary-action" onclick="openSimatGithubModal()" title="البحث عن مهارات Claude/Cursor على GitHub واستيرادها بضغطة زر">
+                            <span>استيراد من GitHub 🐙</span>
+                        </button>
+                        <label class="btn-secondary-action native-file-btn" title="استيراد ملف SKILL.md أو حزمة JSON محلية">
+                            <span>استيراد SKILL.md 📥</span>
+                            <input type="file" id="importSimaFileInput" class="native-file-input" accept=".md,.markdown,.json,text/markdown,application/json" onchange="handleImportSimaFile(event)">
+                        </label>
+                        <button type="button" class="btn-primary-gradient" onclick="openSimaEditorModal()" style="padding:10px 18px;font-size:14px;">
+                            <span>إنشاء سمة جديدة ➕</span>
+                        </button>
+                    </div>
+                </div>
+
+                <div class="simat-filter-bar" id="simatFilterBar">
+                    <div class="simat-filter-pills">
+                        <button type="button" class="simat-filter-pill active" data-cat="all" onclick="filterSimat('all', this)">الكل</button>
+                        <button type="button" class="simat-filter-pill" data-cat="interactive_html" onclick="filterSimat('interactive_html', this)">🎨 إخراج تفاعلي HTML</button>
+                        <button type="button" class="simat-filter-pill" data-cat="prosody" onclick="filterSimat('prosody', this)">🎵 عروض وأدب</button>
+                        <button type="button" class="simat-filter-pill" data-cat="research" onclick="filterSimat('research', this)">⚖️ بحث وتأصيل</button>
+                        <button type="button" class="simat-filter-pill" data-cat="study" onclick="filterSimat('study', this)">🎓 مراجعة وتعليم</button>
+                        <button type="button" class="simat-filter-pill" data-cat="custom" onclick="filterSimat('custom', this)">🐙 مستوردة / مخصّصة</button>
+                    </div>
+                    <input type="search" id="simatSearchBox" class="form-input" placeholder="ابحث في السمات بالاسم أو الوسم..." oninput="renderSimatGrid()" style="max-width:260px;padding:7px 12px;font-size:13px;">
+                </div>
+
+                <div class="simat-cards-grid" id="simatCardsGrid"></div>
+            </div>
+        </section>
+
     </main>
+
+    <!-- نوافذ نظام «سمات» -->
+    <div class="modal-overlay" id="simaEditorModal" hidden>
+        <div class="modal-window" style="max-width:780px;max-height:90vh;overflow-y:auto;">
+            <div class="modal-header">
+                <div class="modal-title" id="simaEditorTitle">✨ إنشاء سمة جديدة</div>
+                <button type="button" class="btn-icon" onclick="closeSimaEditorModal()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;padding:18px 22px;">
+                <div style="display:grid;grid-template-columns:1fr 84px 180px 180px;gap:10px;">
+                    <div>
+                        <label class="form-label">اسم السمة</label>
+                        <input id="simaEdName" class="form-input" placeholder="مثال: إخراج بحثي تفاعلي بالعروض والمعاني">
+                    </div>
+                    <div>
+                        <label class="form-label">الأيقونة</label>
+                        <input id="simaEdIcon" class="form-input" value="✨" style="text-align:center;">
+                    </div>
+                    <div>
+                        <label class="form-label">التصنيف</label>
+                        <select id="simaEdCategory" class="form-input">
+                            <option value="interactive_html">إخراج تفاعلي HTML</option>
+                            <option value="prosody">عروض وأدب</option>
+                            <option value="research">بحث وتأصيل</option>
+                            <option value="study">مراجعة وتعليم</option>
+                            <option value="imported">مستوردة من GitHub</option>
+                            <option value="custom">مخصّصة</option>
+                        </select>
+                    </div>
+                    <div>
+                        <label class="form-label">نمط الإخراج</label>
+                        <select id="simaEdMode" class="form-input">
+                            <option value="interactive_html">صفحة HTML تفاعلية</option>
+                            <option value="prompt_guide">توجيه منهجي للنموذج</option>
+                        </select>
+                    </div>
+                </div>
+                <div style="display:grid;grid-template-columns:1fr 220px;gap:10px;">
+                    <div>
+                        <label class="form-label">وصف مختصر (يُستخدم أيضًا في الكشف التدريجي للسمات)</label>
+                        <input id="simaEdDesc" class="form-input" placeholder="متى تُستخدم هذه السمة وما الذي تُنتجه؟">
+                    </div>
+                    <div>
+                        <label class="form-label">الوسوم (مفصولة بفاصلة)</label>
+                        <input id="simaEdTags" class="form-input" placeholder="HTML، عروض، معاني">
+                    </div>
+                </div>
+                <div>
+                    <label class="form-label">تعليمات السمة (محتوى SKILL.md المنهجي)</label>
+                    <textarea id="simaEdInstructions" class="form-textarea" rows="8" placeholder="اكتب هنا القواعد الدقيقة والوسوم التي يلتزم بها النموذج عند تشغيل هذه السمة..."></textarea>
+                </div>
+                <details>
+                    <summary style="cursor:pointer;font-weight:700;font-size:13px;color:var(--accent-clay);">قالب HTML المرفق (اختياري — يُستخدم القالب التفاعلي القياسي للمغني إن تُرك فارغًا)</summary>
+                    <textarea id="simaEdTemplate" class="form-textarea" rows="6" style="margin-top:8px;direction:ltr;font-family:monospace;font-size:12px;" placeholder="<!DOCTYPE html> ... {{TITLE}} ... {{CONTENT}} ..."></textarea>
+                    <input id="simaEdSourceUrl" class="form-input" style="margin-top:8px;" placeholder="رابط المصدر على GitHub (اختياري)">
+                </details>
+                <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+                    <button type="button" class="btn-secondary-action" onclick="closeSimaEditorModal()">إلغاء</button>
+                    <button type="button" class="btn-primary-gradient" onclick="saveSimaFromEditor()">حفظ السمة ✨</button>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="simaGithubModal" hidden>
+        <div class="modal-window" style="max-width:780px;max-height:88vh;overflow-y:auto;">
+            <div class="modal-header">
+                <div class="modal-title">🐙 استيراد والبحث عن مهارات Claude / Cursor من GitHub</div>
+                <button type="button" class="btn-icon" onclick="closeSimatGithubModal()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;padding:18px 22px;">
+                <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                    <input id="simaGithubUrlInput" class="form-input" style="flex:1;direction:ltr;" placeholder="https://github.com/anthropics/skills/tree/main/skills/frontend-design">
+                    <button type="button" class="btn-primary-gradient" onclick="importSimaFromGithubUrl()">جلب وفحص أمني 📥</button>
+                </div>
+                <div id="simaGithubStatus" style="font-size:13px;"></div>
+                <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px dashed var(--border-subtle);padding-top:12px;">
+                    <input id="simaGithubSearchInput" class="form-input" style="flex:1;" placeholder="ابحث في GitHub عن مهارات SKILL.md (مثال: frontend, html, diagram, writing)..." onkeydown="if(event.key==='Enter')searchSimatOnGithub()">
+                    <button type="button" class="btn-secondary-action" onclick="searchSimatOnGithub()">🔍 بحث في GitHub</button>
+                </div>
+                <div id="simaGithubResultsBox" style="max-height:46vh;overflow-y:auto;"></div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="simaViewerModal" hidden>
+        <div class="modal-window" style="max-width:94vw;width:1180px;height:90vh;display:flex;flex-direction:column;">
+            <div class="modal-header">
+                <div class="modal-title" id="simaViewerTitle">✨ عارض سمات المغني التفاعلي</div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                    <a id="simaViewerFullLink" class="btn-secondary-action sima-btn-sm" href="#" target="_blank" rel="noopener">🔍 تبويب مستقل</a>
+                    <a id="simaViewerDownloadLink" class="btn-primary-gradient sima-btn-sm" href="#" download="sima-almoghni.html">⬇️ حفظ HTML بلا إنترنت</a>
+                    <button type="button" class="btn-icon" onclick="closeSimaArtifactViewer()" title="إغلاق">✕</button>
+                </div>
+            </div>
+            <iframe id="simaViewerFrame" sandbox="allow-scripts allow-same-origin allow-modals" style="flex:1;width:100%;border:0;background:#fff;"></iframe>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="simaPlaygroundModal" hidden>
+        <div class="modal-window" style="max-width:920px;max-height:92vh;overflow-y:auto;">
+            <div class="modal-header">
+                <div class="modal-title" id="simaPgTitle">▶ تجربة السمة على نصي</div>
+                <button type="button" class="btn-icon" onclick="closeSimaPlayground()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;padding:18px 22px;">
+                <input id="simaPgDocTitle" class="form-input" placeholder="عنوان الصفحة الناتجة (اختياري)">
+                <textarea id="simaPgText" class="form-textarea" rows="6" placeholder="الصق هنا فقرة من بحثك، أو قصيدة للتقطيع العروضي، أو نصًا تراثيًا لشرح غريبه..."></textarea>
+                <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <span id="simaPgStatus" style="font-size:13px;color:var(--text-muted);"></span>
+                    <button type="button" class="btn-primary-gradient" onclick="runSimaPlayground()">✨ توليد الصفحة التفاعلية الآن</button>
+                </div>
+                <div id="simaPgResultWrap" hidden style="border:1px solid var(--border-subtle);border-radius:12px;overflow:hidden;">
+                    <div style="display:flex;gap:8px;justify-content:flex-end;padding:8px 12px;background:var(--bg-surface);border-bottom:1px solid var(--border-subtle);">
+                        <a id="simaPgFullLink" class="btn-secondary-action sima-btn-sm" href="#" target="_blank" rel="noopener">🔍 فتح في تبويب</a>
+                        <a id="simaPgDlLink" class="btn-primary-gradient sima-btn-sm" href="#" download="sima-output.html">⬇️ حفظ HTML</a>
+                    </div>
+                    <iframe id="simaPgFrame" sandbox="allow-scripts allow-same-origin allow-modals" style="width:100%;height:500px;border:0;background:#fff;"></iframe>
+                </div>
+            </div>
+        </div>
+    </div>
+
+    <div class="modal-overlay" id="applySimaChatModal" hidden>
+        <div class="modal-window" style="max-width:540px;">
+            <div class="modal-header">
+                <div class="modal-title">✨ تطبيق سمة على هذه الإجابة / البحث</div>
+                <button type="button" class="btn-icon" onclick="closeApplySimaToChatModal()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:12px;padding:18px 22px;">
+                <div>
+                    <label class="form-label">اختر السمة</label>
+                    <select id="applySimaSelect" class="form-input"></select>
+                </div>
+                <div>
+                    <label class="form-label">ملاحظة إضافية للسمة (اختياري)</label>
+                    <input id="applySimaNote" class="form-input" placeholder="مثال: ركّز على تقطيع جميع الأبيات وشرح كل ألفاظ الغريب">
+                </div>
+                <div id="applySimaStatus" style="font-size:13px;color:var(--text-muted);"></div>
+                <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+                    <button type="button" class="btn-secondary-action" onclick="closeApplySimaToChatModal()">إلغاء</button>
+                    <button type="button" id="applySimaConfirmBtn" class="btn-primary-gradient" onclick="confirmApplySimaToChat()">✨ تطبيق وإخراج تفاعلي</button>
+                </div>
+            </div>
+        </div>
+    </div>
 
       <!-- نافذة مهندس الأدوات -->
     <div class="modal-overlay" id="toolArchitectModal">
@@ -8577,20 +8785,21 @@
         </div>
     </div>
 
-    <script src="/static/js/app.js?v=1.15.81"></script>
+    <script src="/static/js/app.js?v=1.15.96"></script>
     <script src="/static/js/theme_design.js?v=1.10.983"></script>
     <script src="/static/js/search.js?v=1.15.50"></script>
     <script src="/static/js/reader.js?v=1.10.983"></script>
     <script src="/static/js/force3d.js?v=1.15.47"></script>
     <script src="/static/js/share.js?v=1.10.983"></script>
     <script src="/static/js/research_compare.js?v=1.15.44"></script>
-    <script src="/static/js/chat.js?v=1.15.78"></script>
+    <script src="/static/js/chat.js?v=1.15.96"></script>
     <script src="/static/js/documents.js?v=1.10.983"></script>
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
     <script src="/static/js/agents.js?v=1.15.54"></script>
     <script src="/static/js/providers.js?v=1.10.983"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
+    <script src="/static/js/simat.js?v=1.15.96"></script>
     <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>

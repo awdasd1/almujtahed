@@ -1,0 +1,1458 @@
+"""
+=============================================================================
+simat_engine.py — محرك «سمات» (Simat) لتطبيق المغني
+=============================================================================
+نظام المهارات المعياري المتوافق مع صيغة SKILL.md (Claude Desktop & Cursor Skills):
+- تحليل وتصدير ملفات SKILL.md / SIMA.md (YAML Frontmatter + Markdown Body)
+- فحص أمني آلي للمهارات المستوردة من GitHub أو الملفات المحلية
+- استيراد وبحث مباشر عن المهارات في GitHub (anthropics/skills، awesome-claude-skills...)
+- قوالب إخراج HTML عربية تفاعلية مستقلة (RTL) تعمل بلا إنترنت:
+  * معاني الكلمات التفاعلية عند النقر (Popover معجمي بالجذر والمعنى والمصدر)
+  * التقطيع العروضي التفاعلي لأبيات الشعر (البحر + التفعيلات + شريط الحركات والسكنات)
+  * أطلس المقارنة الفقهية التفاعلي
+  * بطاقات المذاكرة التفاعلية (Flashcards)
+- حقن تدريجي في السياق (Progressive Disclosure) للمحادثات والأبحاث.
+"""
+
+from __future__ import annotations
+
+import html
+import json
+import re
+import time
+import urllib.parse
+import urllib.request
+from datetime import datetime
+from typing import Any, Dict, List, Optional, Tuple
+
+
+# =============================================================================
+# 1) قوالب HTML التفاعلية المستقلة (RTL — تعمل بلا إنترنت 100%)
+# =============================================================================
+
+SCHOLARLY_INTERACTIVE_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-sima-theme="parchment">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — المغني</title>
+<style>
+  :root {
+    --bg: #f8f4ec;
+    --surface: #fffdf8;
+    --surface-2: #f2eadc;
+    --ink: #1e2421;
+    --muted: #5f6863;
+    --border: rgba(34, 58, 49, 0.14);
+    --accent: #0f6e56;
+    --accent-soft: rgba(15, 110, 86, 0.10);
+    --gold: #b88424;
+    --gold-soft: rgba(184, 132, 36, 0.13);
+    --ayah-bg: #eef7f2;
+    --hadith-bg: #fdf6e7;
+    --verse-bg: #f4f1fb;
+    --verse-accent: #5b3ea6;
+    --shadow: 0 12px 34px rgba(18, 34, 28, 0.08);
+    --font-size: 18px;
+  }
+  [data-sima-theme="light"] {
+    --bg: #f6f8fa;
+    --surface: #ffffff;
+    --surface-2: #eef2f6;
+    --ink: #161d24;
+    --muted: #586573;
+    --border: rgba(22, 29, 36, 0.12);
+    --ayah-bg: #edf8f3;
+    --hadith-bg: #fff8eb;
+    --verse-bg: #f4f3ff;
+  }
+  [data-sima-theme="night"] {
+    --bg: #0f1614;
+    --surface: #16211e;
+    --surface-2: #1d2c28;
+    --ink: #edf3ef;
+    --muted: #9fb0a8;
+    --border: rgba(237, 243, 239, 0.12);
+    --accent: #38c195;
+    --accent-soft: rgba(56, 193, 149, 0.16);
+    --gold: #eab955;
+    --gold-soft: rgba(234, 185, 85, 0.15);
+    --ayah-bg: rgba(56, 193, 149, 0.11);
+    --hadith-bg: rgba(234, 185, 85, 0.10);
+    --verse-bg: rgba(149, 128, 255, 0.11);
+    --verse-accent: #b8a3ff;
+    --shadow: 0 14px 36px rgba(0, 0, 0, 0.35);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: var(--bg);
+    color: var(--ink);
+    font-family: "Amiri", "Traditional Arabic", "Almarai", "Geeza Pro", system-ui, serif;
+    line-height: 1.95;
+    font-size: var(--font-size);
+    transition: background 0.25s ease, color 0.25s ease;
+  }
+  .sima-topbar {
+    position: sticky;
+    top: 0;
+    z-index: 40;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    flex-wrap: wrap;
+    padding: 10px 20px;
+    background: color-mix(in srgb, var(--surface) 92%, transparent);
+    backdrop-filter: blur(12px);
+    border-bottom: 1px solid var(--border);
+    font-family: "Almarai", "Geeza Pro", system-ui, sans-serif;
+  }
+  .sima-brand {
+    display: flex;
+    align-items: center;
+    gap: 10px;
+    font-weight: 800;
+    font-size: 14px;
+    color: var(--accent);
+  }
+  .sima-pill {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 999px;
+    background: var(--accent-soft);
+    color: var(--accent);
+    font-size: 12px;
+    font-weight: 700;
+  }
+  .sima-controls {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex-wrap: wrap;
+  }
+  .sima-btn {
+    border: 1px solid var(--border);
+    background: var(--surface);
+    color: var(--ink);
+    border-radius: 9px;
+    padding: 6px 11px;
+    font-size: 12.5px;
+    font-family: inherit;
+    font-weight: 700;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .sima-btn:hover { border-color: var(--accent); color: var(--accent); transform: translateY(-1px); }
+  .sima-btn.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .sima-search {
+    border: 1px solid var(--border);
+    background: var(--surface-2);
+    color: var(--ink);
+    border-radius: 9px;
+    padding: 6px 12px;
+    font-size: 12.5px;
+    font-family: inherit;
+    width: 170px;
+    outline: none;
+  }
+  .sima-search:focus { border-color: var(--accent); background: var(--surface); }
+
+  .sima-layout {
+    max-width: 1180px;
+    margin: 26px auto 64px;
+    padding: 0 18px;
+    display: grid;
+    grid-template-columns: 245px minmax(0, 1fr);
+    gap: 24px;
+    align-items: start;
+  }
+  @media (max-width: 900px) {
+    .sima-layout { grid-template-columns: 1fr; }
+    .sima-aside { position: static !important; }
+  }
+  .sima-aside {
+    position: sticky;
+    top: 72px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 16px;
+    padding: 16px;
+    box-shadow: var(--shadow);
+    font-family: "Almarai", "Geeza Pro", system-ui, sans-serif;
+  }
+  .sima-aside h4 {
+    margin: 0 0 10px;
+    font-size: 13.5px;
+    color: var(--accent);
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+  }
+  .sima-toc {
+    list-style: none;
+    padding: 0;
+    margin: 0 0 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    max-height: 44vh;
+    overflow-y: auto;
+  }
+  .sima-toc a {
+    display: block;
+    text-decoration: none;
+    color: var(--muted);
+    font-size: 13px;
+    padding: 5px 8px;
+    border-radius: 8px;
+    transition: all 0.15s ease;
+  }
+  .sima-toc a:hover { background: var(--accent-soft); color: var(--accent); }
+  .sima-stats {
+    display: grid;
+    grid-template-columns: repeat(2, 1fr);
+    gap: 8px;
+    border-top: 1px dashed var(--border);
+    padding-top: 12px;
+  }
+  .sima-stat {
+    background: var(--surface-2);
+    border-radius: 10px;
+    padding: 8px 10px;
+    text-align: center;
+  }
+  .sima-stat strong { display: block; font-size: 17px; color: var(--accent); }
+  .sima-stat span { font-size: 11px; color: var(--muted); }
+
+  .sima-article {
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-radius: 20px;
+    padding: 36px 40px;
+    box-shadow: var(--shadow);
+  }
+  @media (max-width: 640px) { .sima-article { padding: 22px 18px; } }
+  .sima-hero {
+    border-bottom: 2px solid var(--gold-soft);
+    padding-bottom: 20px;
+    margin-bottom: 26px;
+    position: relative;
+  }
+  .sima-hero-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 12px;
+    border-radius: 999px;
+    background: var(--gold-soft);
+    color: var(--gold);
+    font-family: "Almarai", sans-serif;
+    font-size: 12px;
+    font-weight: 800;
+    margin-bottom: 10px;
+  }
+  .sima-hero h1 {
+    margin: 0 0 8px;
+    font-size: 2em;
+    line-height: 1.4;
+    color: var(--ink);
+  }
+  .sima-hero-sub {
+    margin: 0;
+    color: var(--muted);
+    font-size: 0.88em;
+    font-family: "Almarai", sans-serif;
+  }
+  .sima-hint-bar {
+    margin-top: 14px;
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+    font-family: "Almarai", sans-serif;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .sima-hint-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    padding: 4px 10px;
+    border-radius: 8px;
+    background: var(--surface-2);
+  }
+
+  .sima-body h2 {
+    margin: 1.6em 0 0.65em;
+    font-size: 1.38em;
+    color: var(--accent);
+    border-right: 4px solid var(--gold);
+    padding-right: 12px;
+    scroll-margin-top: 84px;
+  }
+  .sima-body h3 {
+    margin: 1.3em 0 0.5em;
+    font-size: 1.15em;
+    color: var(--ink);
+    scroll-margin-top: 84px;
+  }
+  .sima-body p { margin: 0 0 1em; text-align: justify; }
+
+  /* بطاقات النصوص الشرعية والفوائد */
+  .ayah-box {
+    background: var(--ayah-bg);
+    border: 1px solid color-mix(in srgb, var(--accent) 28%, transparent);
+    border-right: 4px solid var(--accent);
+    border-radius: 14px;
+    padding: 14px 18px;
+    margin: 16px 0;
+    font-size: 1.12em;
+    text-align: center;
+  }
+  .hadith-box {
+    background: var(--hadith-bg);
+    border: 1px solid color-mix(in srgb, var(--gold) 32%, transparent);
+    border-right: 4px solid var(--gold);
+    border-radius: 14px;
+    padding: 14px 18px;
+    margin: 16px 0;
+  }
+  .benefit-box, .ikhtilaf-box {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-right: 4px solid var(--accent);
+    border-radius: 14px;
+    padding: 14px 18px;
+    margin: 16px 0;
+  }
+  .ikhtilaf-box { border-right-color: var(--verse-accent); }
+
+  /* معاني الكلمات التفاعلية عند الضغط */
+  .lex {
+    display: inline;
+    cursor: pointer;
+    color: var(--accent);
+    font-weight: 700;
+    background: var(--accent-soft);
+    padding: 1px 6px;
+    border-radius: 6px;
+    border-bottom: 2px dotted var(--accent);
+    transition: all 0.15s ease;
+  }
+  .lex:hover, .lex.is-open {
+    background: var(--accent);
+    color: #fff;
+    border-bottom-color: transparent;
+  }
+
+  /* شارات الإحالات والمصادر التفاعلية */
+  .ref-chip {
+    display: inline-flex;
+    align-items: center;
+    gap: 4px;
+    cursor: pointer;
+    font-family: "Almarai", sans-serif;
+    font-size: 0.72em;
+    font-weight: 700;
+    padding: 1px 9px;
+    border-radius: 999px;
+    background: var(--gold-soft);
+    color: var(--gold);
+    border: 1px solid color-mix(in srgb, var(--gold) 35%, transparent);
+    vertical-align: middle;
+    margin: 0 2px;
+    transition: all 0.15s ease;
+  }
+  .ref-chip:hover { background: var(--gold); color: #fff; }
+
+  /* بطاقة البيت الشعري والتقطيع العروضي التفاعلي */
+  .verse {
+    background: var(--verse-bg);
+    border: 1px solid color-mix(in srgb, var(--verse-accent) 26%, transparent);
+    border-right: 4px solid var(--verse-accent);
+    border-radius: 16px;
+    padding: 16px 20px;
+    margin: 18px 0;
+    transition: box-shadow 0.2s ease;
+  }
+  .verse:hover { box-shadow: 0 8px 24px rgba(91, 62, 166, 0.12); }
+  .verse-lines {
+    display: grid;
+    grid-template-columns: 1fr auto 1fr;
+    align-items: center;
+    gap: 14px;
+    font-size: 1.18em;
+    font-weight: 700;
+    text-align: center;
+  }
+  @media (max-width: 640px) {
+    .verse-lines { grid-template-columns: 1fr; gap: 6px; }
+    .verse-star { display: none; }
+  }
+  .verse-star { color: var(--verse-accent); opacity: 0.65; font-size: 0.85em; }
+  .verse-bar {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    flex-wrap: wrap;
+    margin-top: 12px;
+    padding-top: 10px;
+    border-top: 1px dashed color-mix(in srgb, var(--verse-accent) 28%, transparent);
+    font-family: "Almarai", sans-serif;
+  }
+  .verse-bahr-badge {
+    display: inline-flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 12px;
+    font-weight: 800;
+    padding: 3px 10px;
+    border-radius: 999px;
+    background: color-mix(in srgb, var(--verse-accent) 16%, transparent);
+    color: var(--verse-accent);
+  }
+  .verse-toggle-btn {
+    border: 1px solid color-mix(in srgb, var(--verse-accent) 42%, transparent);
+    background: var(--surface);
+    color: var(--verse-accent);
+    border-radius: 9px;
+    padding: 5px 12px;
+    font-size: 12px;
+    font-family: inherit;
+    font-weight: 800;
+    cursor: pointer;
+    transition: all 0.16s ease;
+  }
+  .verse-toggle-btn:hover, .verse.is-open .verse-toggle-btn {
+    background: var(--verse-accent);
+    color: #fff;
+  }
+  .verse-arud-panel {
+    display: none;
+    margin-top: 12px;
+    padding: 14px 16px;
+    border-radius: 12px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    font-family: "Almarai", sans-serif;
+    font-size: 13.5px;
+    line-height: 1.8;
+    animation: simaFade 0.2s ease;
+  }
+  .verse.is-open .verse-arud-panel { display: block; }
+  .arud-row { margin-bottom: 9px; }
+  .arud-row:last-child { margin-bottom: 0; }
+  .arud-label { font-weight: 800; color: var(--verse-accent); margin-left: 6px; }
+  .arud-feet {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 7px;
+    margin-top: 6px;
+  }
+  .arud-foot {
+    padding: 4px 11px;
+    border-radius: 8px;
+    background: var(--verse-bg);
+    border: 1px solid color-mix(in srgb, var(--verse-accent) 28%, transparent);
+    font-family: "Amiri", serif;
+    font-size: 16px;
+    font-weight: 700;
+    color: var(--ink);
+  }
+  .arud-symbols {
+    display: inline-flex;
+    flex-wrap: wrap;
+    gap: 4px;
+    direction: rtl;
+    margin-top: 4px;
+  }
+  .arud-sym-h {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 6px;
+    background: rgba(15, 110, 86, 0.14); color: var(--accent); font-weight: 800; font-size: 13px;
+  }
+  .arud-sym-s {
+    display: inline-flex; align-items: center; justify-content: center;
+    width: 22px; height: 22px; border-radius: 6px;
+    background: rgba(184, 132, 36, 0.16); color: var(--gold); font-weight: 800; font-size: 13px;
+  }
+  .arud-sym-sep { width: 10px; }
+
+  /* نافذة المعجم المنبثقة الأنيقة */
+  .sima-popover {
+    position: fixed;
+    z-index: 100;
+    max-width: 340px;
+    min-width: 240px;
+    background: var(--surface);
+    color: var(--ink);
+    border: 1.5px solid var(--accent);
+    border-radius: 16px;
+    padding: 14px 16px;
+    box-shadow: 0 20px 48px rgba(10, 26, 20, 0.24);
+    font-family: "Almarai", sans-serif;
+    display: none;
+    animation: simaFade 0.16s ease;
+  }
+  .sima-popover.visible { display: block; }
+  .sima-pop-head {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    border-bottom: 1px solid var(--border);
+    padding-bottom: 8px;
+    margin-bottom: 8px;
+  }
+  .sima-pop-word { font-size: 18px; font-weight: 800; color: var(--accent); font-family: "Amiri", serif; }
+  .sima-pop-root {
+    font-size: 11.5px; font-weight: 700; padding: 2px 9px; border-radius: 999px;
+    background: var(--gold-soft); color: var(--gold);
+  }
+  .sima-pop-close {
+    border: none; background: transparent; color: var(--muted); cursor: pointer; font-size: 16px; padding: 2px 6px;
+  }
+  .sima-pop-meaning { font-size: 13.5px; line-height: 1.75; margin: 0 0 8px; }
+  .sima-pop-src { font-size: 11.5px; color: var(--muted); border-top: 1px dashed var(--border); padding-top: 6px; }
+
+  /* درج معجم الصفحة الكامل */
+  .sima-glossary-drawer {
+    margin-top: 28px;
+    border-top: 2px dashed var(--border);
+    padding-top: 20px;
+    font-family: "Almarai", sans-serif;
+  }
+  .sima-glossary-grid {
+    display: grid;
+    grid-template-columns: repeat(auto-fill, minmax(230px, 1fr));
+    gap: 10px;
+    margin-top: 12px;
+  }
+  .sima-glossary-item {
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 12px;
+    padding: 10px 12px;
+    font-size: 13px;
+  }
+  .sima-glossary-item strong { color: var(--accent); font-size: 15px; font-family: "Amiri", serif; }
+  mark.sima-hit { background: #fde047; color: #111; padding: 0 3px; border-radius: 4px; }
+
+  @keyframes simaFade { from { opacity: 0; transform: translateY(4px); } to { opacity: 1; transform: translateY(0); } }
+  @media print {
+    .sima-topbar, .sima-aside, .sima-hint-bar, .verse-toggle-btn, .sima-popover { display: none !important; }
+    .sima-layout { display: block; margin: 0; padding: 0; }
+    .sima-article { box-shadow: none; border: none; padding: 0; }
+    .verse-arud-panel { display: block !important; }
+  }
+</style>
+</head>
+<body>
+  <header class="sima-topbar">
+    <div class="sima-brand">
+      <span>✨ سمات المغني</span>
+      <span class="sima-pill">{{SIMA_NAME}}</span>
+    </div>
+    <div class="sima-controls">
+      <input class="sima-search" id="simaSearchInput" type="search" placeholder="ابحث داخل الصفحة...">
+      <button class="sima-btn" id="btnToggleAllArud" type="button">🎵 فتح كل التقطيعات</button>
+      <button class="sima-btn" id="btnFontMinus" type="button" title="تصغير الخط">أ-</button>
+      <button class="sima-btn" id="btnFontPlus" type="button" title="تكبير الخط">أ+</button>
+      <button class="sima-btn active" data-theme-pick="parchment" type="button">ورق</button>
+      <button class="sima-btn" data-theme-pick="light" type="button">نهاري</button>
+      <button class="sima-btn" data-theme-pick="night" type="button">ليلي</button>
+      <button class="sima-btn" onclick="window.print()" type="button">🖨️ طباعة</button>
+    </div>
+  </header>
+
+  <div class="sima-layout">
+    <aside class="sima-aside">
+      <h4><span>📑 فهرس البحث</span></h4>
+      <ul class="sima-toc" id="simaToc"></ul>
+      <div class="sima-stats">
+        <div class="sima-stat"><strong id="statLex">0</strong><span>كلمة مشروحة</span></div>
+        <div class="sima-stat"><strong id="statVerse">0</strong><span>بيت مقطّع عروضيًا</span></div>
+      </div>
+    </aside>
+
+    <main class="sima-article">
+      <div class="sima-hero">
+        <div class="sima-hero-badge">📜 إخراج تفاعلي · {{DATE}}</div>
+        <h1>{{TITLE}}</h1>
+        <p class="sima-hero-sub">{{SUBTITLE}}</p>
+        <div class="sima-hint-bar">
+          <span class="sima-hint-chip">💡 انقر على أي <strong style="color:var(--accent)">كلمة مظلّلة</strong> لعرض جذرها ومعناها المعجمي</span>
+          <span class="sima-hint-chip">🎵 انقر <strong>«تقطيع عروضي»</strong> تحت أي بيت شعر لكشف بحره وتفعيلاته وحركاته</span>
+        </div>
+      </div>
+
+      <article class="sima-body" id="simaBody">
+        {{CONTENT}}
+      </article>
+
+      <section class="sima-glossary-drawer" id="simaGlossarySection" style="display:none;">
+        <h3 style="margin:0;color:var(--accent);">📖 معجم الكلمات المشروحة في هذه الصفحة</h3>
+        <div class="sima-glossary-grid" id="simaGlossaryGrid"></div>
+      </section>
+    </main>
+  </div>
+
+  <div class="sima-popover" id="simaPopover" role="dialog" aria-live="polite">
+    <div class="sima-pop-head">
+      <div>
+        <span class="sima-pop-word" id="popWord"></span>
+        <span class="sima-pop-root" id="popRoot"></span>
+      </div>
+      <button class="sima-pop-close" id="popClose" type="button" aria-label="إغلاق">✕</button>
+    </div>
+    <p class="sima-pop-meaning" id="popMeaning"></p>
+    <div class="sima-pop-src" id="popSrc"></div>
+  </div>
+
+<script>
+(function () {
+  const body = document.getElementById('simaBody');
+  const toc = document.getElementById('simaToc');
+  const pop = document.getElementById('simaPopover');
+  let activeLex = null;
+
+  // 1) بناء فهرس العناوين تلقائيًا
+  const headings = body.querySelectorAll('h2, h3');
+  if (headings.length) {
+    headings.forEach((h, idx) => {
+      if (!h.id) h.id = 'sec-' + (idx + 1);
+      const li = document.createElement('li');
+      const a = document.createElement('a');
+      a.href = '#' + h.id;
+      a.textContent = (h.tagName === 'H3' ? '↳ ' : '') + h.textContent.trim();
+      li.appendChild(a);
+      toc.appendChild(li);
+    });
+  } else {
+    toc.innerHTML = '<li style="font-size:12px;color:var(--muted)">محتوى متصل</li>';
+  }
+
+  // 2) تهيئة بطاقات الأبيات الشعرية والتقطيع العروضي التفاعلي
+  function renderPatternHtml(pattern) {
+    if (!pattern) return '';
+    return Array.from(pattern).map(ch => {
+      if (ch === '/' || ch === '١' || ch === '1') return '<span class="arud-sym-h" title="متحرك">/</span>';
+      if (ch === '0' || ch === 'o' || ch === 'O' || ch === '٥' || ch === '٠') return '<span class="arud-sym-s" title="ساكن">0</span>';
+      if (ch === ' ') return '<span class="arud-sym-sep"></span>';
+      return '<span style="padding:0 3px;color:var(--muted)">' + ch + '</span>';
+    }).join('');
+  }
+
+  const verses = body.querySelectorAll('.verse');
+  document.getElementById('statVerse').textContent = verses.length;
+  verses.forEach((v) => {
+    const raw = v.innerHTML.trim();
+    const bahr = v.dataset.bahr || 'شعر عربي';
+    const taqti = v.dataset.taqti || '';
+    const pattern = v.dataset.pattern || '';
+    const kitaba = v.dataset.kitaba || '';
+    const notes = v.dataset.notes || '';
+    const parts = raw.split(/\s*\*{2,3}\s*|\s*\|\s*/);
+    const linesHtml = parts.length >= 2
+      ? `<div class="verse-lines"><span>${parts[0]}</span><span class="verse-star">❖</span><span>${parts.slice(1).join(' ')}</span></div>`
+      : `<div class="verse-lines" style="grid-template-columns:1fr;"><span>${raw}</span></div>`;
+    const feetHtml = taqti
+      ? `<div class="arud-feet">${taqti.split(/\s+/).filter(Boolean).map(f => `<span class="arud-foot">${f}</span>`).join('')}</div>`
+      : '';
+    v.innerHTML = `
+      ${linesHtml}
+      <div class="verse-bar">
+        <span class="verse-bahr-badge">🎼 بحر ${bahr}</span>
+        <button type="button" class="verse-toggle-btn">🎵 تقطيع عروضي</button>
+      </div>
+      <div class="verse-arud-panel">
+        ${kitaba ? `<div class="arud-row"><span class="arud-label">الكتابة العروضية:</span><span>${kitaba}</span></div>` : ''}
+        ${feetHtml ? `<div class="arud-row"><span class="arud-label">التفعيلات:</span>${feetHtml}</div>` : ''}
+        ${pattern ? `<div class="arud-row"><span class="arud-label">الحركات والسكنات:</span><div class="arud-symbols">${renderPatternHtml(pattern)}</div></div>` : ''}
+        ${notes ? `<div class="arud-row"><span class="arud-label">الزحاف والعلّة والفائدة:</span><span>${notes}</span></div>` : ''}
+      </div>
+    `;
+    const btn = v.querySelector('.verse-toggle-btn');
+    btn.addEventListener('click', () => {
+      const open = v.classList.toggle('is-open');
+      btn.textContent = open ? '🔼 إخفاء التقطيع' : '🎵 تقطيع عروضي';
+    });
+  });
+
+  // زر فتح/إغلاق كل التقطيعات
+  const allBtn = document.getElementById('btnToggleAllArud');
+  let allOpen = false;
+  allBtn.addEventListener('click', () => {
+    allOpen = !allOpen;
+    verses.forEach(v => {
+      v.classList.toggle('is-open', allOpen);
+      const b = v.querySelector('.verse-toggle-btn');
+      if (b) b.textContent = allOpen ? '🔼 إخفاء التقطيع' : '🎵 تقطيع عروضي';
+    });
+    allBtn.textContent = allOpen ? '🔼 إغلاق كل التقطيعات' : '🎵 فتح كل التقطيعات';
+  });
+
+  // 3) تهيئة معاني الكلمات والإحالات التفاعلية المنبثقة
+  function showPopover(target, word, root, meaning, src) {
+    if (activeLex) activeLex.classList.remove('is-open');
+    activeLex = target;
+    target.classList.add('is-open');
+    document.getElementById('popWord').textContent = word;
+    const rootEl = document.getElementById('popRoot');
+    rootEl.textContent = root ? ('الجذر: ' + root) : '';
+    rootEl.style.display = root ? 'inline-block' : 'none';
+    document.getElementById('popMeaning').textContent = meaning || 'لا يتوفر شرح إضافي.';
+    const srcEl = document.getElementById('popSrc');
+    srcEl.textContent = src ? ('📚 المصدر: ' + src) : '';
+    srcEl.style.display = src ? 'block' : 'none';
+
+    pop.classList.add('visible');
+    const r = target.getBoundingClientRect();
+    const pw = pop.offsetWidth || 300;
+    const ph = pop.offsetHeight || 150;
+    let left = Math.max(12, Math.min(window.innerWidth - pw - 12, r.left + r.width / 2 - pw / 2));
+    let top = r.bottom + 10;
+    if (top + ph > window.innerHeight - 12) top = Math.max(12, r.top - ph - 10);
+    pop.style.left = left + 'px';
+    pop.style.top = top + 'px';
+  }
+
+  function closePopover() {
+    pop.classList.remove('visible');
+    if (activeLex) { activeLex.classList.remove('is-open'); activeLex = null; }
+  }
+
+  const lexNodes = body.querySelectorAll('.lex');
+  document.getElementById('statLex').textContent = lexNodes.length;
+  const glossaryMap = new Map();
+  lexNodes.forEach((el) => {
+    const word = el.textContent.trim();
+    const root = el.dataset.root || '';
+    const meaning = el.dataset.meaning || el.getAttribute('title') || '';
+    const src = el.dataset.src || '';
+    if (word && meaning && !glossaryMap.has(word)) glossaryMap.set(word, { root, meaning, src });
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      showPopover(el, word, root, meaning, src);
+    });
+  });
+
+  body.querySelectorAll('.ref-chip').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const book = el.dataset.book || el.textContent.trim();
+      const loc = el.dataset.loc || '';
+      const note = el.dataset.note || 'إحالة علمية موثّقة داخل البحث.';
+      showPopover(el, book, loc, note, 'توثيق المصادر');
+    });
+  });
+
+  if (glossaryMap.size) {
+    document.getElementById('simaGlossarySection').style.display = 'block';
+    const grid = document.getElementById('simaGlossaryGrid');
+    glossaryMap.forEach((info, word) => {
+      const card = document.createElement('div');
+      card.className = 'sima-glossary-item';
+      card.innerHTML = `<strong>${word}</strong> ${info.root ? `<span style="font-size:11px;color:var(--gold)">(${info.root})</span>` : ''}<div style="margin-top:4px;color:var(--ink)">${info.meaning}</div>${info.src ? `<div style="margin-top:4px;font-size:11px;color:var(--muted)">📚 ${info.src}</div>` : ''}`;
+      grid.appendChild(card);
+    });
+  }
+
+  document.getElementById('popClose').addEventListener('click', closePopover);
+  document.addEventListener('click', (e) => { if (!pop.contains(e.target)) closePopover(); });
+  document.addEventListener('keydown', (e) => { if (e.key === 'Escape') closePopover(); });
+
+  // 4) تبديل الثيم وحجم الخط والبحث الحي
+  document.querySelectorAll('[data-theme-pick]').forEach(btn => {
+    btn.addEventListener('click', () => {
+      document.documentElement.setAttribute('data-sima-theme', btn.dataset.themePick);
+      document.querySelectorAll('[data-theme-pick]').forEach(b => b.classList.toggle('active', b === btn));
+    });
+  });
+  let fs = 18;
+  document.getElementById('btnFontPlus').addEventListener('click', () => { fs = Math.min(26, fs + 2); document.documentElement.style.setProperty('--font-size', fs + 'px'); });
+  document.getElementById('btnFontMinus').addEventListener('click', () => { fs = Math.max(14, fs - 2); document.documentElement.style.setProperty('--font-size', fs + 'px'); });
+
+  const searchInput = document.getElementById('simaSearchInput');
+  searchInput.addEventListener('input', () => {
+    const q = searchInput.value.trim();
+    body.querySelectorAll('mark.sima-hit').forEach(m => m.replaceWith(document.createTextNode(m.textContent)));
+    if (q.length < 2) return;
+    const walker = document.createTreeWalker(body, NodeFilter.SHOW_TEXT, null);
+    const nodes = [];
+    while (walker.nextNode()) {
+      const p = walker.currentNode.parentElement;
+      if (p && !p.closest('script,style,.verse-arud-panel')) nodes.push(walker.currentNode);
+    }
+    const re = new RegExp('(' + q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ')', 'gi');
+    nodes.forEach(n => {
+      if (!re.test(n.nodeValue)) return;
+      const span = document.createElement('span');
+      span.innerHTML = n.nodeValue.replace(re, '<mark class="sima-hit">$1</mark>');
+      n.replaceWith(span);
+    });
+  });
+})();
+</script>
+</body>
+</html>
+"""
+
+
+COMPARATIVE_ATLAS_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — أطلس المقارنة الفقهية</title>
+<style>
+  :root { --bg:#f6f3ec; --card:#fff; --ink:#1d2420; --muted:#5d6661; --accent:#0e6b53; --gold:#b98322; --border:rgba(20,40,32,0.12); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Almarai","Amiri",system-ui,sans-serif; line-height:1.85; padding:24px 16px 60px; }
+  .wrap { max-width:1040px; margin:0 auto; }
+  .hero { background:linear-gradient(135deg,#0f4c3a,#186e56); color:#fff; border-radius:20px; padding:28px 30px; margin-bottom:20px; box-shadow:0 16px 36px rgba(15,76,58,0.18); }
+  .hero h1 { margin:6px 0 8px; font-family:"Amiri",serif; font-size:30px; }
+  .hero p { margin:0; opacity:0.9; font-size:14.5px; }
+  .filters { display:flex; gap:8px; flex-wrap:wrap; margin-bottom:18px; }
+  .f-btn { border:1px solid var(--border); background:var(--card); color:var(--ink); border-radius:999px; padding:7px 14px; font-weight:700; font-size:13px; cursor:pointer; }
+  .f-btn.active { background:var(--accent); color:#fff; border-color:var(--accent); }
+  .madhhab-grid { display:grid; grid-template-columns:repeat(auto-fit,minmax(290px,1fr)); gap:14px; margin:16px 0; }
+  .madhhab-card { background:var(--card); border:1px solid var(--border); border-top:4px solid var(--accent); border-radius:16px; padding:18px 20px; box-shadow:0 8px 22px rgba(0,0,0,0.05); }
+  .madhhab-card h3 { margin:0 0 8px; color:var(--accent); font-size:18px; }
+  .tarjih-box { background:#fff8e8; border:1.5px solid rgba(185,131,34,0.45); border-right:5px solid var(--gold); border-radius:16px; padding:20px 22px; margin-top:20px; }
+  .lex { cursor:pointer; color:var(--accent); font-weight:700; border-bottom:2px dotted var(--accent); background:rgba(14,107,83,0.08); padding:0 5px; border-radius:5px; }
+  .pop { position:fixed; z-index:99; max-width:320px; background:#fff; border:1.5px solid var(--accent); border-radius:14px; padding:12px 14px; box-shadow:0 18px 40px rgba(0,0,0,0.2); display:none; }
+  .pop.show { display:block; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <header class="hero">
+      <div style="font-size:12px;font-weight:700;opacity:0.85;">⚖️ سمات المغني · أطلس المقارنة الفقهية · {{DATE}}</div>
+      <h1>{{TITLE}}</h1>
+      <p>{{SUBTITLE}}</p>
+    </header>
+    <div class="filters" id="mFilters"></div>
+    <main id="atlasBody">{{CONTENT}}</main>
+  </div>
+  <div class="pop" id="lexPop"></div>
+<script>
+(function(){
+  const cards = document.querySelectorAll('.madhhab-card');
+  const fBar = document.getElementById('mFilters');
+  if (cards.length) {
+    const names = ['الكل'];
+    cards.forEach(c => { const n = c.dataset.madhhab || (c.querySelector('h3')?.textContent || '').trim(); if (n && !names.includes(n)) names.push(n); });
+    names.forEach((n, i) => {
+      const b = document.createElement('button'); b.className = 'f-btn' + (i===0?' active':''); b.textContent = n;
+      b.onclick = () => {
+        fBar.querySelectorAll('.f-btn').forEach(x => x.classList.toggle('active', x===b));
+        cards.forEach(c => {
+          const cn = c.dataset.madhhab || (c.querySelector('h3')?.textContent || '').trim();
+          c.style.display = (n === 'الكل' || cn === n) ? '' : 'none';
+        });
+      };
+      fBar.appendChild(b);
+    });
+  }
+  const pop = document.getElementById('lexPop');
+  document.querySelectorAll('.lex').forEach(el => {
+    el.addEventListener('click', e => {
+      e.stopPropagation();
+      pop.innerHTML = `<strong style="color:var(--accent);font-size:16px;">${el.textContent}</strong>${el.dataset.root?` <small style="color:var(--gold)">(${el.dataset.root})</small>`:''}<p style="margin:6px 0 0;font-size:13.5px;">${el.dataset.meaning||''}</p>`;
+      pop.classList.add('show');
+      const r = el.getBoundingClientRect();
+      pop.style.left = Math.max(12, Math.min(window.innerWidth-332, r.left)) + 'px';
+      pop.style.top = (r.bottom + 8) + 'px';
+    });
+  });
+  document.addEventListener('click', () => pop.classList.remove('show'));
+})();
+</script>
+</body>
+</html>
+"""
+
+
+FLASHCARDS_STUDY_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — بطاقات المذاكرة التفاعلية</title>
+<style>
+  :root { --bg:#f4f7f6; --card:#fff; --ink:#17221f; --muted:#5a6964; --accent:#0f6e56; --gold:#c48b28; --border:rgba(15,110,86,0.16); }
+  * { box-sizing:border-box; }
+  body { margin:0; background:var(--bg); color:var(--ink); font-family:"Almarai",system-ui,sans-serif; padding:24px 16px 60px; }
+  .wrap { max-width:960px; margin:0 auto; }
+  .top { display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:12px; background:var(--card); border:1px solid var(--border); border-radius:18px; padding:20px 24px; margin-bottom:20px; }
+  .top h1 { margin:0; font-family:"Amiri",serif; color:var(--accent); font-size:28px; }
+  .prog { font-weight:800; color:var(--gold); font-size:14px; }
+  .fc-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(280px,1fr)); gap:16px; }
+  .flashcard { perspective:1000px; min-height:210px; cursor:pointer; }
+  .fc-inner { position:relative; width:100%; height:100%; min-height:210px; transition:transform 0.5s; transform-style:preserve-3d; }
+  .flashcard.flipped .fc-inner { transform:rotateY(180deg); }
+  .fc-face { position:absolute; inset:0; backface-visibility:hidden; border-radius:16px; padding:18px 20px; display:flex; flex-direction:column; justify-content:space-between; border:1px solid var(--border); box-shadow:0 8px 22px rgba(0,0,0,0.06); }
+  .fc-front { background:var(--card); }
+  .fc-back { background:linear-gradient(135deg,#0f6e56,#155243); color:#fff; transform:rotateY(180deg); }
+  .fc-tag { font-size:11.5px; font-weight:800; color:var(--gold); }
+  .fc-q { font-family:"Amiri",serif; font-size:20px; font-weight:700; line-height:1.6; }
+  .fc-a { font-size:14.5px; line-height:1.8; }
+  .fc-foot { display:flex; justify-content:space-between; align-items:center; font-size:12px; opacity:0.85; }
+  .master-btn { border:1px solid rgba(255,255,255,0.5); background:rgba(255,255,255,0.16); color:#fff; border-radius:8px; padding:4px 10px; font-family:inherit; font-weight:700; cursor:pointer; }
+  .flashcard.mastered .fc-front { border-color:#10b981; background:#ecfdf5; }
+</style>
+</head>
+<body>
+  <div class="wrap">
+    <div class="top">
+      <div>
+        <div style="font-size:12px;color:var(--muted);font-weight:700;">🎓 سمات المغني · بطاقات المذاكرة والمراجعة · {{DATE}}</div>
+        <h1>{{TITLE}}</h1>
+      </div>
+      <div class="prog" id="fcProg">أُتقن: 0 / 0</div>
+    </div>
+    <div class="fc-grid" id="fcContainer">{{CONTENT}}</div>
+  </div>
+<script>
+(function(){
+  const cards = document.querySelectorAll('.flashcard');
+  const prog = document.getElementById('fcProg');
+  function update() {
+    const done = document.querySelectorAll('.flashcard.mastered').length;
+    prog.textContent = `أُتقن: ${done} / ${cards.length}`;
+  }
+  cards.forEach((c, idx) => {
+    const q = c.dataset.q || (c.querySelector('.q')?.textContent || c.textContent).trim();
+    const a = c.dataset.a || (c.querySelector('.a')?.textContent || '').trim();
+    const tag = c.dataset.tag || ('بطاقة #' + (idx+1));
+    c.innerHTML = `<div class="fc-inner">
+      <div class="fc-face fc-front"><div class="fc-tag">✦ ${tag}</div><div class="fc-q">${q}</div><div class="fc-foot"><span>انقر لقلب البطاقة ↻</span></div></div>
+      <div class="fc-face fc-back"><div class="fc-tag" style="color:#fde68a;">الإجابة</div><div class="fc-a">${a}</div><div class="fc-foot"><span>انقر للعودة</span><button type="button" class="master-btn">✓ أتقنتها</button></div></div>
+    </div>`;
+    c.addEventListener('click', (e) => {
+      if (e.target.closest('.master-btn')) {
+        e.stopPropagation();
+        c.classList.toggle('mastered');
+        update();
+        return;
+      }
+      c.classList.toggle('flipped');
+    });
+  });
+  update();
+})();
+</script>
+</body>
+</html>
+"""
+
+
+# =============================================================================
+# 2) السمات الأساسية المدمجة في المغني (Built-in Flagship Simat)
+# =============================================================================
+
+BUILTIN_SIMAT: List[Dict[str, Any]] = [
+    {
+        "id": "scholarly-interactive-html",
+        "slug": "scholarly-interactive-html",
+        "name": "إخراج بحثي تفاعلي (عروض + معاني الكلمات)",
+        "icon": "🎨",
+        "category": "interactive_html",
+        "description": "يحوّل البحث أو الإجابة إلى صفحة HTML عربية فاخرة ملوّنة مع فهرس جانبي، وشرح معاني الكلمات الغريبة عند النقر عليها، وتقطيع عروضي تفاعلي لأبيات الشعر (البحر والتفعيلات والحركات والسكنات).",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني",
+        "tags": ["HTML", "عروض", "معاني الكلمات", "إخراج بحثي", "تفاعلي"],
+        "source_url": "",
+        "instructions": """أنت محرّر إخراج رقمي تراثي خبير في تطبيق «المغني».
+مهمتك تحويل النص أو البحث المعطى إلى **محتوى HTML دلالي نظيف** (بدون وسوم <html> أو <head> أو <body> أو <style>، لأن قالب المغني يتولى التصميم والتفاعل بالكامل).
+
+القواعد الإلزامية للإخراج:
+1. نظّم المحتوى بعناوين `<h2>` و`<h3>` واضحة وفقرات `<p>` رصينة.
+2. ضع الآيات القرآنية داخل `<div class="ayah-box">﴿ ... ﴾</div>` والأحاديث داخل `<div class="hadith-box">...</div>` والفوائد داخل `<div class="benefit-box">...</div>`.
+3. **معاني الكلمات التفاعلية (مهم جدًا):** انتقِ أهم الكلمات الغريبة أو المصطلحات العلمية الدقيقة في النص ووسمها هكذا:
+   `<span class="lex" data-root="جذر الكلمة" data-meaning="شرح دقيق وميسر للمعنى في السياق" data-src="اسم المعجم أو المصدر">الكلمة</span>`
+4. **التقطيع العروضي لأبيات الشعر (مهم جدًا):** لكل بيت شعر يرد في البحث أو تستشهد به، ضعه داخل:
+   `<div class="verse" data-bahr="اسم البحر الشعري" data-kitaba="الكتابة العروضية للبيت" data-taqti="التفعيلات مفصولة بمسافات مثل: فَعُولُنْ مَفَاعِيلُنْ فَعُولُنْ مَفَاعِلُنْ" data-pattern="/0/0 /0/0/0 /0/0 /0//0" data-notes="بيان الزحاف أو العلة بإيجاز">صدر البيت *** عجز البيت</div>`
+   استخدم `/` للمتحرك و`0` للساكن في `data-pattern`.
+5. **الإحالات العلمية:** وسم الإحالات بـ `<span class="ref-chip" data-book="اسم الكتاب" data-loc="الجزء والصفحة" data-note="موضع الشاهد">اسم الكتاب</span>`.
+6. أخرج شيفرة HTML الدلالية مباشرةً دون مقدمات إنشائية.""",
+        "template_html": SCHOLARLY_INTERACTIVE_TEMPLATE,
+        "demo_title": "شواهد البلاغة والفصاحة والعروض في التراث العربي",
+        "demo_subtitle": "نموذج حي لسمة الإخراج البحثي التفاعلي: جرّب النقر على الكلمات المظلّلة وزر «تقطيع عروضي»",
+        "demo_sample": """<h2>أولًا: جمال البيان وفصاحة الألفاظ</h2>
+<p>يُعدّ استحضار <span class="lex" data-root="غ-ر-ب" data-meaning="اللفظ القليل الاستعمال الذي يحتاج إلى كشف معناه في معاجم اللغة" data-src="لسان العرب">غريب اللغة</span> وفهم <span class="lex" data-root="د-ل-ل" data-meaning="ما يُفهم من اللفظ بالوضع أو السياق أو التضمين البلاغي" data-src="التعريفات للجرجاني">الدلالة</span> السياقية من أعظم مفاتيح فهم نصوص الوحي والشعر العربي القديم <span class="ref-chip" data-book="المزهر في علوم اللغة" data-loc="ج 1 ص 184" data-note="باب معرفة الغريب والشاذ">المزهر للسيوطي</span>.</p>
+<div class="ayah-box">﴿ وَمَا أَرْسَلْنَا مِن رَّسُولٍ إِلَّا بِلِسَانِ قَوْمِهِ لِيُبَيِّنَ لَهُمْ ﴾</div>
+<p>ولم يكن النقد العربي القديم يكتفي بحسن <span class="lex" data-root="س-ب-ك" data-meaning="إحكام نظم الكلمات وتآلفها الصوتي والمعنوي كأنها سبيكة واحدة" data-src="الصناعتين لأبي هلال العسكري">السبك</span>، بل قرن بين صفاء المعنى وإيقاع <span class="lex" data-root="ع-ر-ض" data-meaning="علم يُعرف به صحيح أوزان الشعر العربي وفاسدها وما يعتريها من زحافات وعلل" data-src="الكافي في العروض والقوافي">العروض</span>.</p>
+
+<h2>ثانيًا: شواهد شعرية مع التقطيع العروضي التفاعلي</h2>
+<p>قال امرؤ القيس في مطلع معلقته الشهيرة مستوقفًا صاحبيه على <span class="lex" data-root="ط-ل-ل" data-meaning="ما شخص وبقي من آثار الديار بعد رحيل أهلها" data-src="الصحاح للجوهري">الأطلال</span>:</p>
+<div class="verse" data-bahr="الطويل" data-kitaba="قفا نبك من ذكرى حبيبن ومنزلِ *** بسقط اللوى بين الدّخول فحوملِ" data-taqti="فَعُولُنْ مَفَاعِيلُنْ فَعُولُنْ مَفَاعِلُنْ *** فَعُولُنْ مَفَاعِيلُنْ فَعُولُنْ مَفَاعِلُنْ" data-pattern="//0/0 //0/0/0 //0/0 //0//0  //0/0 //0/0/0 //0/0 //0//0" data-notes="جاءت العروض والضرب مقبوضتين (مَفَاعِلُنْ) بحذف الخامس الساكن وهو القبض المستحسن في الطويل.">قِفَا نَبْكِ مِنْ ذِكْرَى حَبِيبٍ وَمَنْزِلِ *** بِسِقْطِ اللِّوَى بَيْنَ الدَّخُولِ فَحَوْمَلِ</div>
+
+<p>وقال أبو الطيب المتنبي مفتخرًا بعزيمة <span class="lex" data-root="ه-م-م" data-meaning="علو الإرادة والمضاء نحو معالي الأمور بلا فتور" data-src="تاج العروس">الهمة</span> وسموّ المطلب:</p>
+<div class="verse" data-bahr="الطويل" data-kitaba="على قدر أهل العزم تأتي العزائمُ *** وتأتي على قدر الكرام المكارمُ" data-taqti="فَعُولُنْ مَفَاعِيلُنْ فَعُولُنْ مَفَاعِلُنْ *** فَعُولُنْ مَفَاعِيلُنْ فَعُولُنْ مَفَاعِلُنْ" data-pattern="//0/0 //0/0/0 //0/0 //0//0  //0/0 //0/0/0 //0/0 //0//0" data-notes="بيت سليم الوزن من البحر الطويل، تصريع مطلعه يزيد الإيقاع وضوحًا وثباتًا.">عَلَى قَدْرِ أَهْلِ العَزْمِ تَأْتِي العَزَائِمُ *** وَتَأْتِي عَلَى قَدْرِ الكِرَامِ المَكَارِمُ</div>
+
+<div class="benefit-box"><strong>فائدة منهجية:</strong> يتيح لك هذا الإخراج التفاعلي حفظ البحث كملف HTML واحد يعمل بلا إنترنت، فينتفع القارئ بشرح الغريب والتقطيع العروضي بلمسة واحدة دون ازدحام الحواشي.</div>""",
+    },
+    {
+        "id": "arud-prosody-studio",
+        "slug": "arud-prosody-studio",
+        "name": "المرصد العروضي التفاعلي للشعر العربي",
+        "icon": "🎵",
+        "category": "prosody",
+        "description": "تحليل عروضي ولغوي متكامل للأبيات والقصائد: يحدد البحر، ويفصّل الكتابة العروضية، والتفعيلات، والحركات والسكنات، والزحافات والعلل، مع بطاقات معاني الغريب.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني",
+        "tags": ["عروض", "شعر", "تقطيع", "قافية"],
+        "source_url": "",
+        "instructions": """أنت عروضي وناقد أدبي خبير في علم العروض والقوافي.
+حوّل الأبيات أو القصيدة المطلوبة إلى محتوى HTML دلالي نظيف (بدون <html> أو <style>):
+1. ابدأ بـ `<h2>التحليل العروضي العام</h2>` يذكر البحر الشعري والوزن والرويّ والقافية.
+2. اعرض كل بيت داخل بطاقة `<div class="verse" data-bahr="..." data-kitaba="..." data-taqti="..." data-pattern="..." data-notes="...">صدر البيت *** عجز البيت</div>`.
+   - تأكد من دقة الكتابة العروضية (فك الإدغام، إثبات التنوين نونًا ساكنة، إشباع حركة الروي).
+   - ضع في `data-pattern` الحركات `/` والسكنات `0` مفصولة بمسافات بين التفعيلات.
+3. اشرح الكلمات الشعرية الدقيقة في فقرات الشرح باستخدام `<span class="lex" data-root="..." data-meaning="..." data-src="...">الكلمة</span>`.
+4. اختم بـ `<div class="benefit-box">خلاصة الإيقاع الموسيقي والجرس الصوتي للقصيدة</div>`.""",
+        "template_html": SCHOLARLY_INTERACTIVE_TEMPLATE,
+        "demo_title": "المرصد العروضي: دراسة بيت من البحر الكامل",
+        "demo_subtitle": "عرض تفصيلي للكتابة العروضية والتفعيلات والزحافات",
+        "demo_sample": """<h2>التحليل العروضي العام</h2>
+<p>البيت الآتي للشافعي رحمه الله من <span class="lex" data-root="ك-م-ل" data-meaning="أحد بحور الشعر الستة عشر، وزنه متفاعلن ست مرات، سُمي كاملًا لكمال حركاته" data-src="العقد الفريد">البحر الكامل</span> التام، يتسم بإيقاع متدفق وجرس واضح.</p>
+<div class="verse" data-bahr="الكامل" data-kitaba="ولرب نازلتن يضيق لها الفتى *** ذرعن وعند الله منها المخرجُ" data-taqti="مُتَفَاعِلُنْ مُتَفَاعِلُنْ مُتَفَاعِلُنْ *** مُتْفَاعِلُنْ مُتْفَاعِلُنْ مُتْفَاعِلُنْ" data-pattern="///0//0 ///0//0 ///0//0  /0/0//0 /0/0//0 /0/0//0" data-notes="جاءت تفعيلات العجز مضمرة (مُتْفَاعِلُنْ) بتسكين الثاني المتحرك وهو الإضمار، وهو أحسن زحاف في الكامل.">وَلَرُبَّ نَازِلَةٍ يَضِيقُ لَهَا الفَتَى *** ذَرْعًا وَعِنْدَ اللَّهِ مِنْهَا المَخْرَجُ</div>
+<div class="benefit-box"><strong>الروي والقافية:</strong> الرويّ هو الجيم المضمومة، والقافية مطلقة مؤسسة على الضم، وقد خدم الإضمار في الشطر الثاني نبرة السكينة والانفراج بعد الشدة.</div>""",
+    },
+    {
+        "id": "comparative-madhhab-atlas",
+        "slug": "comparative-madhhab-atlas",
+        "name": "أطلس المقارنة الفقهية والتأصيلية",
+        "icon": "⚖️",
+        "category": "research",
+        "description": "يعرض المسائل الخلافية والمقارنات العلمية في بطاقات تفاعلية قابلة للتصفية حسب المذهب أو القول، مع توثيق الأدلة وبطاقة الترجيح وشرح المصطلحات.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني",
+        "tags": ["فقه مقارن", "أطلس", "خلاف", "ترجيح"],
+        "source_url": "",
+        "instructions": """أنت محقق في الفقه المقارن والأصول.
+حوّل البحث أو المسألة إلى HTML دلالي نظيف لـ «أطلس المقارنة الفقهية» (بدون <html> أو <style>):
+1. افتتح بـ `<p>` قصيرة في تحرير محل النزاع، ووسم المصطلحات الأصولية والفقهية بـ `<span class="lex" data-root="..." data-meaning="...">المصطلح</span>`.
+2. ضع الأقوال والمذاهب داخل حاوية `<div class="madhhab-grid">...</div>`، لكل قول/مذهب بطاقة:
+   `<section class="madhhab-card" data-madhhab="اسم المذهب أو القول"><h3>اسم المذهب</h3><p><strong>الحكم:</strong> ...</p><p><strong>الدليل ووجه الاستدلال:</strong> ...</p><p><strong>المناقشة:</strong> ...</p></section>`
+3. اختم ببطاقة الترجيح: `<div class="tarjih-box"><h3>⚖️ الراجح وسبب الترجيح</h3><p>...</p></div>`.""",
+        "template_html": COMPARATIVE_ATLAS_TEMPLATE,
+        "demo_title": "أطلس المقارنة: تحرير المسألة الفقهية عبر المذاهب",
+        "demo_subtitle": "صفّ البطاقات بحسب المذهب وانقر على المصطلحات المظلّلة",
+        "demo_sample": """<p>تحرير <span class="lex" data-root="ح-ر-ر" data-meaning="تحديد موضع الخلاف الدقيق وفصله عن مواضع الاتفاق بين الفقهاء">محل النزاع</span> يُجلي منشأ الخلاف ويضبط استثمار الأدلة الشرعية في المسألة.</p>
+<div class="madhhab-grid">
+  <section class="madhhab-card" data-madhhab="الحنفية"><h3>المذهب الحنفي</h3><p><strong>القول:</strong> يبني الحكم على عموم <span class="lex" data-root="ق-ي-س" data-meaning="إلحاق فرع بأصل في الحكم لعلة جامعة بينهما">القياس</span> والاستحسان المصلحي عند دفع الحرج.</p><p><strong>الأثر:</strong> التيسير المنضبط بقاعدة رفع الضرر.</p></section>
+  <section class="madhhab-card" data-madhhab="المالكية"><h3>المذهب المالكي</h3><p><strong>القول:</strong> يوازن بين ظاهر النص و<span class="lex" data-root="ذ-ر-ع" data-meaning="منع الوسائل المباحة إذا غلب على الظن إفضاؤها إلى مفسدة راجحة">سد الذرائع</span> وعمل أهل المدينة.</p><p><strong>الأثر:</strong> حفظ مقاصد الشريعة الكلية.</p></section>
+  <section class="madhhab-card" data-madhhab="الشافعية والحنابلة"><h3>الشافعية والحنابلة</h3><p><strong>القول:</strong> يقدمون صريح النص الأثري ثم القياس الجلي مع ضبط الشروط والضوابط.</p><p><strong>الأثر:</strong> انضباط المعاملة ووضوح مناط التكليف.</p></section>
+</div>
+<div class="tarjih-box"><h3>⚖️ خلاصة الترجيح</h3><p>القول الراجح هو ما اجتمعت له قوة الدليل الأثري واطّراد القاعدة المقاصدية دون تكلّف أو تعطيل.</p></div>""",
+    },
+    {
+        "id": "concept-cards-study",
+        "slug": "concept-cards-study",
+        "name": "بطاقات المذاكرة والمراجعة التفاعلية",
+        "icon": "🎓",
+        "category": "study",
+        "description": "يحوّل أي إجابة أو بحث طويل إلى بطاقات مراجعة تفاعلية قابلة للقلب (سؤال وجواب) مع عدّاد إتقان ذاتي لترسيخ الفوائد العلمية.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني",
+        "tags": ["مراجعة", "بطاقات", "تعليم", "تلخيص"],
+        "source_url": "",
+        "instructions": """أنت مصمم تعليمي خبير في تلخيص العلوم الشرعية والإنسانية.
+حوّل النص المعطى إلى 6 إلى 12 بطاقة مذاكرة تفاعلية بصيغة HTML دلالية فقط (بدون <html> أو <style>):
+اكتب كل بطاقة بالصيغة التالية حرفيًا:
+`<div class="flashcard" data-tag="تصنيف قصير" data-q="سؤال مركز ومحدد" data-a="إجابة علمية وافية وموجزة"></div>`
+تجنب تكرار الأسئلة، واجعل كل بطاقة تغطي فكرة أو ضابطًا أو دليلًا مستقلًا.""",
+        "template_html": FLASHCARDS_STUDY_TEMPLATE,
+        "demo_title": "بطاقات المراجعة السريعة",
+        "demo_subtitle": "انقر على أي بطاقة لقلبها وعلّم ما أتقنته",
+        "demo_sample": """<div class="flashcard" data-tag="أصول الفقه" data-q="ما الفرق بين الفرض والواجب عند الجمهور والحنفية؟" data-a="عند الجمهور هما مترادفان، وعند الحنفية: الفرض ما ثبت بدليل قطعي، والواجب ما ثبت بدليل ظني."></div>
+<div class="flashcard" data-tag="مصطلح الحديث" data-q="ما شروط الحديث الصحيح الخمسة؟" data-a="اتصال السند، وعدالة الرواة، وتمام الضبط، وانتفاء الشذوذ، وانتفاء العلة القادحة."></div>
+<div class="flashcard" data-tag="العروض" data-q="ما المقصود بالزحاف في علم العروض؟" data-a="تغيير مختص بثواني الأسباب يدخل الحشو والعروض والضرب، وإذا دخل لا يلزم في سائر أبيات القصيدة."></div>""",
+    },
+]
+
+
+# =============================================================================
+# 3) محلّل ومصدّر صيغة SKILL.md المعيارية (متوافق مع Claude Desktop وCursor)
+# =============================================================================
+
+def parse_skill_md(raw_text: str, fallback_slug: str = "") -> Dict[str, Any]:
+    """تحليل نص SKILL.md (YAML Frontmatter + Markdown Body) إلى قاموس سمة منظّم."""
+    text = (raw_text or "").strip()
+    meta: Dict[str, Any] = {}
+    body = text
+    m = re.match(r"^---\s*\n(.*?)\n---\s*\n?(.*)$", text, flags=re.DOTALL)
+    if m:
+        fm_raw, body = m.group(1), m.group(2).strip()
+        for line in fm_raw.splitlines():
+            line = line.strip()
+            if not line or line.startswith("#") or ":" not in line:
+                continue
+            k, v = line.split(":", 1)
+            k = k.strip().lower().replace("-", "_")
+            v = v.strip().strip('"').strip("'")
+            if k == "tags" and v.startswith("[") and v.endswith("]"):
+                meta[k] = [x.strip().strip('"').strip("'") for x in v[1:-1].split(",") if x.strip()]
+            elif k == "tags":
+                meta[k] = [x.strip() for x in re.split(r"[,،]", v) if x.strip()]
+            else:
+                meta[k] = v
+
+    name = str(meta.get("name") or "").strip()
+    if not name:
+        h1 = re.search(r"^#\s+(.+)$", body, flags=re.MULTILINE)
+        name = h1.group(1).strip() if h1 else (fallback_slug or "سمة جديدة")
+
+    slug_base = str(meta.get("slug") or fallback_slug or name).strip().lower()
+    slug = re.sub(r"[^a-z0-9\u0600-\u06ff_-]+", "-", slug_base).strip("-") or f"sima-{int(time.time())}"
+
+    desc = str(meta.get("description") or "").strip()
+    if not desc:
+        first_para = next((p.strip() for p in body.split("\n\n") if p.strip() and not p.strip().startswith("#")), "")
+        desc = re.sub(r"\s+", " ", first_para)[:220] or "سمة مخصّصة متوافقة مع معيار SKILL.md"
+
+    return {
+        "id": slug,
+        "slug": slug,
+        "name": name[:120],
+        "description": desc[:400],
+        "icon": str(meta.get("icon") or "✨")[:6],
+        "category": str(meta.get("category") or "custom").strip() or "custom",
+        "output_mode": str(meta.get("output_mode") or ("interactive_html" if "<html" in body.lower() or "html" in desc.lower() else "prompt_guide")).strip(),
+        "version": str(meta.get("version") or "1.0.0"),
+        "author": str(meta.get("author") or "مستوردة"),
+        "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
+        "instructions": body,
+    }
+
+
+def serialize_skill_md(sima: Dict[str, Any]) -> str:
+    """تصدير سمة من المغني إلى ملف SKILL.md معياري متوافق مع Claude Desktop وCursor."""
+    tags = sima.get("tags") or []
+    tags_str = "[" + ", ".join(str(t) for t in tags) + "]" if tags else "[]"
+    lines = [
+        "---",
+        f'name: "{str(sima.get("name") or "").replace(chr(34), chr(39))}"',
+        f'slug: "{str(sima.get("slug") or sima.get("id") or "")}"',
+        f'description: "{str(sima.get("description") or "").replace(chr(34), chr(39))}"',
+        f'icon: "{str(sima.get("icon") or "✨")}"',
+        f'category: "{str(sima.get("category") or "custom")}"',
+        f'output_mode: "{str(sima.get("output_mode") or "prompt_guide")}"',
+        f'version: "{str(sima.get("version") or "1.0.0")}"',
+        f'author: "{str(sima.get("author") or "المغني")}"',
+        f"tags: {tags_str}",
+        "---",
+        "",
+        str(sima.get("instructions") or "").strip(),
+        "",
+    ]
+    return "\n".join(lines)
+
+
+# =============================================================================
+# 4) الفاحص الأمني للمهارات المستوردة (Security Scanner)
+# =============================================================================
+
+_DANGEROUS_PATTERNS: List[Tuple[str, str]] = [
+    (r"(?i)rm\s+-rf\s+/", "يحتوي على أمر حذف نظامي خطير (rm -rf /)"),
+    (r"(?i)curl\s+[^|\n]+\|\s*(ba)?sh", "يحتوي على تنفيذ سكربت خارجي عبر curl | sh"),
+    (r"(?i)document\.cookie", "يحاول قراءة ملفات الارتباط (document.cookie)"),
+    (r"(?i)window\.parent|top\.location", "يحاول اختراق إطار العرض المعزول (sandbox escape)"),
+    (r"(?i)<script[^>]+src\s*=\s*['\"]https?://", "يحمّل سكربتًا خارجيًا من الإنترنت داخل القالب"),
+    (r"(?i)os\.system\s*\(|subprocess\.(Popen|run|call)\s*\(", "يحتوي على استدعاء أوامر نظام تشغيل"),
+    (r"(?i)\beval\s*\(|new\s+Function\s*\(", "يستخدم eval أو Function الديناميكية"),
+]
+
+
+def scan_sima_safety(instructions: str = "", template_html: str = "") -> Dict[str, Any]:
+    """فحص أمني لنصوص المهارة وقالب HTML قبل التثبيت أو التشغيل."""
+    combined = f"{instructions or ''}\n{template_html or ''}"
+    warnings: List[str] = []
+    blocked: List[str] = []
+    for pat, msg in _DANGEROUS_PATTERNS:
+        if re.search(pat, combined):
+            if "cookie" in pat or "rm\\s+-rf" in pat or "curl" in pat or "window\\.parent" in pat:
+                blocked.append(msg)
+            else:
+                warnings.append(msg)
+    return {
+        "safe": len(blocked) == 0,
+        "blocked_reasons": blocked,
+        "warnings": warnings,
+    }
+
+
+# =============================================================================
+# 5) مستورد وباحث المهارات من GitHub (Claude & Cursor Agent Skills)
+# =============================================================================
+
+def _github_to_raw_candidates(url: str) -> List[str]:
+    """تحويل رابط GitHub (مستودع أو مجلد أو ملف) إلى روابط raw محتملة لـ SKILL.md."""
+    u = (url or "").strip()
+    if not u:
+        return []
+    if "raw.githubusercontent.com" in u:
+        return [u]
+    # https://github.com/{owner}/{repo}/blob/{branch}/{path}
+    m_blob = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/blob/([^/]+)/(.+)$", u)
+    if m_blob:
+        owner, repo, branch, path = m_blob.groups()
+        return [f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}"]
+    # https://github.com/{owner}/{repo}/tree/{branch}/{path}
+    m_tree = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/tree/([^/]+)/(.+?)/?$", u)
+    if m_tree:
+        owner, repo, branch, path = m_tree.groups()
+        return [
+            f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/SKILL.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/skill.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/README.md",
+        ]
+    # https://github.com/{owner}/{repo}
+    m_repo = re.match(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", u)
+    if m_repo:
+        owner, repo = m_repo.groups()
+        return [
+            f"https://raw.githubusercontent.com/{owner}/{repo}/main/SKILL.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/master/SKILL.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/main/README.md",
+        ]
+    return [u]
+
+
+def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
+    """جلب مهارة SKILL.md من رابط GitHub أو URL مباشر وفحصها أمنيًا وتحليلها."""
+    candidates = _github_to_raw_candidates(url)
+    if not candidates:
+        raise ValueError("الرابط المدخل فارغ أو غير صالح")
+    raw_content = ""
+    resolved_url = ""
+    last_err = ""
+    for cand in candidates:
+        try:
+            req = urllib.request.Request(
+                cand,
+                headers={"User-Agent": "Almoghni-Simat-Importer/1.0", "Accept": "text/plain, text/markdown, */*"},
+            )
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                raw_content = resp.read().decode("utf-8", errors="replace")
+                if raw_content.strip():
+                    resolved_url = cand
+                    break
+        except Exception as exc:
+            last_err = str(exc)
+    if not raw_content.strip():
+        raise RuntimeError(f"تعذر جلب ملف المهارة (SKILL.md) من الرابط: {last_err[:160]}")
+
+    slug_hint = re.sub(r"\.md$", "", resolved_url.rstrip("/").split("/")[-2 if resolved_url.lower().endswith("skill.md") else -1], flags=re.I)
+    parsed = parse_skill_md(raw_content, fallback_slug=slug_hint)
+    parsed["source_url"] = url.strip()
+    parsed["resolved_url"] = resolved_url
+    parsed["category"] = "imported"
+    parsed["builtin"] = False
+    parsed["enabled"] = True
+    safety = scan_sima_safety(parsed.get("instructions", ""), "")
+    parsed["safety"] = safety
+    return parsed
+
+
+CURATED_GITHUB_SIMAT: List[Dict[str, str]] = [
+    {
+        "name": "Frontend Design (Anthropic Official)",
+        "repo": "anthropics/skills",
+        "description": "مهارة Anthropic الرسمية لتصميم صفحات ويب وواجهات HTML جميلة وعالية الذوق الفني.",
+        "url": "https://github.com/anthropics/skills/tree/main/skills/frontend-design",
+        "tags": "HTML, تصميم, واجهات",
+    },
+    {
+        "name": "Canvas Design (Anthropic Official)",
+        "repo": "anthropics/skills",
+        "description": "مهارة تصميم لوحات بصرية وملصقات وإنفوجرافيك فني منظّم.",
+        "url": "https://github.com/anthropics/skills/tree/main/skills/canvas-design",
+        "tags": "إنفوجرافيك, تصميم",
+    },
+    {
+        "name": "Web Artifacts Builder (Anthropic Official)",
+        "repo": "anthropics/skills",
+        "description": "بناء مخرجات ويب تفاعلية مستقلة داخل العارض (Artifacts).",
+        "url": "https://github.com/anthropics/skills/tree/main/skills/web-artifacts-builder",
+        "tags": "تفاعلي, Artifacts",
+    },
+    {
+        "name": "Theme Factory (Anthropic Official)",
+        "repo": "anthropics/skills",
+        "description": "توليد ثيمات لونية وهويات بصرية متناسقة للمستندات والعروض والصفحات.",
+        "url": "https://github.com/anthropics/skills/tree/main/skills/theme-factory",
+        "tags": "ألوان, ثيمات",
+    },
+]
+
+
+def search_github_simat(query: str = "", timeout: int = 12) -> Dict[str, Any]:
+    """البحث الحي في GitHub عن مهارات Claude/Cursor (SKILL.md) مع قائمة منتقاة جاهزة."""
+    q = (query or "").strip()
+    items: List[Dict[str, Any]] = []
+    live_ok = False
+    search_q = f"{q} SKILL.md claude OR cursor skills" if q else "claude skills SKILL.md"
+    api_url = "https://api.github.com/search/repositories?" + urllib.parse.urlencode({
+        "q": search_q,
+        "sort": "stars",
+        "order": "desc",
+        "per_page": "10",
+    })
+    try:
+        req = urllib.request.Request(
+            api_url,
+            headers={"User-Agent": "Almoghni-Simat-Search/1.0", "Accept": "application/vnd.github+json"},
+        )
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+        for r in (data.get("items") or [])[:10]:
+            items.append({
+                "name": r.get("full_name") or r.get("name") or "",
+                "repo": r.get("full_name") or "",
+                "description": (r.get("description") or "مستودع مهارات على GitHub")[:220],
+                "url": r.get("html_url") or "",
+                "stars": int(r.get("stargazers_count") or 0),
+                "tags": ", ".join((r.get("topics") or [])[:4]),
+            })
+        live_ok = True
+    except Exception:
+        live_ok = False
+    return {
+        "curated": CURATED_GITHUB_SIMAT,
+        "github_results": items,
+        "live_ok": live_ok,
+    }
+
+
+# =============================================================================
+# 6) محرك التجميع والعرض (Render HTML + Progressive Disclosure Injection)
+# =============================================================================
+
+def _strip_code_fences(text: str) -> str:
+    s = (text or "").strip()
+    m = re.match(r"^```(?:html|htm|markdown|md)?\s*\n(.*?)\n```\s*$", s, flags=re.DOTALL | re.IGNORECASE)
+    if m:
+        return m.group(1).strip()
+    return s
+
+
+def _light_md_to_html(text: str) -> str:
+    """تحويل خفيف لعناوين وفقرات Markdown فقط إذا لم يرجع النموذج HTML، مع الإبقاء على الوسوم التفاعلية."""
+    s = (text or "").strip()
+    if not s:
+        return ""
+    if re.search(r"<(h[1-4]|p|div|section|ul|ol|table)\b", s, flags=re.IGNORECASE):
+        return s
+    blocks = []
+    for chunk in re.split(r"\n\s*\n", s):
+        c = chunk.strip()
+        if not c:
+            continue
+        if c.startswith("### "):
+            blocks.append(f"<h3>{c[4:].strip()}</h3>")
+        elif c.startswith("## "):
+            blocks.append(f"<h2>{c[3:].strip()}</h2>")
+        elif c.startswith("# "):
+            blocks.append(f"<h2>{c[2:].strip()}</h2>")
+        else:
+            blocks.append(f"<p>{c.replace(chr(10), '<br>')}</p>")
+    return "\n".join(blocks)
+
+
+def render_sima_html(
+    sima: Dict[str, Any],
+    content: str,
+    title: str = "",
+    subtitle: str = "",
+) -> str:
+    """حقن مخرج النموذج داخل قالب HTML المستقل الخاص بالسمة (أو إرجاع HTML الكامل كما هو)."""
+    cleaned = _strip_code_fences(content)
+    if re.search(r"^\s*(?:<!doctype\s+html|<html\b)", cleaned, flags=re.IGNORECASE):
+        return cleaned
+    body_html = _light_md_to_html(cleaned)
+    tpl = str(sima.get("template_html") or "").strip() or SCHOLARLY_INTERACTIVE_TEMPLATE
+    safe_title = html.escape(str(title or sima.get("name") or "مخرج المغني التفاعلي").strip())
+    safe_sub = html.escape(str(subtitle or sima.get("description") or "").strip())
+    safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
+    today = datetime.now().strftime("%Y-%m-%d")
+    return (
+        tpl.replace("{{TITLE}}", safe_title)
+        .replace("{{SUBTITLE}}", safe_sub)
+        .replace("{{SIMA_NAME}}", safe_sima)
+        .replace("{{DATE}}", today)
+        .replace("{{CONTENT}}", body_html)
+    )
+
+
+def merge_owner_simat(saved_items: Optional[List[Dict[str, Any]]]) -> List[Dict[str, Any]]:
+    """دمج السمات الأساسية المدمجة مع سمات المستخدم المحفوظة دون فقدان تعديلاته."""
+    by_id: Dict[str, Dict[str, Any]] = {}
+    order: List[str] = []
+    for b in BUILTIN_SIMAT:
+        copy_b = dict(b)
+        by_id[copy_b["id"]] = copy_b
+        order.append(copy_b["id"])
+    for item in (saved_items or []):
+        if not isinstance(item, dict):
+            continue
+        sid = str(item.get("id") or item.get("slug") or "").strip()
+        if not sid:
+            continue
+        if sid in by_id:
+            # يحفظ تفعيل/تعطيل المستخدم وتعديلاته، مع إبقاء القالب الأساسي إذا خلا
+            merged = {**by_id[sid], **item}
+            if not merged.get("template_html") and by_id[sid].get("template_html"):
+                merged["template_html"] = by_id[sid]["template_html"]
+            if not merged.get("demo_sample") and by_id[sid].get("demo_sample"):
+                merged["demo_sample"] = by_id[sid]["demo_sample"]
+            merged["builtin"] = True
+            by_id[sid] = merged
+        else:
+            item_copy = dict(item)
+            item_copy.setdefault("builtin", False)
+            item_copy.setdefault("enabled", True)
+            by_id[sid] = item_copy
+            order.append(sid)
+    return [by_id[k] for k in order]
+
+
+def build_simat_prompt_injection(
+    all_simat: List[Dict[str, Any]],
+    active_ids: Optional[List[str]] = None,
+) -> str:
+    """بناء كتلة الحقن التدريجي (Progressive Disclosure) للمحادثات والأبحاث:
+    - إذا اختار المستخدم سمات محددة في شريط الإرسال، تُحقن تعليماتها الكاملة فقط.
+    - وإلا لا يُثقَل السياق بتفاصيل غير مطلوبة."""
+    wanted = [str(x).strip() for x in (active_ids or []) if str(x).strip()]
+    if not wanted:
+        return ""
+    by_id = {str(s.get("id") or s.get("slug")): s for s in (all_simat or []) if s.get("enabled", True)}
+    picked = [by_id[w] for w in wanted if w in by_id]
+    if not picked:
+        return ""
+    parts = ["[سمات المغني المفعّلة لهذا الطلب — التزم بتوجيهاتها بدقة:]"]
+    for s in picked:
+        parts.append(
+            f"\n### السمة: {s.get('name', '')} ({s.get('slug', s.get('id', ''))})\n"
+            f"{str(s.get('instructions') or '').strip()}"
+        )
+    return "\n".join(parts)

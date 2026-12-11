@@ -2378,6 +2378,7 @@ class ChatRequest(BaseModel):
     media_kind: Optional[str] = None  # image أو video حين يختار الباحث نموذج توليد لا نموذج نص
     is_amendment: bool = False  # جولة استدراك مقترحة من قسم تحليل ونقد — يمنح النموذج الأصلي حق التحقق والاعتراض الموثق (1.10.962)
     trace_id: Optional[str] = None  # معرّف تتبّع الطلب الحي في الوقت الفعلي (1.10.967)
+    active_simat: Optional[List[str]] = None  # معرّفات «سمات» المغني المفعّلة صراحةً لهذا الطلب (Progressive Disclosure)
 
 
 class BookResolveRequest(BaseModel):
@@ -36069,6 +36070,16 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     media_kind = (req.media_kind or "").strip().lower()
     if media_kind in ("image", "video"):
         return _generate_chat_media_sync(req, request, media_kind)
+    # حقن توجيهات «سمات» المغني المفعّلة صراحةً للطلب (Progressive Disclosure)
+    if getattr(req, "active_simat", None):
+        try:
+            import simat_engine as _simat_eng
+            _owner_simat = _simat_eng.merge_owner_simat(_load_owned_list(current_owner_id(request), "simat") or [])
+            _sima_block = _simat_eng.build_simat_prompt_injection(_owner_simat, req.active_simat)
+            if _sima_block:
+                req.system_prompt = (f"{req.system_prompt}\n\n{_sima_block}".strip() if req.system_prompt else _sima_block)
+        except Exception as _sima_exc:
+            print(f"⚠️ [Simat] تعذر حقن توجيهات السمات: {_sima_exc}", flush=True)
     if req.free_mode:
         return _free_chat_sync(req, request)
     if req.reading_assistant:
@@ -42579,6 +42590,283 @@ class ImportToolsRequest(BaseModel):
 async def get_tools_endpoint(request: Request):
     """جلب قائمة الأدوات البرمجية المعتمدة في المنظومة"""
     return load_stored_tools(current_owner_id(request))
+
+
+# =============================================================================
+# نظام «سمات» المغني (Simat — Agent Skills المتوافقة مع معيار SKILL.md)
+# =============================================================================
+
+def _load_owner_simat(owner_id: str) -> List[Dict[str, Any]]:
+    import simat_engine
+    saved = _load_owned_list(owner_id, "simat") or []
+    return simat_engine.merge_owner_simat(saved)
+
+
+def _save_owner_simat(owner_id: str, items: List[Dict[str, Any]]) -> None:
+    _save_owned_list(owner_id, "simat", items)
+
+
+@app.get("/api/simat")
+async def list_simat_endpoint(request: Request):
+    """جلب كافة السمات (المدمجة + المخصصة + المستوردة من GitHub) للحساب النشط."""
+    owner_id = current_owner_id(request)
+    items = _load_owner_simat(owner_id)
+    return {"simat": items, "count": len(items)}
+
+
+@app.post("/api/simat")
+async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
+    """إنشاء سمة جديدة أو تحديث سمة قائمة (مع فحص أمني تلقائي)."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    if data.get("skill_md") and not data.get("instructions"):
+        parsed = simat_engine.parse_skill_md(str(data.get("skill_md") or ""))
+        data = {**parsed, **{k: v for k, v in data.items() if k != "skill_md" and v not in (None, "")}}
+    name = str(data.get("name") or "").strip()
+    instructions = str(data.get("instructions") or "").strip()
+    if not name or not instructions:
+        raise HTTPException(status_code=400, detail="اسم السمة وتعليماتها المنهجية مطلوبان")
+    template_html = str(data.get("template_html") or "").strip()
+    safety = simat_engine.scan_sima_safety(instructions, template_html)
+    if not safety["safe"]:
+        raise HTTPException(
+            status_code=400,
+            detail="رفض الفاحص الأمني حفظ السمة: " + "؛ ".join(safety["blocked_reasons"]),
+        )
+    raw_id = str(data.get("id") or data.get("slug") or "").strip()
+    if not raw_id:
+        slug_base = re.sub(r"[^a-z0-9\u0600-\u06ff_-]+", "-", name.lower()).strip("-")
+        raw_id = slug_base or f"sima-{int(time.time())}"
+    items = _load_owner_simat(owner_id)
+    existing_idx = next((i for i, x in enumerate(items) if str(x.get("id")) == raw_id), None)
+    tags = data.get("tags")
+    if isinstance(tags, str):
+        tags = [t.strip() for t in re.split(r"[,،]", tags) if t.strip()]
+    elif not isinstance(tags, list):
+        tags = []
+    entry = {
+        "id": raw_id,
+        "slug": str(data.get("slug") or raw_id),
+        "name": name[:120],
+        "icon": str(data.get("icon") or "✨")[:6],
+        "category": str(data.get("category") or "custom").strip() or "custom",
+        "description": str(data.get("description") or "").strip()[:400],
+        "output_mode": str(data.get("output_mode") or "interactive_html").strip(),
+        "enabled": bool(data.get("enabled", True)),
+        "builtin": bool(items[existing_idx].get("builtin")) if existing_idx is not None else False,
+        "version": str(data.get("version") or "1.0.0"),
+        "author": str(data.get("author") or "المستخدم"),
+        "tags": tags,
+        "source_url": str(data.get("source_url") or ""),
+        "instructions": instructions,
+        "template_html": template_html or (items[existing_idx].get("template_html", "") if existing_idx is not None else ""),
+        "updated_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    if existing_idx is not None:
+        if items[existing_idx].get("demo_sample"):
+            entry["demo_sample"] = items[existing_idx]["demo_sample"]
+            entry["demo_title"] = items[existing_idx].get("demo_title", "")
+            entry["demo_subtitle"] = items[existing_idx].get("demo_subtitle", "")
+        items[existing_idx] = entry
+    else:
+        items.append(entry)
+    _save_owner_simat(owner_id, items)
+    return {"ok": True, "sima": entry, "safety": safety}
+
+
+@app.post("/api/simat/{sima_id}/toggle")
+async def toggle_sima_endpoint(sima_id: str, request: Request, payload: Any = Body(default=None)):
+    owner_id = current_owner_id(request)
+    items = _load_owner_simat(owner_id)
+    target = next((x for x in items if str(x.get("id")) == sima_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="السمة غير موجودة")
+    if isinstance(payload, dict) and "enabled" in payload:
+        target["enabled"] = bool(payload["enabled"])
+    else:
+        target["enabled"] = not bool(target.get("enabled", True))
+    _save_owner_simat(owner_id, items)
+    return {"ok": True, "id": sima_id, "enabled": target["enabled"]}
+
+
+@app.delete("/api/simat/{sima_id}")
+async def delete_sima_endpoint(sima_id: str, request: Request):
+    """حذف سمة مخصصة، أو إعادة ضبط سمة مدمجة إلى إعداداتها الأصلية."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    saved = _load_owned_list(owner_id, "simat") or []
+    is_builtin = any(b["id"] == sima_id for b in simat_engine.BUILTIN_SIMAT)
+    filtered = [x for x in saved if str(x.get("id")) != sima_id]
+    _save_owner_simat(owner_id, filtered)
+    return {"ok": True, "reset_builtin": is_builtin, "id": sima_id}
+
+
+@app.get("/api/simat/{sima_id}/export")
+async def export_sima_endpoint(sima_id: str, request: Request):
+    """تصدير سمة بصيغة SKILL.md المعيارية المتوافقة مع Claude Desktop وCursor."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    items = _load_owner_simat(owner_id)
+    target = next((x for x in items if str(x.get("id")) == sima_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="السمة غير موجودة")
+    return {"ok": True, "id": sima_id, "filename": f"{sima_id}.SKILL.md",
+            "skill_md": simat_engine.serialize_skill_md(target), "sima": target}
+
+
+@app.post("/api/simat/import-skill-md")
+async def import_skill_md_endpoint(request: Request, payload: Any = Body(...)):
+    """استيراد سمة مباشرة من نص ملف SKILL.md معياري مع الفحص الأمني."""
+    import simat_engine
+    raw = str((payload or {}).get("skill_md") or "").strip()
+    if not raw:
+        raise HTTPException(status_code=400, detail="محتوى ملف SKILL.md فارغ")
+    parsed = simat_engine.parse_skill_md(raw, fallback_slug=str((payload or {}).get("slug") or ""))
+    safety = simat_engine.scan_sima_safety(parsed.get("instructions", ""), "")
+    parsed["safety"] = safety
+    return {"ok": True, "draft": parsed, "safety": safety}
+
+
+@app.post("/api/simat/import-github")
+async def import_sima_github_endpoint(request: Request, payload: Any = Body(...)):
+    """جلب وفحص مهارة SKILL.md مباشرة من رابط GitHub (Claude / Cursor Skills)."""
+    import simat_engine
+    url = str((payload or {}).get("url") or "").strip()
+    if not url:
+        raise HTTPException(status_code=400, detail="يرجى إدخال رابط المهارة على GitHub")
+    try:
+        draft = await asyncio.to_thread(simat_engine.fetch_sima_from_github, url)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=str(exc)[:240])
+    return {"ok": True, "draft": draft, "safety": draft.get("safety") or {"safe": True, "warnings": [], "blocked_reasons": []}}
+
+
+@app.post("/api/simat/search-github")
+async def search_sima_github_endpoint(request: Request, payload: Any = Body(default=None)):
+    """البحث عن مهارات SKILL.md الجميلة على GitHub + قائمة منتقاة جاهزة للاستيراد."""
+    import simat_engine
+    q = str((payload or {}).get("query") or "").strip()
+    return await asyncio.to_thread(simat_engine.search_github_simat, q)
+
+
+@app.post("/api/simat/preview-demo")
+async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...)):
+    """معاينة فورية بلا تكلفة لأي سمة (تُظهر القالب التفاعلي الحقيقي فورًا)."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    sima_id = str((payload or {}).get("sima_id") or "").strip()
+    items = _load_owner_simat(owner_id)
+    target = next((x for x in items if str(x.get("id")) == sima_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="السمة غير موجودة")
+    sample = str((payload or {}).get("custom_html") or target.get("demo_sample") or "").strip()
+    if not sample:
+        sample = f"<h2>{html.escape(target.get('name', 'معاينة السمة'))}</h2><p>{html.escape(target.get('description', ''))}</p><div class='benefit-box'>هذه السمة جاهزة للتطبيق بالذكاء الاصطناعي على أي بحث أو نص من المحادثة.</div>"
+    rendered = simat_engine.render_sima_html(
+        target,
+        sample,
+        title=str((payload or {}).get("title") or target.get("demo_title") or target.get("name") or ""),
+        subtitle=str((payload or {}).get("subtitle") or target.get("demo_subtitle") or target.get("description") or ""),
+    )
+    out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+    out_dir.mkdir(parents=True, exist_ok=True)
+    safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
+    fname = f"demo_{safe_slug}_{int(time.time())}.html"
+    (out_dir / fname).write_text(rendered, encoding="utf-8")
+    return {"ok": True, "html": rendered, "html_url": f"/uploads/{owner_id}/simat/{fname}",
+            "sima_id": sima_id, "sima_name": target.get("name", "")}
+
+
+@app.post("/api/simat/apply")
+async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
+    """تطبيق أي سمة على نص بحث أو إجابة محادثة بالذكاء الاصطناعي وتوليد صفحة HTML تفاعلية مستقلة."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    data = payload or {}
+    sima_id = str(data.get("sima_id") or "").strip()
+    source_text = str(data.get("text") or "").strip()
+    title = str(data.get("title") or "").strip()
+    extra_note = str(data.get("note") or "").strip()
+    if not sima_id or not source_text:
+        raise HTTPException(status_code=400, detail="يجب تحديد السمة والنص المراد تطبيقها عليه")
+    items = _load_owner_simat(owner_id)
+    target = next((x for x in items if str(x.get("id")) == sima_id), None)
+    if not target:
+        raise HTTPException(status_code=404, detail="السمة غير موجودة")
+    key = owner_openrouter_key(request, data.get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+    model = str(data.get("model") or "google/gemini-3.8-flash").strip()
+    started = time.time()
+
+    def _run_apply():
+        sys_prompt = (
+            f"أنت تنفّذ سمة المغني «{target.get('name', '')}» بدقة وإتقان عربي رفيع.\n\n"
+            f"{str(target.get('instructions') or '').strip()}"
+        )
+        user_msg = (
+            f"العنوان المقترح: {title or 'إخراج تفاعلي من المغني'}\n"
+            + (f"ملاحظة إضافية من الباحث: {extra_note}\n" if extra_note else "")
+            + "\nالنص المراد إخراجه وتطبيق السمة عليه:\n"
+            + source_text[:32000]
+        )
+        raw_out = call_openrouter_raw(
+            model_id=model,
+            messages=[
+                {"role": "system", "content": sys_prompt},
+                {"role": "user", "content": user_msg},
+            ],
+            api_key=key,
+            temperature=0.25,
+            max_tokens=10000,
+            timeout=150,
+            thinking_level="low",
+        )
+        if not (raw_out or "").strip():
+            raise RuntimeError("لم يرجع النموذج محتوى بعد تطبيق السمة")
+        out_mode = str(target.get("output_mode") or "interactive_html")
+        if out_mode == "interactive_html" or target.get("template_html") or re.search(r"<(html|div|section|span|h2)\b", raw_out, flags=re.I):
+            rendered = simat_engine.render_sima_html(
+                target,
+                raw_out,
+                title=title or target.get("name") or "مخرج المغني التفاعلي",
+                subtitle=f"أُنتج بسمة «{target.get('name', '')}» داخل تطبيق المغني",
+            )
+            out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "sima"
+            fname = f"sima_{safe_slug}_{int(time.time())}.html"
+            (out_dir / fname).write_text(rendered, encoding="utf-8")
+            return {
+                "ok": True,
+                "output_mode": "interactive_html",
+                "html": rendered,
+                "html_url": f"/uploads/{owner_id}/simat/{fname}",
+                "raw_text": raw_out,
+                "title": title or target.get("name") or "مخرج تفاعلي",
+                "sima_id": sima_id,
+                "sima_name": target.get("name", ""),
+                "sima_icon": target.get("icon", "✨"),
+                "model": model,
+                "seconds": round(time.time() - started, 1),
+            }
+        return {
+            "ok": True,
+            "output_mode": "text",
+            "raw_text": raw_out,
+            "title": title or target.get("name") or "",
+            "sima_id": sima_id,
+            "sima_name": target.get("name", ""),
+            "sima_icon": target.get("icon", "✨"),
+            "model": model,
+            "seconds": round(time.time() - started, 1),
+        }
+
+    try:
+        return await asyncio.to_thread(_run_apply)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر تطبيق السمة: {str(exc)[:240]}")
 
 @app.post("/api/tools/fetch-repo")
 async def fetch_tool_repo_endpoint(req: FetchToolRepoRequest):

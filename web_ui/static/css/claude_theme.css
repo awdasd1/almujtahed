@@ -16730,3 +16730,247 @@ html[data-visual-lab="on"] .sc-stepper {
   color: var(--text-muted);
   font-size: 13.5px;
 }
+
+/* =============================================================================
+   نظام «سمات» (Simat) — بطاقات، فلاتر، منتقي المحادثة، ونوافذ الاستيراد والمعاينة
+   ============================================================================= */
+.simat-container {
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 22px 24px 64px;
+}
+.simat-filter-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 18px;
+}
+.simat-filter-pills {
+  display: flex;
+  gap: 8px;
+  flex-wrap: wrap;
+}
+.simat-filter-pill {
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-card);
+  color: var(--text-primary);
+  border-radius: 999px;
+  padding: 7px 14px;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.simat-filter-pill:hover {
+  border-color: var(--accent-clay);
+  color: var(--accent-clay);
+}
+.simat-filter-pill.active {
+  background: var(--accent-clay);
+  border-color: var(--accent-clay);
+  color: #fff;
+}
+.simat-cards-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(355px, 1fr));
+  gap: 16px;
+}
+.sima-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 16px;
+  padding: 18px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.04);
+  transition: transform 0.18s ease, box-shadow 0.18s ease, opacity 0.18s ease;
+}
+.sima-card:hover {
+  transform: translateY(-2px);
+  box-shadow: 0 12px 28px rgba(0, 0, 0, 0.08);
+}
+.sima-card.is-disabled {
+  opacity: 0.62;
+}
+.sima-card-head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 12px;
+}
+.sima-card-title-wrap {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+.sima-card-icon {
+  width: 42px;
+  height: 42px;
+  border-radius: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 21px;
+  background: var(--accent-subtle);
+  flex-shrink: 0;
+}
+.sima-card-title {
+  margin: 0 0 6px;
+  font-size: 15.5px;
+  font-weight: 800;
+  color: var(--text-primary);
+  line-height: 1.4;
+}
+.sima-card-meta {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sima-badge, .sima-cat-pill, .sima-builtin-pill, .sima-custom-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.sima-badge.is-html { background: rgba(15, 110, 86, 0.12); color: #0f6e56; }
+.sima-badge.is-guide { background: rgba(124, 58, 237, 0.12); color: #6d28d9; }
+.sima-cat-pill { background: var(--bg-surface); color: var(--text-muted); border: 1px solid var(--border-subtle); }
+.sima-builtin-pill { background: rgba(184, 132, 36, 0.13); color: #9a6b14; }
+.sima-custom-pill { background: rgba(59, 130, 246, 0.12); color: #1d4ed8; }
+.sima-card-desc {
+  margin: 0;
+  font-size: 13.5px;
+  line-height: 1.7;
+  color: var(--text-secondary);
+}
+.sima-tags-row {
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+}
+.sima-tag {
+  font-size: 11.5px;
+  color: var(--text-muted);
+  background: var(--bg-surface);
+  padding: 2px 8px;
+  border-radius: 6px;
+}
+.sima-card-actions {
+  display: flex;
+  gap: 7px;
+  flex-wrap: wrap;
+  margin-top: auto;
+  padding-top: 10px;
+  border-top: 1px dashed var(--border-subtle);
+}
+.sima-btn-sm {
+  padding: 6px 11px !important;
+  font-size: 12.2px !important;
+  border-radius: 9px !important;
+}
+.sima-btn-sm.is-danger:hover {
+  color: #dc2626 !important;
+  border-color: #dc2626 !important;
+}
+.sima-switch {
+  position: relative;
+  display: inline-block;
+  width: 40px;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.sima-switch input { opacity: 0; width: 0; height: 0; }
+.sima-switch-slider {
+  position: absolute;
+  inset: 0;
+  background: var(--border-subtle);
+  border-radius: 999px;
+  transition: background 0.2s;
+}
+.sima-switch-slider::before {
+  content: "";
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  right: 3px;
+  top: 3px;
+  background: #fff;
+  border-radius: 50%;
+  transition: transform 0.2s;
+}
+.sima-switch input:checked + .sima-switch-slider { background: #0f6e56; }
+.sima-switch input:checked + .sima-switch-slider::before { transform: translateX(-18px); }
+
+/* منتقي السمات داخل شريط المحادثة */
+.chat-simat-picker-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.chat-simat-trigger {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  border-radius: 9px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  font-weight: 700;
+  cursor: pointer;
+  transition: all 0.16s ease;
+}
+.chat-simat-trigger:hover, .chat-simat-trigger.is-active {
+  border-color: #0f6e56;
+  background: rgba(15, 110, 86, 0.10);
+  color: #0f6e56;
+}
+.chat-simat-menu {
+  position: absolute;
+  bottom: calc(100% + 8px);
+  right: 0;
+  min-width: 270px;
+  max-height: 300px;
+  overflow-y: auto;
+  background: var(--bg-card);
+  border: 1px solid var(--border-subtle);
+  border-radius: 13px;
+  padding: 8px;
+  box-shadow: 0 14px 36px rgba(0, 0, 0, 0.18);
+  z-index: 80;
+}
+.chat-sima-option {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 7px 9px;
+  border-radius: 8px;
+  font-size: 12.8px;
+  cursor: pointer;
+}
+.chat-sima-option:hover { background: var(--bg-surface); }
+
+/* نوافذ مستورد GitHub */
+.sima-gh-section-title {
+  font-size: 13px;
+  font-weight: 800;
+  color: var(--accent-clay);
+  margin-bottom: 8px;
+}
+.sima-gh-item {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 10px 12px;
+  border: 1px solid var(--border-subtle);
+  border-radius: 11px;
+  background: var(--bg-surface);
+  margin-bottom: 8px;
+}
+
