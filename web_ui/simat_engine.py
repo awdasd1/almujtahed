@@ -1877,6 +1877,381 @@ def search_github_simat(query: str = "", timeout: int = 12) -> Dict[str, Any]:
 # 6) محرك التجميع والعرض (Render HTML + Progressive Disclosure Injection)
 # =============================================================================
 
+THEME_FACTORY_PRESETS: List[Dict[str, str]] = [
+    {"slug": "ocean-depths", "name_ar": "أعماق المحيط", "swatch": "#1a2332", "accent": "#2d8b8b"},
+    {"slug": "sunset-boulevard", "name_ar": "شارع الغروب", "swatch": "#c85a32", "accent": "#e76f51"},
+    {"slug": "forest-canopy", "name_ar": "مظلة الغابة", "swatch": "#2d4a2b", "accent": "#73a942"},
+    {"slug": "modern-minimalist", "name_ar": "البساطة العصرية", "swatch": "#36454f", "accent": "#708090"},
+    {"slug": "golden-hour", "name_ar": "الساعة الذهبية", "swatch": "#4a403a", "accent": "#d4942a"},
+    {"slug": "arctic-frost", "name_ar": "الصقيع القطبي", "swatch": "#1e3a5f", "accent": "#4a90e2"},
+    {"slug": "desert-rose", "name_ar": "وردة الصحراء", "swatch": "#5d2e46", "accent": "#b87d6d"},
+    {"slug": "tech-innovation", "name_ar": "الابتكار التقني", "swatch": "#0f172a", "accent": "#0066ff"},
+    {"slug": "botanical-garden", "name_ar": "الحديقة النباتية", "swatch": "#3d5a45", "accent": "#d97757"},
+    {"slug": "midnight-galaxy", "name_ar": "مجرة منتصف الليل", "swatch": "#1e1633", "accent": "#a490c2"},
+]
+
+
+def is_theme_factory_sima(sima: Optional[Dict[str, Any]]) -> bool:
+    """التعرّف على سمة «مصنع السمات» (theme-factory) ذات السمات العشر لتطبيق قالبها التفاعلي الكامل."""
+    if not isinstance(sima, dict):
+        return False
+    if str(sima.get("template_html") or "").strip():
+        return False
+    ident = " ".join([
+        str(sima.get("id") or ""),
+        str(sima.get("slug") or ""),
+        str(sima.get("name") or ""),
+        str(sima.get("source_url") or ""),
+    ]).lower()
+    if "theme-factory" in ident or "theme_factory" in ident or "مصنع السمات" in ident:
+        return True
+    instr = str(sima.get("instructions") or "").lower()
+    hits = sum(
+        1 for kw in (
+            "أعماق المحيط", "شارع الغروب", "مظلة الغابة", "الساعة الذهبية", "مجرة منتصف الليل",
+            "ocean depths", "sunset boulevard", "forest canopy", "golden hour", "midnight galaxy",
+        )
+        if kw in instr
+    )
+    return hits >= 3
+
+
+def detect_requested_theme_factory_slug(user_note: str = "") -> str:
+    """استخلاص السمة الفرعية المطلوبة من ملاحظة المستخدم إن ذكرها (مثل «الساعة الذهبية» أو «مظلة الغابة»)."""
+    low = (user_note or "").strip().lower()
+    if not low:
+        return "ocean-depths"
+    for p in THEME_FACTORY_PRESETS:
+        if p["name_ar"] in low or p["slug"] in low or p["slug"].replace("-", " ") in low:
+            return p["slug"]
+    return "ocean-depths"
+
+
+THEME_FACTORY_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl" data-theme="{{INITIAL_THEME}}">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>{{TITLE}} — مصنع السمات · المغني</title>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Almarai:wght@400;700;800&family=Amiri:ital,wght@0,400;0,700;1,400&family=Cairo:wght@400;600;700;800&family=Tajawal:wght@400;500;700;800&display=swap">
+  <style>
+    :root {
+      --bg: #f1f6f9; --surface: #ffffff; --surface-soft: #e8f1f5;
+      --hero-bg: linear-gradient(135deg, #1a2332 0%, #244058 100%); --hero-ink: #f1faee;
+      --ink: #1a2332; --muted: #4b6175; --border: rgba(26,35,50,0.13);
+      --accent: #2d8b8b; --accent-soft: rgba(45,139,139,0.12); --secondary: #1a2332;
+      --font-head: 'Amiri','Almarai',serif; --font-body: 'Almarai','Amiri',sans-serif;
+      --font-scale: 1;
+    }
+    html[data-theme="ocean-depths"] {
+      --bg: #f1f6f9; --surface: #ffffff; --surface-soft: #e6f2f5;
+      --hero-bg: linear-gradient(135deg, #1a2332 0%, #2d8b8b 100%); --hero-ink: #f1faee;
+      --ink: #1a2332; --muted: #4d6478; --border: rgba(26,35,50,0.14);
+      --accent: #2d8b8b; --accent-soft: rgba(45,139,139,0.13); --secondary: #1a2332;
+      --font-head: 'Amiri',serif; --font-body: 'Almarai',sans-serif;
+    }
+    html[data-theme="sunset-boulevard"] {
+      --bg: #fdf5ef; --surface: #fffdfb; --surface-soft: #fae8dc;
+      --hero-bg: linear-gradient(135deg, #264653 0%, #c85a32 60%, #e76f51 100%); --hero-ink: #fffaf5;
+      --ink: #263238; --muted: #6d4c41; --border: rgba(200,90,50,0.18);
+      --accent: #c85a32; --accent-soft: rgba(231,111,81,0.13); --secondary: #264653;
+      --font-head: 'Cairo',sans-serif; --font-body: 'Tajawal',sans-serif;
+    }
+    html[data-theme="forest-canopy"] {
+      --bg: #f3f5f0; --surface: #fcfdf9; --surface-soft: #e6ece0;
+      --hero-bg: linear-gradient(135deg, #1f361e 0%, #2d4a2b 65%, #4a6b46 100%); --hero-ink: #faf9f6;
+      --ink: #1e2d1d; --muted: #556454; --border: rgba(45,74,43,0.16);
+      --accent: #2d4a2b; --accent-soft: rgba(115,169,66,0.15); --secondary: #6b5b45;
+      --font-head: 'Amiri',serif; --font-body: 'Almarai',sans-serif;
+    }
+    html[data-theme="modern-minimalist"] {
+      --bg: #f5f6f8; --surface: #ffffff; --surface-soft: #edf0f3;
+      --hero-bg: linear-gradient(135deg, #222a30 0%, #36454f 100%); --hero-ink: #ffffff;
+      --ink: #1f2933; --muted: #52606d; --border: rgba(54,69,79,0.15);
+      --accent: #36454f; --accent-soft: rgba(112,128,144,0.14); --secondary: #708090;
+      --font-head: 'Cairo',sans-serif; --font-body: 'Tajawal',sans-serif;
+    }
+    html[data-theme="golden-hour"] {
+      --bg: #fbf6ec; --surface: #fffdf8; --surface-soft: #f5ead4;
+      --hero-bg: linear-gradient(135deg, #4a403a 0%, #8c5a2b 58%, #c98a2c 100%); --hero-ink: #fffaf0;
+      --ink: #352b24; --muted: #705c4c; --border: rgba(180,120,40,0.2);
+      --accent: #b7791f; --accent-soft: rgba(212,148,42,0.15); --secondary: #7a4a24;
+      --font-head: 'Amiri',serif; --font-body: 'Almarai',sans-serif;
+    }
+    html[data-theme="arctic-frost"] {
+      --bg: #eef5fc; --surface: #ffffff; --surface-soft: #e1eefb;
+      --hero-bg: linear-gradient(135deg, #1b365d 0%, #3a7ca5 100%); --hero-ink: #f8fbff;
+      --ink: #162a45; --muted: #4b6584; --border: rgba(58,124,165,0.18);
+      --accent: #2b6cb0; --accent-soft: rgba(74,144,226,0.13); --secondary: #1e3a5f;
+      --font-head: 'Cairo',sans-serif; --font-body: 'Almarai',sans-serif;
+    }
+    html[data-theme="desert-rose"] {
+      --bg: #faf3f4; --surface: #fffdfd; --surface-soft: #f3e4e7;
+      --hero-bg: linear-gradient(135deg, #5d2e46 0%, #9b5d73 60%, #b87d6d 100%); --hero-ink: #fff9fa;
+      --ink: #3a232e; --muted: #765261; --border: rgba(93,46,70,0.16);
+      --accent: #7a3e5a; --accent-soft: rgba(184,125,109,0.15); --secondary: #5d2e46;
+      --font-head: 'Amiri',serif; --font-body: 'Tajawal',sans-serif;
+    }
+    html[data-theme="tech-innovation"] {
+      --bg: #0f172a; --surface: #172136; --surface-soft: #1f2d47;
+      --hero-bg: linear-gradient(135deg, #0b1120 0%, #0047cc 60%, #00b4d8 100%); --hero-ink: #f8fafc;
+      --ink: #edf2f7; --muted: #94a3b8; --border: rgba(148,163,184,0.2);
+      --accent: #38bdf8; --accent-soft: rgba(56,189,248,0.15); --secondary: #60a5fa;
+      --font-head: 'Cairo',sans-serif; --font-body: 'Tajawal',sans-serif;
+    }
+    html[data-theme="botanical-garden"] {
+      --bg: #f4f7f2; --surface: #fcfefb; --surface-soft: #e6efe3;
+      --hero-bg: linear-gradient(135deg, #2f4f38 0%, #4a7c59 68%, #c96f4b 100%); --hero-ink: #ffffff;
+      --ink: #243829; --muted: #526b58; --border: rgba(74,124,89,0.18);
+      --accent: #3d6b4b; --accent-soft: rgba(74,124,89,0.13); --secondary: #c96f4b;
+      --font-head: 'Amiri',serif; --font-body: 'Almarai',sans-serif;
+    }
+    html[data-theme="midnight-galaxy"] {
+      --bg: #130f23; --surface: #1c1633; --surface-soft: #282047;
+      --hero-bg: linear-gradient(135deg, #1b1236 0%, #4a3573 60%, #7b5ba6 100%); --hero-ink: #f5f3ff;
+      --ink: #ede9fe; --muted: #b5a7d6; --border: rgba(164,144,194,0.22);
+      --accent: #c4b5fd; --accent-soft: rgba(164,144,194,0.18); --secondary: #ddd6fe;
+      --font-head: 'Amiri',serif; --font-body: 'Almarai',sans-serif;
+    }
+
+    * { box-sizing: border-box; }
+    body {
+      margin: 0; background: var(--bg); color: var(--ink);
+      font-family: var(--font-body); line-height: 1.9;
+      font-size: calc(17.5px * var(--font-scale));
+      transition: background 0.25s ease, color 0.25s ease;
+    }
+    .tf-topbar {
+      position: sticky; top: 0; z-index: 40;
+      background: var(--surface); border-bottom: 1px solid var(--border);
+      padding: 10px 16px; box-shadow: 0 4px 16px rgba(0,0,0,0.06);
+    }
+    .tf-top-row {
+      max-width: 1220px; margin: 0 auto;
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 10px;
+    }
+    .tf-brand { display: flex; align-items: center; gap: 8px; font-family: 'Cairo',sans-serif; font-weight: 800; font-size: 14px; }
+    .tf-active-pill { background: var(--accent-soft); color: var(--accent); padding: 3px 11px; border-radius: 999px; font-size: 12px; font-weight: 800; }
+    .tf-tools { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .tf-search {
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink);
+      border-radius: 8px; padding: 5px 10px; font: 400 13px 'Almarai',sans-serif; width: 170px;
+    }
+    .tf-tool-btn {
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink);
+      border-radius: 8px; padding: 5px 10px; font: 700 12px 'Almarai',sans-serif; cursor: pointer;
+    }
+    .tf-switcher {
+      max-width: 1220px; margin: 9px auto 0;
+      display: flex; flex-wrap: wrap; gap: 6px; align-items: center;
+    }
+    .tf-theme-btn {
+      display: inline-flex; align-items: center; gap: 6px;
+      border: 1px solid var(--border); background: var(--surface-soft); color: var(--ink);
+      border-radius: 999px; padding: 4px 11px;
+      font: 700 12px 'Almarai',sans-serif; cursor: pointer;
+      transition: transform 0.15s ease, background 0.2s ease, border-color 0.2s ease;
+    }
+    .tf-theme-btn:hover { transform: translateY(-1px); border-color: var(--accent); }
+    .tf-theme-btn.active { background: var(--accent); color: #ffffff; border-color: var(--accent); }
+    html[data-theme="tech-innovation"] .tf-theme-btn.active,
+    html[data-theme="midnight-galaxy"] .tf-theme-btn.active { color: #0f172a; }
+    .tf-dot { width: 10px; height: 10px; border-radius: 50%; display: inline-block; border: 1px solid rgba(255,255,255,0.65); flex-shrink: 0; }
+
+    .tf-layout {
+      max-width: 1220px; margin: 24px auto 60px; padding: 0 16px;
+      display: grid; grid-template-columns: 240px minmax(0, 1fr); gap: 22px; align-items: start;
+    }
+    @media (max-width: 900px) { .tf-layout { grid-template-columns: 1fr; } .tf-aside { display: none; } }
+    .tf-aside {
+      position: sticky; top: 118px; max-height: calc(100vh - 140px); overflow-y: auto;
+      background: var(--surface); border: 1px solid var(--border); border-radius: 16px; padding: 14px 16px;
+    }
+    .tf-aside h4 { margin: 0 0 10px; font-family: 'Cairo',sans-serif; font-size: 14px; color: var(--accent); }
+    .tf-toc { list-style: none; padding: 0; margin: 0; display: flex; flex-direction: column; gap: 6px; }
+    .tf-toc a { text-decoration: none; color: var(--muted); font-size: 13px; line-height: 1.5; display: block; padding: 4px 8px; border-radius: 8px; }
+    .tf-toc a:hover { background: var(--accent-soft); color: var(--accent); }
+    .tf-toc a.sub { padding-right: 18px; font-size: 12px; opacity: 0.9; }
+
+    .tf-card {
+      background: var(--surface); border: 1px solid var(--border);
+      border-radius: 20px; overflow: hidden; box-shadow: 0 12px 34px rgba(0,0,0,0.06);
+    }
+    .tf-hero { background: var(--hero-bg); color: var(--hero-ink); padding: 28px 32px; }
+    .tf-badge {
+      display: inline-block; background: rgba(255,255,255,0.16); color: var(--hero-ink);
+      padding: 4px 12px; border-radius: 999px; font: 700 12px 'Almarai',sans-serif; margin-bottom: 10px;
+    }
+    .tf-hero h1 { margin: 0 0 8px; font-family: var(--font-head); font-size: 30px; line-height: 1.4; }
+    .tf-hero p { margin: 0; opacity: 0.92; font-size: 15.5px; }
+
+    .tf-body { padding: 28px 32px; }
+    .tf-body h2 {
+      font-family: var(--font-head); font-size: 24px; color: var(--accent);
+      margin: 26px 0 12px; border-right: 4px solid var(--accent); padding-right: 12px;
+    }
+    .tf-body h3 { font-family: var(--font-head); font-size: 20px; color: var(--secondary); margin: 20px 0 10px; }
+    .tf-body h4 { font-family: var(--font-head); font-size: 18px; color: var(--accent); margin: 16px 0 8px; }
+    .tf-body p { margin: 0 0 14px; text-align: justify; }
+    .tf-body ul, .tf-body ol { padding-right: 24px; margin: 0 0 16px; }
+    .tf-body li { margin-bottom: 7px; }
+    .tf-body blockquote {
+      margin: 16px 0; padding: 14px 18px; background: var(--surface-soft);
+      border-right: 4px solid var(--accent); border-radius: 12px;
+    }
+    .tf-body hr { border: 0; border-top: 1px solid var(--border); margin: 22px 0; }
+    .tf-body table {
+      width: 100%; border-collapse: collapse; margin: 18px 0;
+      font-size: 14.5px; border-radius: 12px; overflow: hidden; border: 1px solid var(--border);
+    }
+    .tf-body th {
+      background: var(--accent-soft); color: var(--accent); font-weight: 800;
+      padding: 10px 12px; text-align: right; border-bottom: 1px solid var(--border);
+    }
+    .tf-body td { padding: 9px 12px; border-bottom: 1px solid var(--border); vertical-align: top; }
+    .tf-body tr:nth-child(even) td { background: rgba(127,127,127,0.04); }
+    .tf-body code { background: var(--surface-soft); padding: 2px 6px; border-radius: 6px; font-size: 0.88em; direction: ltr; display: inline-block; }
+    .tf-body sup { color: var(--accent); font-weight: 700; }
+    .tf-hl { background: #fde68a; color: #111; border-radius: 4px; padding: 0 2px; }
+    @media print { .tf-topbar, .tf-aside { display: none; } .tf-layout { display: block; margin: 0; padding: 0; } .tf-card { box-shadow: none; border: 0; } }
+  </style>
+</head>
+<body>
+  <header class="tf-topbar">
+    <div class="tf-top-row">
+      <div class="tf-brand">
+        <span>🎨 مصنع السمات · المغني</span>
+        <span class="tf-active-pill" id="tfActiveLabel">أعماق المحيط</span>
+      </div>
+      <div class="tf-tools">
+        <input class="tf-search" id="tfSearchInput" type="search" placeholder="ابحث داخل النص...">
+        <button class="tf-tool-btn" type="button" onclick="tfScale(-0.1)">أ-</button>
+        <button class="tf-tool-btn" type="button" onclick="tfScale(0.1)">أ+</button>
+        <button class="tf-tool-btn" type="button" onclick="window.print()">🖨️ طباعة</button>
+      </div>
+    </div>
+    <nav class="tf-switcher" id="tfSwitcher" aria-label="تبديل السمات">
+      <button type="button" class="tf-theme-btn" data-theme="ocean-depths"><span class="tf-dot" style="background:#2d8b8b"></span>أعماق المحيط</button>
+      <button type="button" class="tf-theme-btn" data-theme="sunset-boulevard"><span class="tf-dot" style="background:#c85a32"></span>شارع الغروب</button>
+      <button type="button" class="tf-theme-btn" data-theme="forest-canopy"><span class="tf-dot" style="background:#2d4a2b"></span>مظلة الغابة</button>
+      <button type="button" class="tf-theme-btn" data-theme="modern-minimalist"><span class="tf-dot" style="background:#36454f"></span>البساطة العصرية</button>
+      <button type="button" class="tf-theme-btn" data-theme="golden-hour"><span class="tf-dot" style="background:#d4942a"></span>الساعة الذهبية</button>
+      <button type="button" class="tf-theme-btn" data-theme="arctic-frost"><span class="tf-dot" style="background:#4a90e2"></span>الصقيع القطبي</button>
+      <button type="button" class="tf-theme-btn" data-theme="desert-rose"><span class="tf-dot" style="background:#b87d6d"></span>وردة الصحراء</button>
+      <button type="button" class="tf-theme-btn" data-theme="tech-innovation"><span class="tf-dot" style="background:#0066ff"></span>الابتكار التقني</button>
+      <button type="button" class="tf-theme-btn" data-theme="botanical-garden"><span class="tf-dot" style="background:#4a7c59"></span>الحديقة النباتية</button>
+      <button type="button" class="tf-theme-btn" data-theme="midnight-galaxy"><span class="tf-dot" style="background:#7b5ba6"></span>مجرة منتصف الليل</button>
+    </nav>
+  </header>
+
+  <div class="tf-layout">
+    <aside class="tf-aside" id="tfAside">
+      <h4>📑 فهرس المحتوى</h4>
+      <ul class="tf-toc" id="tfToc"></ul>
+    </aside>
+    <main class="tf-card">
+      <div class="tf-hero">
+        <div class="tf-badge">🎨 {{SIMA_NAME}} · {{DATE}}</div>
+        <h1>{{TITLE}}</h1>
+        <p>{{SUBTITLE}}</p>
+      </div>
+      <article class="tf-body" id="tfBody">{{CONTENT}}</article>
+    </main>
+  </div>
+
+  <script>
+    (function(){
+      var LABELS = {
+        'ocean-depths': 'أعماق المحيط',
+        'sunset-boulevard': 'شارع الغروب',
+        'forest-canopy': 'مظلة الغابة',
+        'modern-minimalist': 'البساطة العصرية',
+        'golden-hour': 'الساعة الذهبية',
+        'arctic-frost': 'الصقيع القطبي',
+        'desert-rose': 'وردة الصحراء',
+        'tech-innovation': 'الابتكار التقني',
+        'botanical-garden': 'الحديقة النباتية',
+        'midnight-galaxy': 'مجرة منتصف الليل'
+      };
+      var sc = 1;
+      window.tfScale = function(d){
+        sc = Math.max(0.8, Math.min(1.45, sc + d));
+        document.documentElement.style.setProperty('--font-scale', sc);
+      };
+      function applyTheme(slug){
+        if (!LABELS[slug]) slug = 'ocean-depths';
+        document.documentElement.setAttribute('data-theme', slug);
+        document.body.setAttribute('data-theme', slug);
+        var lbl = document.getElementById('tfActiveLabel');
+        if (lbl) lbl.textContent = LABELS[slug];
+        var btns = document.querySelectorAll('#tfSwitcher .tf-theme-btn');
+        for (var i = 0; i < btns.length; i++){
+          btns[i].classList.toggle('active', btns[i].getAttribute('data-theme') === slug);
+        }
+        try { localStorage.setItem('almoghni_tf_theme', slug); } catch(e){}
+      }
+      var switcher = document.getElementById('tfSwitcher');
+      if (switcher){
+        switcher.addEventListener('click', function(ev){
+          var btn = ev.target && ev.target.closest ? ev.target.closest('.tf-theme-btn') : null;
+          if (!btn) return;
+          applyTheme(btn.getAttribute('data-theme'));
+        });
+      }
+      var initTheme = document.documentElement.getAttribute('data-theme') || 'ocean-depths';
+      applyTheme(initTheme);
+
+      // بناء الفهرس الجانبي تلقائيًا من عناوين البحث
+      var bodyEl = document.getElementById('tfBody');
+      var tocEl = document.getElementById('tfToc');
+      if (bodyEl && tocEl){
+        var heads = bodyEl.querySelectorAll('h2, h3');
+        if (!heads.length){
+          var aside = document.getElementById('tfAside');
+          if (aside) aside.style.display = 'none';
+        } else {
+          for (var j = 0; j < heads.length; j++){
+            var h = heads[j];
+            if (!h.id) h.id = 'sec-' + (j + 1);
+            var li = document.createElement('li');
+            var a = document.createElement('a');
+            a.href = '#' + h.id;
+            a.textContent = h.textContent.trim().slice(0, 70);
+            if (h.tagName === 'H3') a.className = 'sub';
+            li.appendChild(a);
+            tocEl.appendChild(li);
+          }
+        }
+      }
+
+      // بحث سريع داخل النص
+      var searchInput = document.getElementById('tfSearchInput');
+      if (searchInput && bodyEl){
+        var origHtml = bodyEl.innerHTML;
+        searchInput.addEventListener('input', function(){
+          var q = (searchInput.value || '').trim();
+          bodyEl.innerHTML = origHtml;
+          if (q.length < 2) return;
+          var esc = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+          var re = new RegExp('(' + esc + ')', 'gi');
+          var walker = document.createTreeWalker(bodyEl, NodeFilter.SHOW_TEXT, null);
+          var nodes = [];
+          while (walker.nextNode()) nodes.push(walker.currentNode);
+          for (var k = 0; k < nodes.length; k++){
+            var n = nodes[k];
+            if (!re.test(n.nodeValue)) continue;
+            var span = document.createElement('span');
+            span.innerHTML = n.nodeValue.replace(re, '<mark class="tf-hl">$1</mark>');
+            n.parentNode.replaceChild(span, n);
+          }
+        });
+      }
+    })();
+  </script>
+</body>
+</html>"""
+
+
 UNIVERSAL_SIMA_TEMPLATE = r"""<!DOCTYPE html>
 <html lang="ar" dir="rtl" data-theme="parchment">
 <head>
@@ -1987,6 +2362,7 @@ def build_sima_execution_system_prompt(
     out_mode = str(primary_sima.get("output_mode") or "interactive_html")
     has_custom_tpl = bool(str(primary_sima.get("template_html") or "").strip())
     is_scholarly_builtin = str(primary_sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
+    is_tf = is_theme_factory_sima(primary_sima)
 
     role_line = (
         f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لتوليد معاينة حيّة حقيقية تُظهر أثر السمة البصري والمنهجي على النص التجريبي المرفق."
@@ -1994,12 +2370,18 @@ def build_sima_execution_system_prompt(
         else f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لإعادة ترتيب وإخراج النص/البحث المرفق نفسه بدقة وأمانة علمية كاملة دون حذف فوائده أو إحالاته."
     )
 
-    if out_mode == "interactive_html" and not has_custom_tpl and not is_scholarly_builtin:
+    if is_tf:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ الحاسمة داخل «المغني» لسمة «مصنع السمات»:\n"
+            "- سيتولّى قالب «مصنع السمات» في المغني تلقائيًا جميع السمات العشر وألوانها وخطوطها وشريط التبديل التفاعلي بينها.\n"
+            "- أخرج **محتوى HTML الداخلي فقط** (`<h2>`, `<h3>`, `<p>`, `<ul>`, `<ol>`, `<table>`, `<blockquote>`, `<sup>`) **دون** `<!DOCTYPE html>` أو `<style>` أو `<script>`، مع الحفاظ التام على كامل البحث وجميع فقراته وإحالاته دون أي اختصار أو بتر.\n"
+        )
+    elif out_mode == "interactive_html" and not has_custom_tpl and not is_scholarly_builtin:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة داخل تطبيق «المغني» (إلزامية وتُقدَّم على أي خطوات تفاعلية مؤجّلة في SKILL.md):\n"
             "1. أخرج **صفحة HTML عربية كاملة مستقلة** تبدأ مباشرةً بـ `<!DOCTYPE html>` (`lang=\"ar\" dir=\"rtl\"`) بـ `<style>` و`<script>` داخليين دون أي نص تمهيدي خارج HTML ودون أسوار كود زائدة.\n"
-            "2. **طبّق السمة فعليًا وفورًا على كامل النص المرفق**: ممنوع التوقف لسؤال المستخدم «اختر سمة من القائمة» وممنوع الاكتفاء بسرد أسماء السمات أو وصف المهارة وممنوع الإحالة إلى ملفات خارجية غير موجودة مثل `theme-showcase.pdf`.\n"
-            "3. **مهم جدًا للسمات ذات الأنماط المتعددة (مثل «مصنع السمات / Theme Factory» وغيرها):** إذا احتوت السمة على عدّة سمات فرعية أو لوحات ألوان (مثل السمات العشر)، فطبّق أنسب سمة فورًا كافتراضي على كامل النص المرفق، وأدرج **شريط تبديل سمات تفاعلي (Interactive Theme Switcher)** أنيق أعلى الصفحة يحتوي أزرارًا بجميع تلك السمات الفرعية بحيث يبدّل المستخدم بين ألوانها وخطوطها وهويتها البصرية حيًّا بنقرة واحدة فوق المحتوى نفسه!\n"
+            "2. **طبّق السمة فعليًا وفورًا على كامل النص المرفق دون بتر أو اختصار**: ممنوع التوقف لسؤال المستخدم «اختر سمة من القائمة» وممنوع الاكتفاء بسرد أسماء السمات أو وصف المهارة وممنوع الإحالة إلى ملفات خارجية غير موجودة مثل `theme-showcase.pdf`.\n"
+            "3. **مهم جدًا للسمات ذات الأنماط المتعددة:** إذا احتوت السمة على عدّة أنماط أو لوحات ألوان، فطبّق أنسب نمط فورًا كافتراضي وأدرج **شريط تبديل سمات تفاعلي (Interactive Theme Switcher)** يعمل بكود `<script>` فعلي يبدّل `data-theme` على `document.documentElement` و`document.body` فورًا.\n"
             "4. يُسمح باستخدام Google Fonts (`Almarai` و`Amiri` أو ما يناسب السمة)، ويُمنع منعًا باتًا استيراد أي `<script src=\"http...\">` خارجي أو استخدام `eval(` أو `document.cookie` أو `window.parent`.\n"
         )
     elif out_mode == "interactive_html":
@@ -2115,20 +2497,63 @@ def _light_md_to_html(text: str) -> str:
     return "\n".join(blocks)
 
 
+def _ensure_complete_standalone_html(doc: str) -> str:
+    """إصلاح تلقائي لصفحة HTML كاملة إذا انقطعت قبل إغلاق </body></html> أو قبل سكربت تبديل data-theme."""
+    s = (doc or "").strip()
+    if not s:
+        return s
+    has_data_theme_btns = bool(re.search(r"<button[^>]+data-theme\s*=", s, flags=re.I))
+    has_closing_script = "</script>" in s.lower()
+    needs_switcher_rescue = has_data_theme_btns and not has_closing_script
+    if not re.search(r"</html>\s*$", s, flags=re.I):
+        if needs_switcher_rescue:
+            s += (
+                "\n<script>(function(){"
+                "document.addEventListener('click',function(e){"
+                "var b=e.target&&e.target.closest?e.target.closest('[data-theme]'):null;"
+                "if(!b||b.tagName==='BODY'||b.tagName==='HTML')return;"
+                "var t=b.getAttribute('data-theme');if(!t)return;"
+                "document.documentElement.setAttribute('data-theme',t);"
+                "document.body.setAttribute('data-theme',t);"
+                "document.querySelectorAll('button[data-theme]').forEach(function(x){x.classList.toggle('active',x===b);});"
+                "});})();</script>"
+            )
+        if "</body>" not in s.lower():
+            s += "\n</body>"
+        s += "\n</html>"
+    elif needs_switcher_rescue:
+        rescue = (
+            "\n<script>(function(){"
+            "document.addEventListener('click',function(e){"
+            "var b=e.target&&e.target.closest?e.target.closest('[data-theme]'):null;"
+            "if(!b||b.tagName==='BODY'||b.tagName==='HTML')return;"
+            "var t=b.getAttribute('data-theme');if(!t)return;"
+            "document.documentElement.setAttribute('data-theme',t);"
+            "document.body.setAttribute('data-theme',t);"
+            "document.querySelectorAll('button[data-theme]').forEach(function(x){x.classList.toggle('active',x===b);});"
+            "});})();</script>\n</body>"
+        )
+        s = re.sub(r"</body>", rescue, s, count=1, flags=re.I)
+    return s
+
+
 def render_sima_html(
     sima: Dict[str, Any],
     content: str,
     title: str = "",
     subtitle: str = "",
+    initial_theme: str = "",
 ) -> str:
     """حقن مخرج النموذج داخل قالب HTML المستقل الخاص بالسمة (أو إرجاع HTML الكامل كما هو)."""
     cleaned = _strip_code_fences(content)
     if re.search(r"^\s*(?:<!doctype\s+html|<html\b)", cleaned, flags=re.IGNORECASE):
-        return cleaned
+        return _ensure_complete_standalone_html(cleaned)
     body_html = _light_md_to_html(cleaned)
     custom_tpl = str(sima.get("template_html") or "").strip()
     if custom_tpl:
         tpl = custom_tpl
+    elif is_theme_factory_sima(sima):
+        tpl = THEME_FACTORY_TEMPLATE
     elif (
         str(sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
         or 'class="verse"' in body_html
@@ -2141,11 +2566,13 @@ def render_sima_html(
     safe_title = html.escape(str(title or sima.get("name") or "مخرج المغني التفاعلي").strip())
     safe_sub = html.escape(str(subtitle or sima.get("description") or "").strip())
     safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
+    safe_theme = html.escape(str(initial_theme or "ocean-depths").strip())
     today = datetime.now().strftime("%Y-%m-%d")
     return (
         tpl.replace("{{TITLE}}", safe_title)
         .replace("{{SUBTITLE}}", safe_sub)
         .replace("{{SIMA_NAME}}", safe_sima)
+        .replace("{{INITIAL_THEME}}", safe_theme)
         .replace("{{DATE}}", today)
         .replace("{{CONTENT}}", body_html)
     )

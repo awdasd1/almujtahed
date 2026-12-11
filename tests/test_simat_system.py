@@ -433,13 +433,13 @@ tags: [عروض, شعر, HTML]
         import json
         from unittest import mock
 
-        # 1) سمة مستوردة بلا قالب خاص تستخدم القالب العام UNIVERSAL_SIMA_TEMPLATE (بلا تقطيعات شعرية!)
+        # 1) سمة مستوردة عامة بلا قالب خاص تستخدم القالب العام UNIVERSAL_SIMA_TEMPLATE (بلا تقطيعات شعرية!)
         imported_sima = {
-            "id": "theme-factory",
-            "name": "مصنع السمات",
-            "description": "تنسيق المواد بعشر سمات",
+            "id": "custom-article-style",
+            "name": "تنسيق المقالات العلمية",
+            "description": "تنسيق المواد العلمية في صفحة ويب",
             "output_mode": "interactive_html",
-            "instructions": "## السمات المتاحة\n1. أعماق المحيط\n2. شارع الغروب",
+            "instructions": "## التعليمات\nنسّق المقال بوضوح وتنظيم",
         }
         md_content = "### معرض السمات\n\n| الرقم | السمة |\n| :--- | :--- |\n| **1** | **أعماق المحيط** |\n\n---\n\n- نقطة أولى\n- نقطة ثانية"
         rendered = simat_engine.render_sima_html(imported_sima, md_content, title="تجربة")
@@ -497,6 +497,49 @@ tags: [عروض, شعر, HTML]
         self.assertEqual(names, ["themes/ocean-depths.md", "themes/sunset-boulevard.md"])
         self.assertIn("#1a2332", bundled)
         self.assertIn("#c85a32", bundled)
+
+    def test_theme_factory_10_themes_zero_truncation_and_continuation(self):
+        from unittest import mock
+
+        tf_sima = {
+            "id": "theme-factory",
+            "name": "مصنع السمات",
+            "description": "10 سمات جاهزة",
+            "output_mode": "interactive_html",
+            "instructions": "أعماق المحيط · شارع الغروب · مظلة الغابة · الساعة الذهبية",
+        }
+        self.assertTrue(simat_engine.is_theme_factory_sima(tf_sima))
+        self.assertEqual(simat_engine.detect_requested_theme_factory_slug("أخرج البحث بسمة الساعة الذهبية"), "golden-hour")
+
+        # بحث طويل جدًا (~50 ألف حرف) يُخرَج كاملًا بلا أي بتر مع جميع السمات العشر
+        huge_paper = "# التحقيق اللغوي والبياني\n\n" + ("## فصل في الشواهد\nفقرة علمية موثّقة من أمهات الشروح.\n\n" * 650) + "## الخاتمة الأخيرة\nنهاية البحث الكاملة بلا بتر."
+        rendered = simat_engine.render_sima_html(tf_sima, huge_paper, title="التحقيق اللغوي", initial_theme="golden-hour")
+        self.assertIn('data-theme="golden-hour"', rendered)
+        self.assertIn("نهاية البحث الكاملة بلا بتر.", rendered)
+        for preset in simat_engine.THEME_FACTORY_PRESETS:
+            self.assertIn(f'data-theme="{preset["slug"]}"', rendered)
+            self.assertIn(preset["name_ar"], rendered)
+        self.assertIn("applyTheme(", rendered)
+
+        # استكمال تلقائي عند بتر مخرج HTML من OpenRouter
+        part1 = "<!DOCTYPE html><html lang='ar' dir='rtl'><body><h1>بداية البحث</h1>" + ("<p>فقرة طويلة جدًا من البحث العلمي.</p>" * 30)
+        part2 = "<p>خاتمة البحث الكاملة.</p></body></html>"
+        with mock.patch.object(server, "call_openrouter_raw", side_effect=[part1, part2]) as m_cont:
+            stitched = server._call_openrouter_complete_sima_sync(
+                model_id="google/gemini-3.8-flash",
+                messages=[{"role": "user", "content": "test"}],
+                api_key="sk-test",
+            )
+        self.assertEqual(m_cont.call_count, 2)
+        self.assertIn("بداية البحث", stitched)
+        self.assertIn("خاتمة البحث الكاملة.", stitched)
+        self.assertTrue(stitched.strip().endswith("</html>"))
+
+        # إنقاذ تلقائي لصفحة HTML مبتورة تحتوي أزرار data-theme بلا سكربت
+        broken_html = "<!DOCTYPE html><html><body><button data-theme='golden-hour'>الساعة الذهبية</button><p>نص مبتور"
+        rescued = simat_engine._ensure_complete_standalone_html(broken_html)
+        self.assertIn("</script>", rescued)
+        self.assertTrue(rescued.strip().endswith("</html>"))
 
 
 if __name__ == "__main__":

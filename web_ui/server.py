@@ -36101,6 +36101,77 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
         _set_current_trace_id(prev_tid)
 
 
+def _sima_output_looks_truncated(text: str) -> bool:
+    """كشف ما إذا كان مخرج النموذج في «سمات» قد بُتر قبل اكتمال HTML أو قبل نهاية الجملة."""
+    s = (text or "").strip()
+    if len(s) < 600:
+        return False
+    # إذا بدأ بصفحة HTML كاملة ولم يُغلق </html>
+    if re.search(r"^\s*(?:```(?:html|htm)\s*)?(?:<!doctype\s+html|<html\b)", s, flags=re.I):
+        if "</html>" not in s.lower():
+            return True
+        return False
+    # إذا احتوى HTML داخلي وانتهى داخل وسم غير مغلق مثل <p> أو <li> أو وسط كلمة
+    if re.search(r"<[a-z][^>]*$", s, flags=re.I):
+        return True
+    if len(s) >= 2500 and not re.search(r"(?:>|```|\.|؟|!|»|\"|\)|\]|:|؛)\s*$", s):
+        return True
+    return False
+
+
+def _call_openrouter_complete_sima_sync(
+    model_id: str,
+    messages: List[Dict[str, Any]],
+    api_key: str,
+    temperature: float = 0.2,
+    max_tokens: int = 32000,
+    timeout: int = 180,
+    thinking_level: Optional[str] = "low",
+    max_continuations: int = 2,
+) -> str:
+    """استدعاء OpenRouter لإخراج سمة مع رفع حد التوكنات واستكمال تلقائي إذا بُتر الرد قبل نهايته."""
+    full_out = call_openrouter_raw(
+        model_id=model_id,
+        messages=messages,
+        api_key=api_key,
+        temperature=temperature,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        thinking_level=thinking_level,
+    ) or ""
+    for _step in range(max_continuations):
+        if not _sima_output_looks_truncated(full_out):
+            break
+        tail = full_out[-1600:]
+        cont_msgs = list(messages) + [
+            {"role": "assistant", "content": full_out[-12000:]},
+            {
+                "role": "user",
+                "content": (
+                    "انقطع المخرج السابق قبل اكتماله. أكمل مباشرةً من آخر حرف توقفت عنده دون أي إعادة أو تمهيد، "
+                    "حتى تُكمل كامل النص وتُغلق جميع الوسوم (و`</body></html>` إن كانت صفحة HTML كاملة).\n"
+                    f"آخر ما توقفت عنده:\n...{tail[-320:]}"
+                ),
+            },
+        ]
+        chunk = call_openrouter_raw(
+            model_id=model_id,
+            messages=cont_msgs,
+            api_key=api_key,
+            temperature=temperature,
+            max_tokens=max_tokens,
+            timeout=timeout,
+            thinking_level=thinking_level,
+        ) or ""
+        chunk_clean = chunk.strip()
+        if not chunk_clean:
+            break
+        # إزالة أسوار الكود الزائدة إن أضافها النموذج في التكملة
+        chunk_clean = re.sub(r"^```(?:html|htm)?\s*\n?", "", chunk_clean, flags=re.I)
+        full_out = full_out.rstrip() + "\n" + chunk_clean
+    return full_out
+
+
 def _apply_active_simat_to_existing_reply_sync(
     req: "ChatRequest",
     request: Request,
@@ -36127,22 +36198,58 @@ def _apply_active_simat_to_existing_reply_sync(
         "witnesses": [],
         "free_mode": False,
     }
-    if not key:
-        return {**base, "reply": "⚠️ تطبيق السمة يحتاج مفتاح OpenRouter مضبوطًا في الخدمات."}
     started = time.time()
     # استخلاص عنوان مختصر من البحث السابق إن وُجد
     first_heading = re.search(r"^(?:#{1,3}\s+)(.+)$", prior_reply.strip(), flags=re.MULTILINE)
     doc_title = (first_heading.group(1).strip() if first_heading else primary_sima.get("name", "مخرج المغني التفاعلي"))[:140]
+
+    # مسار حتمي بلا بتر ولا استهلاك توكنات لسمة «مصنع السمات» (10 سمات بصرية تبدّل حيًا فوق كامل البحث)
+    if simat_engine.is_theme_factory_sima(primary_sima) and len(picked_simat) == 1:
+        init_theme = simat_engine.detect_requested_theme_factory_slug(user_note)
+        rendered = simat_engine.render_sima_html(
+            primary_sima,
+            prior_reply,
+            title=doc_title,
+            subtitle=f"إخراج تفاعلي كامل للبحث السابق وفق «{primary_sima.get('name', 'مصنع السمات')}» (بدّل بين السمات العشر من الشريط العلوي)",
+            initial_theme=init_theme,
+        )
+        secs = round(time.time() - started, 2)
+        out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(primary_sima.get("id") or "theme-factory"))[:40] or "theme-factory"
+        fname = f"sima_{safe_slug}_{int(time.time())}.html"
+        (out_dir / fname).write_text(rendered, encoding="utf-8")
+        html_url = f"/uploads/{owner_id}/simat/{fname}"
+        return {
+            **base,
+            "reply": (
+                f"🎨 **تم إخراج كامل البحث السابق بلا أي بتر داخل «{primary_sima.get('name', 'مصنع السمات')}»** "
+                f"(خلال {secs} ثانية).\n\n"
+                "يمكنك التبديل الحي فورًا بين **السمات العشر** من الشريط العلوي داخل الصفحة التفاعلية أدناه، أو حفظها كملف HTML مستقل يعمل بلا إنترنت."
+            ),
+            "sima_artifact": {
+                "html_url": html_url,
+                "title": doc_title,
+                "sima_id": primary_sima.get("id", ""),
+                "sima_name": primary_sima.get("name", ""),
+                "sima_icon": primary_sima.get("icon", "🎨"),
+                "seconds": secs,
+                "model": "theme-factory-native",
+            },
+        }
+
+    if not key:
+        return {**base, "reply": "⚠️ تطبيق السمة يحتاج مفتاح OpenRouter مضبوطًا في الخدمات."}
     sys_prompt = simat_engine.build_sima_execution_system_prompt(
         primary_sima, picked_simat=picked_simat, is_preview=False
     )
     user_payload = (
         f"العنوان: {doc_title}\n"
         + (f"طلب الباحث: {user_note}\n" if user_note else "")
-        + "\nالبحث / الإجابة السابقة المراد إخراجها وترتيبها وفق السمة المحددة:\n"
-        + prior_reply[:36000]
+        + "\nالبحث / الإجابة السابقة المراد إخراجها وترتيبها بالكامل دون اختصار أو بتر وفق السمة المحددة:\n"
+        + prior_reply[:80000]
     )
-    raw_out = call_openrouter_raw(
+    raw_out = _call_openrouter_complete_sima_sync(
         model_id=model,
         messages=[
             {"role": "system", "content": sys_prompt},
@@ -36150,8 +36257,8 @@ def _apply_active_simat_to_existing_reply_sync(
         ],
         api_key=key,
         temperature=0.2,
-        max_tokens=12000,
-        timeout=150,
+        max_tokens=32000,
+        timeout=180,
         thinking_level="low",
     )
     secs = round(time.time() - started, 1)
@@ -36164,6 +36271,7 @@ def _apply_active_simat_to_existing_reply_sync(
             raw_out,
             title=doc_title,
             subtitle=f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»",
+            initial_theme=simat_engine.detect_requested_theme_factory_slug(user_note) if simat_engine.is_theme_factory_sima(primary_sima) else "",
         )
         rendered, gen_imgs = _hydrate_sima_html_images_sync(
             rendered, owner_id, key, getattr(req, "image_model", None)
@@ -43259,10 +43367,12 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
 
     def _build_demo():
         sample = str(data.get("custom_html") or target.get("demo_sample") or "").strip()
-        if not sample and key and str(target.get("instructions") or "").strip():
+        if not sample and simat_engine.is_theme_factory_sima(target):
+            sample = simat_engine.SIMA_PREVIEW_SAMPLE_TEXT
+        elif not sample and key and str(target.get("instructions") or "").strip():
             try:
                 sys_p = simat_engine.build_sima_execution_system_prompt(target, is_preview=True)
-                live_out = call_openrouter_raw(
+                live_out = _call_openrouter_complete_sima_sync(
                     model_id=preview_model,
                     messages=[
                         {"role": "system", "content": sys_p},
@@ -43274,9 +43384,10 @@ async def preview_sima_demo_endpoint(request: Request, payload: Any = Body(...))
                     ],
                     api_key=key,
                     temperature=0.25,
-                    max_tokens=8000,
-                    timeout=90,
+                    max_tokens=16000,
+                    timeout=120,
                     thinking_level="low",
+                    max_continuations=1,
                 )
                 if (live_out or "").strip():
                     sample = live_out.strip()
@@ -43318,11 +43429,13 @@ def _write_sima_draft_preview(
     """كتابة ملف معاينة HTML فوري لمسودة سمة غير محفوظة بعد (مع تطبيق السمة فعليًا على نص تجريبي إن خلت من demo_sample)."""
     import simat_engine
     sample = str(draft.get("demo_sample") or "").strip()
-    if not sample and api_key and str(draft.get("instructions") or "").strip():
+    if not sample and simat_engine.is_theme_factory_sima(draft):
+        sample = simat_engine.SIMA_PREVIEW_SAMPLE_TEXT
+    elif not sample and api_key and str(draft.get("instructions") or "").strip():
         try:
             chosen_model = normalize_model_id(preview_model or "google/gemini-3.8-flash")
             sys_p = simat_engine.build_sima_execution_system_prompt(draft, is_preview=True)
-            live_out = call_openrouter_raw(
+            live_out = _call_openrouter_complete_sima_sync(
                 model_id=chosen_model,
                 messages=[
                     {"role": "system", "content": sys_p},
@@ -43334,9 +43447,10 @@ def _write_sima_draft_preview(
                 ],
                 api_key=api_key,
                 temperature=0.25,
-                max_tokens=8000,
-                timeout=90,
+                max_tokens=16000,
+                timeout=120,
                 thinking_level="low",
+                max_continuations=1,
             )
             if (live_out or "").strip():
                 sample = live_out.strip()
@@ -43490,14 +43604,42 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
     started = time.time()
 
     def _run_apply():
+        if simat_engine.is_theme_factory_sima(target):
+            init_theme = simat_engine.detect_requested_theme_factory_slug(extra_note)
+            rendered = simat_engine.render_sima_html(
+                target,
+                source_text,
+                title=title or target.get("name") or "مصنع السمات",
+                subtitle=f"أُنتج كاملًا بلا بتر بسمة «{target.get('name', '')}» — بدّل بين السمات العشر من الأعلى",
+                initial_theme=init_theme,
+            )
+            out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+            out_dir.mkdir(parents=True, exist_ok=True)
+            safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", sima_id)[:40] or "theme-factory"
+            fname = f"sima_{safe_slug}_{int(time.time())}.html"
+            (out_dir / fname).write_text(rendered, encoding="utf-8")
+            return {
+                "ok": True,
+                "output_mode": "interactive_html",
+                "html": rendered,
+                "html_url": f"/uploads/{owner_id}/simat/{fname}",
+                "raw_text": source_text,
+                "title": title or target.get("name") or "مصنع السمات",
+                "sima_id": sima_id,
+                "sima_name": target.get("name", ""),
+                "sima_icon": target.get("icon", "🎨"),
+                "model": "theme-factory-native",
+                "generated_images": [],
+                "seconds": round(time.time() - started, 2),
+            }
         sys_prompt = simat_engine.build_sima_execution_system_prompt(target, is_preview=False)
         user_msg = (
             f"العنوان المقترح: {title or 'إخراج تفاعلي من المغني'}\n"
             + (f"ملاحظة إضافية من الباحث: {extra_note}\n" if extra_note else "")
-            + "\nالنص المراد إخراجه وتطبيق السمة عليه:\n"
-            + source_text[:32000]
+            + "\nالنص المراد إخراجه وتطبيق السمة عليه بالكامل دون اختصار أو بتر:\n"
+            + source_text[:80000]
         )
-        raw_out = call_openrouter_raw(
+        raw_out = _call_openrouter_complete_sima_sync(
             model_id=model,
             messages=[
                 {"role": "system", "content": sys_prompt},
@@ -43505,8 +43647,8 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
             ],
             api_key=key,
             temperature=0.25,
-            max_tokens=10000,
-            timeout=150,
+            max_tokens=32000,
+            timeout=180,
             thinking_level="low",
         )
         if not (raw_out or "").strip():
