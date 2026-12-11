@@ -1,6 +1,14 @@
 {
   "releases": [
     {
+      "version": "1.15.94",
+      "notes": [
+        "**إصلاح عدم ظهور مجموعات التحقيق الجديدة في قائمة «مجموعة التحقيق النشطة» بتبويب «تحقيق المخطوطات» (`manuscripts.js`, `manuscript_engineer.js`):**",
+        "إصلاح استدعاء الدالة الخطأ `msLoadGroups` في `manuscript_engineer.js` إلى `msLoadGroup` بعد حفظ أي مجموعة تحقيق جديدة، وتصدير `window.msLoadGroup` و`window.msLoadGroups`.",
+        "تحديث قائمة مجموعات التحقيق من `/api/agent-groups` (`cache: 'no-store'`) في كل مرة يُفتح فيها تبويب «تحقيق المخطوطات» (`initManuscriptsTab`)، وكذلك إعادة التحميل تلقائيًا داخل `msSetActiveGroup` عند اختيار معرّف مجموعة أُنشئ حديثًا."
+      ]
+    },
+    {
       "version": "1.15.93",
       "notes": [
         "**إصلاح توقف زر «إعادة تشغيل التطبيق لتحديث النسخة الجديدة» عند رسالة التثبيت دون إعادة تشغيل فعلية (`server.py`, `updates_radar.js`):**",
