@@ -275,10 +275,13 @@ async function applyMcpSoServer(idx) {
 
     // إغلاق دليل mcp.so وفتح نافذة إضافة MCP المعبّأة مسبقًا بالرابط والاسم العربي وبدء الفحص المترجم فورًا
     closeMcpSoModal();
-    if (typeof openMcpModal === 'function') {
+    if (typeof openAddMcpModal === 'function') {
+      openAddMcpModal();
+    } else if (typeof openMcpModal === 'function') {
       openMcpModal();
     } else {
       document.getElementById('mcpModalOverlay')?.classList.add('open');
+      if (typeof populateMcpModelDropdown === 'function') populateMcpModelDropdown('');
     }
     const urlInp = document.getElementById('mcpUrlInput');
     const nameInp = document.getElementById('mcpNameInput');

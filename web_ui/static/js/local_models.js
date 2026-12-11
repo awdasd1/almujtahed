@@ -75,10 +75,28 @@ function renderLocalAgentDropdown() {
   `).join('');
 }
 
+function renderLocalMcpDropdown() {
+  const hidden = document.getElementById('mcpSelectedModelId');
+  const id = hidden && localCatalog().some((model) => model.id === hidden.value) ? hidden.value : chosenLocalId();
+  const model = localCatalog().find((item) => item.id === id);
+  const listEl = document.getElementById('mcpCustomModelList');
+  const trigger = document.getElementById('mcpCustomModelTriggerText');
+  if (hidden && id) hidden.value = id;
+  if (trigger) trigger.textContent = model ? model.name : 'لا توجد نماذج محلية';
+  if (!listEl) return;
+  listEl.innerHTML = localCatalog().map((item) => `
+    <div class="custom-model-item ${item.id === id ? 'active' : ''}" data-model-id="${localText(item.id)}" data-model-name="${localText(item.name)}" onclick="selectMcpAgentModel('${localText(item.id)}', '${localText(item.name).replace(/'/g, '&#39;')}')">
+      <span class="custom-model-item-name">${localText(item.name)}</span>
+      <span class="custom-model-item-tag">محلي</span>
+    </div>
+  `).join('');
+}
+
 function refreshLocalModelSurfaces() {
   const id = chosenLocalId();
   renderLocalChatDropdown();
   renderLocalAgentDropdown();
+  renderLocalMcpDropdown();
   ['architectModelSelect', 'manualProjectDirectorModel', 'pDirectorModel', 'pSubagentModelSelect', 'toolAiModelSelect', 'p2cModelSelect'].forEach((elementId) => {
     fillLocalSelect(document.getElementById(elementId), id);
   });
@@ -102,6 +120,7 @@ function installLocalModelHooks() {
   };
   wrap('syncChatModelDropdown', () => renderLocalChatDropdown());
   wrap('populateAgentModelDropdown', () => renderLocalAgentDropdown());
+  wrap('populateMcpModelDropdown', () => renderLocalMcpDropdown());
   wrap('populateOpenRouterModelDropdown', (selectEl, selected) => fillLocalSelect(selectEl, selected));
   wrap('populateProjectSubagentModelsDropdown', async () => refreshLocalModelSurfaces());
   wrap('initToolAiModels', async () => refreshLocalModelSurfaces());
@@ -145,6 +164,7 @@ function applyLocalMode(active) {
   if (backup && !backup.startsWith('local:')) localStorage.setItem('almojtahed_active_chat_model', backup);
   if (typeof syncChatModelDropdown === 'function') syncChatModelDropdown();
   if (typeof populateAgentModelDropdown === 'function') populateAgentModelDropdown();
+  if (typeof populateMcpModelDropdown === 'function') populateMcpModelDropdown();
   if (typeof refreshCompareModelLists === 'function') refreshCompareModelLists();
 }
 

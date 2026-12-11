@@ -639,9 +639,12 @@ tags: [عروض, شعر, HTML]
         idx_html = (ROOT / "web_ui" / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn("mcp_so_directory.py", mac_sh)
         self.assertIn("mcp_so_directory.py", win_sh)
-        self.assertIn("mcp_so.js?v=1.16.8", idx_html)
+        self.assertIn("mcp_so.js?v=1.16.9", idx_html)
         self.assertIn("id=\"mcpSoModal\"", idx_html)
         self.assertIn("id=\"mcpAuthTokenInput\"", idx_html)
+        self.assertIn('class="custom-model-options-list" id="mcpCustomModelList"', idx_html)
+        mcp_so_js = (ROOT / "web_ui" / "static" / "js" / "mcp_so.js").read_text(encoding="utf-8")
+        self.assertIn("openAddMcpModal()", mcp_so_js)
 
         # 5) رفض الروابط التمثيلية (مثل \x3Cyour-coral-server>) وروابط الشارات والخوادم المحلية stdio
         coral_detail = (

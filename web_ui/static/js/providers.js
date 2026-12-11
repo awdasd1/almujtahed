@@ -382,6 +382,9 @@ async function loadOpenRouterModelsList(forceRefresh = false) {
     if (typeof populateAgentModelDropdown === 'function') {
       populateAgentModelDropdown();
     }
+    if (typeof populateMcpModelDropdown === 'function') {
+      populateMcpModelDropdown();
+    }
     if (typeof populateOpenRouterModelDropdown === 'function') {
       const manualModel = document.getElementById('manualProjectDirectorModel');
       if (manualModel) populateOpenRouterModelDropdown(manualModel, manualModel.value);

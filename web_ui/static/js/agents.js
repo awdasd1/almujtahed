@@ -1264,35 +1264,74 @@ function populateMcpModelDropdown(targetModelId = null) {
   const triggerText = document.getElementById('mcpCustomModelTriggerText');
   if (!listEl) return;
   let selectedModelId = targetModelId || (hidden ? hidden.value : '') || '';
+  const activeProvider = (typeof ownerStorageKey === 'function'
+    ? localStorage.getItem(ownerStorageKey('almojtahed_active_provider'))
+    : localStorage.getItem('almojtahed_active_provider')) || 'openrouter';
+
+  const getOrModels = () => {
+    if (Array.isArray(window.openrouterModelsList) && window.openrouterModelsList.length) {
+      return window.openrouterModelsList;
+    }
+    if (typeof openrouterModelsList !== 'undefined' && Array.isArray(openrouterModelsList) && openrouterModelsList.length) {
+      window.openrouterModelsList = openrouterModelsList;
+      return openrouterModelsList;
+    }
+    return [];
+  };
+
   const build = () => {
-    const modelsList = (window.openrouterModelsList && window.openrouterModelsList.length)
-      ? window.openrouterModelsList : [];
+    const modelsList = getOrModels();
     const suggested = window.SUGGESTED_MODELS || [];
-    // لا خادم يُعتمد بلا نموذج: إن لم يختر المستخدم ثُبّت أول مقترح،
-    // وإلا سقط البحث صامتًا إلى نموذج المحادثة.
-    if (!selectedModelId && suggested.length) selectedModelId = suggested[0].id;
+    const presets = (typeof PROVIDER_MODELS_PRESETS !== 'undefined' && PROVIDER_MODELS_PRESETS[activeProvider]) || [];
+
+    if (!selectedModelId) {
+      if (activeProvider !== 'openrouter' && presets.length) {
+        selectedModelId = presets[0].id;
+      } else if (suggested.length) {
+        selectedModelId = suggested[0].id;
+      } else if (modelsList.length) {
+        selectedModelId = modelsList[0].id;
+      }
+    }
+
     let html = '';
     let selectedName = '';
     const renderGroup = (title, models) => {
       if (!models || !models.length) return;
       html += `<div class="model-group-title">${title}</div>`;
       models.forEach(m => {
+        if (!m || !m.id) return;
         const name = m.name || m.id;
-        if (m.id === selectedModelId) selectedName = name;
+        if (m.id === selectedModelId && !selectedName) selectedName = name;
         const tag = typeof getModelTag === 'function' ? getModelTag(m.id) : '';
-        html += `<div class="custom-model-item ${m.id === selectedModelId ? 'active' : ''}" data-model-id="${m.id}" data-model-name="${String(name).replace(/"/g, '&quot;')}" data-model-tag="${tag}" onclick="selectMcpAgentModel('${m.id}', '${String(name).replace(/'/g, "\\'")}')"><span class="custom-model-item-name" title="${m.id}">${escapeHtml(name)}</span>${tag ? `<span class="custom-model-item-tag">${tag}</span>` : ''}</div>`;
+        const safeId = String(m.id).replace(/'/g, "\\'");
+        const safeName = String(name).replace(/'/g, "\\'");
+        html += `<div class="custom-model-item ${m.id === selectedModelId ? 'active' : ''}" data-model-id="${escapeHtml(m.id)}" data-model-name="${escapeHtml(name)}" data-model-tag="${escapeHtml(tag)}" onclick="selectMcpAgentModel('${safeId}', '${safeName}')"><span class="custom-model-item-name" title="${escapeHtml(m.id)}">${escapeHtml(name)}</span>${tag ? `<span class="custom-model-item-tag">${escapeHtml(tag)}</span>` : ''}</div>`;
       });
     };
-    if (modelsList.length) {
-      const parts = typeof partitionMediaModels === 'function'
-        ? partitionMediaModels(modelsList) : { text: modelsList, image: [], video: [] };
-      const ordered = typeof modelsWithSuggestedFirst === 'function'
-        ? modelsWithSuggestedFirst(parts.text, true) : parts.text;
-      renderGroup('⭐ النماذج المقترحة', ordered.slice(0, Math.max(suggested.length, 8)));
-      renderGroup(`📋 كافة نماذج OpenRouter المتاحة (${ordered.length} نموذج)`, ordered);
+
+    if (activeProvider === 'openrouter') {
+      if (modelsList.length) {
+        const parts = typeof partitionMediaModels === 'function'
+          ? partitionMediaModels(modelsList) : { text: modelsList, image: [], video: [] };
+        const ordered = typeof modelsWithSuggestedFirst === 'function'
+          ? modelsWithSuggestedFirst(parts.text, true) : parts.text;
+        const priorityCount = Math.max(suggested.length, 8);
+        renderGroup('⭐ النماذج المقترحة', ordered.slice(0, priorityCount));
+        renderGroup(`📋 كافة نماذج OpenRouter المتاحة (${ordered.length} نموذج)`, ordered.slice(priorityCount));
+      } else {
+        renderGroup('⭐ النماذج المقترحة', suggested);
+      }
     } else {
-      renderGroup('⭐ النماذج المقترحة', suggested);
+      const providerTitle = typeof getProviderLabel === 'function' ? getProviderLabel(activeProvider) : activeProvider;
+      renderGroup(`نماذج ${providerTitle}`, presets);
+      if (suggested.length) renderGroup('⭐ نماذج OpenRouter المقترحة', suggested);
     }
+
+    renderGroup('المحلي (Offline)', [
+      { id: 'local-almojtahed-8b', name: 'Almoghni 8B (المحلي المكمم - بدون إنترنت)' }
+    ]);
+
     listEl.innerHTML = html || '<div class="custom-model-item"><span class="custom-model-item-name">لا نماذج متاحة</span></div>';
     if (hidden && selectedModelId) hidden.value = selectedModelId;
     if (triggerText) {
@@ -1300,21 +1339,35 @@ function populateMcpModelDropdown(targetModelId = null) {
       triggerText.title = selectedModelId || '';
     }
   };
-  if (modelsListReady()) { build(); return; }
-  fetch('/api/openrouter/models')
-    .then(r => r.json())
-    .then(d => { if (d && d.models && d.models.length) window.openrouterModelsList = d.models; build(); })
-    .catch(() => build());
+
+  build();
+  if (activeProvider === 'openrouter' && !modelsListReady()) {
+    fetch('/api/openrouter/models')
+      .then(r => r.json())
+      .then(d => {
+        if (d && Array.isArray(d.models) && d.models.length) {
+          window.openrouterModelsList = d.models;
+          if (typeof openrouterModelsList !== 'undefined') openrouterModelsList = d.models;
+          build();
+        }
+      })
+      .catch(() => {});
+  }
 }
 
 function modelsListReady() {
-  return !!(window.openrouterModelsList && window.openrouterModelsList.length);
+  return !!((Array.isArray(window.openrouterModelsList) && window.openrouterModelsList.length)
+    || (typeof openrouterModelsList !== 'undefined' && Array.isArray(openrouterModelsList) && openrouterModelsList.length));
 }
 
 function toggleMcpModelDropdown(event) {
   if (event) event.stopPropagation();
   const wrapper = document.getElementById('mcpCustomModelWrapper');
   if (!wrapper) return;
+  const listEl = document.getElementById('mcpCustomModelList');
+  if (listEl && !listEl.querySelector('.custom-model-item[data-model-id]')) {
+    populateMcpModelDropdown(document.getElementById('mcpSelectedModelId')?.value || '');
+  }
   const isOpen = wrapper.classList.toggle('open');
   if (isOpen) {
     const input = document.getElementById('mcpModelSearchInput');
@@ -1369,6 +1422,10 @@ function renderMcpToolChoices(tools, selected) {
   const list = document.getElementById('mcpToolList');
   const block = document.getElementById('mcpAdoptBlock');
   if (block) block.style.display = 'block';
+  const modelListEl = document.getElementById('mcpCustomModelList');
+  if (!modelListEl || !modelListEl.querySelector('.custom-model-item[data-model-id]')) {
+    populateMcpModelDropdown(document.getElementById('mcpSelectedModelId')?.value || '');
+  }
   if (!list) return;
   list.innerHTML = (tools || []).map(tool => {
     const descAr = tool.description_ar || '';
@@ -1635,6 +1692,7 @@ window.deleteAgent = deleteAgent;
 window.openAddAgentModal = openAddAgentModal;
 window.useInternalMcp = useInternalMcp;
 window.openAddMcpModal = openAddMcpModal;
+window.openMcpModal = openAddMcpModal;
 window.toggleMcpModelDropdown = toggleMcpModelDropdown;
 window.filterMcpModelDropdown = filterMcpModelDropdown;
 window.selectMcpAgentModel = selectMcpAgentModel;
