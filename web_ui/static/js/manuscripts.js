@@ -3769,77 +3769,114 @@ async function msAutoRun(p) {
     let done = 0;
     const totalFolios = (p.copies || []).reduce((n, c) => n + (c.folios || []).length, 0);
     let processed = 0;
+    const queue = [];
     for (const c of p.copies || []) {
       for (const f of c.folios || []) {
         msAutoCheck(p);
-        if (f.status === 'approved' && (f.text || '').trim()) { processed++; msAutoProgress(p, 'transcribe', processed, totalFolios, `لوحات منسوخة ومعتمدة: ${processed} من ${totalFolios}`); continue; }
-        if (!f.file_path) { processed++; msAutoProgress(p, 'transcribe', processed, totalFolios); msAutoLog(p, `تخطي لوحة (${f.label}) في (${c.siglum}) — لم تُرفع صورتها.`); continue; }
-        msAutoLog(p, `نسخ لوحة (${f.label}) من (${c.siglum}): ثلاثة قراء ومدقق على الصورة...`);
-        const fetchRead = (primaryModel) => msAutoFetch('/api/manuscripts/transcribe', {
-          file_path: f.file_path, api_key: msApiKey(),
-          primary_model: primaryModel, checker_model: choice.checker,
-          tertiary_model: choice.tertiary || MS_READER3_MODEL,
-          auditor_model: choice.auditor });
-        const scoreRead = (d) => {
-          const txt = (d.auditor || {}).text || (d.primary || {}).text || '';
-          return { agree: Number(d.agreement) || 0, unread: (String(txt).match(/\[غير مقروء/g) || []).length };
-        };
-        const applyRead = (data) => {
-          const primary = data.primary || {}, checker = data.checker || {}, tertiary = data.tertiary || {}, auditor = data.auditor || {};
-          // توثيق سقوط أي قارئ وإسناده الاحتياطي في اللوحة والسجل — لا نجاح صامت بنصف فريق
-          f.reader_notes = [['القارئ الأول', primary], ['القارئ الثاني', checker], ['القارئ الثالث', tertiary]]
-            .filter(([, r]) => r && (r.fallback || r.error || r.fallback_error))
-            .map(([label, r]) => `${label}: ${r.fallback ? `سقط (${r.first_error || 'رد فارغ'}) فأُسندت قراءته احتياطيًا وقُرئت اللوحة` : (r.error || r.fallback_error || '')}`);
-          if (f.reader_notes.length) msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}): ${f.reader_notes.join('؛ ')}`);
-          if (!primary.text && !checker.text) throw new Error(`لوحة (${f.label}) في (${c.siglum}): لم يرجع القارئان الأول والثاني نصًا حتى بعد الإسناد الاحتياطي — تُحفظ وتُستأنف`);
-          f.primary_text = primary.text || ''; f.checker_text = checker.text || '';
-          f.tertiary_text = tertiary.text || '';
-          f.audited_text = auditor.text || ''; f.audit_notes = auditor.notes || '';
-          f.model_primary = primary.model || choice.primary; f.model_checker = checker.model || choice.checker;
-          f.model_tertiary = tertiary.model || choice.tertiary || MS_READER3_MODEL;
-          f.model_auditor = auditor.model || choice.auditor;
-          f.disputes = data.disputes || []; f.agreement = data.agreement;
-          f._view = 'audited';
-          f.cost = (Number(primary.cost) || 0) + (Number(checker.cost) || 0)
-            + (Number(tertiary.cost) || 0) + (Number(auditor.cost) || 0);
-          f.text = f.audited_text || f.primary_text;
-          f.status = 'approved';
-          f.approver = choice.auditor;
-        };
-        let data = await fetchRead(choice.primary);
-        let sc = scoreRead(data);
-        // بوابة جودة القراءة: اتفاق متدنٍّ أو تعذّر كثير لا يُعتمد كما جاء، بل
-        // تُعاد القراءة مرة بالقارئ الأقوى للخطوط الصعبة وتُقارن النتيجتان
-        if (sc.agree < 45 || sc.unread >= 8) {
-          msAutoLog(p, `⚠️ جودة قراءة لوحة (${f.label}) في (${c.siglum}) متدنية (اتفاق ${sc.agree}٪، تعذّر ${sc.unread} موضعًا) — إعادة قراءة بالقارئ الأقوى للخطوط الصعبة...`);
-          try {
-            const retry = await fetchRead('google/gemini-3.1-pro-preview');
-            const sc2 = scoreRead(retry);
-            if (sc2.agree > sc.agree || sc2.unread < sc.unread) {
-              data = retry; sc = sc2;
-              msAutoLog(p, `تحسّنت قراءة لوحة (${f.label}) في (${c.siglum}) بعد إعادة القراءة: اتفاق ${sc.agree}٪، تعذّر ${sc.unread} موضعًا.`);
-            }
-          } catch (e) { msAutoLog(p, `تعذرت إعادة قراءة لوحة (${f.label}) في (${c.siglum}) — تُبقى القراءة الأولى.`); }
+        if (f.status === 'approved' && (f.text || '').trim()) {
+          processed++;
+          msAutoProgress(p, 'transcribe', processed, totalFolios, `لوحات منسوخة ومعتمدة: ${processed} من ${totalFolios}`);
+          continue;
         }
-        applyRead(data);
-        const lowQuality = (Number(f.agreement) || 0) < 30;
-        if (lowQuality) {
-          f.status = 'draft';
-          f.quality_held = true;
-          R.lowQuality = (R.lowQuality || 0) + 1;
-          msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}) بقي اتفاق قرائها متدنيًا (${f.agreement}٪) بعد الإعادة — لم تُعتمد نهائيًا، راجعها على الصورة أو أعد تصويرها إن كان فيها قصّ أو طمس.`);
-        } else {
-          delete f.quality_held;
+        if (!f.file_path) {
+          processed++;
+          msAutoProgress(p, 'transcribe', processed, totalFolios);
+          msAutoLog(p, `تخطي لوحة (${f.label}) في (${c.siglum}) — لم تُرفع صورتها.`);
+          continue;
         }
-        a.checkpoint = { step: 'transcribe', item: `(${c.siglum}) ${f.label}`, at: new Date().toISOString() };
-        done++; addCost(f.cost); processed++;
-        msAutoProgress(p, 'transcribe', processed, totalFolios, `معالجة لوحة (${f.label}) في (${c.siglum}): ${processed} من ${totalFolios} لوحة`);
-        const unreadN = msUnreadableApparatus(f);
-        if (unreadN) { R.unreadable = (R.unreadable || 0) + unreadN; msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}): ${unreadN} موضعًا متعذر القراءة وُثّق بأسبابه في هامش التحقيق.`); }
-        if (!lowQuality) msAutoLog(p, `✔ اعتُمدت لوحة (${f.label}) في (${c.siglum}) — اتفاق ثلاثة قراء ${data.agreement ?? '—'}٪`);
-        msSave(); renderMsAuto(); renderMsCopies();
+        queue.push({ c, f });
       }
     }
+    const scoreRead = (d) => {
+      const txt = (d.auditor || {}).text || (d.primary || {}).text || '';
+      return { agree: Number(d.agreement) || 0, unread: (String(txt).match(/\[غير مقروء/g) || []).length };
+    };
+    const processFolio = async ({ c, f }) => {
+      msAutoCheck(p);
+      msAutoLog(p, `نسخ لوحة (${f.label}) من (${c.siglum}): ثلاثة قراء ومدقق على الصورة...`);
+      renderMsAuto();
+      const fetchRead = (primaryModel) => msAutoFetch('/api/manuscripts/transcribe', {
+        file_path: f.file_path, api_key: msApiKey(),
+        primary_model: primaryModel, checker_model: choice.checker,
+        tertiary_model: choice.tertiary || MS_READER3_MODEL,
+        auditor_model: choice.auditor });
+      const applyRead = (data) => {
+        const primary = data.primary || {}, checker = data.checker || {}, tertiary = data.tertiary || {}, auditor = data.auditor || {};
+        // توثيق سقوط أي قارئ وإسناده الاحتياطي في اللوحة والسجل — لا نجاح صامت بنصف فريق
+        f.reader_notes = [['القارئ الأول', primary], ['القارئ الثاني', checker], ['القارئ الثالث', tertiary]]
+          .filter(([, r]) => r && (r.fallback || r.error || r.fallback_error))
+          .map(([label, r]) => `${label}: ${r.fallback ? `سقط (${r.first_error || 'رد فارغ'}) فأُسندت قراءته احتياطيًا وقُرئت اللوحة` : (r.error || r.fallback_error || '')}`);
+        if (f.reader_notes.length) msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}): ${f.reader_notes.join('؛ ')}`);
+        if (!primary.text && !checker.text) throw new Error(`لوحة (${f.label}) في (${c.siglum}): لم يرجع القارئان الأول والثاني نصًا حتى بعد الإسناد الاحتياطي — تُحفظ وتُستأنف`);
+        f.primary_text = primary.text || ''; f.checker_text = checker.text || '';
+        f.tertiary_text = tertiary.text || '';
+        f.audited_text = auditor.text || ''; f.audit_notes = auditor.notes || '';
+        f.model_primary = primary.model || choice.primary; f.model_checker = checker.model || choice.checker;
+        f.model_tertiary = tertiary.model || choice.tertiary || MS_READER3_MODEL;
+        f.model_auditor = auditor.model || choice.auditor;
+        f.disputes = data.disputes || []; f.agreement = data.agreement;
+        f._view = 'audited';
+        f.cost = (Number(primary.cost) || 0) + (Number(checker.cost) || 0)
+          + (Number(tertiary.cost) || 0) + (Number(auditor.cost) || 0);
+        f.text = f.audited_text || f.primary_text;
+        f.status = 'approved';
+        f.approver = choice.auditor;
+      };
+      let data = await fetchRead(choice.primary);
+      let sc = scoreRead(data);
+      // بوابة جودة القراءة: اتفاق متدنٍّ أو تعذّر كثير لا يُعتمد كما جاء، بل
+      // تُعاد القراءة مرة بالقارئ الأقوى للخطوط الصعبة وتُقارن النتيجتان
+      if (sc.agree < 45 || sc.unread >= 8) {
+        msAutoLog(p, `⚠️ جودة قراءة لوحة (${f.label}) في (${c.siglum}) متدنية (اتفاق ${sc.agree}٪، تعذّر ${sc.unread} موضعًا) — إعادة قراءة بالقارئ الأقوى للخطوط الصعبة...`);
+        renderMsAuto();
+        try {
+          const retry = await fetchRead('google/gemini-3.1-pro-preview');
+          const sc2 = scoreRead(retry);
+          if (sc2.agree > sc.agree || (sc2.agree >= sc.agree - 3 && sc2.unread < sc.unread)) {
+            data = retry; sc = sc2;
+            msAutoLog(p, `تحسّنت قراءة لوحة (${f.label}) في (${c.siglum}) بعد إعادة القراءة: اتفاق ${sc.agree}٪، تعذّر ${sc.unread} موضعًا.`);
+          } else {
+            msAutoLog(p, `أُبقيت القراءة الأولى للوحة (${f.label}) في (${c.siglum}) لأنها أعلى اتفاقًا (${sc.agree}٪ مقابل ${sc2.agree}٪).`);
+          }
+        } catch (e) { msAutoLog(p, `تعذرت إعادة قراءة لوحة (${f.label}) في (${c.siglum}) — تُبقى القراءة الأولى.`); }
+      }
+      applyRead(data);
+      const lowQuality = (Number(f.agreement) || 0) < 30;
+      if (lowQuality) {
+        f.status = 'draft';
+        f.quality_held = true;
+        R.lowQuality = (R.lowQuality || 0) + 1;
+        msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}) بقي اتفاق قرائها متدنيًا (${f.agreement}٪) بعد الإعادة — لم تُعتمد نهائيًا، راجعها على الصورة أو أعد تصويرها إن كان فيها قصّ أو طمس.`);
+      } else {
+        delete f.quality_held;
+      }
+      a.checkpoint = { step: 'transcribe', item: `(${c.siglum}) ${f.label}`, at: new Date().toISOString() };
+      done++; addCost(f.cost); processed++;
+      msAutoProgress(p, 'transcribe', processed, totalFolios, `معالجة لوحة (${f.label}) في (${c.siglum}): ${processed} من ${totalFolios} لوحة`);
+      const unreadN = msUnreadableApparatus(f);
+      if (unreadN) { R.unreadable = (R.unreadable || 0) + unreadN; msAutoLog(p, `⚠️ لوحة (${f.label}) في (${c.siglum}): ${unreadN} موضعًا متعذر القراءة وُثّق بأسبابه في هامش التحقيق.`); }
+      if (!lowQuality) msAutoLog(p, `✔ اعتُمدت لوحة (${f.label}) في (${c.siglum}) — اتفاق ثلاثة قراء ${data.agreement ?? '—'}٪`);
+      renderMsAuto(); renderMsCopies();
+      await msSaveNow();
+    };
+    const concurrency = Math.min(2, queue.length);
+    let qIdx = 0;
+    let firstErr = null;
+    if (concurrency > 0) {
+      await Promise.all(Array.from({ length: concurrency }, async () => {
+        while (!firstErr) {
+          const i = qIdx++;
+          if (i >= queue.length) break;
+          try {
+            await processFolio(queue[i]);
+          } catch (err) {
+            if (!firstErr) firstErr = err;
+            break;
+          }
+        }
+      }));
+    }
+    if (firstErr) throw firstErr;
     R.foliosTranscribed = done;
     if (!done && !(base.folios || []).some(f => (f.text || '').trim())) throw new Error('لا نصوص معتمدة في أي نسخة');
   });

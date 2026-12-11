@@ -23910,6 +23910,39 @@ def _ms_disputes(a_text: str, b_text: str, limit: int = 80):
     return out[:limit], ratio
 
 
+MS_VISION_TIMEOUT = 120
+
+
+def _ms_post_vision_completion(payload: Dict[str, Any], key: str, x_title: str,
+                               timeout: int = MS_VISION_TIMEOUT) -> Dict[str, Any]:
+    """استدعاء رؤية OpenRouter مع تدرّج آمن للتفكير المخفي:
+    أولًا تعطيل التفكير (enabled=False)، فإن رفض النموذج بـ400 (نماذج التفكير الإلزامي
+    مثل Gemini Carbon/Hydrogen) يُحصر الجهد في low+exclude حتى لا يحرق سقف الإخراج
+    في تفكير مخفي لدقائق ويرجع ردًا فارغًا، ولا يُزال المعامل إلا إذا رُفض الخياران."""
+    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
+               "HTTP-Referer": "http://localhost:8085", "X-Title": x_title}
+    base = dict(payload)
+    base.pop("reasoning", None)
+    variants = [
+        {**base, "reasoning": {"enabled": False}},
+        {**base, "reasoning": {"effort": "low", "exclude": True}},
+        base,
+    ]
+    last_exc: Optional[Exception] = None
+    for idx, body in enumerate(variants):
+        try:
+            http_req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/chat/completions",
+                headers=headers, data=json.dumps(body).encode("utf-8"))
+            with urllib.request.urlopen(http_req, timeout=timeout) as resp:
+                return json.loads(resp.read().decode("utf-8"))
+        except Exception as exc:
+            last_exc = exc
+            if getattr(exc, "code", None) != 400 or idx == len(variants) - 1:
+                raise
+    raise last_exc  # pragma: no cover
+
+
 def _ms_transcribe_one(model: str, b64_url: str, key: str) -> Dict[str, Any]:
     payload = {
         "model": model,
@@ -23919,36 +23952,16 @@ def _ms_transcribe_one(model: str, b64_url: str, key: str) -> Dict[str, Any]:
         ]}],
         "temperature": 0.1,
         "max_tokens": 8192,
-        # نسخ حرفي لا يحتاج تفكيرًا مخفيًا: نماذج «الأحدث» (flash-latest) كانت
-        # تحرق سقف الإخراج في reasoning خفي وترجع محتوى فارغًا بنجاح ظاهري
-        "reasoning": {"enabled": False},
     }
-    headers = {"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-               "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni Manuscripts"}
     started = time.time()
-    try:
-        http_req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers, data=json.dumps(payload).encode("utf-8"))
-        with urllib.request.urlopen(http_req, timeout=420) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-    except Exception as exc:
-        # نماذج (Gemini Carbon) ترفض معامل reasoning بـ400: أعد بدونه مرة
-        if getattr(exc, "code", None) != 400:
-            raise
-        payload.pop("reasoning", None)
-        http_req = urllib.request.Request(
-            "https://openrouter.ai/api/v1/chat/completions",
-            headers=headers, data=json.dumps(payload).encode("utf-8"))
-        with urllib.request.urlopen(http_req, timeout=420) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+    data = _ms_post_vision_completion(payload, key, "Almoghni Manuscripts", timeout=MS_VISION_TIMEOUT)
     if isinstance(data, dict) and data.get("error"):
         raise RuntimeError(str(data.get("error"))[:240])
     msg = ((data.get("choices") or [{}])[0].get("message") or {})
     text = (msg.get("content") or "").strip()
     if not text:
-        # رد فارغ بنجاح ظاهري (لوحظ في ~google/gemini-flash-latest: ٥٣ ثانية
-        # وكلفة بلا حرف واحد) — فشل معلن يستدعي الإسناد الاحتياطي، لا نجاح صامت
+        # رد فارغ بنجاح ظاهري (لوحظ في ~google/gemini-flash-latest وCarbon عند
+        # التفكير المفتوح) — فشل معلن يستدعي الإسناد الاحتياطي، لا نجاح صامت
         raise RuntimeError(f"أرجع النموذج {model} ردًا فارغًا بلا نص")
     usage = data.get("usage") or {}
     truncated = False
@@ -23989,18 +24002,14 @@ def _ms_audit_one(model: str, b64_url: str, text_a: str, text_b: str, key: str,
         "temperature": 0.1,
         "max_tokens": 8192,
     }
-    http_req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/chat/completions",
-        headers={"Authorization": f"Bearer {key}", "Content-Type": "application/json",
-                 "HTTP-Referer": "http://localhost:8085", "X-Title": "Almoghni Manuscripts Audit"},
-        data=json.dumps(payload).encode("utf-8"))
     started = time.time()
-    with urllib.request.urlopen(http_req, timeout=420) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
+    data = _ms_post_vision_completion(payload, key, "Almoghni Manuscripts Audit", timeout=MS_VISION_TIMEOUT)
     if isinstance(data, dict) and data.get("error"):
         raise RuntimeError(str(data.get("error"))[:240])
     msg = ((data.get("choices") or [{}])[0].get("message") or {})
     raw = (msg.get("content") or "").strip()
+    if not raw:
+        raise RuntimeError(f"أرجع المدقق {model} ردًا فارغًا بلا نص")
     notes = ""
     # فصل التنبيهات: عنوان على أول سطر (لا كلمة عابرة في مقدمة النموذج)،
     # وآخر وقوع له — فبعض النماذج تذكر «قسم التنبيهات» تمهيدًا فيلتبس الفصل.
@@ -24724,27 +24733,11 @@ async def enhance_manuscript_folio(request: Request, payload: Any = Body(...)):
             "width": width, "height": height, "params": params}
 
 
-@app.post("/api/manuscripts/transcribe")
-async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)):
-    """نسخ لوحة بقارئين أو ثلاثة متوازيين + مواضع اختلاف ونسبة اتفاق + مدقق على الصورة."""
-    owner_id = current_owner_id(request)
-    raw_path = str((payload or {}).get("file_path") or "").strip()
-    if not raw_path:
-        raise HTTPException(status_code=400, detail="مسار اللوحة مفقود")
-    path = Path(raw_path).resolve()
-    root = (UPLOADS_BUCKET_DIR / owner_id).resolve()
-    if root not in path.parents or not path.is_file():
-        raise HTTPException(status_code=400, detail="اللوحة خارج مجلد المرفوعات")
-    mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
-    _text, is_image, b64_url = extract_text_from_file(path, path.name, mime)
-    if not is_image or not b64_url:
-        raise HTTPException(status_code=400, detail="تعذر تجهيز صورة اللوحة")
-    key = owner_openrouter_key(request, (payload or {}).get("api_key"))
-    if not key:
-        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
-    primary_model = str((payload or {}).get("primary_model") or MS_PRIMARY_MODEL)
-    checker_model = str((payload or {}).get("checker_model") or MS_CHECKER_MODEL)
-    tertiary_model = str((payload or {}).get("tertiary_model") or "").strip()
+def _ms_transcribe_folio_sync(path: Path, b64_url: str, key: str,
+                              primary_model: str, checker_model: str,
+                              tertiary_model: str, auditor_model: str) -> Dict[str, Any]:
+    """نسخ لوحة بقارئين أو ثلاثة متوازيين + بدائل احتياطية متوازية + مدقق على الصورة.
+    يُشغَّل خارج حلقة أحداث FastAPI عبر asyncio.to_thread حتى لا يتجمد الخادم."""
     import concurrent.futures as _cf
     results: Dict[str, Any] = {}
     slots = [("primary", primary_model), ("checker", checker_model)]
@@ -24759,16 +24752,19 @@ async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)
                 results[slot] = fut.result()
             except Exception as exc:
                 results[slot] = {"model": want, "text": "", "error": str(exc)[:240]}
-    # إسناد احتياطي متسلسل: قارئ سقط (خطأ أو رد فارغ) يُعاد بغيره من المعتمدين
-    # (Carbon ثم Pro) مرة واحدة لكل بديل، ويُوثَّق السقوط والاحتياط لا يُخفى
-    MS_READER_FALLBACKS = ["google/gemini-4-carbon", "~google/gemini-pro-latest"]
+    # إسناد احتياطي متوازٍ للقراء الساقطين (خطأ أو رد فارغ) بدل التسلسل البطيء،
+    # مع توثيق السقوط والاحتياط في النتيجة
+    MS_READER_FALLBACKS = ["google/gemini-3.1-flash-lite", "~google/gemini-pro-latest", "google/gemini-4-carbon"]
     slot_want = {"primary": primary_model, "checker": checker_model}
     if tertiary_model:
         slot_want["tertiary"] = tertiary_model
-    for slot, want in slot_want.items():
-        r = results.get(slot) or {}
-        if (r.get("text") or "").strip():
-            continue
+    failed_slots = [
+        (slot, want) for slot, want in slot_want.items()
+        if not ((results.get(slot) or {}).get("text") or "").strip()
+    ]
+
+    def _run_slot_fallback(slot: str, want: str) -> Dict[str, Any]:
+        r = dict(results.get(slot) or {"model": want, "text": ""})
         for fb_model in MS_READER_FALLBACKS:
             if fb_model == want:
                 continue
@@ -24777,11 +24773,21 @@ async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)
                 fb["requested_model"] = want
                 fb["fallback"] = True
                 fb["first_error"] = str(r.get("error") or "رد فارغ")[:200]
-                results[slot] = fb
-                break
+                return fb
             except Exception as exc:
                 r["fallback_error"] = str(exc)[:200]
-                results[slot] = r
+        return r
+
+    if failed_slots:
+        with _cf.ThreadPoolExecutor(max_workers=len(failed_slots)) as fb_pool:
+            fb_futs = {fb_pool.submit(_run_slot_fallback, slot, want): slot for slot, want in failed_slots}
+            for fut in _cf.as_completed(fb_futs):
+                slot = fb_futs[fut]
+                try:
+                    results[slot] = fut.result()
+                except Exception as exc:
+                    results[slot] = {"model": slot_want[slot], "text": "", "fallback_error": str(exc)[:200]}
+
     primary = results.get("primary") or {}
     checker = results.get("checker") or {}
     tertiary = results.get("tertiary") or {}
@@ -24797,7 +24803,6 @@ async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)
         # الاتفاق المعروض اتفاق القرّاء جميعًا (متوسط أزواجهم) لا الأول والثاني وحدهما
         agreement = round(sum(agreements.values()) / len(agreements), 1)
     # المدقق: يستلم الصورة والقراءات فيحكّم بينها بعينه على اللوحة
-    auditor_model = str((payload or {}).get("auditor_model") or "google/gemini-4-argon")
     auditor: Dict[str, Any] = {}
     if auditor_model and (primary.get("text") or checker.get("text") or tertiary.get("text")):
         try:
@@ -24806,12 +24811,52 @@ async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)
                 primary.get("text") or "", checker.get("text") or "", key,
                 text_c=tertiary.get("text") or "")
         except Exception as exc:
-            auditor = {"model": auditor_model, "text": "", "error": str(exc)[:240]}
+            first_err = str(exc)[:200]
+            backup_auditor = "google/gemini-4-argon" if auditor_model != "google/gemini-4-argon" else "google/gemini-3.1-flash-lite"
+            try:
+                auditor = _ms_audit_one(
+                    backup_auditor, b64_url,
+                    primary.get("text") or "", checker.get("text") or "", key,
+                    text_c=tertiary.get("text") or "")
+                auditor["requested_model"] = auditor_model
+                auditor["fallback"] = True
+                auditor["first_error"] = first_err
+            except Exception as exc2:
+                auditor = {"model": auditor_model, "text": "", "error": first_err,
+                           "fallback_error": str(exc2)[:200]}
     out = {"primary": primary, "checker": checker, "auditor": auditor,
            "disputes": disputes, "agreement": agreement, "agreements": agreements}
     if tertiary_model or tertiary:
         out["tertiary"] = tertiary
     return out
+
+
+@app.post("/api/manuscripts/transcribe")
+async def transcribe_manuscript_folio(request: Request, payload: Any = Body(...)):
+    """نسخ لوحة بقارئين أو ثلاثة متوازيين + مواضع اختلاف ونسبة اتفاق + مدقق على الصورة."""
+    owner_id = current_owner_id(request)
+    raw_path = str((payload or {}).get("file_path") or "").strip()
+    if not raw_path:
+        raise HTTPException(status_code=400, detail="مسار اللوحة مفقود")
+    path = Path(raw_path).resolve()
+    root = (UPLOADS_BUCKET_DIR / owner_id).resolve()
+    if root not in path.parents or not path.is_file():
+        raise HTTPException(status_code=400, detail="اللوحة خارج مجلد المرفوعات")
+    mime = "image/jpeg" if path.suffix.lower() in (".jpg", ".jpeg") else "image/png"
+    _text, is_image, b64_url = await asyncio.to_thread(extract_text_from_file, path, path.name, mime)
+    if not is_image or not b64_url:
+        raise HTTPException(status_code=400, detail="تعذر تجهيز صورة اللوحة")
+    key = owner_openrouter_key(request, (payload or {}).get("api_key"))
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+    primary_model = str((payload or {}).get("primary_model") or MS_PRIMARY_MODEL)
+    checker_model = str((payload or {}).get("checker_model") or MS_CHECKER_MODEL)
+    tertiary_model = str((payload or {}).get("tertiary_model") or "").strip()
+    auditor_model = str((payload or {}).get("auditor_model") or "google/gemini-4-argon")
+    return await asyncio.to_thread(
+        _ms_transcribe_folio_sync,
+        path, b64_url, key, primary_model, checker_model, tertiary_model, auditor_model,
+    )
 
 
 # ---------- المرحلة ٢: محرك المقابلة بين النسخ ----------
