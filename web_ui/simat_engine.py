@@ -1435,6 +1435,52 @@ def merge_owner_simat(saved_items: Optional[List[Dict[str, Any]]]) -> List[Dict[
     return [by_id[k] for k in order]
 
 
+def resolve_active_simat(
+    all_simat: List[Dict[str, Any]],
+    active_ids: Optional[List[str]] = None,
+) -> List[Dict[str, Any]]:
+    """استرجاع السمات المفعّلة المطابقة للمعرّفات المطلوبة بترتيب اختيار المستخدم."""
+    wanted = [str(x).strip() for x in (active_ids or []) if str(x).strip()]
+    if not wanted:
+        return []
+    by_id = {str(s.get("id") or s.get("slug")): s for s in (all_simat or []) if s.get("enabled", True)}
+    return [by_id[w] for w in wanted if w in by_id]
+
+
+_SIMAT_TRANSFORM_RE = re.compile(
+    r"(?:رتب|رتّب|نسق|نسّق|طبق|طبّق|أخرج|اخرج|إخراج|اخراج|حول|حوّل|اعرض|عرض|"
+    r"سمة|السمة|السمات|المهارة|تفاعلي|html|عروض|تقطيع|معاني|بطاقات|أطلس|"
+    r"ملون|ملوّن|صفحة|البحث\s*السابق|هذا\s*البحث|نفس\s*البحث|البحث|الإجابة|النتيجة)",
+    re.IGNORECASE,
+)
+_SIMAT_FORCE_NEW_RESEARCH_RE = re.compile(
+    r"(?:ابحث\s+من\s+جديد|أعد\s+البحث\s+في\s+الشاملة|بحث\s+جديد\s+عن|استخرج\s+من\s+الشاملة\s+عن)",
+    re.IGNORECASE,
+)
+
+
+def is_simat_transform_request(
+    last_user_msg: str,
+    prior_assistant_text: str,
+    picked_simat: List[Dict[str, Any]],
+) -> bool:
+    """تحديد ما إذا كان طلب المستخدم مع «سمة» نشطة يهدف إلى إعادة إخراج/ترتيب
+    البحث أو الإجابة السابقة وفق السمة دون إعادة تشغيل فريق البحث من جديد."""
+    if not picked_simat or len((prior_assistant_text or "").strip()) < 200:
+        return False
+    q = (last_user_msg or "").strip()
+    if not q:
+        return True
+    if _SIMAT_FORCE_NEW_RESEARCH_RE.search(q):
+        return False
+    has_html_sima = any(str(s.get("output_mode") or "") == "interactive_html" for s in picked_simat)
+    if _SIMAT_TRANSFORM_RE.search(q):
+        return True
+    if has_html_sima and len(q) <= 220:
+        return True
+    return False
+
+
 def build_simat_prompt_injection(
     all_simat: List[Dict[str, Any]],
     active_ids: Optional[List[str]] = None,
@@ -1442,11 +1488,7 @@ def build_simat_prompt_injection(
     """بناء كتلة الحقن التدريجي (Progressive Disclosure) للمحادثات والأبحاث:
     - إذا اختار المستخدم سمات محددة في شريط الإرسال، تُحقن تعليماتها الكاملة فقط.
     - وإلا لا يُثقَل السياق بتفاصيل غير مطلوبة."""
-    wanted = [str(x).strip() for x in (active_ids or []) if str(x).strip()]
-    if not wanted:
-        return ""
-    by_id = {str(s.get("id") or s.get("slug")): s for s in (all_simat or []) if s.get("enabled", True)}
-    picked = [by_id[w] for w in wanted if w in by_id]
+    picked = resolve_active_simat(all_simat, active_ids)
     if not picked:
         return ""
     parts = ["[سمات المغني المفعّلة لهذا الطلب — التزم بتوجيهاتها بدقة:]"]

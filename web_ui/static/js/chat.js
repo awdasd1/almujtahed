@@ -4738,6 +4738,7 @@ async function triggerChatCompletion(session, attachments = [], options = {}) {
       research_audit: (data.research_audit && typeof data.research_audit === 'object') ? data.research_audit : undefined,
       critical_comparison: (data.critical_comparison && typeof data.critical_comparison === 'object') ? data.critical_comparison : undefined,
       request_trace: (data.request_trace && typeof data.request_trace === 'object') ? data.request_trace : undefined,
+      sima_artifact: (data.sima_artifact && typeof data.sima_artifact === 'object') ? data.sima_artifact : undefined,
       is_amendment_reply: !!(options && options.isAmendment),
       amendment_parent_idx: (options && options.isAmendment && typeof options.amendmentParentIdx === 'number') ? options.amendmentParentIdx : undefined,
       media: (data.media && data.media.url) ? { kind: data.media.kind === 'video' ? 'video' : 'image', url: data.media.url, model: data.media.model || '' } : undefined,

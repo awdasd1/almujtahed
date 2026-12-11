@@ -36045,6 +36045,43 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
         )
     try:
         res = _chat_endpoint_sync_impl(req, request)
+        # إذا أُنتج بحث جديد ومعه سمة HTML تفاعلية مفعّلة ولم يُغلّف بعد في sima_artifact، نغلّفه تلقائيًا
+        if (
+            isinstance(res, dict)
+            and getattr(req, "active_simat", None)
+            and not res.get("sima_artifact")
+            and isinstance(res.get("reply"), str)
+            and len(res["reply"].strip()) >= 80
+            and not res["reply"].strip().startswith("⚠️")
+        ):
+            try:
+                import simat_engine as _simat_eng
+                _owner_id = current_owner_id(request)
+                _owner_simat = _simat_eng.merge_owner_simat(_load_owned_list(_owner_id, "simat") or [])
+                _picked = _simat_eng.resolve_active_simat(_owner_simat, req.active_simat)
+                _html_sima = next((s for s in _picked if str(s.get("output_mode") or "") == "interactive_html"), None)
+                if _html_sima:
+                    _title_m = re.search(r"^(?:#{1,3}\s+|<h[12][^>]*>)(.+?)(?:</h[12]>|$)", res["reply"].strip(), flags=re.MULTILINE | re.I)
+                    _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")
+                    _rendered = _simat_eng.render_sima_html(
+                        _html_sima, res["reply"], title=_title,
+                        subtitle=f"أُنتج بسمة «{_html_sima.get('name', '')}» داخل تطبيق المغني",
+                    )
+                    _out_dir = UPLOADS_BUCKET_DIR / _owner_id / "simat"
+                    _out_dir.mkdir(parents=True, exist_ok=True)
+                    _slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(_html_sima.get("id") or "sima"))[:40] or "sima"
+                    _fname = f"sima_{_slug}_{int(time.time())}.html"
+                    (_out_dir / _fname).write_text(_rendered, encoding="utf-8")
+                    res["sima_artifact"] = {
+                        "html_url": f"/uploads/{_owner_id}/simat/{_fname}",
+                        "title": _title,
+                        "sima_id": _html_sima.get("id", ""),
+                        "sima_name": _html_sima.get("name", ""),
+                        "sima_icon": _html_sima.get("icon", "✨"),
+                        "model": res.get("model", ""),
+                    }
+            except Exception as _wrap_exc:
+                print(f"⚠️ [Simat Wrap] تعذر تغليف المخرج التفاعلي: {_wrap_exc}", flush=True)
         if tr_id:
             snap = _trace_finish(tr_id, status="completed")
             if isinstance(res, dict) and snap:
@@ -36056,6 +36093,102 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
         raise
     finally:
         _set_current_trace_id(prev_tid)
+
+
+def _apply_active_simat_to_existing_reply_sync(
+    req: "ChatRequest",
+    request: Request,
+    picked_simat: List[Dict[str, Any]],
+    prior_reply: str,
+    user_note: str,
+) -> Dict[str, Any]:
+    """مسار سريع مباشر: يعيد إخراج البحث أو الإجابة السابقة وفق السمة المحددة
+    بلا إعادة بحث في الشاملة ولا إعادة تشغيل فريق الوكلاء."""
+    import simat_engine
+    owner_id = current_owner_id(request)
+    primary_sima = next(
+        (s for s in picked_simat if str(s.get("output_mode") or "") == "interactive_html"),
+        picked_simat[0],
+    )
+    key = owner_openrouter_key(request, req.api_key)
+    model = normalize_model_id(req.model or "google/gemini-3.8-flash")
+    base = {
+        "model": model,
+        "provider": req.provider or "openrouter",
+        "thinking_level": req.thinking_level,
+        "thinking_effort": None,
+        "agent_group": f"✨ سمة: {primary_sima.get('name', '')}",
+        "witnesses": [],
+        "free_mode": False,
+    }
+    if not key:
+        return {**base, "reply": "⚠️ تطبيق السمة يحتاج مفتاح OpenRouter مضبوطًا في الخدمات."}
+    started = time.time()
+    # استخلاص عنوان مختصر من البحث السابق إن وُجد
+    first_heading = re.search(r"^(?:#{1,3}\s+)(.+)$", prior_reply.strip(), flags=re.MULTILINE)
+    doc_title = (first_heading.group(1).strip() if first_heading else primary_sima.get("name", "مخرج المغني التفاعلي"))[:140]
+    combined_instructions = "\n\n".join(
+        f"### {s.get('name', '')}\n{str(s.get('instructions') or '').strip()}" for s in picked_simat
+    )
+    sys_prompt = (
+        f"أنت تنفّذ سمة المغني «{primary_sima.get('name', '')}» لإعادة ترتيب وإخراج البحث السابق نفسه بدقة وأمانة علمية كاملة، "
+        f"دون حذف فوائده أو إحالاته أو شواهده ودون إجراء بحث جديد من الصفر.\n\n{combined_instructions}"
+    )
+    user_payload = (
+        f"العنوان: {doc_title}\n"
+        + (f"طلب الباحث: {user_note}\n" if user_note else "")
+        + "\nالبحث / الإجابة السابقة المراد إخراجها وترتيبها وفق السمة المحددة:\n"
+        + prior_reply[:36000]
+    )
+    raw_out = call_openrouter_raw(
+        model_id=model,
+        messages=[
+            {"role": "system", "content": sys_prompt},
+            {"role": "user", "content": user_payload},
+        ],
+        api_key=key,
+        temperature=0.2,
+        max_tokens=12000,
+        timeout=150,
+        thinking_level="low",
+    )
+    secs = round(time.time() - started, 1)
+    if not (raw_out or "").strip():
+        return {**base, "reply": "⚠️ لم يرجع النموذج محتوى بعد تطبيق السمة — جرّب المحاولة مرة أخرى."}
+    out_mode = str(primary_sima.get("output_mode") or "interactive_html")
+    if out_mode == "interactive_html" or primary_sima.get("template_html"):
+        rendered = simat_engine.render_sima_html(
+            primary_sima,
+            raw_out,
+            title=doc_title,
+            subtitle=f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»",
+        )
+        out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
+        out_dir.mkdir(parents=True, exist_ok=True)
+        safe_slug = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(primary_sima.get("id") or "sima"))[:40] or "sima"
+        fname = f"sima_{safe_slug}_{int(time.time())}.html"
+        (out_dir / fname).write_text(rendered, encoding="utf-8")
+        html_url = f"/uploads/{owner_id}/simat/{fname}"
+        print(f"✨ [Simat Transform] أُخرج البحث السابق بسمة «{primary_sima.get('name', '')}» في {secs}ث دون إعادة بحث", flush=True)
+        return {
+            **base,
+            "reply": (
+                f"✨ **تم ترتيب وإخراج البحث السابق وفق سمة «{primary_sima.get('name', '')}»** "
+                f"(دون إعادة البحث من جديد · خلال {secs} ثانية).\n\n"
+                "تصفّح الصفحة التفاعلية أدناه (انقر على الكلمات المظلّلة لمعانيها، وعلى زر «تقطيع عروضي» تحت الأبيات الشعرية)، "
+                "أو احفظها كملف HTML مستقل يعمل بلا إنترنت."
+            ),
+            "sima_artifact": {
+                "html_url": html_url,
+                "title": doc_title,
+                "sima_id": primary_sima.get("id", ""),
+                "sima_name": primary_sima.get("name", ""),
+                "sima_icon": primary_sima.get("icon", "✨"),
+                "seconds": secs,
+                "model": model,
+            },
+        }
+    return {**base, "reply": raw_out}
 
 
 def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
@@ -36070,16 +36203,29 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     media_kind = (req.media_kind or "").strip().lower()
     if media_kind in ("image", "video"):
         return _generate_chat_media_sync(req, request, media_kind)
-    # حقن توجيهات «سمات» المغني المفعّلة صراحةً للطلب (Progressive Disclosure)
+    # نظام «سمات» المغني (Progressive Disclosure + اختصار فوري لإخراج البحث السابق دون إعادة بحث!)
+    _picked_simat: List[Dict[str, Any]] = []
     if getattr(req, "active_simat", None):
         try:
             import simat_engine as _simat_eng
             _owner_simat = _simat_eng.merge_owner_simat(_load_owned_list(current_owner_id(request), "simat") or [])
+            _picked_simat = _simat_eng.resolve_active_simat(_owner_simat, req.active_simat)
+            _last_u = next(
+                (str(m.content or "").strip() for m in reversed(req.messages or []) if m.role == "user"),
+                "",
+            )
+            _prior_a = next(
+                (str(m.content or "").strip() for m in reversed(req.messages or [])
+                 if m.role == "assistant" and len(str(m.content or "").strip()) >= 200),
+                "",
+            )
+            if _simat_eng.is_simat_transform_request(_last_u, _prior_a, _picked_simat):
+                return _apply_active_simat_to_existing_reply_sync(req, request, _picked_simat, _prior_a, _last_u)
             _sima_block = _simat_eng.build_simat_prompt_injection(_owner_simat, req.active_simat)
             if _sima_block:
                 req.system_prompt = (f"{req.system_prompt}\n\n{_sima_block}".strip() if req.system_prompt else _sima_block)
         except Exception as _sima_exc:
-            print(f"⚠️ [Simat] تعذر حقن توجيهات السمات: {_sima_exc}", flush=True)
+            print(f"⚠️ [Simat] تعذر معالجة السمات النشطة: {_sima_exc}", flush=True)
     if req.free_mode:
         return _free_chat_sync(req, request)
     if req.reading_assistant:

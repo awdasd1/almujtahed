@@ -105,6 +105,44 @@ tags: [عروض, شعر, HTML]
         simat_js = (WEB_UI / "static" / "js" / "simat.js").read_text(encoding="utf-8")
         self.assertIn("document.body.appendChild(menu)", simat_js)
         self.assertIn("menu.style.zIndex = '100060'", simat_js)
+        chat_js = (WEB_UI / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("sima_artifact: (data.sima_artifact", chat_js)
+
+    def test_simat_transform_short_circuits_without_reresearch(self):
+        from unittest import mock
+
+        picked = [next(s for s in simat_engine.BUILTIN_SIMAT if s["id"] == "scholarly-interactive-html")]
+        prior_research = "### بحث عن الشعر العربي والعروض\n" + ("نص بحثي علمي موثق وشواهد " * 25)
+        self.assertTrue(
+            simat_engine.is_simat_transform_request("رتب البحث وفق السمة المحددة", prior_research, picked)
+        )
+        self.assertFalse(
+            simat_engine.is_simat_transform_request("رتب البحث وفق السمة المحددة", "", picked)
+        )
+        self.assertFalse(
+            simat_engine.is_simat_transform_request("ابحث من جديد عن مسألة الزكاة", prior_research, picked)
+        )
+
+        req = server.ChatRequest(
+            model="google/gemini-3.8-flash",
+            messages=[
+                server.ChatMessage(role="user", content="ابحث عن تقطيع بيت قفا نبك"),
+                server.ChatMessage(role="assistant", content=prior_research),
+                server.ChatMessage(role="user", content="رتب البحث وفق السمة المحددة"),
+            ],
+            agent_group={"name": "فريق الشاملة", "agents": [{"name": "وكيل"}]},
+            active_simat=["scholarly-interactive-html"],
+        )
+        fake_req = mock.MagicMock()
+        with mock.patch.object(server, "current_owner_id", return_value="admin"), \
+             mock.patch.object(server, "owner_openrouter_key", return_value="test-key"), \
+             mock.patch.object(server, "_load_owned_list", return_value=[]), \
+             mock.patch.object(server, "call_openrouter_raw", return_value='<h2>البحث المرتب</h2><p><span class="lex" data-root="ط-ل-ل" data-meaning="أثر الدار">الأطلال</span></p>') as mock_llm:
+            out = server._chat_endpoint_sync_impl(req, fake_req)
+        self.assertEqual(mock_llm.call_count, 1)
+        self.assertIn("sima_artifact", out)
+        self.assertTrue(out["sima_artifact"]["html_url"].startswith("/uploads/admin/simat/"))
+        self.assertIn("دون إعادة البحث", out["reply"])
         mac_sh = (ROOT / "macos" / "build_app.sh").read_text(encoding="utf-8")
         win_sh = (ROOT / "windows" / "build_app.sh").read_text(encoding="utf-8")
         self.assertIn("simat_engine.py", mac_sh)
