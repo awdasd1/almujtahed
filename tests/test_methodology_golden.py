@@ -5292,6 +5292,13 @@ class McpSearchUpgradeTests(unittest.TestCase):
         self.assertIn("/almoghni\\\\.app/Contents/MacOS/almoghni", srv_text)
         self.assertIn("update_apply.log", srv_text)
         self.assertIn("pollReconnect", radar_js)
+        # 20) التحقق من مزامنة مجموعات تحقيق المخطوطات الجديدة فورًا في «مجموعة التحقيق النشطة» (v1.15.94)
+        ms_js = Path(ROOT, "web_ui", "static", "js", "manuscripts.js").read_text(encoding="utf-8")
+        ms_eng_js = Path(ROOT, "web_ui", "static", "js", "manuscript_engineer.js").read_text(encoding="utf-8")
+        self.assertIn("window.msLoadGroup = msLoadGroup;", ms_js)
+        self.assertIn("window.msLoadGroups = msLoadGroup;", ms_js)
+        self.assertIn("typeof msLoadGroup === 'function'", ms_eng_js)
+        self.assertIn("await msLoadGroup();", ms_js)
 
 
 if __name__ == "__main__":

@@ -601,6 +601,7 @@
       closeManuscriptEngineer();
 
       if (launchChat) {
+        if (typeof msLoadGroup === 'function') Promise.resolve(msLoadGroup()).catch(() => {});
         if (typeof showToast === 'function') showToast(`💬 تم حفظ فريق التحقيق «${agent_group.name}» وفتح المحادثة`);
         if (typeof switchTab === 'function') switchTab('chat');
         setTimeout(() => {
@@ -610,8 +611,9 @@
         if (typeof showToast === 'function') showToast(`📜 تم حفظ واعتماد «${agent_group.name}» في تبويب تحقيق المخطوطات`);
         if (typeof switchTab === 'function') switchTab('manuscripts');
         setTimeout(() => {
-          if (typeof msLoadGroups === 'function') {
-            Promise.resolve(msLoadGroups()).then(() => {
+          const reloadFn = typeof msLoadGroup === 'function' ? msLoadGroup : (typeof msLoadGroups === 'function' ? msLoadGroups : null);
+          if (reloadFn) {
+            Promise.resolve(reloadFn()).then(() => {
               if (typeof msSetActiveGroup === 'function') msSetActiveGroup(agent_group.id);
             });
           } else if (typeof msSetActiveGroup === 'function') {

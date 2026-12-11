@@ -71,7 +71,11 @@ function msFolio(copy, folioId) { return copy ? (copy.folios || []).find(f => f.
 async function msReloadProjects() { msLoaded = false; await initManuscriptsTab(); }
 
 async function initManuscriptsTab() {
-  if (msLoaded) { renderMsProjects(); renderMsGroup(); return; }
+  if (msLoaded) {
+    renderMsProjects();
+    await msLoadGroup();
+    return;
+  }
   try {
     const res = await fetch('/api/manuscripts');
     const data = await res.json();
@@ -80,7 +84,7 @@ async function initManuscriptsTab() {
   } catch (e) { msProjects = []; }
   msLoaded = true;
   renderMsProjects();
-  msLoadGroup();
+  await msLoadGroup();
 }
 
 function msSave() {
@@ -2367,7 +2371,7 @@ function msMigrateGroup(g) {
 async function msLoadGroup() {
   let all = [];
   try {
-    const res = await fetch('/api/agent-groups');
+    const res = await fetch('/api/agent-groups', { cache: 'no-store' });
     all = await res.json().catch(() => []);
     if (!Array.isArray(all)) all = [];
   } catch (e) { all = []; }
@@ -2395,9 +2399,16 @@ async function msLoadGroup() {
   msApplyGroupModelDefaults();
   return MS_GROUP;
 }
+window.msLoadGroup = msLoadGroup;
+window.msLoadGroups = msLoadGroup;
 
-function msSetActiveGroup(id) {
-  if (!id || !MS_GROUPS.some(g => g.id === id)) return;
+async function msSetActiveGroup(id) {
+  if (!id) return;
+  if (!MS_GROUPS.some(g => g.id === id)) {
+    localStorage.setItem('almujtahed_ms_active_group', id);
+    await msLoadGroup();
+    if (!MS_GROUPS.some(g => g.id === id)) return;
+  }
   MS_GROUP_ID = id;
   localStorage.setItem('almujtahed_ms_active_group', id);
   MS_GROUP = MS_GROUPS.find(g => g.id === id) || null;
@@ -2405,6 +2416,7 @@ function msSetActiveGroup(id) {
   msApplyGroupModelDefaults();
   msToast(`المجموعة النشطة للتحقيق: «${MS_GROUP?.name || id}»`);
 }
+window.msSetActiveGroup = msSetActiveGroup;
 
 // نماذج التشغيل البشري الافتراضية تُضبط من المجموعة المعتمدة (والمحقق يبدلها بيده إن شاء)
 function msApplyGroupModelDefaults() {
