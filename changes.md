@@ -1,5 +1,10 @@
 # سجل الإصدارات
 
+## 1.15.97 (نسخة تجريبية)
+
+- **إصلاح احتجاب قائمة زر «✨ سمات» في شريط المحادثة خلف الطبقات الأبوية (`simat.js`, `claude_theme.css`):**
+  - نقل قائمة اختيار السمات (`#chatSimatDropdownMenu`) عند فتحها إلى `document.body` بتموضع ثابت فوق جميع الطبقات (`position: fixed; z-index: 100060`) مع حساب إحداثياتها بدقة فوق زر «سمات» (بذات نمط قائمة المجموعات `placeChatGroupsMenu`) وإغلاق القوائم المتداخلة تلقائيًا.
+
 ## 1.15.96 (نسخة تجريبية)
 
 - **إطلاق نظام «✨ سمات» (Simat) المتوافق مع معيار `SKILL.md` (Claude Desktop وCursor Skills) (`simat_engine.py`, `simat.js`, `server.py`, `index.html`, `chat.js`, `app.js`):**

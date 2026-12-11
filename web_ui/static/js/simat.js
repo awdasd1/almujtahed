@@ -542,20 +542,61 @@ function renderChatSimatPicker() {
   `;
 }
 
-async function toggleChatSimatDropdown(ev) {
-  if (ev) ev.stopPropagation();
+function placeChatSimatMenu() {
   const menu = document.getElementById('chatSimatDropdownMenu');
+  const btn = document.getElementById('chatSimatDropdownBtn');
+  if (!menu || !btn || menu.hidden) return;
+  const rect = btn.getBoundingClientRect();
+  const width = Math.min(320, window.innerWidth - 16);
+  let left = rect.right - width;
+  if (left < 8) left = 8;
+  if (left + width > window.innerWidth - 8) left = Math.max(8, window.innerWidth - width - 8);
+  const spaceAbove = Math.max(180, Math.min(360, rect.top - 16));
+  menu.style.position = 'fixed';
+  menu.style.left = `${Math.round(left)}px`;
+  menu.style.right = 'auto';
+  menu.style.top = 'auto';
+  menu.style.bottom = `${Math.round(window.innerHeight - rect.top + 8)}px`;
+  menu.style.width = `${Math.round(width)}px`;
+  menu.style.maxHeight = `${Math.round(spaceAbove)}px`;
+  menu.style.zIndex = '100060';
+}
+
+async function toggleChatSimatDropdown(ev) {
+  if (ev) {
+    ev.preventDefault();
+    ev.stopPropagation();
+  }
+  const menu = document.getElementById('chatSimatDropdownMenu');
+  const btn = document.getElementById('chatSimatDropdownBtn');
   if (!menu) return;
   const willOpen = menu.hidden;
-  if (willOpen && !simatState.loaded) await loadSimatList();
+  if (!willOpen) {
+    closeChatSimatDropdown();
+    return;
+  }
+  if (typeof closeChatGroupsDropdown === 'function') closeChatGroupsDropdown();
+  if (typeof closeSubAgentsDropdown === 'function') closeSubAgentsDropdown();
+  if (!simatState.loaded) await loadSimatList();
   renderChatSimatPicker();
-  menu.hidden = !willOpen;
+  if (menu.parentElement !== document.body) document.body.appendChild(menu);
+  menu.hidden = false;
+  menu.classList.add('is-portaled');
+  if (btn) btn.classList.add('is-open');
+  placeChatSimatMenu();
 }
 window.toggleChatSimatDropdown = toggleChatSimatDropdown;
 
 function closeChatSimatDropdown() {
   const menu = document.getElementById('chatSimatDropdownMenu');
-  if (menu) menu.hidden = true;
+  const btn = document.getElementById('chatSimatDropdownBtn');
+  const wrap = document.getElementById('chatSimatPickerWrap');
+  if (menu) {
+    menu.hidden = true;
+    menu.classList.remove('is-portaled');
+    if (wrap && menu.parentElement !== wrap) wrap.appendChild(menu);
+  }
+  if (btn) btn.classList.remove('is-open');
 }
 window.closeChatSimatDropdown = closeChatSimatDropdown;
 
@@ -675,7 +716,15 @@ window.renderSimaArtifactCard = renderSimaArtifactCard;
 
 document.addEventListener('click', (e) => {
   const wrap = document.getElementById('chatSimatPickerWrap');
-  if (wrap && !wrap.contains(e.target)) closeChatSimatDropdown();
+  const menu = document.getElementById('chatSimatDropdownMenu');
+  const inWrap = wrap && wrap.contains(e.target);
+  const inMenu = menu && menu.contains(e.target);
+  if (!inWrap && !inMenu) closeChatSimatDropdown();
+});
+
+window.addEventListener('resize', () => {
+  const menu = document.getElementById('chatSimatDropdownMenu');
+  if (menu && !menu.hidden) placeChatSimatMenu();
 });
 
 document.addEventListener('DOMContentLoaded', () => {
