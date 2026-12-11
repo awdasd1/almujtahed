@@ -43113,7 +43113,7 @@ def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str
 
 @app.post("/api/simat/import-github")
 async def import_sima_github_endpoint(request: Request, payload: Any = Body(...)):
-    """جلب وفحص وترجمة مهارة SKILL.md مباشرة من رابط GitHub (Claude / Cursor Skills)."""
+    """جلب وفحص وترجمة مهارة SKILL.md مباشرة من رابط GitHub، أو اكتشاف قائمة المهارات إن كان المستودع متعدد المهارات."""
     import simat_engine
     data = dict(payload or {})
     url = str(data.get("url") or "").strip()
@@ -43123,20 +43123,42 @@ async def import_sima_github_endpoint(request: Request, payload: Any = Body(...)
     should_translate = data.get("translate", True) is not False
 
     def _fetch_and_translate():
-        draft = simat_engine.fetch_sima_from_github(url)
+        res = simat_engine.fetch_sima_from_github(url)
+        if res.get("multi_skill"):
+            skills = list(res.get("skills") or [])
+            any_tr = False
+            if skills and should_translate and key:
+                skills, any_tr, _ = _translate_github_simat_items_to_arabic(skills, key)
+            res["skills"] = skills
+            res["translated"] = any_tr
+            return res
         if should_translate and key:
-            draft = _translate_imported_sima_draft_to_arabic(draft, key)
-        return draft
+            res = _translate_imported_sima_draft_to_arabic(res, key)
+        return res
 
     try:
-        draft = await asyncio.to_thread(_fetch_and_translate)
+        res = await asyncio.to_thread(_fetch_and_translate)
     except Exception as exc:
-        raise HTTPException(status_code=502, detail=str(exc)[:240])
+        raise HTTPException(status_code=502, detail=str(exc)[:280])
+
+    if res.get("multi_skill"):
+        return {
+            "ok": True,
+            "multi_skill": True,
+            "kind": res.get("kind") or "multi_skill_repo",
+            "repo": res.get("repo") or "",
+            "count": len(res.get("skills") or []),
+            "skills": res.get("skills") or [],
+            "translated": bool(res.get("translated")),
+        }
+
     return {
         "ok": True,
-        "draft": draft,
-        "translated": bool(draft.get("translated")),
-        "safety": draft.get("safety") or {"safe": True, "warnings": [], "blocked_reasons": []},
+        "multi_skill": False,
+        "draft": res,
+        "translated": bool(res.get("translated")),
+        "safety": res.get("safety") or {"safe": True, "warnings": [], "blocked_reasons": []},
+        "compatibility": res.get("compatibility") or {"level": "full", "label": "✅ متوافقة بالكامل مع المغني", "reasons": []},
     }
 
 

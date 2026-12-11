@@ -104,7 +104,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.2", index_html)
+        self.assertIn("simat.js?v=1.16.3", index_html)
         self.assertIn("chat.js?v=1.16.0", index_html)
         self.assertIn("claude_theme.css?v=1.16.1", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
@@ -337,6 +337,97 @@ tags: [عروض, شعر, HTML]
         win_sh = (ROOT / "windows" / "build_app.sh").read_text(encoding="utf-8")
         self.assertIn("simat_engine.py", mac_sh)
         self.assertIn("simat_engine.py", win_sh)
+
+    def test_github_multi_skill_and_marketplace_discovery_and_compatibility(self):
+        import json
+        from unittest import mock
+        # 1) _github_to_raw_candidates لا يرجع README.md أبدًا
+        cands = simat_engine._github_to_raw_candidates("https://github.com/WenyuChiou/ai-research-skills")
+        self.assertTrue(all(not c.lower().endswith("readme.md") for c in cands))
+
+        # 2) اكتشاف فهرس marketplace.json (مثل ai-research-skills)
+        tree_json = json.dumps({
+            "tree": [
+                {"path": ".claude-plugin/marketplace.json", "type": "blob"},
+                {"path": "README.md", "type": "blob"},
+            ]
+        })
+        mp_json = json.dumps({
+            "name": "ai-research-skills",
+            "description": "AI research skills marketplace",
+            "plugins": [
+                {
+                    "name": "academic-writing-skills",
+                    "description": "Writing and review skills",
+                    "source": {"url": "https://github.com/WenyuChiou/academic-writing-skills.git"},
+                },
+                {
+                    "name": "research-hub",
+                    "description": "Research workflow tools",
+                    "homepage": "https://github.com/WenyuChiou/research-hub",
+                },
+            ],
+        })
+
+        def fake_http_mp(url, timeout=12, accept=""):
+            if "git/trees" in url:
+                return tree_json
+            if "marketplace.json" in url:
+                return mp_json
+            raise RuntimeError("404")
+
+        with mock.patch.object(simat_engine, "_http_get_text", side_effect=fake_http_mp):
+            res = simat_engine.fetch_sima_from_github("https://github.com/WenyuChiou/ai-research-skills")
+        self.assertTrue(res.get("multi_skill"))
+        self.assertEqual(res.get("kind"), "marketplace")
+        self.assertEqual(len(res.get("skills") or []), 2)
+        self.assertEqual(res["skills"][0]["url"], "https://github.com/WenyuChiou/academic-writing-skills")
+
+        # 3) اكتشاف مستودع متعدد ملفات SKILL.md
+        multi_tree = json.dumps({
+            "tree": [
+                {"path": "skills/lit-review/SKILL.md", "type": "blob"},
+                {"path": "skills/paper-outline/SKILL.md", "type": "blob"},
+            ]
+        })
+
+        def fake_http_multi(url, timeout=12, accept=""):
+            if "git/trees" in url:
+                return multi_tree
+            raise RuntimeError("404")
+
+        with mock.patch.object(simat_engine, "_http_get_text", side_effect=fake_http_multi):
+            res2 = simat_engine.fetch_sima_from_github("https://github.com/org/multi-skills")
+        self.assertTrue(res2.get("multi_skill"))
+        self.assertEqual(res2.get("kind"), "multi_skill_repo")
+        self.assertEqual(len(res2.get("skills") or []), 2)
+
+        # 4) رفض مستودع README.md فقط برسالة واضحة بدل استيراده
+        readme_only_tree = json.dumps({"tree": [{"path": "README.md", "type": "blob"}]})
+
+        def fake_http_readme_only(url, timeout=12, accept=""):
+            if "git/trees" in url:
+                return readme_only_tree
+            raise RuntimeError("404")
+
+        with mock.patch.object(simat_engine, "_http_get_text", side_effect=fake_http_readme_only):
+            with self.assertRaises(RuntimeError) as ctx:
+                simat_engine.fetch_sima_from_github("https://github.com/org/no-skills")
+        self.assertIn("SKILL.md", str(ctx.exception))
+
+        # 5) فاحص التوافق مع المغني
+        c_full = simat_engine.assess_sima_compatibility("نظّم البحث العلمي في بطاقات HTML تفاعلية بالعربية.", "بطاقة علمية")
+        self.assertEqual(c_full["level"], "full")
+        c_part = simat_engine.assess_sima_compatibility("Output only .pdf files and .png files after running pip install reportlab.", "PDF generator")
+        self.assertEqual(c_part["level"], "partial")
+        self.assertTrue(len(c_part["reasons"]) >= 1)
+
+        # 6) عدم تسرب JSON المقطوع من مهندس السمات إلى حقل التعليمات
+        truncated_json = '```json\n{\n  "assistant_message": "صممت لك السمة",\n  "draft": {\n    "name": "سير العلماء التفاعلية",\n    "description": "بطاقة ترجمة",\n    "instructions": "## التعليمات\\nاعرض سيرة العالم في خط زمني",\n    "template_html": "<!doctype html><html><body>{{CONTENT}}'
+        parsed = simat_engine.parse_sima_architect_response(truncated_json)
+        self.assertEqual(parsed["draft"]["name"], "سير العلماء التفاعلية")
+        self.assertNotIn("```json", parsed["draft"]["instructions"])
+        self.assertIn("اعرض سيرة العالم", parsed["draft"]["instructions"])
 
 
 if __name__ == "__main__":

@@ -320,7 +320,17 @@ function openSimaEditorModal(simaId = null, prefill = null) {
   const promptEl = document.getElementById('simaEdAiPrompt');
   if (promptEl) promptEl.value = '';
   const stEl = document.getElementById('simaEdAiStatus');
-  if (stEl) stEl.textContent = '';
+  if (stEl) {
+    const compat = prefill && prefill.compatibility;
+    if (compat && compat.level === 'partial') {
+      const reasons = (compat.reasons || []).map(r => _simaEsc(r)).join(' • ');
+      stEl.innerHTML = `<span style="color:#b45309;font-weight:700;">${_simaEsc(compat.label)}${reasons ? ' — ' + reasons : ''}. (يمكنك الطلب من الشريط أعلاه «كيّف هذه المهارة لتعمل كبطاقة HTML تفاعلية في المغني»!)</span>`;
+    } else if (compat && compat.level === 'full') {
+      stEl.innerHTML = `<span style="color:#0f6e56;font-weight:700;">${_simaEsc(compat.label)}${prefill.translated ? ' · 🌐 مترجمة للعربية' : ''}</span>`;
+    } else {
+      stEl.textContent = '';
+    }
+  }
 }
 window.openSimaEditorModal = openSimaEditorModal;
 
@@ -658,7 +668,22 @@ function closeSimatGithubModal() {
 }
 window.closeSimatGithubModal = closeSimatGithubModal;
 
+let _simaGhHistoryStack = [];
+
+function _simaGhGoBack() {
+  const box = document.getElementById('simaGithubResultsBox');
+  const statusEl = document.getElementById('simaGithubStatus');
+  if (box && _simaGhHistoryStack.length) {
+    box.innerHTML = _simaGhHistoryStack.pop();
+    if (statusEl) statusEl.innerHTML = '';
+  } else {
+    searchSimatOnGithub();
+  }
+}
+window._simaGhGoBack = _simaGhGoBack;
+
 async function searchSimatOnGithub() {
+  _simaGhHistoryStack = [];
   const q = (document.getElementById('simaGithubSearchInput')?.value || '').trim();
   const box = document.getElementById('simaGithubResultsBox');
   if (box) box.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">⏳ جارٍ البحث في مستودعات مهارات GitHub (SKILL.md) وترجمة البطاقات إلى العربية...</div>';
@@ -696,7 +721,7 @@ async function searchSimatOnGithub() {
             <span style="font-size:11.5px;color:var(--accent-color);margin-right:6px;">★ ${r.stars || 0}</span>
             <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(r.description_ar || r.description)}</div>
           </div>
-          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="importSimaFromGithubUrl('${_simaEsc(r.url)}')">استيراد وفحص 📥</button>
+          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="importSimaFromGithubUrl('${_simaEsc(r.url)}')">فحص واستيراد 📥</button>
         </div>
       `).join('');
     }
@@ -707,6 +732,41 @@ async function searchSimatOnGithub() {
 }
 window.searchSimatOnGithub = searchSimatOnGithub;
 
+function _renderMultiSkillDiscovery(data) {
+  const box = document.getElementById('simaGithubResultsBox');
+  if (!box) return;
+  if (box.innerHTML.trim()) _simaGhHistoryStack.push(box.innerHTML);
+  const skills = data.skills || [];
+  const isMarketplace = data.kind === 'marketplace';
+  const bannerTitle = isMarketplace
+    ? `📦 المستودع (${_simaEsc(data.repo)}) عبارة عن فهرس يضم ${skills.length} حزم مهارات — اختر حزمة لاستكشاف مهاراتها:`
+    : `📚 المستودع (${_simaEsc(data.repo)}) يحتوي على ${skills.length} مهارات SKILL.md منفصلة — اختر المهارة التي تريد استيرادها:`;
+  const trBadge = data.translated ? ' <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(15,110,86,0.12);color:#0f6e56;margin-right:6px;">🌐 مترجمة للعربية</span>' : '';
+
+  let html = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;margin-bottom:10px;padding:10px 12px;border-radius:10px;background:rgba(15,110,86,0.08);border:1px solid rgba(15,110,86,0.22);">
+      <div style="font-size:12.5px;font-weight:700;color:var(--text-primary);">${bannerTitle}${trBadge}</div>
+      <button type="button" class="btn-secondary-action sima-btn-sm" onclick="_simaGhGoBack()" style="white-space:nowrap;">← رجوع</button>
+    </div>
+  `;
+  html += skills.map(sk => {
+    const targetUrl = sk.raw_url || sk.url || '';
+    const btnLabel = sk.is_repo ? 'استكشاف المهارات 📂' : 'استيراد هذه المهارة 📥';
+    const btnCls = sk.is_repo ? 'btn-secondary-action' : 'btn-primary-gradient';
+    return `
+      <div class="sima-gh-item">
+        <div>
+          <strong>${_simaEsc(sk.name_ar || sk.name)}</strong>
+          <span style="font-size:11px;color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">${_simaEsc(sk.path || sk.repo || sk.name)}</span>
+          <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(sk.description_ar || sk.description || '')}</div>
+        </div>
+        <button type="button" class="${btnCls} sima-btn-sm" onclick="importSimaFromGithubUrl('${_simaEsc(targetUrl)}')">${btnLabel}</button>
+      </div>
+    `;
+  }).join('');
+  box.innerHTML = html;
+}
+
 async function importSimaFromGithubUrl(directUrl = '') {
   const url = (directUrl || document.getElementById('simaGithubUrlInput')?.value || '').trim();
   if (!url) {
@@ -714,7 +774,7 @@ async function importSimaFromGithubUrl(directUrl = '') {
     return;
   }
   const statusEl = document.getElementById('simaGithubStatus');
-  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ جلب SKILL.md وفحصه أمنيًا وترجمته إلى العربية...</span>';
+  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ فحص الرابط واكتشاف ملفات SKILL.md وترجمتها إلى العربية...</span>';
   try {
     const res = await fetch('/api/simat/import-github', {
       method: 'POST',
@@ -723,7 +783,18 @@ async function importSimaFromGithubUrl(directUrl = '') {
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر الجلب');
+
+    // إذا كان المستودع يحتوي على عدة مهارات أو فهرس حزم، نعرضها للمستخدم ليختار المهارة المطلوبة
+    if (data.multi_skill) {
+      _renderMultiSkillDiscovery(data);
+      if (statusEl) {
+        statusEl.innerHTML = `<span style="color:#0f6e56;font-weight:700;">📂 تم اكتشاف ${data.count || (data.skills || []).length} ${data.kind === 'marketplace' ? 'حزم مهارات داخل الفهرس' : 'مهارات SKILL.md داخل المستودع'} — اختر واحدة من القائمة أدناه.</span>`;
+      }
+      return;
+    }
+
     const safe = data.safety?.safe !== false;
+    const compat = data.compatibility || { level: 'full', label: '✅ متوافقة بالكامل مع المغني', reasons: [] };
     if (statusEl) {
       statusEl.innerHTML = safe
         ? `<span style="color:#0f6e56;font-weight:700;">✅ اجتازت المهارة الفحص الأمني${data.translated ? ' وتُرجمت إلى العربية' : ''} بنجاح — فُتحت في المحرر للمراجعة والحفظ.</span>`
@@ -731,6 +802,12 @@ async function importSimaFromGithubUrl(directUrl = '') {
     }
     closeSimatGithubModal();
     openSimaEditorModal(null, data.draft);
+    if (compat.level === 'partial') {
+      const reasonTxt = (compat.reasons || []).join(' • ');
+      _simaToast(`⚠️ توافق جزئي مع المغني: ${reasonTxt || 'تعمل كتوجيه نصي فقط'}`);
+    } else if (data.translated) {
+      _simaToast('✅ تم استيراد المهارة وترجمتها وفحص توافقها مع المغني');
+    }
   } catch (err) {
     if (statusEl) statusEl.innerHTML = `<span style="color:#b91c1c;">❌ ${_simaEsc(err.message)}</span>`;
   }

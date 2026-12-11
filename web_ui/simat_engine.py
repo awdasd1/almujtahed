@@ -1430,6 +1430,18 @@ def parse_skill_md(raw_text: str, fallback_slug: str = "") -> Dict[str, Any]:
         first_para = next((p.strip() for p in body.split("\n\n") if p.strip() and not p.strip().startswith("#")), "")
         desc = re.sub(r"\s+", " ", first_para)[:220] or "سمة مخصّصة متوافقة مع معيار SKILL.md"
 
+    # تحديد نمط الإخراج بذكاء: صفحات الويب/الواجهات HTML تكون تفاعلية ما لم تشترط إخراج ملفات ثنائية (PDF/PNG)
+    low_body = body.lower()
+    low_desc = desc.lower()
+    cli_binary_only = bool(re.search(r"output\s+only\s+[^\n]*\.(pdf|png|docx|pptx)", low_body))
+    inferred_mode = "prompt_guide"
+    if not cli_binary_only and (
+        "<html" in low_body
+        or "html" in low_desc
+        or any(k in low_desc for k in ("frontend", "web artifact", "ui", "landing page", "webpage", "css"))
+    ):
+        inferred_mode = "interactive_html"
+
     return {
         "id": slug,
         "slug": slug,
@@ -1437,7 +1449,7 @@ def parse_skill_md(raw_text: str, fallback_slug: str = "") -> Dict[str, Any]:
         "description": desc[:400],
         "icon": str(meta.get("icon") or "✨")[:6],
         "category": str(meta.get("category") or "custom").strip() or "custom",
-        "output_mode": str(meta.get("output_mode") or ("interactive_html" if "<html" in body.lower() or "html" in desc.lower() else "prompt_guide")).strip(),
+        "output_mode": str(meta.get("output_mode") or inferred_mode).strip(),
         "version": str(meta.get("version") or "1.0.0"),
         "author": str(meta.get("author") or "مستوردة"),
         "tags": meta.get("tags") if isinstance(meta.get("tags"), list) else [],
@@ -1501,12 +1513,36 @@ def scan_sima_safety(instructions: str = "", template_html: str = "") -> Dict[st
     }
 
 
+def assess_sima_compatibility(instructions: str = "", description: str = "") -> Dict[str, Any]:
+    """تقييم مدى توافق مهارة SKILL.md المستوردة مع بيئة تشغيل «المغني» (توجيه/HTML مقابل أدوات CLI/ملفات محلية)."""
+    text = f"{description or ''}\n{instructions or ''}"
+    low = text.lower()
+    reasons: List[str] = []
+    if re.search(r"output\s+only\s+[^\n]*\.(pdf|png|docx|pptx)|create\s+[^\n]*\.(pdf|png|docx|pptx)", low):
+        reasons.append("مصممة لإخراج ملفات PDF/PNG/DOCX محلية عبر بيئة ملفات (Claude Code)")
+    if re.search(r"\b(pip\s+install|npm\s+(install|run)|npx\s+|python3?\s+scripts/|bash\s+|shell\s+command|zotero|obsidian\s+vault)\b", low):
+        reasons.append("تعتمد على أوامر طرفية أو أدوات/برامج محلية خارجية غير متصلة داخل محادثة المغني")
+    if re.search(r"\b(read_file|write_file|edit_file|mcp__|\bcli\b.*install)\b", low) and not reasons:
+        reasons.append("تشير إلى أدوات قراءة/كتابة ملفات خاصة ببيئة برمجة محلية")
+    if reasons:
+        return {
+            "level": "partial",
+            "label": "⚠️ توافق جزئي — صُممت لبيئة ملفات/طرفية (تعمل في المغني كتوجيه منهجي نصي فقط)",
+            "reasons": reasons,
+        }
+    return {
+        "level": "full",
+        "label": "✅ متوافقة بالكامل مع المغني",
+        "reasons": [],
+    }
+
+
 # =============================================================================
 # 5) مستورد وباحث المهارات من GitHub (Claude & Cursor Agent Skills)
 # =============================================================================
 
 def _github_to_raw_candidates(url: str) -> List[str]:
-    """تحويل رابط GitHub (مستودع أو مجلد أو ملف) إلى روابط raw محتملة لـ SKILL.md."""
+    """تحويل رابط GitHub (مستودع أو مجلد أو ملف) إلى روابط raw محتملة لـ SKILL.md فقط (دون استيراد README عشوائي)."""
     u = (url or "").strip()
     if not u:
         return []
@@ -1524,7 +1560,6 @@ def _github_to_raw_candidates(url: str) -> List[str]:
         return [
             f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/SKILL.md",
             f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/skill.md",
-            f"https://raw.githubusercontent.com/{owner}/{repo}/{branch}/{path}/README.md",
         ]
     # https://github.com/{owner}/{repo}
     m_repo = re.match(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", u)
@@ -1533,13 +1568,132 @@ def _github_to_raw_candidates(url: str) -> List[str]:
         return [
             f"https://raw.githubusercontent.com/{owner}/{repo}/main/SKILL.md",
             f"https://raw.githubusercontent.com/{owner}/{repo}/master/SKILL.md",
-            f"https://raw.githubusercontent.com/{owner}/{repo}/main/README.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/main/skill.md",
+            f"https://raw.githubusercontent.com/{owner}/{repo}/master/skill.md",
         ]
     return [u]
 
 
+def _parse_github_repo_ref(url: str) -> Optional[Tuple[str, str, str, str]]:
+    """استخلاص (owner, repo, branch, subpath) من رابط GitHub لمستودع أو مجلد."""
+    u = (url or "").strip()
+    m_tree = re.match(r"^https?://github\.com/([^/]+)/([^/]+)/tree/([^/]+)(?:/(.*?))?/?$", u)
+    if m_tree:
+        return m_tree.group(1), m_tree.group(2), m_tree.group(3), (m_tree.group(4) or "").strip("/")
+    m_repo = re.match(r"^https?://github\.com/([^/]+)/([^/]+?)(?:\.git)?/?$", u)
+    if m_repo:
+        return m_repo.group(1), m_repo.group(2), "", ""
+    return None
+
+
+def _http_get_text(url: str, timeout: int = 12, accept: str = "text/plain, application/json, */*") -> str:
+    req = urllib.request.Request(
+        url,
+        headers={"User-Agent": "Almoghni-Simat-Importer/1.0", "Accept": accept},
+    )
+    with urllib.request.urlopen(req, timeout=timeout) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def discover_github_repo_skills(
+    owner: str,
+    repo: str,
+    branch: str = "",
+    subpath: str = "",
+    timeout: int = 12,
+) -> Dict[str, Any]:
+    """اكتشاف جميع ملفات SKILL.md داخل مستودع GitHub متعدد المهارات، أو فهرس .claude-plugin/marketplace.json."""
+    branches = [branch] if branch else ["main", "master"]
+    found_branch = ""
+    tree_items: List[Dict[str, Any]] = []
+    for br in branches:
+        api_url = f"https://api.github.com/repos/{owner}/{repo}/git/trees/{br}?recursive=1"
+        try:
+            data = json.loads(_http_get_text(api_url, timeout=timeout, accept="application/vnd.github+json"))
+            if isinstance(data.get("tree"), list):
+                found_branch = br
+                tree_items = data["tree"]
+                break
+        except Exception:
+            continue
+
+    prefix = f"{subpath.strip('/')}/" if subpath.strip("/") else ""
+    skill_paths: List[str] = []
+    has_marketplace = False
+    for entry in tree_items:
+        if entry.get("type") != "blob":
+            continue
+        p = str(entry.get("path") or "")
+        if p == ".claude-plugin/marketplace.json":
+            has_marketplace = True
+        if prefix and not p.startswith(prefix):
+            continue
+        if p.lower().endswith("/skill.md") or p.lower() == "skill.md":
+            skill_paths.append(p)
+
+    if skill_paths:
+        skills_out: List[Dict[str, Any]] = []
+        for sp in skill_paths[:40]:
+            folder = sp.rsplit("/", 1)[0] if "/" in sp else repo
+            nice_name = folder.rsplit("/", 1)[-1]
+            skills_out.append({
+                "name": nice_name,
+                "repo": f"{owner}/{repo}/{folder}" if folder != repo else f"{owner}/{repo}",
+                "path": sp,
+                "description": f"مهارة SKILL.md داخل المسار {sp}",
+                "url": f"https://github.com/{owner}/{repo}/blob/{found_branch}/{sp}",
+                "raw_url": f"https://raw.githubusercontent.com/{owner}/{repo}/{found_branch}/{sp}",
+                "is_repo": False,
+            })
+        return {
+            "multi_skill": True,
+            "kind": "multi_skill_repo",
+            "repo": f"{owner}/{repo}",
+            "branch": found_branch,
+            "count": len(skills_out),
+            "skills": skills_out,
+        }
+
+    # إذا كان المستودع فهرس حزم (Claude Plugin Marketplace مثل ai-research-skills)
+    if has_marketplace and found_branch:
+        try:
+            mp_url = f"https://raw.githubusercontent.com/{owner}/{repo}/{found_branch}/.claude-plugin/marketplace.json"
+            mp_data = json.loads(_http_get_text(mp_url, timeout=timeout))
+            plugins = mp_data.get("plugins") or []
+            mp_skills: List[Dict[str, Any]] = []
+            for pl in plugins:
+                if not isinstance(pl, dict):
+                    continue
+                src = pl.get("source") if isinstance(pl.get("source"), dict) else {}
+                pl_url = str(pl.get("homepage") or src.get("url") or "").strip()
+                pl_url = re.sub(r"\.git$", "", pl_url)
+                if not pl_url:
+                    continue
+                mp_skills.append({
+                    "name": str(pl.get("name") or "حزمة مهارات").strip(),
+                    "repo": re.sub(r"^https?://github\.com/", "", pl_url).strip("/"),
+                    "description": str(pl.get("description") or "حزمة مهارات داخل الفهرس").strip()[:280],
+                    "url": pl_url,
+                    "is_repo": True,
+                })
+            if mp_skills:
+                return {
+                    "multi_skill": True,
+                    "kind": "marketplace",
+                    "repo": f"{owner}/{repo}",
+                    "branch": found_branch,
+                    "count": len(mp_skills),
+                    "description": str(mp_data.get("description") or ""),
+                    "skills": mp_skills,
+                }
+        except Exception:
+            pass
+
+    return {"multi_skill": False, "kind": "none", "repo": f"{owner}/{repo}", "branch": found_branch, "count": 0, "skills": []}
+
+
 def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
-    """جلب مهارة SKILL.md من رابط GitHub أو URL مباشر وفحصها أمنيًا وتحليلها."""
+    """جلب مهارة SKILL.md من رابط GitHub أو اكتشاف جميع المهارات تلقائيًا إن كان المستودع متعدد المهارات أو فهرس Marketplace."""
     candidates = _github_to_raw_candidates(url)
     if not candidates:
         raise ValueError("الرابط المدخل فارغ أو غير صالح")
@@ -1548,18 +1702,29 @@ def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
     last_err = ""
     for cand in candidates:
         try:
-            req = urllib.request.Request(
-                cand,
-                headers={"User-Agent": "Almoghni-Simat-Importer/1.0", "Accept": "text/plain, text/markdown, */*"},
-            )
-            with urllib.request.urlopen(req, timeout=timeout) as resp:
-                raw_content = resp.read().decode("utf-8", errors="replace")
-                if raw_content.strip():
-                    resolved_url = cand
-                    break
+            txt = _http_get_text(cand, timeout=timeout, accept="text/plain, text/markdown, */*")
+            if txt.strip():
+                raw_content = txt
+                resolved_url = cand
+                break
         except Exception as exc:
             last_err = str(exc)
+
     if not raw_content.strip():
+        repo_ref = _parse_github_repo_ref(url)
+        if repo_ref:
+            owner, repo, branch, subpath = repo_ref
+            discovered = discover_github_repo_skills(owner, repo, branch=branch, subpath=subpath, timeout=timeout)
+            if discovered.get("multi_skill"):
+                skills = discovered.get("skills") or []
+                if discovered.get("kind") == "multi_skill_repo" and len(skills) == 1 and skills[0].get("raw_url"):
+                    # مهارة واحدة فقط داخل المستودع → نجلبها مباشرةً!
+                    return fetch_sima_from_github(skills[0]["raw_url"], timeout=timeout)
+                return discovered
+            raise RuntimeError(
+                f"مستودع {owner}/{repo} لا يحتوي على ملفات SKILL.md قياسية ولا فهرس مهارات (بل صفحة README عامة فقط). "
+                "الصق رابط ملف SKILL.md مباشرًا أو اختر مستودع مهارات متوافق."
+            )
         raise RuntimeError(f"تعذر جلب ملف المهارة (SKILL.md) من الرابط: {last_err[:160]}")
 
     slug_hint = re.sub(r"\.md$", "", resolved_url.rstrip("/").split("/")[-2 if resolved_url.lower().endswith("skill.md") else -1], flags=re.I)
@@ -1571,6 +1736,7 @@ def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
     parsed["enabled"] = True
     safety = scan_sima_safety(parsed.get("instructions", ""), "")
     parsed["safety"] = safety
+    parsed["compatibility"] = assess_sima_compatibility(parsed.get("instructions", ""), parsed.get("description", ""))
     return parsed
 
 
@@ -1942,6 +2108,31 @@ def _extract_json_object(raw_text: str) -> Dict[str, Any]:
     return {}
 
 
+def _salvage_json_string_field(raw: str, key: str) -> str:
+    """استخلاص قيمة حقل نصي من JSON مقطوع أو مختل الصياغة دون تسريب الكود الخام."""
+    m = re.search(rf'"{re.escape(key)}"\s*:\s*"((?:\\.|[^"\\])*)"', raw, flags=re.DOTALL)
+    if not m:
+        return ""
+    try:
+        return json.loads('"' + m.group(1) + '"')
+    except Exception:
+        return m.group(1).replace("\\n", "\n").replace('\\"', '"')
+
+
+def _salvage_architect_fields(raw_text: str) -> Dict[str, Any]:
+    """إنقاذ حقول مهندس السمات إذا أخرج النموذج JSON مقطوعًا بسبب حد التوكنات أو خطأ تنسيق طفيف."""
+    raw = str(raw_text or "")
+    out: Dict[str, Any] = {}
+    for k in (
+        "assistant_message", "name", "slug", "icon", "category", "output_mode",
+        "description", "instructions", "template_html", "demo_title", "demo_subtitle", "demo_sample",
+    ):
+        val = _salvage_json_string_field(raw, k)
+        if val:
+            out[k] = val
+    return out
+
+
 def parse_sima_architect_response(
     raw_text: str,
     fallback_draft: Optional[Dict[str, Any]] = None,
@@ -1958,11 +2149,25 @@ def parse_sima_architect_response(
         elif obj.get("name") or obj.get("instructions"):
             raw_draft = dict(obj)
     else:
-        # مسار احتياطي إذا أرجع النموذج SKILL.md نصيًا بدل JSON
-        parsed_md = parse_skill_md(raw_text)
-        if parsed_md.get("instructions"):
-            raw_draft = parsed_md
-            assistant_message = "تم توليد مسودة السمة بنجاح ويمكنك معاينتها أو تعديلها قبل الحفظ."
+        raw_str = str(raw_text or "").strip()
+        looks_like_json = bool(
+            re.match(r"^(?:```(?:json)?\s*)?\{", raw_str, flags=re.I)
+            or '"assistant_message"' in raw_str
+            or '"template_html"' in raw_str
+        )
+        if looks_like_json:
+            salvaged = _salvage_architect_fields(raw_str)
+            if salvaged.get("name") or salvaged.get("instructions"):
+                assistant_message = str(salvaged.pop("assistant_message", "") or "").strip()
+                raw_draft = salvaged
+                if not assistant_message:
+                    assistant_message = "تم استخلاص مسودة السمة (كان رد النموذج مقطوعًا جزئيًا؛ راجع التعليمات والقالب قبل الحفظ)."
+        else:
+            # مسار احتياطي إذا أرجع النموذج SKILL.md نصيًا بدل JSON
+            parsed_md = parse_skill_md(raw_str)
+            if parsed_md.get("instructions"):
+                raw_draft = parsed_md
+                assistant_message = "تم توليد مسودة السمة بنجاح ويمكنك معاينتها أو تعديلها قبل الحفظ."
 
     base = dict(fallback_draft or {}) if isinstance(fallback_draft, dict) else {}
     merged = {**base, **{k: v for k, v in raw_draft.items() if v is not None}}
