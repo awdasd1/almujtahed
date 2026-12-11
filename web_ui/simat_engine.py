@@ -1743,8 +1743,132 @@ def _fetch_github_skill_bundled_docs(resolved_url: str, timeout: int = 8) -> Tup
     return header + "\n\n".join(chunks), names
 
 
+def _extract_readable_web_text(raw_html: str) -> Tuple[str, str]:
+    """استخلاص العنوان والنص المقروء من صفحة ويب HTML بعد تجريد السكربتات والتنسيقات."""
+    text = str(raw_html or "")
+    m_title = re.search(r"<title[^>]*>([\s\S]*?)</title>", text, flags=re.I)
+    page_title = html.unescape(re.sub(r"\s+", " ", m_title.group(1))).strip() if m_title else ""
+    # إزالة السكربتات والأنماط والقوائم غير المحتوائية
+    cleaned = re.sub(r"<(script|style|noscript|svg|nav|footer|header)[^>]*>[\s\S]*?</\1>", "\n", text, flags=re.I)
+    cleaned = re.sub(r"<(h[1-4])[^>]*>([\s\S]*?)</\1>", lambda m: f"\n\n## {re.sub(r'<[^>]+>', '', m.group(2)).strip()}\n", cleaned, flags=re.I)
+    cleaned = re.sub(r"<(p|div|li|br|tr)[^>]*>", "\n", cleaned, flags=re.I)
+    cleaned = re.sub(r"<[^>]+>", " ", cleaned)
+    cleaned = html.unescape(cleaned)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in cleaned.splitlines()]
+    compact = "\n".join(ln for ln in lines if ln)
+    compact = re.sub(r"\n{3,}", "\n\n", compact).strip()
+    return page_title[:140], compact[:12000]
+
+
+def fetch_sima_from_web_url(
+    url: str,
+    title_hint: str = "",
+    snippet_hint: str = "",
+    timeout: int = 15,
+) -> Dict[str, Any]:
+    """جلب مهارة أو سمة من رابط ويب عام (مثل نتائج بحث Tavily) وتحويلها إلى مسودة SKILL.md مفحوصة أمنيًا."""
+    u = (url or "").strip()
+    if not u:
+        raise ValueError("الرابط المدخل فارغ أو غير صالح")
+    # إذا كان الرابط نفسه من GitHub أو raw.githubusercontent.com نعيده للمسار المتخصص
+    if "github.com/" in u.lower() or "raw.githubusercontent.com/" in u.lower():
+        return fetch_sima_from_github(u, timeout=timeout)
+
+    raw_body = ""
+    fetch_err = ""
+    try:
+        raw_body = _http_get_text(u, timeout=timeout, accept="text/markdown, text/plain, text/html;q=0.9, */*;q=0.8")
+    except Exception as exc:
+        fetch_err = str(exc)
+
+    if raw_body.strip():
+        # إذا كان الملف نفسه Markdown / SKILL.md خامًا (ليس HTML)
+        is_html_doc = bool(re.search(r"<!doctype\s+html|<html\b|<head\b|<body\b", raw_body[:1500], flags=re.I))
+        if not is_html_doc:
+            slug_hint = re.sub(r"\.md$", "", u.rstrip("/").split("/")[-1] or "web-sima", flags=re.I)
+            parsed = parse_skill_md(raw_body, fallback_slug=slug_hint)
+            parsed["source_url"] = u
+            parsed["resolved_url"] = u
+            parsed["category"] = "imported"
+            parsed["builtin"] = False
+            parsed["enabled"] = True
+            parsed["safety"] = scan_sima_safety(parsed.get("instructions", ""), "")
+            parsed["compatibility"] = assess_sima_compatibility(parsed.get("instructions", ""), parsed.get("description", ""))
+            return parsed
+
+        # إذا احتوت الصفحة على رابط مباشر لملف SKILL.md على GitHub نتّبعه تلقائيًا
+        m_gh_skill = re.search(
+            r"https?://(?:github\.com/[^\"'\s<>]+/blob/[^\"'\s<>]+/SKILL\.md|raw\.githubusercontent\.com/[^\"'\s<>]+/SKILL\.md)",
+            raw_body,
+            flags=re.I,
+        )
+        if m_gh_skill:
+            try:
+                return fetch_sima_from_github(m_gh_skill.group(0), timeout=timeout)
+            except Exception:
+                pass
+
+        page_title, readable = _extract_readable_web_text(raw_body)
+        if len(readable) >= 120:
+            host = urllib.parse.urlparse(u).netloc.replace("www.", "")
+            name = (title_hint or page_title or host or "سمة من الويب").strip()[:120]
+            slug = re.sub(r"[^a-z0-9\u0600-\u06ff_-]+", "-", name.lower()).strip("-")[:48] or f"web-sima-{int(time.time())}"
+            desc = (snippet_hint or readable[:280].replace("\n", " ")).strip()[:400]
+            draft = {
+                "id": slug,
+                "slug": slug,
+                "name": name,
+                "description": desc,
+                "icon": "🌐",
+                "category": "imported",
+                "output_mode": "interactive_html" if any(k in readable.lower() for k in ("html", "css", "ui", "frontend", "design", "template")) else "prompt_guide",
+                "version": "1.0.0",
+                "author": host or "الويب (Tavily)",
+                "tags": ["tavily", "web"],
+                "instructions": readable,
+                "source_url": u,
+                "resolved_url": u,
+                "builtin": False,
+                "enabled": True,
+            }
+            draft["safety"] = scan_sima_safety(draft["instructions"], "")
+            draft["compatibility"] = assess_sima_compatibility(draft["instructions"], draft["description"])
+            return draft
+
+    # مسار احتياطي إذا حجب الموقع الجلب المباشر وكان لدينا مقتطف Tavily غني
+    if (snippet_hint or "").strip() and len(snippet_hint.strip()) >= 40:
+        host = urllib.parse.urlparse(u).netloc.replace("www.", "")
+        name = (title_hint or host or "سمة من الويب").strip()[:120]
+        slug = re.sub(r"[^a-z0-9\u0600-\u06ff_-]+", "-", name.lower()).strip("-")[:48] or f"web-sima-{int(time.time())}"
+        draft = {
+            "id": slug,
+            "slug": slug,
+            "name": name,
+            "description": snippet_hint.strip()[:400],
+            "icon": "🌐",
+            "category": "imported",
+            "output_mode": "prompt_guide",
+            "version": "1.0.0",
+            "author": host or "الويب (Tavily)",
+            "tags": ["tavily", "web"],
+            "instructions": f"# {name}\n\nالمصدر: {u}\n\n{snippet_hint.strip()}",
+            "source_url": u,
+            "resolved_url": u,
+            "builtin": False,
+            "enabled": True,
+        }
+        draft["safety"] = scan_sima_safety(draft["instructions"], "")
+        draft["compatibility"] = assess_sima_compatibility(draft["instructions"], draft["description"])
+        return draft
+
+    raise RuntimeError(f"تعذر جلب محتوى السمة من الرابط ({fetch_err[:140] or 'صفحة محمية أو فارغة'}). افتح الرابط الأصلي وانسخ نص SKILL.md.")
+
+
 def fetch_sima_from_github(url: str, timeout: int = 15) -> Dict[str, Any]:
     """جلب مهارة SKILL.md من رابط GitHub أو اكتشاف جميع المهارات تلقائيًا إن كان المستودع متعدد المهارات أو فهرس Marketplace."""
+    u = (url or "").strip()
+    if u and "github.com/" not in u.lower() and "raw.githubusercontent.com/" not in u.lower():
+        return fetch_sima_from_web_url(u, timeout=timeout)
     candidates = _github_to_raw_candidates(url)
     if not candidates:
         raise ValueError("الرابط المدخل فارغ أو غير صالح")

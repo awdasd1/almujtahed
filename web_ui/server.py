@@ -43227,17 +43227,22 @@ def _translate_imported_sima_draft_to_arabic(draft: Dict[str, Any], api_key: str
 
 @app.post("/api/simat/import-github")
 async def import_sima_github_endpoint(request: Request, payload: Any = Body(...)):
-    """جلب وفحص وترجمة مهارة SKILL.md مباشرة من رابط GitHub، أو اكتشاف قائمة المهارات إن كان المستودع متعدد المهارات."""
+    """جلب وفحص وترجمة مهارة SKILL.md مباشرة من رابط GitHub أو أي صفحة ويب (Tavily)، أو اكتشاف قائمة المهارات إن كان المستودع متعدد المهارات."""
     import simat_engine
     data = dict(payload or {})
     url = str(data.get("url") or "").strip()
     if not url:
-        raise HTTPException(status_code=400, detail="يرجى إدخال رابط المهارة على GitHub")
+        raise HTTPException(status_code=400, detail="يرجى إدخال رابط المهارة على GitHub أو الويب")
+    title_hint = str(data.get("title") or "").strip()
+    snippet_hint = str(data.get("snippet") or "").strip()
     key = owner_openrouter_key(request, data.get("api_key"))
     should_translate = data.get("translate", True) is not False
 
     def _fetch_and_translate():
-        res = simat_engine.fetch_sima_from_github(url)
+        if "github.com/" in url.lower() or "raw.githubusercontent.com/" in url.lower():
+            res = simat_engine.fetch_sima_from_github(url)
+        else:
+            res = simat_engine.fetch_sima_from_web_url(url, title_hint=title_hint, snippet_hint=snippet_hint)
         if res.get("multi_skill"):
             skills = list(res.get("skills") or [])
             any_tr = False
@@ -43297,6 +43302,77 @@ async def search_sima_github_endpoint(request: Request, payload: Any = Body(defa
         return res
 
     return await asyncio.to_thread(_search_and_translate)
+
+
+@app.post("/api/simat/search-tavily")
+async def search_sima_tavily_endpoint(request: Request, payload: Any = Body(default=None)):
+    """البحث عن السمات ومهارات SKILL.md في الويب عبر محرك Tavily مع ترجمة البطاقات تلقائيًا إلى العربية."""
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    q = str(data.get("query") or "").strip()
+    key = owner_openrouter_key(request, data.get("api_key"))
+    tavily_key = (
+        str(data.get("tavily_key") or "").strip()
+        or (load_provider_keys(owner_id).get("tavily") or "").strip()
+    )
+    if not tavily_key:
+        raise HTTPException(
+            status_code=400,
+            detail="مفتاح Tavily غير مضبوط — أضفه أولًا من تبويب «الخدمات ← Tavily AI» لتفعيل البحث عن السمات في الويب.",
+        )
+
+    if not q:
+        tavily_q = 'claude agent skills "SKILL.md" github awesome skills'
+    elif re.search(r"skill\.md|claude\s+skill|agent\s+skill|cursor\s+skill", q, flags=re.I):
+        tavily_q = q[:300]
+    else:
+        tavily_q = f'{q} "SKILL.md" OR "claude skill" OR "agent skill"'[:300]
+
+    def _search_tavily_and_translate():
+        raw_res = _tavily_search_sync(tavily_q, tavily_key, max_results=8, timeout=30, search_depth="advanced")
+        raw_items = raw_res.get("results") or []
+        items: List[Dict[str, Any]] = []
+        seen_urls: set = set()
+        for r in raw_items:
+            if not isinstance(r, dict):
+                continue
+            u = str(r.get("url") or "").strip()
+            if not u or u in seen_urls:
+                continue
+            seen_urls.add(u)
+            host = urllib.parse.urlparse(u).netloc.replace("www.", "")
+            title = str(r.get("title") or host or "مهارة من الويب").strip()
+            snippet = re.sub(r"\s+", " ", str(r.get("content") or "")).strip()[:320]
+            items.append({
+                "name": title[:160],
+                "repo": host,
+                "domain": host,
+                "description": snippet or f"صفحة مهارة على {host}",
+                "url": u,
+                "is_github": ("github.com" in host.lower() or "raw.githubusercontent.com" in host.lower()),
+                "score": round(float(r.get("score") or 0.0), 2),
+            })
+        any_tr = False
+        tr_model = ""
+        if items and key:
+            items, any_tr, tr_model = _translate_github_simat_items_to_arabic(items, key)
+        answer_txt = str(raw_res.get("answer") or "").strip()[:500]
+        return {
+            "ok": True,
+            "query": q,
+            "search_query": tavily_q,
+            "answer": answer_txt,
+            "results": items,
+            "translated": any_tr,
+            "translator_model": tr_model,
+        }
+
+    try:
+        return await asyncio.to_thread(_search_tavily_and_translate)
+    except HTTPException:
+        raise
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر البحث عبر Tavily: {str(exc)[:220]}")
 
 
 def _hydrate_sima_html_images_sync(

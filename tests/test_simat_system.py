@@ -104,7 +104,7 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.4", index_html)
+        self.assertIn("simat.js?v=1.16.6", index_html)
         self.assertIn("chat.js?v=1.16.0", index_html)
         self.assertIn("claude_theme.css?v=1.16.1", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
@@ -540,6 +540,60 @@ tags: [عروض, شعر, HTML]
         rescued = simat_engine._ensure_complete_standalone_html(broken_html)
         self.assertIn("</script>", rescued)
         self.assertTrue(rescued.strip().endswith("</html>"))
+
+    def test_tavily_web_search_and_web_url_import(self):
+        import asyncio
+        from unittest import mock
+
+        # 1) فحص نقطة البحث عبر Tavily (/api/simat/search-tavily) مع ترجمة النتائج
+        fake_tavily_resp = {
+            "answer": "Several curated Claude SKILL.md resources exist on GitHub and skills.sh.",
+            "results": [
+                {
+                    "title": "Awesome Claude Skills",
+                    "url": "https://github.com/example/awesome-claude-skills",
+                    "content": "A curated list of SKILL.md agent skills for writing and HTML design.",
+                    "score": 0.92,
+                },
+                {
+                    "title": "Infographic Skill Guide",
+                    "url": "https://skills.example.org/infographic-skill",
+                    "content": "Design clean RTL HTML infographic cards with CSS grid and typography.",
+                    "score": 0.87,
+                },
+            ],
+        }
+        fake_req = mock.MagicMock()
+        with mock.patch.object(server, "current_owner_id", return_value="admin"), \
+             mock.patch.object(server, "owner_openrouter_key", return_value=""), \
+             mock.patch.object(server, "load_provider_keys", return_value={"tavily": "tvly-test-key"}), \
+             mock.patch.object(server, "_tavily_search_sync", return_value=fake_tavily_resp) as m_tav:
+            res = asyncio.run(server.search_sima_tavily_endpoint(fake_req, {"query": "إنفوجرافيك"}))
+        self.assertTrue(res["ok"])
+        self.assertEqual(m_tav.call_count, 1)
+        self.assertEqual(len(res["results"]), 2)
+        self.assertTrue(res["results"][0]["is_github"])
+        self.assertFalse(res["results"][1]["is_github"])
+        self.assertEqual(res["results"][1]["domain"], "skills.example.org")
+
+        # 2) استيراد مهارة من صفحة ويب غير GitHub عبر fetch_sima_from_web_url
+        sample_page = "<html><head><title>Arabic Infographic Skill</title></head><body><main><h1>Arabic Infographic Skill</h1><p>Create responsive RTL HTML infographic cards with clean CSS typography and clear sections for scholarly summaries.</p></main></body></html>"
+        with mock.patch.object(simat_engine, "_http_get_text", return_value=sample_page):
+            draft = simat_engine.fetch_sima_from_web_url("https://skills.example.org/infographic-skill")
+        self.assertEqual(draft["name"], "Arabic Infographic Skill")
+        self.assertEqual(draft["output_mode"], "interactive_html")
+        self.assertTrue(draft["safety"]["safe"])
+        self.assertEqual(draft["compatibility"]["level"], "full")
+
+        # 3) مسار احتياطي من مقتطف Tavily إذا حجب الموقع الجلب المباشر
+        with mock.patch.object(simat_engine, "_http_get_text", side_effect=RuntimeError("HTTP 403")):
+            fallback_draft = simat_engine.fetch_sima_from_web_url(
+                "https://protected.example.org/skill",
+                title_hint="مهارة بطاقات التلخيص",
+                snippet_hint="مهارة متخصصة لتلخيص الأبحاث العلمية في بطاقات منظمة وواضحة للمراجعة السريعة.",
+            )
+        self.assertEqual(fallback_draft["name"], "مهارة بطاقات التلخيص")
+        self.assertIn("تلخيص الأبحاث", fallback_draft["instructions"])
 
 
 if __name__ == "__main__":

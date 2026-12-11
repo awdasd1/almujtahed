@@ -659,12 +659,56 @@ async function handleImportSimaFile(ev) {
 window.handleImportSimaFile = handleImportSimaFile;
 
 // =============================================================================
-// 3) مستورد وباحث مهارات GitHub (Claude / Cursor Agent Skills)
+// 3) مستورد وباحث مهارات GitHub + البحث في الويب عبر Tavily
 // =============================================================================
-async function openSimatGithubModal() {
+let _simaSearchMode = 'github';
+let _simaTavilyLastItems = [];
+
+function _simaTavilyKey() {
+  try {
+    if (typeof readTavilyKey === 'function') {
+      const k = readTavilyKey();
+      if (k) return k;
+    }
+    if (typeof readProviderKeys === 'function') {
+      const pk = readProviderKeys() || {};
+      if (pk.tavily) return pk.tavily;
+    }
+  } catch (_) {}
+  return '';
+}
+
+function _setSimaSearchMode(mode) {
+  _simaSearchMode = mode === 'tavily' ? 'tavily' : 'github';
+  const tavBtn = document.getElementById('simaTavilySearchBtn');
+  const ghBtn = document.getElementById('simaGhSearchBtn');
+  if (tavBtn) {
+    tavBtn.className = _simaSearchMode === 'tavily' ? 'btn-primary-gradient' : 'btn-secondary-action';
+  }
+  if (ghBtn) {
+    ghBtn.className = _simaSearchMode === 'github' ? 'btn-primary-gradient' : 'btn-secondary-action';
+  }
+}
+
+function _runActiveSimaWebSearch() {
+  if (_simaSearchMode === 'tavily') return searchSimatOnTavily();
+  return searchSimatOnGithub();
+}
+window._runActiveSimaWebSearch = _runActiveSimaWebSearch;
+
+async function openSimatGithubModal(mode = 'github') {
   const modal = _simaToggleModal('simaGithubModal', true);
   if (!modal) return;
-  await searchSimatOnGithub();
+  _setSimaSearchMode(mode);
+  const statusEl = document.getElementById('simaGithubStatus');
+  if (statusEl) statusEl.innerHTML = '';
+  const inp = document.getElementById('simaGithubSearchInput');
+  if (mode === 'tavily') {
+    if (inp) inp.focus();
+    await searchSimatOnTavily();
+  } else {
+    await searchSimatOnGithub();
+  }
 }
 window.openSimatGithubModal = openSimatGithubModal;
 
@@ -681,13 +725,70 @@ function _simaGhGoBack() {
   if (box && _simaGhHistoryStack.length) {
     box.innerHTML = _simaGhHistoryStack.pop();
     if (statusEl) statusEl.innerHTML = '';
+  } else if (_simaSearchMode === 'tavily') {
+    searchSimatOnTavily();
   } else {
     searchSimatOnGithub();
   }
 }
 window._simaGhGoBack = _simaGhGoBack;
 
+async function searchSimatOnTavily() {
+  _setSimaSearchMode('tavily');
+  _simaGhHistoryStack = [];
+  const q = (document.getElementById('simaGithubSearchInput')?.value || '').trim();
+  const box = document.getElementById('simaGithubResultsBox');
+  const statusEl = document.getElementById('simaGithubStatus');
+  if (statusEl) statusEl.innerHTML = '';
+  if (box) box.innerHTML = '<div style="padding:20px;text-align:center;color:var(--text-muted);">🌐 جارٍ البحث في الويب عن السمات ومهارات SKILL.md عبر محرك Tavily وترجمة النتائج إلى العربية...</div>';
+  try {
+    const res = await fetch('/api/simat/search-tavily', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ query: q, api_key: _simaApiKey(), tavily_key: _simaTavilyKey() }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر البحث عبر Tavily');
+    const items = data.results || [];
+    _simaTavilyLastItems = items;
+    const trBadge = data.translated ? ' <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(15,110,86,0.12);color:#0f6e56;margin-right:6px;">🌐 مترجمة للعربية</span>' : '';
+    let html = `<div class="sima-gh-section-title">🌐 نتائج البحث في الويب عبر Tavily (${items.length})${trBadge}</div>`;
+    if (data.answer) {
+      html += `<div style="font-size:12.5px;padding:10px 12px;border-radius:10px;background:rgba(184,93,59,0.08);border:1px solid rgba(184,93,59,0.2);margin-bottom:10px;color:var(--text-primary);"><strong>ملخص Tavily:</strong> ${_simaEsc(data.answer)}</div>`;
+    }
+    if (items.length) {
+      html += items.map((r, idx) => `
+        <div class="sima-gh-item">
+          <div>
+            <strong>${_simaEsc(r.name_ar || r.name)}</strong>
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border-subtle);color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">${r.is_github ? '🐙 ' : '🌐 '}${_simaEsc(r.domain || r.repo || '')}</span>
+            <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(r.description_ar || r.description || '')}</div>
+          </div>
+          <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
+            <a class="btn-secondary-action sima-btn-sm" href="${_simaEsc(r.url)}" target="_blank" rel="noopener" title="فتح الصفحة الأصلية">🔗</a>
+            <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="importSimaFromTavilyIndex(${idx})">فحص واستيراد 📥</button>
+          </div>
+        </div>
+      `).join('');
+    } else {
+      html += '<div style="padding:20px;text-align:center;color:var(--text-muted);">لم تظهر نتائج — جرّب كلمات بحث أخرى أو الصق رابط الصفحة مباشرةً في الأعلى.</div>';
+    }
+    if (box) box.innerHTML = html;
+  } catch (e) {
+    if (box) box.innerHTML = `<div style="padding:16px;color:#b91c1c;">❌ ${_simaEsc(e.message)}</div>`;
+  }
+}
+window.searchSimatOnTavily = searchSimatOnTavily;
+
+function importSimaFromTavilyIndex(idx) {
+  const item = _simaTavilyLastItems[idx];
+  if (!item || !item.url) return;
+  importSimaFromGithubUrl(item.url, { title: item.name_ar || item.name || '', snippet: item.description_ar || item.description || '' });
+}
+window.importSimaFromTavilyIndex = importSimaFromTavilyIndex;
+
 async function searchSimatOnGithub() {
+  _setSimaSearchMode('github');
   _simaGhHistoryStack = [];
   const q = (document.getElementById('simaGithubSearchInput')?.value || '').trim();
   const box = document.getElementById('simaGithubResultsBox');
@@ -772,19 +873,25 @@ function _renderMultiSkillDiscovery(data) {
   box.innerHTML = html;
 }
 
-async function importSimaFromGithubUrl(directUrl = '') {
+async function importSimaFromGithubUrl(directUrl = '', meta = null) {
   const url = (directUrl || document.getElementById('simaGithubUrlInput')?.value || '').trim();
   if (!url) {
-    _simaToast('أدخل رابط المهارة على GitHub أولًا');
+    _simaToast('أدخل رابط المهارة على GitHub أو الويب أولًا');
     return;
   }
   const statusEl = document.getElementById('simaGithubStatus');
-  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ فحص الرابط واكتشاف ملفات SKILL.md وترجمتها إلى العربية...</span>';
+  if (statusEl) statusEl.innerHTML = '<span style="color:var(--accent-color);">⏳ جارٍ فحص الرابط واستخلاص المهارة وفحصها أمنيًا وترجمتها إلى العربية...</span>';
   try {
     const res = await fetch('/api/simat/import-github', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ url, api_key: _simaApiKey(), translate: true }),
+      body: JSON.stringify({
+        url,
+        title: meta?.title || '',
+        snippet: meta?.snippet || '',
+        api_key: _simaApiKey(),
+        translate: true,
+      }),
     });
     const data = await res.json();
     if (!res.ok) throw new Error(data.detail || 'تعذر الجلب');
