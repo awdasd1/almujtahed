@@ -2612,13 +2612,13 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
-    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.16.19: 10 أنماط موشن + طولي/عرضي + مجلد أصوات + تقطيع وتوليد الصور)
-    const _mgAssetLabels = { vector_svg: 'فيكتور SVG', icons_cards: 'أيقونات', ai_cutout: 'قصاصات مقصوصة AI', ai_realistic: 'صور حقيقية AI' };
+    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.16.25: 11 نمط موشن + خلفيات فيديو AI + طولي/عرضي + مجلد أصوات)
+    const _mgAssetLabels = { vector_svg: 'فيكتور SVG', icons_cards: 'أيقونات', ai_cutout: 'قصاصات مقصوصة AI', ai_realistic: 'صور حقيقية AI', ai_video_bg: 'خلفيات فيديو AI' };
     const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
       <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
         <div class="chat-audio-summary-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
           <span>${msg.motion_graphics.engine === 'ai_director' ? '🎬 استوديو الإخراج الاحترافي' : ((msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك')}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
-          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.coder_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.coder_model).split('/').pop())}` : ''}${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.coder_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.coder_model).split('/').pop())}` : ''}${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_videos_count ? ` · 🎥 ${msg.motion_graphics.ai_videos_count} فيديو خلفية AI` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
         </div>
         <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
           <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>
@@ -16176,13 +16176,25 @@ const _MG_FALLBACK_STYLES = [
   { id: 'collage_cutout', name_ar: 'كولاج وقصاصات (Collage & Cutout)', name_en: 'Collage & Cutout', icon: '✂️', summary_ar: 'صور وعناصر تُقصّ تلقائيًا كقصاصات ورقية بحواف بيضاء وطابع فني إبداعي.', default_asset_mode: 'ai_cutout' },
   { id: 'whiteboard', name_ar: 'سبورة بيضاء (Whiteboard)', name_en: 'Whiteboard Animation', icon: '✏️', summary_ar: 'أسلوب الرسم التخطيطي بالقلم على سبورة تعليمية للشروحات الأكاديمية والشرعية.', default_asset_mode: 'vector_svg' },
   { id: 'ui_saas', name_ar: 'واجهات وتطبيقات (UI / SaaS)', name_en: 'UI / SaaS Animation', icon: '💻', summary_ar: 'بطاقات نوافذ ونقرات ومؤشرات تفاعلية لشرح الأنظمة والخطوات التطبيقية.', default_asset_mode: 'icons_cards' },
+  { id: 'cinematic_video_bg', name_ar: 'خلفيات فيديو متحركة تحت الشرح (AI Video BG)', name_en: 'Cinematic AI Video Backgrounds', icon: '🎥', summary_ar: 'مقاطع فيديو سينمائية مولّدة بالذكاء الاصطناعي تطابق سياق الشرح تحت النصوص العربية (مع تصوير جميع الكائنات الحية من الخلف حتمًا).', default_asset_mode: 'ai_video_bg' },
 ];
 const _MG_FALLBACK_ASSET_MODES = [
-  { id: 'auto', name_ar: 'تلقائي حسب نوع الموشن', icon: '✨', desc_ar: 'يختار تلقائيًا الأنسب للنمط (فيكتور أو أيقونات أو قصاصات مقصوصة أو صور حقيقية).' },
+  { id: 'auto', name_ar: 'تلقائي حسب نوع الموشن', icon: '✨', desc_ar: 'يختار تلقائيًا الأنسب للنمط (فيكتور أو أيقونات أو قصاصات مقصوصة أو صور حقيقية أو خلفيات فيديو AI).' },
   { id: 'vector_svg', name_ar: 'فيكتور ورسوم متجهة (SVG)', icon: '📐', desc_ar: 'رسوم متجهة حادة وخرائط ومخططات نظيفة وسريعة بلا صور نقطية.' },
   { id: 'icons_cards', name_ar: 'أيقونات وبطاقات نظيفة', icon: '🧩', desc_ar: 'أيقونات SVG وبطاقات إنفوجرافيك وواجهات UI متناسقة وسريعة.' },
   { id: 'ai_cutout', name_ar: 'توليد وتقطيع صور شفافة (Cutout PNG)', icon: '✂️', desc_ar: 'توليد العناصر والشخصيات بنموذج الصور ثم تفريغ خلفيتها وتقطيعها تلقائيًا كقصاصات.' },
   { id: 'ai_realistic', name_ar: 'صور حقيقية ومشاهد AI', icon: '🖼️', desc_ar: 'توليد خلفيات ومشاهد واقعية أو ثلاثية الأبعاد عالية الدقة بنموذج الصور المختار.' },
+  { id: 'ai_video_bg', name_ar: 'خلفيات فيديو متحركة بالذكاء الاصطناعي (MP4)', icon: '🎥', desc_ar: 'توليد مقاطع فيديو خلفية سينمائية تطابق سياق كل مشهد وتعمل تحت الشرح (جميع الكائنات الحية تُصوَّر من الخلف حتمًا دون استثناء).' },
+];
+const _MG_FALLBACK_VIDEO_MODELS = [
+  { id: 'google/veo-3.1-fast', label: 'Google Veo 3.1 Fast (سريع واحترافي — موصى به)' },
+  { id: 'bytedance/seedance-2.5-flash', label: 'Seedance 2.5 Flash (سينمائي سريع)' },
+  { id: 'google/veo-3.1-lite', label: 'Google Veo 3.1 Lite (اقتصادي وسريع)' },
+  { id: 'bytedance/seedance-2.0-fast', label: 'Seedance 2.0 Fast (حركة ناعمة)' },
+  { id: 'alibaba/wan-3.0', label: 'Alibaba Wan 3.0 (أجواء درامية)' },
+  { id: 'minimax/hailuo-3', label: 'MiniMax Hailuo 3 (مؤثرات سينمائية)' },
+  { id: 'x-ai/grok-imagine-video-1.5-lite', label: 'Grok Imagine Video 1.5 Lite' },
+  { id: 'google/veo-3.1', label: 'Google Veo 3.1 (أعلى جودة سينمائية)' },
 ];
 
 let _mgSfxAudioPlayer = null;
@@ -16220,7 +16232,7 @@ async function openMotionGraphicsModal(idx, btn) {
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;position:sticky;top:-20px;background:var(--bg-card,#fff);padding:6px 0 10px;border-bottom:1px solid var(--border-subtle,#e2e8f0);z-index:2;">
         <div>
           <h3 style="margin:0;font-size:17px;">🎬 استوديو الموشن جرافيك</h3>
-          <div style="font-size:11.5px;color:var(--text-muted,#64748b);margin-top:2px;">10 أنماط موشن · شاشة طولي/عرضي · مجلد أصوات للحركة · تقطيع وإنشاء الصور والأيقونات</div>
+          <div style="font-size:11.5px;color:var(--text-muted,#64748b);margin-top:2px;">11 نمط موشن · خلفيات فيديو AI متحركة · طولي/عرضي · مجلد أصوات للحركة · تقطيع الصور</div>
         </div>
         <button type="button" id="mgCloseBtn" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:inherit;line-height:1;">×</button>
       </div>
@@ -16241,21 +16253,26 @@ async function openMotionGraphicsModal(idx, btn) {
           </div>
         </div>
 
-        <!-- 2. نوع الموشن (الأنماط الـ 10 من الورشة) -->
+        <!-- 2. نوع الموشن (الأنماط الـ 11) -->
         <div>
-          <strong style="display:block;margin-bottom:6px;">🎨 نوع الموشن (10 أنماط):</strong>
+          <strong style="display:block;margin-bottom:6px;">🎨 نوع الموشن (11 نمطًا — يشمل خلفيات الفيديو المتحركة AI):</strong>
           <select id="mgStyleSel" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;font-size:13.5px;"></select>
           <div id="mgStyleDesc" style="margin-top:6px;padding:8px 11px;border-radius:9px;background:rgba(15,118,110,0.08);border:1px solid rgba(15,118,110,0.22);font-size:12px;line-height:1.55;"></div>
         </div>
 
-        <!-- 3. تقطيع وإنشاء الصور والأيقونات -->
+        <!-- 3. تقطيع وإنشاء الصور والأيقونات وخلفيات الفيديو -->
         <div style="padding:12px;border-radius:12px;border:1px solid var(--border-subtle,#e2e8f0);background:var(--bg-surface,rgba(0,0,0,0.02));display:flex;flex-direction:column;gap:9px;">
-          <strong style="display:block;">✂️ الصور والأيقونات والتقطيع (فيكتور / أيقونات / مقصوصة / صور حقيقية):</strong>
+          <strong style="display:block;">✂️ الخامات البصرية (فيكتور / أيقونات / مقصوصة / صور حقيقية / خلفيات فيديو AI):</strong>
           <select id="mgAssetModeSel" style="width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;"></select>
           <div id="mgAssetModeDesc" style="font-size:11.8px;color:var(--text-muted,#64748b);line-height:1.5;"></div>
           <div id="mgImgModelWrap" style="display:flex;flex-direction:column;gap:5px;">
             <label style="font-size:12.5px;font-weight:700;">نموذج توليد الصور (عند اختيار صور حقيقية أو قصاصات مقصوصة أو تلقائي):</label>
             <select id="mgImgModelSel" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;"></select>
+          </div>
+          <div id="mgVideoModelWrap" style="display:none;flex-direction:column;gap:6px;padding:9px 10px;border-radius:10px;background:rgba(217,119,6,0.08);border:1px solid rgba(217,119,6,0.34);">
+            <label style="font-size:12.5px;font-weight:700;">🎥 نموذج توليد مقاطع الفيديو الخلفية (AI Video BG):</label>
+            <select id="mgVideoModelSel" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;"></select>
+            <div style="font-size:11.5px;line-height:1.55;color:#92400e;font-weight:700;">🔒 توجيه حتمي لازم في جميع الفيديوهات دون استثناء: تُولَّد الخلفيات المتحركة مطابقة لسياق الشرح، وجميع الكائنات الحية تُصوَّر من الخلف فقط لا من الأمام أبدًا.</div>
           </div>
         </div>
 
@@ -16385,6 +16402,8 @@ async function openMotionGraphicsModal(idx, btn) {
   const assetDesc = overlay.querySelector('#mgAssetModeDesc');
   const imgWrap = overlay.querySelector('#mgImgModelWrap');
   const imgModelSel = overlay.querySelector('#mgImgModelSel');
+  const videoWrap = overlay.querySelector('#mgVideoModelWrap');
+  const videoModelSel = overlay.querySelector('#mgVideoModelSel');
   const sfxChk = overlay.querySelector('#mgSfxChk');
   const sfxBody = overlay.querySelector('#mgSfxBody');
   const sfxChips = overlay.querySelector('#mgSfxChips');
@@ -16460,6 +16479,14 @@ async function openMotionGraphicsModal(idx, btn) {
   };
   fillImageModels();
 
+  const fillVideoModels = (vList) => {
+    const models = (Array.isArray(vList) && vList.length) ? vList : _MG_FALLBACK_VIDEO_MODELS;
+    if (videoModelSel) {
+      videoModelSel.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
+    }
+  };
+  fillVideoModels(_MG_FALLBACK_VIDEO_MODELS);
+
   const updateStyleAndAssetUi = () => {
     const st = stylesList.find(x => x.id === styleSel.value) || stylesList[0];
     const am = assetModesList.find(x => x.id === assetSel.value) || assetModesList[0];
@@ -16467,8 +16494,10 @@ async function openMotionGraphicsModal(idx, btn) {
     styleDesc.innerHTML = `${st ? `${st.icon || ''} <strong>${escapeHtml(st.name_ar)}</strong> — ${escapeHtml(st.summary_ar)}` : ''}${recMode ? `<div style="margin-top:3px;opacity:0.85;">الأصول المقترحة تلقائيًا لهذا النمط: <strong>${recMode.icon || ''} ${escapeHtml(recMode.name_ar)}</strong></div>` : ''}`;
     assetDesc.textContent = am ? (am.desc_ar || '') : '';
     const effective = (am && am.id === 'auto') ? (st && st.default_asset_mode || 'vector_svg') : (am && am.id || 'vector_svg');
-    const needsImgModel = effective === 'ai_cutout' || effective === 'ai_realistic';
+    const needsVideoModel = (st && st.id === 'cinematic_video_bg') || effective === 'ai_video_bg';
+    const needsImgModel = !needsVideoModel && (effective === 'ai_cutout' || effective === 'ai_realistic');
     imgWrap.style.display = needsImgModel ? 'flex' : 'none';
+    if (videoWrap) videoWrap.style.display = needsVideoModel ? 'flex' : 'none';
   };
 
   const populateSelects = () => {
@@ -16536,6 +16565,9 @@ async function openMotionGraphicsModal(idx, btn) {
       if (Array.isArray(d.coder_models) && d.coder_models.length && coderModelSel) {
         coderModelSel.innerHTML = d.coder_models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
       }
+      if (Array.isArray(d.video_models) && d.video_models.length) {
+        fillVideoModels(d.video_models);
+      }
     }
   }).catch(() => { sfxBadge.textContent = 'المجلد المُدمج جاهز'; });
 
@@ -16597,6 +16629,7 @@ async function openMotionGraphicsModal(idx, btn) {
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!sfxChk.checked;
     const imageModel = imgModelSel.value || 'gpt54';
+    const videoModel = videoModelSel ? (videoModelSel.value || 'google/veo-3.1-fast') : 'google/veo-3.1-fast';
     const sfxFolderPath = (sfxFolderInp.value || '').trim();
     const coderModel = coderModelSel ? (coderModelSel.value || 'anthropic/claude-opus-5.5') : 'anthropic/claude-opus-5.5';
     const briefNotes = briefNotesInp ? (briefNotesInp.value || '').trim() : '';
@@ -16613,6 +16646,7 @@ async function openMotionGraphicsModal(idx, btn) {
       assetMode,
       sfxFolderPath,
       coderModel,
+      videoModel,
       briefNotes,
       useReferences,
       withAudio,
@@ -16654,6 +16688,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         asset_mode: opts.assetMode || 'auto',
         sfx_folder_path: opts.sfxFolderPath || undefined,
         coder_model: opts.coderModel || 'anthropic/claude-opus-5.5',
+        video_model: opts.videoModel || 'google/veo-3.1-fast',
         brief_notes: opts.briefNotes || '',
         use_references: opts.useReferences !== false,
         with_audio: opts.withAudio !== false,
@@ -16683,6 +16718,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       motion_style_ar: data.motion_style_ar || '',
       asset_mode: data.asset_mode || opts.assetMode || 'auto',
       ai_images_count: data.ai_images_count || 0,
+      ai_videos_count: data.ai_videos_count || 0,
       sfx_files_used: Array.isArray(data.sfx_files_used) ? data.sfx_files_used : [],
       html_url: data.html_url,
       audio_url: data.audio_url || '',

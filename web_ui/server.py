@@ -10547,6 +10547,7 @@ class MotionGraphicsRequest(BaseModel):
     sfx_folder_path: Optional[str] = None
     engine: str = "ai_director"
     coder_model: Optional[str] = None
+    video_model: Optional[str] = None
     brief_notes: Optional[str] = None
     use_references: bool = True
     with_audio: bool = True
@@ -10557,6 +10558,151 @@ class MotionGraphicsRequest(BaseModel):
     tts_model: Optional[str] = None
     demo_sujud: bool = False
     demo_bukhari: bool = False
+
+
+MOTION_VIDEO_BG_MODELS = [
+    {"id": "google/veo-3.1-fast", "label": "Google Veo 3.1 Fast (سريع واحترافي — موصى به)"},
+    {"id": "bytedance/seedance-2.5-flash", "label": "Seedance 2.5 Flash (سينمائي سريع)"},
+    {"id": "google/veo-3.1-lite", "label": "Google Veo 3.1 Lite (اقتصادي وسريع)"},
+    {"id": "bytedance/seedance-2.0-fast", "label": "Seedance 2.0 Fast (حركة ناعمة)"},
+    {"id": "alibaba/wan-3.0", "label": "Alibaba Wan 3.0 (أجواء درامية)"},
+    {"id": "minimax/hailuo-3", "label": "MiniMax Hailuo 3 (مؤثرات سينمائية)"},
+    {"id": "x-ai/grok-imagine-video-1.5-lite", "label": "Grok Imagine Video 1.5 Lite"},
+    {"id": "google/veo-3.1", "label": "Google Veo 3.1 (أعلى جودة سينمائية)"},
+]
+
+
+def _fetch_openrouter_video_models_safe(key: str) -> List[dict]:
+    """جلب قائمة نماذج الفيديو المتاحة في حساب OpenRouter مرة واحدة لتفادي تكرار الاستعلام."""
+    try:
+        data = _openrouter_json("https://openrouter.ai/api/v1/videos/models", key, None, 25)
+        rows = data.get("data") if isinstance(data, dict) else None
+        if isinstance(rows, list):
+            return [r for r in rows if isinstance(r, dict) and r.get("id")]
+    except Exception as exc:
+        print(f"⚠️ [Motion Video BG] تعذر جلب قائمة نماذج الفيديو: {exc}", flush=True)
+    return []
+
+
+def _generate_bg_video_clip_sync(
+    prompt: str,
+    key: str,
+    aspect: str = "16:9",
+    preferred_model: str = "",
+    duration_sec: int = 6,
+    cached_models: Optional[List[dict]] = None,
+) -> Tuple[bytes, str]:
+    """توليد مقطع فيديو خلفية احترافي عبر OpenRouter /api/v1/videos مع فرض قاعدة التصوير من الخلف حتميًا."""
+    import motion_sfx_assets as msa
+
+    # صمام أمان حتمي نهائي لا يمكن تجاوزه: التصوير من الخلف فقط لجميع الكائنات الحية دون استثناء
+    safe_prompt = msa.enforce_video_bg_prompt_rules(prompt)
+    want_aspect = "9:16" if str(aspect or "16:9").strip() == "9:16" else "16:9"
+    rows = cached_models if cached_models is not None else _fetch_openrouter_video_models_safe(key)
+    by_id = {str(r.get("id") or ""): r for r in rows if r.get("id")}
+
+    pref_order: List[str] = []
+    pref_clean = str(preferred_model or "").strip()
+    if pref_clean:
+        pref_order.append(pref_clean)
+    for item in MOTION_VIDEO_BG_MODELS:
+        if item["id"] not in pref_order:
+            pref_order.append(item["id"])
+
+    candidates: List[dict] = []
+    for mid in pref_order:
+        if mid in by_id:
+            candidates.append(by_id[mid])
+        elif mid == pref_clean or not by_id:
+            candidates.append({"id": mid, "supported_durations": [5, 6, 8], "supported_resolutions": ["720p"], "supported_aspect_ratios": [want_aspect]})
+    # إضافة احتياطية من الحساب إذا لم يتطابق أي نموذج مفضّل
+    if not candidates and rows:
+        for r in rows:
+            mid = str(r.get("id") or "")
+            if any(skip in mid.lower() for skip in ("avatar", "upscale", "edit", "heygen-video")):
+                continue
+            candidates.append(r)
+            if len(candidates) >= 4:
+                break
+
+    if not candidates:
+        raise RuntimeError("لا يوجد نموذج فيديو متاح في حساب OpenRouter")
+
+    submitted = None
+    used_model = ""
+    errors: List[str] = []
+    for row in candidates[:5]:
+        mid = str(row.get("id") or "")
+        durations = [d for d in (row.get("supported_durations") or []) if isinstance(d, int) and d > 0]
+        resolutions = [str(r) for r in (row.get("supported_resolutions") or []) if r]
+        aspects = [str(a) for a in (row.get("supported_aspect_ratios") or []) if a]
+
+        payload: Dict[str, Any] = {
+            "model": mid,
+            "prompt": safe_prompt,
+        }
+        if durations:
+            in_band = [d for d in durations if 4 <= d <= 8]
+            pick_pool = in_band or durations
+            payload["duration"] = min(pick_pool, key=lambda d: abs(d - duration_sec))
+        if "720p" in resolutions:
+            payload["resolution"] = "720p"
+        elif resolutions:
+            payload["resolution"] = resolutions[0]
+        if want_aspect in aspects:
+            payload["aspect_ratio"] = want_aspect
+        elif aspects:
+            payload["aspect_ratio"] = aspects[0]
+        else:
+            payload["aspect_ratio"] = want_aspect
+
+        try:
+            res = _openrouter_json("https://openrouter.ai/api/v1/videos", key, payload, 90)
+            if res.get("id") or res.get("polling_url"):
+                submitted = res
+                used_model = mid
+                print(f"🎥 [Motion Video BG] بدأ التوليد عبر {used_model} ({want_aspect}, {payload.get('duration', '?')}s)", flush=True)
+                break
+            errors.append(f"{mid}: بلا معرّف مهمة")
+        except Exception as exc:
+            errors.append(f"{mid}: {str(exc)[:140]}")
+            print(f"⚠️ [Motion Video BG] رُفض {mid}: {exc}", flush=True)
+            continue
+
+    if not submitted:
+        raise RuntimeError("تعذر إرسال مهمة توليد الفيديو: " + " | ".join(errors)[:420])
+
+    polling = str(submitted.get("polling_url") or "")
+    job_id = str(submitted.get("id") or "")
+    if polling.startswith("/"):
+        polling = "https://openrouter.ai" + polling
+    if not polling and job_id:
+        polling = f"https://openrouter.ai/api/v1/videos/{job_id}"
+    if not polling:
+        raise RuntimeError("قُبل طلب الفيديو بلا رابط متابعة")
+
+    status = submitted
+    for _poll in range(45):
+        state = str(status.get("status") or "").lower()
+        if state in ("completed", "succeeded", "success", "failed", "error", "cancelled", "canceled"):
+            break
+        time.sleep(5)
+        status = _openrouter_json(polling, key, None, 40)
+
+    state = str(status.get("status") or "").lower()
+    if state in ("failed", "error", "cancelled", "canceled"):
+        raise RuntimeError(str(status.get("error") or "فشل توليد مقطع الفيديو")[:240])
+    if state not in ("completed", "succeeded", "success"):
+        raise RuntimeError("انتهت مهلة انتظار توليد مقطع الفيديو")
+
+    urls = status.get("unsigned_urls") or []
+    content_url = str(urls[0]) if urls else (f"https://openrouter.ai/api/v1/videos/{job_id}/content" if job_id else "")
+    if not content_url:
+        raise RuntimeError("اكتمل توليد الفيديو بلا رابط تحميل")
+    raw = _download_bytes(content_url, key, 180)
+    if not raw or len(raw) < 4096:
+        raise RuntimeError("ملف الفيديو المحمّل فارغ أو تالف")
+    return raw, used_model
 
 
 class MotionGraphicsVideoRequest(BaseModel):
@@ -10592,6 +10738,7 @@ async def chat_motion_graphics_options(request: Request):
         "sfx": sfx_listing,
         "references": refs_listing,
         "coder_models": coder_models,
+        "video_models": MOTION_VIDEO_BG_MODELS,
     }
 
 
@@ -10942,11 +11089,80 @@ async def _run_ai_director_motion_pipeline(
             shutil.rmtree(tmp_dir, ignore_errors=True)
         return "", "", "", []
 
-    async def _build_visual_assets_task() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+    async def _build_visual_assets_task() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]], List[Dict[str, Any]]]:
         textures = await asyncio.to_thread(mdp.prepare_style_textures, proj_dir, motion_style, width, height)
+        want_video_bg = (motion_style == "cinematic_video_bg") or (resolved_asset_mode == "ai_video_bg")
+        gen_video_entries: List[Dict[str, Any]] = []
+        if want_video_bg:
+            v_jobs = mdp.collect_director_video_bg_jobs(storyboard, brief, resolved_asset_mode, aspect)
+            if v_jobs:
+                cached_v_models = await asyncio.to_thread(_fetch_openrouter_video_models_safe, key)
+                pref_v_model = str(req.video_model or "").strip()
+                sem = asyncio.Semaphore(3)
+
+                async def _gen_one_vid(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                    async with sem:
+                        try:
+                            raw_mp4, used_vm = await asyncio.to_thread(
+                                _generate_bg_video_clip_sync,
+                                job["prompt"],
+                                key,
+                                job["aspect"],
+                                pref_v_model,
+                                int(job.get("duration") or 6),
+                                cached_v_models,
+                            )
+                            out_file = proj_dir / job["filename"]
+                            out_file.parent.mkdir(parents=True, exist_ok=True)
+                            out_file.write_bytes(raw_mp4)
+                            print(
+                                f"🎥 [Director Video BG] {job['filename']} ({used_vm} · {len(raw_mp4)//1024} KB)",
+                                flush=True,
+                            )
+                            return {
+                                "scene_id": job["scene_id"],
+                                "path": f"./{job['filename']}",
+                                "filename": job["filename"],
+                                "model": used_vm,
+                                "start_sec": job["start_sec"],
+                                "scene_duration": job["scene_duration"],
+                                "description": job["description"],
+                            }
+                        except Exception as exc:
+                            print(f"⚠️ [Director Video BG] فشل {job['filename']}: {exc}", flush=True)
+                            return None
+
+                v_results = await asyncio.gather(*[_gen_one_vid(j) for j in v_jobs])
+                ok_map = {r["scene_id"]: r for r in v_results if r}
+                # إذا نجح جزء من المقاطع وفشل مقطع، نعيد تدوير مقطع ناجح حتى لا يبقى أي مشهد بلا خلفية فيديو صالحة
+                first_ok = next(iter(ok_map.values()), None)
+                for j in v_jobs:
+                    if j["scene_id"] in ok_map:
+                        gen_video_entries.append(ok_map[j["scene_id"]])
+                    elif first_ok:
+                        try:
+                            src_f = proj_dir / first_ok["filename"]
+                            dst_f = proj_dir / j["filename"]
+                            dst_f.parent.mkdir(parents=True, exist_ok=True)
+                            shutil.copy2(src_f, dst_f)
+                            gen_video_entries.append({
+                                "scene_id": j["scene_id"],
+                                "path": f"./{j['filename']}",
+                                "filename": j["filename"],
+                                "model": first_ok.get("model") or "",
+                                "start_sec": j["start_sec"],
+                                "scene_duration": j["scene_duration"],
+                                "description": j["description"],
+                                "reused": True,
+                            })
+                        except Exception:
+                            pass
+
         should_gen_images = bool(
-            resolved_asset_mode in ("ai_cutout", "ai_realistic")
-            or (req.with_ai_images and resolved_asset_mode not in ("vector_svg", "icons_cards"))
+            (not want_video_bg) and (
+                resolved_asset_mode in ("ai_cutout", "ai_realistic")
+                or (req.with_ai_images and resolved_asset_mode not in ("vector_svg", "icons_cards"))
+            )
         )
         gen_entries: List[Dict[str, Any]] = []
         if should_gen_images:
@@ -10993,14 +11209,21 @@ async def _run_ai_director_motion_pipeline(
             if img_jobs:
                 res_list = await asyncio.gather(*[_gen_one(j) for j in img_jobs])
                 gen_entries = [x for x in res_list if x]
-        return textures, gen_entries
+        return textures, gen_entries, gen_video_entries
 
-    (audio_url, audio_file_path, narr_filename, exact_durs), (texture_entries, gen_img_entries) = await asyncio.gather(
+    (audio_url, audio_file_path, narr_filename, exact_durs), (texture_entries, gen_img_entries, gen_video_entries) = await asyncio.gather(
         _build_voiceover_task(),
         _build_visual_assets_task(),
     )
     if exact_durs:
         mdp.apply_exact_audio_durations(storyboard, exact_durs)
+        # مزامنة start_sec / scene_duration للفيديوهات المولّدة مع التوقيت الصوتي الفعلي
+        sc_by_id = {sc.get("scene_id"): sc for sc in (storyboard.get("scenes") or [])}
+        for ve in gen_video_entries:
+            sc_m = sc_by_id.get(ve.get("scene_id"))
+            if sc_m:
+                ve["start_sec"] = float(sc_m.get("start_sec") or 0.0)
+                ve["scene_duration"] = float(sc_m.get("duration") or 6.0)
 
     (proj_dir / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
 
@@ -11028,6 +11251,7 @@ async def _run_ai_director_motion_pipeline(
         narr_filename,
         has_sfx,
         sfx_info,
+        gen_video_entries,
     )
 
     # ── المرحلة 4: صياغة البرومبت الهندسي الاحترافي الكامل ──────────────────
@@ -11191,6 +11415,13 @@ async def _run_ai_director_motion_pipeline(
                 rel_p = str(im["path"]).lstrip("./")
                 key_k = f"scene_cutout_{i0}" if im.get("cutout") else f"scene_photo_{i0}"
                 fb_assets_map[key_k] = rel_p
+        for ve in gen_video_entries:
+            sid = str(ve.get("scene_id") or "")
+            m_i = re.search(r"(\d+)$", sid)
+            if m_i:
+                i0 = max(0, int(m_i.group(1)) - 1)
+                rel_p = str(ve["path"]).lstrip("./")
+                fb_assets_map[f"scene_video_{i0}"] = rel_p
         fb_script = mss.validate_styles_script(
             {"title": brief["project_title"], "discipline": brief["discipline"], "scenes": fb_scenes},
             fallback_title=brief["project_title"],
@@ -11232,6 +11463,8 @@ async def _run_ai_director_motion_pipeline(
         "with_sfx": bool(req.with_sfx),
         "with_ai_images": bool(gen_img_entries),
         "ai_images_count": len(gen_img_entries),
+        "ai_videos_count": len(gen_video_entries),
+        "video_model": next((v.get("model") for v in gen_video_entries if v.get("model")), str(req.video_model or "")),
         "references_count": len(ref_entries),
         "audio_path": audio_file_path,
         "audio_url": audio_url,
@@ -11254,6 +11487,7 @@ async def _run_ai_director_motion_pipeline(
         "motion_style_ar": style_meta["name_ar"],
         "asset_mode": resolved_asset_mode,
         "ai_images_count": len(gen_img_entries),
+        "ai_videos_count": len(gen_video_entries),
         "references_count": len(ref_entries),
         "sfx_files_used": sfx_files_used,
         "html_url": html_url,
@@ -11431,13 +11665,70 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
     meta_path = motion_dir / f"{motion_id}.json"
     sfx_files_used: List[str] = []
     ai_images_count = 0
+    ai_videos_count = 0
 
     if engine in ("motion_styles_studio", "hyperframes_studio"):
         proj_dir = motion_dir / motion_id
         proj_dir.mkdir(parents=True, exist_ok=True)
         assets_map: Dict[str, str] = {}
+        want_video_bg = bool(key and (motion_style == "cinematic_video_bg" or resolved_asset_mode == "ai_video_bg"))
+        if want_video_bg and engine == "motion_styles_studio":
+            v_jobs = mss.collect_style_video_bg_jobs(
+                script,
+                motion_style=motion_style,
+                asset_mode=resolved_asset_mode,
+                aspect=aspect,
+            )
+            if v_jobs:
+                cached_v_models = await asyncio.to_thread(_fetch_openrouter_video_models_safe, key)
+                pref_v_model = str(req.video_model or "").strip()
+                sem = asyncio.Semaphore(3)
+
+                async def _gen_one_style_vid(job: Dict[str, Any]) -> Tuple[str, str]:
+                    async with sem:
+                        try:
+                            raw_mp4, used_vm = await asyncio.to_thread(
+                                _generate_bg_video_clip_sync,
+                                job["prompt"],
+                                key,
+                                job["aspect"],
+                                pref_v_model,
+                                int(job.get("duration") or 6),
+                                cached_v_models,
+                            )
+                            out_file = proj_dir / job["filename"]
+                            out_file.parent.mkdir(parents=True, exist_ok=True)
+                            out_file.write_bytes(raw_mp4)
+                            print(
+                                f"🎥 [Motion Video BG] {job['filename']} ({used_vm} · {len(raw_mp4)//1024} KB)",
+                                flush=True,
+                            )
+                            return job["key"], job["filename"]
+                        except Exception as v_exc:
+                            print(f"⚠️ [Motion Video BG] فشل {job['filename']}: {v_exc}", flush=True)
+                            return job["key"], ""
+
+                v_res = await asyncio.gather(*[_gen_one_style_vid(j) for j in v_jobs])
+                first_vid_fn = ""
+                for k_v, fn_v in v_res:
+                    if fn_v:
+                        assets_map[k_v] = fn_v
+                        ai_videos_count += 1
+                        if not first_vid_fn:
+                            first_vid_fn = fn_v
+                if first_vid_fn:
+                    for j in v_jobs:
+                        if j["key"] not in assets_map:
+                            try:
+                                dst_f = proj_dir / j["filename"]
+                                dst_f.parent.mkdir(parents=True, exist_ok=True)
+                                shutil.copy2(proj_dir / first_vid_fn, dst_f)
+                                assets_map[j["key"]] = j["filename"]
+                            except Exception:
+                                pass
+
         should_gen_images = bool(
-            key and (
+            key and (not want_video_bg) and (
                 resolved_asset_mode in ("ai_cutout", "ai_realistic")
                 or (req.with_ai_images and resolved_asset_mode not in ("vector_svg", "icons_cards"))
             )
@@ -11494,7 +11785,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                     if fn:
                         assets_map[k] = fn
 
-        ai_images_count = len(assets_map)
+        ai_images_count = sum(1 for k in assets_map if not str(k).startswith("scene_video_"))
         if engine == "motion_styles_studio":
             proj_info = await asyncio.to_thread(
                 mss.build_styles_motion_project,
@@ -11539,8 +11830,9 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             "custom_sfx_folder": custom_sfx_folder,
             "sfx_files_used": sfx_files_used,
             "with_sfx": bool(req.with_sfx),
-            "with_ai_images": bool(assets_map),
+            "with_ai_images": bool(ai_images_count),
             "ai_images_count": ai_images_count,
+            "ai_videos_count": ai_videos_count,
             "audio_path": audio_file_path,
             "audio_url": audio_url,
             "html_url": html_url,
@@ -11588,6 +11880,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         "motion_style_ar": style_meta["name_ar"],
         "asset_mode": resolved_asset_mode,
         "ai_images_count": ai_images_count,
+        "ai_videos_count": ai_videos_count,
         "sfx_files_used": sfx_files_used,
         "html_url": html_url,
         "audio_url": audio_url,

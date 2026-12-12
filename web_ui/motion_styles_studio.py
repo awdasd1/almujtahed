@@ -93,7 +93,20 @@ def build_planner_prompt(motion_style: str, aspect: str = "16:9", asset_mode: st
             "أنت مخرج موشن عصري يجمع بين الفلات 2D والتايبوجرافي الحركي (أسلوب ورشة الموشن الاحترافي). "
             "عناوين جريئة مختصرة جدًا + نقاط بصرية واضحة وإيقاع بصري سريع ومشوّق."
         ),
+        "cinematic_video_bg": (
+            "أنت مخرج وثائقي سينمائي بخلفية فيديوهات حية متحركة مولّدة بالذكاء الاصطناعي تحت الشرح العربي. "
+            "اجعل `video_bg_prompt` في كل مشهد وصفًا إنجليزيًا سينمائيًا عميقًا ومطابقًا تمامًا لسياق الكلام في ذلك المشهد "
+            "(فمثلًا إذا كان الكلام عن السحر فصف أدخنة داكنة متصاعدة وحبالًا معقدة وصحراء قاحلة وأماكن مظلمة موحشة، وإذا كان عن التاريخ فصف عمارة قديمة وضوء فوانيس، إلخ). "
+            "توجيه حتمي لازم في جميع الفيديوهات دون أي استثناء: أي كائن حي (إنسان أو حيوان أو طائر أو مخلوق) يُذكر في `video_bg_prompt` يجب أن يُصوَّر من الخلف فقط (rear back-view from behind only) ولا يُصوَّر من الأمام أو يظهر وجهه أبدًا. "
+            "واجعل نصوص الشاشة (`headline`، `highlight_phrase`، `bullets`) وجيزة وفخمة جدًا حتى يظل الفيديو المتحرك واضحًا وبارزًا في الخلفية."
+        ),
     }
+
+    vbg_field = (
+        '      "video_bg_prompt": "Vivid English cinematic video background prompt matching the exact scene context; ANY living being MUST be filmed strictly from behind (rear back-view only, NEVER front view or face); NO text",\n'
+        if sid == "cinematic_video_bg" or msa.resolve_asset_mode(asset_mode, sid) == "ai_video_bg"
+        else ""
+    )
 
     return f"""{style_rules.get(sid, style_rules["flat_kinetic_mix"])}
 
@@ -113,7 +126,7 @@ def build_planner_prompt(motion_style: str, aspect: str = "16:9", asset_mode: st
       "stat_label": "تسمية القيمة (2-3 كلمات)",
       "bullets": ["نقطة موجزة أولى (حتى 7 كلمات)", "نقطة موجزة ثانية (حتى 7 كلمات)", "نقطة موجزة ثالثة (حتى 7 كلمات)"],
       "icon": "book|scale|compass|star|lightbulb|shield|clock|scroll|mosque|check",
-      "image_prompt": "Vivid English art prompt tailored to the scene and {st['name_en']} style, strictly NO text, NO letters, NO Arabic writing, NO watermarks",
+{vbg_field}      "image_prompt": "Vivid English art prompt tailored to the scene and {st['name_en']} style, strictly NO text, NO letters, NO Arabic writing, NO watermarks",
       "narration": "التعليق الصوتي العربي الفصيح السلس لهذا المشهد (جملتان واضحتان من 18 إلى 32 كلمة تشرح المشهد بروح شيّقة)",
       "duration": 9.0
     }}
@@ -159,6 +172,11 @@ def validate_styles_script(raw: Dict[str, Any], fallback_title: str = "موشن 
         if not bullets:
             bullets = [highlight, caption]
         img_p = str(sc.get("image_prompt") or sc.get("hero_image_prompt") or sc.get("visual_prompt") or "").strip()[:500]
+        vbg_p = str(sc.get("video_bg_prompt") or (sc.get("video_bg") or {}).get("prompt_en") if isinstance(sc.get("video_bg"), dict) else sc.get("video_bg_prompt") or "").strip()[:600]
+        if not vbg_p and msa.resolve_motion_style(motion_style)["id"] == "cinematic_video_bg":
+            vbg_p = img_p or f"Atmospheric moody cinematic documentary background matching '{headline}', slow camera glide, deep film shadows"
+        if vbg_p:
+            vbg_p = msa.enforce_video_bg_prompt_rules(vbg_p)
         icon = str(sc.get("icon") or "star").strip().lower()
         try:
             dur = max(5.5, min(22.0, float(sc.get("duration") or 8.5)))
@@ -179,6 +197,7 @@ def validate_styles_script(raw: Dict[str, Any], fallback_title: str = "موشن 
             "bullets": bullets,
             "icon": icon,
             "image_prompt": img_p,
+            "video_bg_prompt": vbg_p,
             "narration": narration,
             "duration": round(dur, 2),
             "start_sec": start_sec,
@@ -218,6 +237,36 @@ def validate_styles_script(raw: Dict[str, Any], fallback_title: str = "موشن 
 # =============================================================================
 # 2) استخراج مهام الصور والقصاصات حسب النمط ونوع الأصول
 # =============================================================================
+def collect_style_video_bg_jobs(
+    script: Dict[str, Any],
+    motion_style: str = "cinematic_video_bg",
+    asset_mode: str = "auto",
+    aspect: str = "16:9",
+) -> List[Dict[str, Any]]:
+    """تجميع مهام توليد مقاطع الفيديو الخلفية لكل مشهد في الوضع السريع مع فرض قاعدة التصوير من الخلف حتميًا."""
+    st_info = msa.resolve_motion_style(motion_style)
+    sid = st_info["id"]
+    resolved_mode = msa.resolve_asset_mode(asset_mode, sid)
+    if sid != "cinematic_video_bg" and resolved_mode != "ai_video_bg":
+        return []
+    jobs: List[Dict[str, Any]] = []
+    for idx, sc in enumerate((script.get("scenes") or [])[:6]):
+        raw_p = str(sc.get("video_bg_prompt") or sc.get("image_prompt") or f"Atmospheric cinematic documentary background for {sc.get('headline') or script.get('title')}").strip()
+        enforced = msa.enforce_video_bg_prompt_rules(raw_p)
+        jobs.append({
+            "key": f"scene_video_{idx}",
+            "scene_id": f"scene_{idx + 1}",
+            "filename": f"assets/scene_{idx + 1}_bg.mp4",
+            "aspect": "9:16" if str(aspect or "16:9").strip() == "9:16" else "16:9",
+            "duration": min(8, max(5, int(round(float(sc.get("duration") or 6.0))))),
+            "start_sec": float(sc.get("start_sec") or 0.0),
+            "scene_duration": float(sc.get("duration") or 6.0),
+            "prompt": enforced,
+            "description": raw_p[:240],
+        })
+    return jobs
+
+
 def collect_style_image_jobs(
     script: Dict[str, Any],
     motion_style: str = "collage_cutout",
@@ -225,7 +274,7 @@ def collect_style_image_jobs(
     aspect: str = "16:9",
 ) -> List[Dict[str, Any]]:
     resolved_mode = msa.resolve_asset_mode(asset_mode, motion_style)
-    if resolved_mode in ("vector_svg", "icons_cards"):
+    if resolved_mode in ("vector_svg", "icons_cards", "ai_video_bg"):
         return []
 
     st_info = msa.resolve_motion_style(motion_style)
@@ -1255,6 +1304,167 @@ def _render_generic_bespoke_style(
     return css, "\n".join(html_parts), "\n".join(js_parts), cues
 
 
+def _render_cinematic_video_bg(
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets_map: Dict[str, str],
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """محرك إخراج وثائقي سينمائي بخلفية فيديوهات حية متحركة تحت الشرح العربي مع 6 تخطيطات تايبوجرافي متنوعة."""
+    css = f"""
+  .cvb-scene {{
+    position: absolute; inset: 0; overflow: hidden; opacity: 0;
+    background: #07090e; color: #f8fafc; direction: rtl;
+    font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+  }}
+  .cvb-video {{
+    position: absolute; inset: 0; width: 100%; height: 100%;
+    object-fit: cover; pointer-events: none; z-index: 0;
+    filter: contrast(1.06) saturate(0.95);
+  }}
+  .cvb-fallback-bg {{
+    position: absolute; inset: 0; z-index: 0;
+    background: radial-gradient(circle at 28% 30%, #1f2937 0%, #0b0f19 52%, #05070c 100%);
+  }}
+  .cvb-scrim {{
+    position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  }}
+  .cvb-scrim-0 {{ background: linear-gradient(180deg, rgba(6,8,14,0.34) 0%, rgba(6,8,14,0.18) 38%, rgba(6,8,14,0.82) 100%); }}
+  .cvb-scrim-1 {{ background: radial-gradient(ellipse at 50% 48%, rgba(6,8,14,0.58) 0%, rgba(6,8,14,0.32) 48%, rgba(6,8,14,0.84) 100%); }}
+  .cvb-scrim-2 {{ background: linear-gradient(270deg, rgba(6,8,14,0.84) 0%, rgba(6,8,14,0.48) 50%, rgba(6,8,14,0.18) 100%); }}
+  .cvb-scrim-3 {{ background: linear-gradient(90deg, rgba(6,8,14,0.84) 0%, rgba(6,8,14,0.46) 52%, rgba(6,8,14,0.16) 100%); }}
+  .cvb-scrim-4 {{ background: linear-gradient(0deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.28) 55%, rgba(6,8,14,0.55) 100%); }}
+  .cvb-scrim-5 {{ background: radial-gradient(circle at 50% 50%, rgba(8,10,16,0.48) 0%, rgba(5,7,12,0.88) 100%); }}
+
+  .cvb-layer {{
+    position: relative; z-index: 2; width: 100%; height: 100%;
+    padding: {"130px 64px" if is_v else "84px 104px"};
+    display: flex; flex-direction: column;
+  }}
+  .cvb-layout-0 {{ justify-content: flex-end; align-items: flex-start; text-align: right; }}
+  .cvb-layout-1 {{ justify-content: center; align-items: center; text-align: center; }}
+  .cvb-layout-2 {{ justify-content: center; align-items: flex-start; text-align: right; max-width: {"100%" if is_v else "66%"}; }}
+  .cvb-layout-3 {{ justify-content: center; align-items: flex-end; text-align: left; margin-inline-start: auto; max-width: {"100%" if is_v else "64%"}; }}
+  .cvb-layout-4 {{ justify-content: space-between; align-items: flex-start; text-align: right; }}
+  .cvb-layout-5 {{ justify-content: center; align-items: center; text-align: center; }}
+
+  .cvb-kicker {{
+    display: inline-flex; align-items: center; gap: 12px;
+    font-size: {"26px" if is_v else "24px"}; font-weight: 800; letter-spacing: 0.04em;
+    color: #f5b942; text-transform: none; margin-bottom: 18px;
+    text-shadow: 0 3px 16px rgba(0,0,0,0.85);
+  }}
+  .cvb-accent-rule {{
+    width: 88px; height: 4px; border-radius: 99px;
+    background: linear-gradient(90deg, #f5b942, #e07a38);
+    box-shadow: 0 0 18px rgba(245,185,66,0.55);
+    margin-bottom: 20px; transform-origin: right center;
+  }}
+  .cvb-layout-1 .cvb-accent-rule, .cvb-layout-5 .cvb-accent-rule {{ transform-origin: center; }}
+  .cvb-headline {{
+    font-family: "Amiri", "Cairo", serif;
+    font-size: {"68px" if is_v else "78px"}; font-weight: 900; line-height: 1.2;
+    color: #fffdf8; text-shadow: 0 8px 34px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.9);
+    max-width: {"940px" if is_v else "1240px"};
+  }}
+  .cvb-highlight {{
+    margin-top: 22px; display: inline-block;
+    font-size: {"34px" if is_v else "34px"}; font-weight: 800; line-height: 1.45;
+    color: #fde68a; border-inline-start: 5px solid #f5b942; padding-inline-start: 20px;
+    text-shadow: 0 4px 20px rgba(0,0,0,0.9);
+    max-width: {"900px" if is_v else "1060px"};
+  }}
+  .cvb-layout-1 .cvb-highlight, .cvb-layout-5 .cvb-highlight {{
+    border-inline-start: none; padding-inline-start: 0;
+    border-bottom: 3px solid rgba(245,185,66,0.75); padding-bottom: 10px;
+  }}
+  .cvb-bullets {{
+    margin-top: 28px; list-style: none; display: flex; flex-direction: column; gap: 14px;
+    max-width: {"920px" if is_v else "980px"};
+  }}
+  .cvb-bullets li {{
+    font-size: {"29px" if is_v else "28px"}; font-weight: 700; color: rgba(248,250,252,0.95);
+    display: flex; align-items: center; gap: 14px;
+    text-shadow: 0 3px 16px rgba(0,0,0,0.92);
+  }}
+  .cvb-dot {{
+    width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto;
+    background: #f5b942; box-shadow: 0 0 12px rgba(245,185,66,0.75);
+  }}
+  .cvb-stat {{
+    margin-top: 24px; display: inline-flex; align-items: baseline; gap: 16px;
+    background: rgba(10,14,24,0.52); backdrop-filter: blur(8px);
+    border: 1px solid rgba(245,185,66,0.42); border-radius: 14px;
+    padding: 12px 24px;
+  }}
+  .cvb-stat-val {{ font-size: {"46px" if is_v else "48px"}; font-weight: 900; color: #f5b942; }}
+  .cvb-stat-lbl {{ font-size: {"24px" if is_v else "23px"}; font-weight: 700; color: #e2e8f0; }}
+"""
+    sections: List[str] = []
+    js_lines: List[str] = []
+    cues: List[Tuple[float, str]] = []
+
+    for idx, sc in enumerate(scenes):
+        st = float(sc.get("start_sec") or 0.0)
+        dur = float(sc.get("duration") or 8.0)
+        layout_i = idx % 6
+        vid_src = assets_map.get(f"scene_video_{idx}") or assets_map.get("scene_video_0") or ""
+        if vid_src:
+            bg_html = (
+                f'<video class="cvb-video" src="./{_esc(vid_src)}" '
+                f'data-start="{st:.2f}" data-duration="{dur:.2f}" '
+                f'muted playsinline loop preload="auto"></video>'
+            )
+        else:
+            bg_html = '<div class="cvb-fallback-bg"></div>'
+
+        bullets_li = "".join(
+            f'<li class="cvb-b-{idx}"><span class="cvb-dot"></span><span>{_esc(b)}</span></li>'
+            for b in (sc.get("bullets") or [])[:3]
+        )
+        stat_html = ""
+        if sc.get("stat_value") and layout_i in (2, 3, 4):
+            stat_html = (
+                f'<div class="cvb-stat cvb-s-{idx}">'
+                f'<span class="cvb-stat-val">{_esc(sc.get("stat_value"))}</span>'
+                f'<span class="cvb-stat-lbl">{_esc(sc.get("stat_label") or "")}</span>'
+                f'</div>'
+            )
+
+        sections.append(f"""
+<section class="cvb-scene" id="sc_{idx}">
+  {bg_html}
+  <div class="cvb-scrim cvb-scrim-{layout_i}"></div>
+  <div class="cvb-layer cvb-layout-{layout_i}">
+    <div class="cvb-kicker cvb-k-{idx}">{_esc(sc.get("kicker") or f"الفصل {idx + 1}")}</div>
+    <div class="cvb-accent-rule cvb-r-{idx}"></div>
+    <h1 class="cvb-headline cvb-h-{idx}">{_esc(sc.get("headline") or "")}</h1>
+    <div class="cvb-highlight cvb-hi-{idx}">{_esc(sc.get("highlight_phrase") or "")}</div>
+    {f'<ul class="cvb-bullets">{bullets_li}</ul>' if bullets_li and layout_i in (0, 2, 3, 4) else ''}
+    {stat_html}
+  </div>
+</section>""")
+
+        cues.append((st + 0.08, "boom" if idx == 0 else "whoosh"))
+        cues.append((st + min(1.3, dur * 0.25), "chime"))
+        js_lines.append(f"""
+tl.set("#sc_{idx}", {{ opacity: 1, zIndex: {10 + idx} }}, {st:.2f});
+tl.fromTo("#sc_{idx}", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.55, ease: "power2.out" }}, {st:.2f});
+tl.fromTo(".cvb-k-{idx}", {{ y: 20, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }}, {st + 0.12:.2f});
+tl.fromTo(".cvb-r-{idx}", {{ scaleX: 0, opacity: 0 }}, {{ scaleX: 1, opacity: 1, duration: 0.55, ease: "expo.out" }}, {st + 0.20:.2f});
+tl.fromTo(".cvb-h-{idx}", {{ y: 38, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.72, ease: "power3.out" }}, {st + 0.28:.2f});
+tl.fromTo(".cvb-hi-{idx}", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.62, ease: "power2.out" }}, {st + 0.65:.2f});
+tl.fromTo(".cvb-b-{idx}", {{ x: 26, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.52, stagger: 0.22, ease: "power2.out" }}, {st + 1.05:.2f});
+tl.fromTo(".cvb-s-{idx}", {{ y: 22, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.55, ease: "back.out(1.4)" }}, {st + 1.35:.2f});
+""")
+        if idx < len(scenes) - 1:
+            out_t = max(st + 1.0, st + dur - 0.45)
+            js_lines.append(f'tl.to("#sc_{idx}", {{ opacity: 0, duration: 0.45, ease: "power2.inOut" }}, {out_t:.2f});\n')
+
+    total_end = scenes[-1]["end_sec"] if scenes else 8.0
+    js_lines.append(f'tl.to({{}}, {{ duration: 0.01 }}, {total_end:.2f});\n')
+    return css, "\n".join(sections), "\n".join(js_lines), cues
+
+
 # =============================================================================
 # 6) بناء المشروع الكامل (index.html + preview.html + sfx.wav + gsap.min.js)
 # =============================================================================
@@ -1311,7 +1521,9 @@ def build_styles_motion_project(
         has_kraft = generate_kraft_paper_texture(project_dir / "kraft_bg.jpg", w // 2, h // 2)
 
     # 3) استدعاء محرك النمط المستقل المختار
-    if resolved_style == "collage_cutout":
+    if resolved_style == "cinematic_video_bg" or resolved_asset_mode == "ai_video_bg":
+        style_css, sections_html, scenes_js, sfx_cues = _render_cinematic_video_bg(scenes, is_v, assets_map)
+    elif resolved_style == "collage_cutout":
         style_css, sections_html, scenes_js, sfx_cues = _render_collage_cutout(scenes, is_v, assets_map, has_kraft)
     elif resolved_style == "whiteboard":
         style_css, sections_html, scenes_js, sfx_cues = _render_whiteboard(scenes, is_v, assets_map)
@@ -1475,7 +1687,28 @@ JUMPS.forEach((j, i) => {{
   pJumps.appendChild(b);
 }});
 let playing = true, curT = 0, lastTs = null;
-function syncMedia(playNow) {{
+const bgVideos = Array.from(rootEl ? rootEl.querySelectorAll("video") : []);
+bgVideos.forEach((v) => {{ v.muted = true; v.playsInline = true; v.loop = true; }});
+function syncBgVideos(playNow, forceSeek) {{
+  bgVideos.forEach((v) => {{
+    const vStart = parseFloat(v.getAttribute("data-start") || "0") || 0;
+    const vDur = parseFloat(v.getAttribute("data-duration") || String(TOTAL)) || TOTAL;
+    const inWin = (curT >= vStart - 0.15) && (curT <= vStart + vDur + 0.15);
+    if (inWin) {{
+      const localT = Math.max(0, curT - vStart);
+      const vd = (v.duration && isFinite(v.duration) && v.duration > 0.2) ? v.duration : 0;
+      const targetT = vd ? (localT % vd) : localT;
+      if (forceSeek || Math.abs((v.currentTime || 0) - targetT) > 0.45) {{
+        try {{ v.currentTime = targetT; }} catch (e) {{}}
+      }}
+      if (playNow) {{ if (v.paused) v.play().catch(() => {{}}); }}
+      else {{ if (!v.paused) v.pause(); }}
+    }} else {{
+      if (!v.paused) v.pause();
+    }}
+  }});
+}}
+function syncMedia(playNow, forceSeek) {{
   if (narrEl) {{
     try {{ narrEl.currentTime = Math.min(curT, narrEl.duration || curT); }} catch (e) {{}}
     if (playNow) narrEl.play().catch(() => {{}}); else narrEl.pause();
@@ -1485,11 +1718,12 @@ function syncMedia(playNow) {{
     try {{ sfxEl.currentTime = Math.min(curT, sfxEl.duration || curT); }} catch (e) {{}}
     if (playNow && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause();
   }}
+  syncBgVideos(playNow, !!forceSeek);
 }}
 function seek(t) {{
   curT = Math.max(0, Math.min(TOTAL, t));
   tl.time(curT);
-  syncMedia(playing);
+  syncMedia(playing, true);
   pScrub.value = String(curT);
   pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
 }}
@@ -1497,7 +1731,7 @@ pPlay.onclick = () => {{
   playing = !playing;
   if (playing && curT >= TOTAL - 0.05) curT = 0;
   pPlay.textContent = playing ? "⏸ إيقاف" : "▶ تشغيل";
-  syncMedia(playing);
+  syncMedia(playing, true);
 }};
 pReplay.onclick = () => {{ playing = true; pPlay.textContent = "⏸ إيقاف"; seek(0); }};
 pSfx.onclick = () => {{
@@ -1510,15 +1744,16 @@ function tick(ts) {{
     if (narrEl && !narrEl.paused && !narrEl.ended && narrEl.currentTime > 0) curT = narrEl.currentTime;
     else if (lastTs !== null) curT += (ts - lastTs) / 1000;
     lastTs = ts;
-    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false); }}
+    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false, false); }}
     tl.time(curT);
+    syncBgVideos(playing, false);
     if (document.activeElement !== pScrub) pScrub.value = String(curT);
     pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
   }} else {{ lastTs = null; }}
   requestAnimationFrame(tick);
 }}
 tl.time(0);
-syncMedia(true);
+syncMedia(true, true);
 requestAnimationFrame(tick);
 </script>
 </body>

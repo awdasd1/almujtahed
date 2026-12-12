@@ -16,7 +16,7 @@ import hyperframes_studio as hfs
 
 
 class MotionStudioOptionsTests(unittest.TestCase):
-    def test_ten_khater_academy_styles_registered(self):
+    def test_eleven_motion_styles_registered_including_cinematic_video_bg(self):
         ids = set(msa.MOTION_STYLES.keys())
         expected = {
             "flat_kinetic_mix",
@@ -29,6 +29,7 @@ class MotionStudioOptionsTests(unittest.TestCase):
             "collage_cutout",
             "whiteboard",
             "ui_saas",
+            "cinematic_video_bg",
         }
         self.assertEqual(ids, expected)
         for st in msa.MOTION_STYLES.values():
@@ -38,6 +39,7 @@ class MotionStudioOptionsTests(unittest.TestCase):
         for am in msa.VISUAL_ASSET_MODES.values():
             self.assertTrue(am["name_ar"])
             self.assertTrue(am.get("icon"))
+        self.assertIn("ai_video_bg", msa.VISUAL_ASSET_MODES)
 
     def test_asset_mode_resolution(self):
         self.assertEqual(msa.resolve_asset_mode("auto", "collage_cutout"), "ai_cutout")
@@ -45,6 +47,8 @@ class MotionStudioOptionsTests(unittest.TestCase):
         self.assertEqual(msa.resolve_asset_mode("auto", "motion_3d"), "ai_realistic")
         self.assertEqual(msa.resolve_asset_mode("auto", "flat_2d"), "vector_svg")
         self.assertEqual(msa.resolve_asset_mode("auto", "ui_saas"), "icons_cards")
+        self.assertEqual(msa.resolve_asset_mode("auto", "cinematic_video_bg"), "ai_video_bg")
+        self.assertEqual(msa.resolve_asset_mode("ai_video_bg", "flat_2d"), "ai_video_bg")
         self.assertEqual(msa.resolve_asset_mode("ai_realistic", "flat_2d"), "ai_realistic")
         self.assertEqual(msa.resolve_asset_mode("vector_svg", "motion_3d"), "vector_svg")
 
@@ -401,6 +405,156 @@ window.__timelines["root"] = tl;
         rescued = mdp.extract_json_resilient(truncated)
         self.assertEqual(len(rescued["scenes"]), 1)
         self.assertEqual(rescued["scenes"][0]["headline"], "مشهد مكتمل")
+
+    def test_cinematic_video_bg_style_and_mandatory_back_view_rule(self):
+        import motion_director_pipeline as mdp
+        import motion_styles_studio as mss
+
+        # 1) فحص صمام الأمان الحتمي: إزالة أي عبارات تصوير أمامي/وجه وفرض التصوير من الخلف حتمًا
+        risky_prompt = (
+            "Dark curling smoke rising over knotted ropes in a barren arid desert, "
+            "a front-facing traveler looking at the camera with close-up face portrait"
+        )
+        enforced = msa.enforce_video_bg_prompt_rules(risky_prompt)
+        low = enforced.lower()
+        body_part, rule_part = low.split("mandatory strict camera rule", 1)
+        self.assertNotIn("front-facing", body_part)
+        self.assertNotIn("looking at the camera", body_part)
+        self.assertNotIn("close-up face", body_part)
+        self.assertIn("strictly from behind", rule_part)
+        self.assertIn("rear back-view only", rule_part)
+        self.assertIn("never show any front view", rule_part)
+
+        # 2) فحص مسار الإخراج الاحترافي (ai_director) مع النمط الجديد
+        brief = mdp.validate_brief(
+            {
+                "project_title": "حقيقة السحر والتحذير منه",
+                "discipline": "العقيدة الإسلامية",
+                "target_audience": "العموم والباحثون",
+                "core_message": "بيان حقيقة السحر وبطلانه وسبل التحصن الشرعي منه",
+                "goal": "التوعية العلمية بأسلوب وثائقي سينمائي",
+                "tone": "وقور وعميق",
+                "target_duration_sec": 30,
+            },
+            motion_style="cinematic_video_bg",
+            aspect="16:9",
+            asset_mode="auto",
+        )
+        self.assertEqual(brief["motion_style"], "cinematic_video_bg")
+        self.assertEqual(brief["asset_mode"], "ai_video_bg")
+
+        sb_sys = mdp.build_storyboard_system_prompt(brief)
+        self.assertIn("video_bg", sb_sys)
+        self.assertIn("من الخلف", sb_sys)
+
+        sb = mdp.validate_storyboard(
+            {
+                "scenes": [
+                    {
+                        "role": "hook",
+                        "layout_archetype": "bottom_editorial_band",
+                        "headline": "ظلمات السحر والعقد",
+                        "subline": "أدخنة وحبال معقدة في وادٍ قاحل",
+                        "key_callout": "باطل لا يفلح",
+                        "narration": "السحر من كبائر الذنوب الموبقات التي حذّر الشرع منها أشد التحذير.",
+                        "video_bg": {
+                            "needed": True,
+                            "prompt_en": "Thick dark curling smoke over knotted hemp ropes in a barren arid desert dusk, dimly lit ancient stone ruin",
+                        },
+                    },
+                    {
+                        "role": "concept",
+                        "layout_archetype": "centered_cinematic_title",
+                        "headline": "التحصن بالذكر والقرآن",
+                        "subline": "سكينة النور تبدّد الظلام",
+                        "key_callout": "حصن المسلم",
+                        "narration": "ويكون التحصن الشرعي بصدق التوكل على الله والمواظبة على الأذكار النبوية.",
+                    },
+                ]
+            },
+            brief,
+        )
+        v_jobs = mdp.collect_director_video_bg_jobs(sb, brief, "ai_video_bg", "16:9")
+        self.assertEqual(len(v_jobs), 2)
+        for vj in v_jobs:
+            self.assertIn("strictly from behind", vj["prompt"].lower())
+            self.assertTrue(vj["filename"].startswith("assets/") and vj["filename"].endswith("_bg.mp4"))
+
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "vbg_proj"
+            (proj / "assets").mkdir(parents=True, exist_ok=True)
+            (proj / "assets" / "scene_1_bg.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            (proj / "assets" / "scene_2_bg.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+
+            manifest = mdp.build_assets_manifest(
+                proj,
+                [],
+                [],
+                [],
+                False,
+                "",
+                False,
+                {},
+                generated_video_entries=[
+                    {"scene_id": "scene_1", "path": "./assets/scene_1_bg.mp4", "start_sec": 0.0, "scene_duration": 6.0, "description": "Smoke and knotted ropes"},
+                    {"scene_id": "scene_2", "path": "./assets/scene_2_bg.mp4", "start_sec": 6.0, "scene_duration": 6.0, "description": "Dawn over desert dunes"},
+                ],
+            )
+            self.assertEqual(len(manifest["scene_videos"]), 2)
+            m_prompt = mdp.synthesize_master_production_prompt(brief, sb, manifest, 1920, 1080)
+            self.assertIn("./assets/scene_1_bg.mp4", m_prompt)
+            self.assertIn("<video class=\"bg-video\"", m_prompt)
+
+            # 3) فحص محرك الأنماط السريع (_render_cinematic_video_bg) ومزامنة الفيديو في preview.html
+            st_script = mss.validate_styles_script(
+                {
+                    "title": "حقيقة السحر",
+                    "discipline": "العقيدة",
+                    "scenes": [
+                        {
+                            "headline": "ظلمات السحر والعقد",
+                            "highlight_phrase": "لا يفلح الساحر حيث أتى",
+                            "bullets": ["أدخنة وحبال معقدة", "صحراء قاحلة وأماكن مظلمة"],
+                            "video_bg_prompt": "Dark smoke over knotted ropes in a barren desert night, lone traveler walking away",
+                            "narration": "السحر باطل وظلمات.",
+                            "duration": 6.0,
+                        }
+                    ],
+                },
+                motion_style="cinematic_video_bg",
+            )
+            st_jobs = mss.collect_style_video_bg_jobs(st_script, motion_style="cinematic_video_bg", asset_mode="auto", aspect="9:16")
+            self.assertEqual(len(st_jobs), 1)
+            self.assertEqual(st_jobs[0]["aspect"], "9:16")
+            self.assertIn("strictly from behind", st_jobs[0]["prompt"].lower())
+
+            proj2 = Path(td) / "vbg_fast"
+            (proj2 / "assets").mkdir(parents=True, exist_ok=True)
+            (proj2 / "assets" / "scene_1_bg.mp4").write_bytes(b"\x00\x00\x00\x18ftypmp42")
+            info = mss.build_styles_motion_project(
+                st_script,
+                proj2,
+                motion_style="cinematic_video_bg",
+                aspect="9:16",
+                asset_mode="ai_video_bg",
+                assets_map={"scene_video_0": "assets/scene_1_bg.mp4"},
+                with_sfx=True,
+            )
+            self.assertEqual(info["motion_style"], "cinematic_video_bg")
+            self.assertEqual(info["asset_mode"], "ai_video_bg")
+            prev_html = (proj2 / "preview.html").read_text(encoding="utf-8")
+            self.assertIn("<video class=\"cvb-video\" src=\"./assets/scene_1_bg.mp4\"", prev_html)
+            self.assertIn("function syncBgVideos", prev_html)
+
+        # 4) فحص ربط الخادم والواجهة بنموذج الفيديو والخيار الجديد
+        server_py = (ROOT / "web_ui" / "server.py").read_text(encoding="utf-8")
+        chat_js = (ROOT / "web_ui" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("_generate_bg_video_clip_sync", server_py)
+        self.assertIn("MOTION_VIDEO_BG_MODELS", server_py)
+        self.assertIn("enforce_video_bg_prompt_rules", server_py)
+        self.assertIn("cinematic_video_bg", chat_js)
+        self.assertIn("mgVideoModelSel", chat_js)
+        self.assertIn("ai_videos_count", chat_js)
 
 
 if __name__ == "__main__":

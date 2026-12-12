@@ -391,6 +391,35 @@ STYLE_CRAFT_GUIDES: Dict[str, Dict[str, Any]] = {
             "muted": "#cbd5e1",
         },
     },
+    "cinematic_video_bg": {
+        "craft_name": "Cinematic Documentary Motion with Context-Matched AI Video Backgrounds",
+        "art_direction": (
+            "- Full-bleed atmospheric AI-generated MP4 video backgrounds (`<video muted playsinline loop preload='auto' data-start='...' data-duration='...'>`) "
+            "  running seamlessly behind crisp, broadcast-grade Arabic explanatory overlays.\n"
+            "- EVERY scene's video background is visually tailored to the exact semantic context of the narration "
+            "  (e.g., if discussing magic/السحر: curling dark smoke, knotted ancient ropes, arid twilight desert, shadowy stone chambers; "
+            "  if discussing history/jurisprudence: warm sunlit stone arches, desert horizon at dusk, drifting ink/parchment dust, calm flowing water).\n"
+            "- MANDATORY UNBREAKABLE VIDEO RULE: ALL living beings (humans, travelers, scholars, animals, birds) in EVERY video MUST be filmed "
+            "  STRICTLY FROM BEHIND (rear back-view only, NEVER front-facing or showing faces) without exception.\n"
+            "- Overlay craft: Place a refined semi-transparent dark vignette/gradient scrim (`rgba(5,8,14,0.38)` → `rgba(5,8,14,0.78)`) over each video so "
+            "  Arabic typography pops cleanly while keeping 70%+ of the moving video clearly visible! NEVER hide the video behind solid opaque walls.\n"
+            "- Vary overlay layouts across EVERY scene: cinematic center reveal with gold hairline, sleek frosted lower-third editorial card, "
+            "  asymmetric side callout column, bold documentary chapter title + animated SVG divider, and memorable final verdict card.\n"
+            "- Motion signature: slow cinematic fades, silky `power3.out` masked text rises, glowing gold/amber accent rules, smooth crossfades between video scenes.\n"
+            "- Typography: Regal editorial Arabic (`Amiri` / `El Messiri` display + `Cairo` / `IBM Plex Sans Arabic` clean body)."
+        ),
+        "recommended_fonts": ["Amiri", "Cairo", "El Messiri"],
+        "textures": [],
+        "default_palette": {
+            "bg": "#06080e",
+            "surface": "rgba(10,14,24,0.62)",
+            "primary": "#f5c451",
+            "secondary": "#e2e8f0",
+            "accent": "#d97706",
+            "ink": "#f8fafc",
+            "muted": "#cbd5e1",
+        },
+    },
 }
 
 
@@ -518,7 +547,7 @@ def validate_brief(
         "motion_style": st_meta["id"],
         "motion_style_ar": st_meta["name_ar"],
         "motion_style_en": st_meta["name_en"],
-        "asset_mode": asset_mode,
+        "asset_mode": msa.resolve_asset_mode(asset_mode, st_meta["id"]),
         "palette": palette,
         "fonts": fonts,
         "allowed": allowed,
@@ -556,11 +585,27 @@ def build_storyboard_system_prompt(brief: Dict[str, Any]) -> str:
     craft = get_style_craft_guide(brief["motion_style"])
     dim = "1080×1920 (طولي 9:16)" if brief["aspect"] == "9:16" else "1920×1080 (عرضي 16:9)"
     asset_mode = brief.get("asset_mode", "vector_svg")
+    want_video_bg = (brief.get("motion_style") == "cinematic_video_bg") or (asset_mode == "ai_video_bg")
     want_img = asset_mode in ("ai_cutout", "ai_realistic")
-    img_rule = (
-        'يمكنك طلب صورة AI (cutout أو scene_photo أو illustration) في المشاهد التي ترفع القيمة البصرية فعلاً (2 إلى 4 مشاهد كحد أقصى) عبر الحقل "image_asset".'
-        if want_img else
-        'وضع الخامات الحالي يعتمد على الفيكتور/الأيقونات والتايبوجرافي، فاجعل "image_asset": {"needed": false} وركّز على رسوم SVG مخصّصة وحركة قوية.'
+    if want_video_bg:
+        img_rule = (
+            'هذا المشروع يعتمد على «خلفيات فيديو متحركة تحت الشرح» (`ai_video_bg`): يجب في **كل مشهد بلا استثناء** ملء الحقل "video_bg": '
+            '{"needed": true, "prompt_en": "..."} بوصف سينمائي إنجليزي غني ومطابق بدقة لسياق ذلك المشهد '
+            '(مثلاً في حديث السحر: أدخنة داكنة متصاعدة، حبال معقدة، صحراء قاحلة وقت الغسق، أماكن مظلمة ومهجورة). '
+            'توجيه حتمي لازم في جميع الفيديوهات دون استثناء: أي كائن حي (إنسان أو حيوان أو طائر) يظهر في الفيديو يجب أن يُصوَّر **من الخلف فقط (rear back-view / filmed strictly from behind)** ولا يُصوَّر من الأمام ولا يظهر وجهه أبدًا، وبلا أي نص أو حروف داخل الفيديو! '
+            'واجعل "image_asset": {"needed": false}.'
+        )
+    elif want_img:
+        img_rule = (
+            'يمكنك طلب صورة AI (cutout أو scene_photo أو illustration) في المشاهد التي ترفع القيمة البصرية فعلاً (2 إلى 4 مشاهد كحد أقصى) عبر الحقل "image_asset".'
+        )
+    else:
+        img_rule = (
+            'وضع الخامات الحالي يعتمد على الفيكتور/الأيقونات والتايبوجرافي، فاجعل "image_asset": {"needed": false} وركّز على رسوم SVG مخصّصة وحركة قوية.'
+        )
+    video_bg_schema_line = (
+        '      "video_bg": {"needed": true, "prompt_en": "Vivid cinematic English video background prompt tailored to this scene context; ANY living being MUST be filmed strictly from behind (rear back-view only, never front view); NO text"},\n'
+        if want_video_bg else ""
     )
     return (
         "أنت كاتب سيناريو ومخرج مشاهد موشن جرافيك (الخطوة 2: تحويل الفكرة إلى مشاهد مترابطة + فويس أوفر).\n"
@@ -581,6 +626,7 @@ def build_storyboard_system_prompt(brief: Dict[str, Any]) -> str:
         '      "estimated_duration_sec": 7.5,\n'
         '      "visual_direction": "وصف إخراجي دقيق للطبقات البصرية وتوزيعها في الإطار وحركة الدخول والإبراز والخروج وتنويعها عن باقي المشاهد",\n'
         '      "sfx_cues": [{"offset_ratio": 0.08, "cue_type": "whoosh|paper|pop|marker|click|stamp|chime|notify|tick|boom"}],\n'
+        f'{video_bg_schema_line}'
         '      "image_asset": {"needed": false, "kind": "cutout|scene_photo|illustration", "prompt_en": "English visual prompt without ANY text or letters"}\n'
         "    }\n"
         "  ]\n"
@@ -666,6 +712,18 @@ def validate_storyboard(raw: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str,
         if img_kind not in ("cutout", "scene_photo", "illustration"):
             img_kind = "cutout"
 
+        want_vbg = (brief.get("motion_style") == "cinematic_video_bg") or (brief.get("asset_mode") == "ai_video_bg")
+        vbg_raw = sc.get("video_bg") if isinstance(sc.get("video_bg"), dict) else {}
+        vbg_prompt = str(vbg_raw.get("prompt_en") or "").strip()[:700]
+        if want_vbg and not vbg_prompt:
+            # توليد وصف خلفي سينمائي افتراضي متسق مع المشهد إذا أغفل النموذج الحقل
+            vbg_prompt = (
+                f"Atmospheric moody cinematic documentary background environment reflecting '{brief.get('discipline') or 'historical knowledge'}', "
+                "slow drifting ambient light and soft shadows, deep film contrast, slow camera glide"
+            )
+        if vbg_prompt:
+            vbg_prompt = msa.enforce_video_bg_prompt_rules(vbg_prompt)
+
         scenes.append({
             "scene_id": f"scene_{i + 1}",
             "role": str(sc.get("role") or ("hook" if i == 0 else "concept")).strip()[:30],
@@ -680,8 +738,12 @@ def validate_storyboard(raw: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str,
             "end_sec": round(cursor + dur, 2),
             "visual_direction": str(sc.get("visual_direction") or f"تكوين بصري مبتكر بأسلوب {brief['motion_style_ar']}").strip()[:500],
             "sfx_cues": cues_clean,
+            "video_bg": {
+                "needed": bool(want_vbg or vbg_raw.get("needed")),
+                "prompt_en": vbg_prompt,
+            },
             "image_asset": {
-                "needed": img_needed,
+                "needed": img_needed and not want_vbg,
                 "kind": img_kind,
                 "prompt_en": str(img_raw.get("prompt_en") or "").strip()[:360],
             },
@@ -735,6 +797,40 @@ def apply_exact_audio_durations(storyboard: Dict[str, Any], exact_durs: List[flo
 # =============================================================================
 # المرحلة 3: تجهيز الخامات (Assets + Textures + SFX + Reference + Manifest)
 # =============================================================================
+def collect_director_video_bg_jobs(
+    storyboard: Dict[str, Any],
+    brief: Dict[str, Any],
+    asset_mode: str,
+    aspect: str = "16:9",
+) -> List[Dict[str, Any]]:
+    """تجميع مهام توليد فيديوهات الخلفية المتحركة لكل مشهد مع فرض قاعدة التصوير من الخلف حتميًا."""
+    style_id = msa.resolve_motion_style(brief.get("motion_style"))["id"]
+    resolved_mode = msa.resolve_asset_mode(asset_mode, style_id)
+    if style_id != "cinematic_video_bg" and resolved_mode != "ai_video_bg":
+        return []
+
+    scenes = storyboard.get("scenes") or []
+    jobs: List[Dict[str, Any]] = []
+    for sc in scenes[:6]:
+        vb = sc.get("video_bg") if isinstance(sc.get("video_bg"), dict) else {}
+        raw_p = str(vb.get("prompt_en") or "").strip()
+        if not raw_p:
+            raw_p = f"Atmospheric cinematic background scene for {brief.get('project_title') or 'documentary explanation'}, moody lighting, slow gliding camera"
+        enforced_prompt = msa.enforce_video_bg_prompt_rules(raw_p)
+        jobs.append({
+            "key": f"{sc['scene_id']}_bg_video",
+            "scene_id": sc["scene_id"],
+            "filename": f"assets/{sc['scene_id']}_bg.mp4",
+            "aspect": "9:16" if aspect == "9:16" else "16:9",
+            "duration": min(8, max(5, int(round(float(sc.get("duration") or 6.0))))),
+            "start_sec": float(sc.get("start_sec") or 0.0),
+            "scene_duration": float(sc.get("duration") or 6.0),
+            "prompt": enforced_prompt,
+            "description": raw_p[:240],
+        })
+    return jobs
+
+
 def collect_director_image_jobs(
     storyboard: Dict[str, Any],
     brief: Dict[str, Any],
@@ -935,11 +1031,13 @@ def build_assets_manifest(
     narr_filename: str,
     has_sfx: bool,
     sfx_info: Dict[str, Any],
+    generated_video_entries: Optional[List[Dict[str, Any]]] = None,
 ) -> Dict[str, Any]:
     manifest = {
         "gsap_script": "./gsap.min.js",
         "textures": texture_entries,
         "scene_images": generated_image_entries,
+        "scene_videos": list(generated_video_entries or []),
         "reference_files": [{"name": r["name"], "path": r["path"]} for r in reference_entries],
         "audio": {
             "narration": f"./{narr_filename}" if has_narration and narr_filename else None,
@@ -995,9 +1093,25 @@ def synthesize_master_production_prompt(
         assets_lines.append(
             f"- `{im['path']}` (for `{im.get('scene_id')}`, kind=`{im.get('kind')}`, cutout={im.get('cutout')}): {im.get('description')}"
         )
+    scene_videos = assets_manifest.get("scene_videos") or []
+    for vid in scene_videos:
+        assets_lines.append(
+            f"- `{vid['path']}` (BACKGROUND VIDEO MP4 for `{vid.get('scene_id')}`, data-start=`{vid.get('start_sec', 0):.2f}`, data-duration=`{vid.get('scene_duration', 6):.2f}`): {vid.get('description')}"
+        )
     if not assets_lines:
         assets_lines.append("- No external image files required — craft bespoke rich inline SVGs, shapes, typography, and motion layers directly in HTML/CSS/SVG.")
     assets_block = "\n".join(assets_lines)
+
+    video_bg_contract = ""
+    if scene_videos:
+        video_bg_contract = (
+            "\n## 3B. Mandatory Animated Video Background Integration Rules\n"
+            "- EVERY scene that has a `scene_videos` MP4 entry above MUST render it as a full-bleed background layer inside its `<section class=\"scene\">` using EXACTLY:\n"
+            '  `<video class="bg-video" src="./assets/scene_X_bg.mp4" data-start="{start_sec}" data-duration="{duration}" muted playsinline loop preload="auto"></video>`\n'
+            "- Style `.bg-video` with `position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; z-index: 0;`.\n"
+            "- ALWAYS place a subtle, cinematic dark gradient scrim (`z-index: 1`, e.g. radial/linear dark vignette `rgba(7,9,14,0.35)` → `rgba(7,9,14,0.78)`) directly over `.bg-video` so the live moving video remains rich and clearly visible while Arabic text (`z-index: 2`, crisp ivory/white/gold with subtle `text-shadow`) is 100% legible at a glance.\n"
+            "- DO NOT hide the video behind giant opaque boxes! Keep 55%–70% of the moving video footage breathing visibly around your typography.\n"
+        )
 
     ref_note = ""
     if assets_manifest.get("reference_files"):
@@ -1041,7 +1155,8 @@ Your mission is to build the **COMPLETE, FINAL, BROADCAST-GRADE** motion graphic
 {ref_note}
 ## 3. Exact Project Assets Manifest (Local Relative Paths Only)
 {assets_block}
-- **STRICT ASSET RULE:** Only use `<img src="...">` or `url(...)` paths listed verbatim above. NEVER invent nonexistent filenames or external `http(s)://` image URLs! Create additional visual props, icons, torn paper edges, tape strips, marker circles, arrows, charts, and decorative geometry using **rich inline SVG** and CSS.
+- **STRICT ASSET RULE:** Only use `<img src="...">`, `<video src="...">`, or `url(...)` paths listed verbatim above. NEVER invent nonexistent filenames or external `http(s)://` media URLs! Create additional visual props, icons, torn paper edges, tape strips, marker circles, arrows, charts, and decorative geometry using **rich inline SVG** and CSS.
+{video_bg_contract}
 
 ## 4. Scene-by-Scene Storyboard & Exact Timestamps (Synced to Audio)
 {scenes_block}
@@ -1294,7 +1409,28 @@ JUMPS.forEach((j, i) => {{
   pJumps.appendChild(b);
 }});
 let playing = true, curT = 0, lastTs = null;
-function syncMedia(playNow) {{
+const bgVideos = Array.from(rootEl ? rootEl.querySelectorAll("video") : []);
+bgVideos.forEach((v) => {{ v.muted = true; v.playsInline = true; v.loop = true; }});
+function syncBgVideos(playNow, forceSeek) {{
+  bgVideos.forEach((v) => {{
+    const vStart = parseFloat(v.getAttribute("data-start") || "0") || 0;
+    const vDur = parseFloat(v.getAttribute("data-duration") || String(TOTAL)) || TOTAL;
+    const inWin = (curT >= vStart - 0.15) && (curT <= vStart + vDur + 0.15);
+    if (inWin) {{
+      const localT = Math.max(0, curT - vStart);
+      const vd = (v.duration && isFinite(v.duration) && v.duration > 0.2) ? v.duration : 0;
+      const targetT = vd ? (localT % vd) : localT;
+      if (forceSeek || Math.abs((v.currentTime || 0) - targetT) > 0.45) {{
+        try {{ v.currentTime = targetT; }} catch (e) {{}}
+      }}
+      if (playNow) {{ if (v.paused) v.play().catch(() => {{}}); }}
+      else {{ if (!v.paused) v.pause(); }}
+    }} else {{
+      if (!v.paused) v.pause();
+    }}
+  }});
+}}
+function syncMedia(playNow, forceSeek) {{
   if (narrEl) {{
     try {{ narrEl.currentTime = Math.min(curT, narrEl.duration || curT); }} catch (e) {{}}
     if (playNow) narrEl.play().catch(() => {{}}); else narrEl.pause();
@@ -1304,11 +1440,12 @@ function syncMedia(playNow) {{
     try {{ sfxEl.currentTime = Math.min(curT, sfxEl.duration || curT); }} catch (e) {{}}
     if (playNow && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause();
   }}
+  syncBgVideos(playNow, !!forceSeek);
 }}
 function seek(t) {{
   curT = Math.max(0, Math.min(TOTAL, t));
   if (masterTl && typeof masterTl.time === "function") masterTl.time(curT);
-  syncMedia(playing);
+  syncMedia(playing, true);
   pScrub.value = String(curT);
   pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
 }}
@@ -1316,7 +1453,7 @@ pPlay.onclick = () => {{
   playing = !playing;
   if (playing && curT >= TOTAL - 0.05) curT = 0;
   pPlay.textContent = playing ? "⏸ إيقاف" : "▶ تشغيل";
-  syncMedia(playing);
+  syncMedia(playing, true);
 }};
 pReplay.onclick = () => {{ playing = true; pPlay.textContent = "⏸ إيقاف"; seek(0); }};
 pSfx.onclick = () => {{
@@ -1329,15 +1466,16 @@ function tick(ts) {{
     if (narrEl && !narrEl.paused && !narrEl.ended && narrEl.currentTime > 0) curT = narrEl.currentTime;
     else if (lastTs !== null) curT += (ts - lastTs) / 1000;
     lastTs = ts;
-    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false); }}
+    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false, false); }}
     if (masterTl && typeof masterTl.time === "function") masterTl.time(curT);
+    syncBgVideos(playing, false);
     if (document.activeElement !== pScrub) pScrub.value = String(curT);
     pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
   }} else {{ lastTs = null; }}
   requestAnimationFrame(tick);
 }}
 if (masterTl && typeof masterTl.time === "function") masterTl.time(0);
-syncMedia(true);
+syncMedia(true, true);
 requestAnimationFrame(tick);
 </script>
 </body>
@@ -1412,13 +1550,22 @@ def audit_director_project(
                 "message": f"مسار خامة غير موجود على القرص: {rp}",
             })
 
-    # فحص عدم وجود صور خارجية http(s)
-    ext_imgs = re.findall(r'<img[^>]+src=["\'](https?://[^"\']+)["\']', root_html, flags=re.IGNORECASE)
+    # فحص عدم وجود صور أو فيديوهات خارجية http(s)
+    ext_imgs = re.findall(r'<(?:img|video|source)[^>]+src=["\'](https?://[^"\']+)["\']', root_html, flags=re.IGNORECASE)
     if ext_imgs:
         issues.append({
             "severity": "high",
             "code": "external_img_url",
-            "message": f"وُجدت روابط صور خارجية ممنوعة: {', '.join(ext_imgs[:3])}",
+            "message": f"وُجدت روابط وسائط خارجية ممنوعة: {', '.join(ext_imgs[:3])}",
+        })
+
+    # إذا وُجدت ملفات فيديو خلفية في assets/ للنمط cinematic_video_bg نتحقق من تضمين <video> فعليًا
+    existing_bg_vids = list((project_dir / "assets").glob("*_bg.mp4")) if (project_dir / "assets").is_dir() else []
+    if existing_bg_vids and "<video" not in root_html.lower():
+        issues.append({
+            "severity": "high",
+            "code": "missing_video_bg_tags",
+            "message": "توجد فيديوهات خلفية مولّدة في ./assets/ ولكن الكود لم يُدرج وسوم <video> لتشغيلها تحت الشرح.",
         })
 
     # 5) فحص حي سريع في Chromium عبر Playwright (إن توفّر دون تعطيل)

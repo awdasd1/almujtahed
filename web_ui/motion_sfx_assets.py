@@ -201,7 +201,53 @@ MOTION_STYLES: Dict[str, Dict[str, Any]] = {
             "for kinetic Arabic typography, clean solid colors"
         ),
     },
+    "cinematic_video_bg": {
+        "id": "cinematic_video_bg",
+        "name_ar": "خلفيات فيديو متحركة تحت الشرح (AI Video Backgrounds)",
+        "name_en": "Cinematic AI Video Backgrounds",
+        "icon": "🎥",
+        "summary_ar": "مقاطع فيديو سينمائية حقيقية يولّدها نموذج الفيديو تناسب سياق كل مشهد وتتحرك خلف الشرح والنصوص العربية (مع تصوير جميع الكائنات الحية من الخلف فقط دون استثناء).",
+        "default_asset_mode": "ai_video_bg",
+        "sfx_profile": "cinematic_3d",
+        "prompt_directive": (
+            "نمط الإخراج: Cinematic AI Video Backgrounds — خلفيات فيديو سينمائية حقيقية تتحرك خلف الشرح وتُفصَّل على سياق كل مشهد بدقة "
+            "(مثل أدخنة وحبال معقدة وصحراء قاحلة وأماكن مظلمة في حديث السحر)، وتُصوَّر جميع الكائنات الحية من الخلف فقط لا من الأمام في جميع الفيديوهات دون استثناء."
+        ),
+        "image_style_prompt": (
+            "Moody cinematic documentary environment, dramatic atmospheric lighting, deep shadows, rich film texture, "
+            "if any living creature or human appears it MUST be filmed strictly from behind (rear back-view only, never front view or face)"
+        ),
+    },
 }
+
+
+# التوجيه الحتمي اللازم في جميع فيديوهات الخلفية دون استثناء
+MANDATORY_BACK_VIEW_VIDEO_RULE = (
+    "MANDATORY STRICT CAMERA RULE (ZERO EXCEPTIONS): "
+    "ALL living beings (humans, people, travelers, riders, scholars, animals, birds, horses, camels, or any creature) "
+    "MUST be filmed STRICTLY FROM BEHIND (rear back-view only / walking away / back silhouette). "
+    "NEVER show any front view, face, eyes, profile face, or front-facing head of any human or living creature under ANY circumstance. "
+    "Prioritize atmospheric scenery, symbolic objects, smoke, light, shadows, landscapes, and textures. "
+    "Smooth slow cinematic camera motion suitable as a subtle video background under Arabic typography. "
+    "STRICTLY NO on-screen text, NO letters, NO numbers, NO logos, NO watermarks."
+)
+
+
+def enforce_video_bg_prompt_rules(raw_prompt: str) -> str:
+    """فرض قاعدة تصوير جميع الكائنات الحية من الخلف فقط حتميًا على كل برومبت فيديو قبل إرساله للنموذج."""
+    cleaned = str(raw_prompt or "").strip()
+    # إزالة أي عبارات قد توحي بالتصوير الأمامي أو إظهار الوجوه
+    front_patterns = (
+        r"\b(?:facing\s+(?:the\s+)?camera|looking\s+at\s+(?:the\s+)?camera|front[\s-]*view|front[\s-]*facing|"
+        r"close[\s-]*up\s+(?:of\s+)?(?:a\s+|the\s+)?face|portrait\s+(?:of\s+)?(?:a\s+|the\s+)?face|"
+        r"facial\s+expression|eye\s+contact|looking\s+directly\s+at\s+viewer)\b"
+    )
+    cleaned = re.sub(front_patterns, "seen from behind", cleaned, flags=re.IGNORECASE)
+    if not cleaned:
+        cleaned = "Atmospheric moody cinematic documentary background environment with slow drifting dust motes and dramatic lighting"
+    if "MANDATORY STRICT CAMERA RULE" not in cleaned.upper():
+        cleaned = f"{cleaned[:900].rstrip('. ')}. {MANDATORY_BACK_VIEW_VIDEO_RULE}"
+    return cleaned[:1650]
 
 
 VISUAL_ASSET_MODES: Dict[str, Dict[str, str]] = {
@@ -209,7 +255,7 @@ VISUAL_ASSET_MODES: Dict[str, Dict[str, str]] = {
         "id": "auto",
         "icon": "✨",
         "name_ar": "تلقائي حسب نوع الموشن (موصى به)",
-        "desc_ar": "يختار تلقائيًا الأنسب لكل نمط: فيكتور للـ Flat/Whiteboard، قصاصات مقصوصة للـ Collage/Character، صور حقيقية/3D للـ 3D.",
+        "desc_ar": "يختار تلقائيًا الأنسب لكل نمط: فيكتور للـ Flat/Whiteboard، قصاصات مقصوصة للـ Collage/Character، صور حقيقية/3D للـ 3D، وفيديوهات AI للخلفيات الفيديوية.",
     },
     "vector_svg": {
         "id": "vector_svg",
@@ -235,6 +281,12 @@ VISUAL_ASSET_MODES: Dict[str, Dict[str, str]] = {
         "name_ar": "صور حقيقية / ثلاثية الأبعاد بنماذج الصور (AI)",
         "desc_ar": "يولّد صورًا سينمائية أو مجسمات 3D مخصّصة لكل مشهد عبر نموذج الصور المختار.",
     },
+    "ai_video_bg": {
+        "id": "ai_video_bg",
+        "icon": "🎥",
+        "name_ar": "خلفيات فيديو متحركة بنموذج الفيديو (AI Video)",
+        "desc_ar": "يولّد مقاطع فيديو MP4 سينمائية مناسبة لسياق كل مشهد تتحرك خلف الشرح (بتوجيه حتمي: جميع الكائنات الحية من الخلف فقط).",
+    },
 }
 
 
@@ -245,7 +297,7 @@ def resolve_motion_style(style_id: Optional[str]) -> Dict[str, Any]:
 
 def resolve_asset_mode(asset_mode: Optional[str], style_id: Optional[str] = None) -> str:
     mode = str(asset_mode or "auto").strip().lower()
-    if mode in ("vector_svg", "icons_cards", "ai_cutout", "ai_realistic"):
+    if mode in ("vector_svg", "icons_cards", "ai_cutout", "ai_realistic", "ai_video_bg"):
         return mode
     st = resolve_motion_style(style_id)
     return str(st.get("default_asset_mode") or "vector_svg")
