@@ -1062,6 +1062,7 @@ Return a **single clean HTML document** inside a ```html ... ``` fenced block wi
      ```
    - **CRITICAL:** NO `setInterval`, NO `setTimeout`, NO un-synced CSS `@keyframes` animations, NO `document.write`, NO external JS libraries. Every motion must be driven 100% deterministically by `tl` so `tl.time(t)` scrubs cleanly at any frame!
    - Use **large, bold, ultra-legible Arabic typography** (`headline` 56px–92px, `subline`/`callout` 30px–44px, `bullets` 24px–32px) with crisp contrast against backgrounds.
+   - Keep the complete HTML+CSS+SVG+GSAP crisp, clean, and well-structured (~320–620 lines total) so every scene is complete and never truncated.
 
 Output ONLY the complete ```html ... ``` code block now."""
 

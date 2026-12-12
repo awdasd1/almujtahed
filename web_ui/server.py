@@ -9963,37 +9963,89 @@ def _openrouter_chat_multimodal(
     system: str,
     user_text: str,
     image_blocks: Optional[List[Dict[str, Any]]] = None,
-    timeout: int = 240,
-    max_tokens: int = 16000,
-    temperature: float = 0.35,
+    timeout: int = 180,
+    max_tokens: int = 12000,
+    temperature: float = 0.3,
+    reasoning_level: Optional[str] = "low",
 ) -> str:
-    """استدعاء OpenRouter للنص أو النص مع صور مرجعية (Reference) لتنفيذ كود الموشن الاحترافي."""
+    """استدعاء OpenRouter بالبث المباشر (SSE Streaming) مع دعم الصور المرجعية وتحديد مستوى التفكير لمنع انقطاع الاتصالات الطويلة."""
     if image_blocks:
         user_content: Any = [{"type": "text", "text": user_text}] + list(image_blocks)
     else:
         user_content = user_text
-    payload = {
-        "model": normalize_model_id(model),
+    norm_model = normalize_model_id(model)
+    payload: Dict[str, Any] = {
+        "model": norm_model,
         "temperature": temperature,
         "max_tokens": max_tokens,
+        "stream": True,
         "messages": [
             {"role": "system", "content": system},
             {"role": "user", "content": user_content},
         ],
     }
+    if reasoning_level:
+        attach_reasoning(payload, norm_model, reasoning_level)
     http_req = urllib.request.Request(
         "https://openrouter.ai/api/v1/chat/completions",
         headers={
             "Authorization": f"Bearer {key}",
             "Content-Type": "application/json",
+            "Accept": "text/event-stream",
             "HTTP-Referer": "http://localhost:8085",
             "X-Title": "Almoghni Motion Director Studio",
         },
         data=json.dumps(payload).encode("utf-8"),
     )
+    chunks: List[str] = []
+    stream_err = ""
     with urllib.request.urlopen(http_req, timeout=timeout) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        ctype = str(resp.headers.get("Content-Type") or "").lower()
+        if "application/json" in ctype and "event-stream" not in ctype:
+            data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            if isinstance(data, dict) and data.get("error"):
+                raise RuntimeError(f"OpenRouter error: {data.get('error')}")
+            return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+        for raw_line in resp:
+            line = raw_line.decode("utf-8", errors="replace").strip()
+            if not line or line.startswith(":"):
+                continue
+            if line.startswith("data:"):
+                body = line[5:].strip()
+                if body == "[DONE]":
+                    break
+                try:
+                    evt = json.loads(body)
+                except Exception:
+                    continue
+                if isinstance(evt, dict) and evt.get("error"):
+                    stream_err = str(evt.get("error"))
+                    break
+                ch = ((evt.get("choices") or [{}])[0]) if isinstance(evt, dict) else {}
+                delta = ch.get("delta") if isinstance(ch, dict) else None
+                if isinstance(delta, dict) and delta.get("content"):
+                    chunks.append(str(delta["content"]))
+                elif isinstance(ch, dict) and isinstance(ch.get("message"), dict) and ch["message"].get("content"):
+                    chunks.append(str(ch["message"]["content"]))
+            elif line.startswith("{"):
+                # بعض المزودين يرجعون JSON خطأ مباشرًا بلا بادئة data:
+                try:
+                    evt = json.loads(line)
+                    if isinstance(evt, dict) and evt.get("error"):
+                        stream_err = str(evt.get("error"))
+                        break
+                    ch = ((evt.get("choices") or [{}])[0]) if isinstance(evt, dict) else {}
+                    msg = ch.get("message") if isinstance(ch, dict) else None
+                    if isinstance(msg, dict) and msg.get("content"):
+                        chunks.append(str(msg["content"]))
+                except Exception:
+                    pass
+    out = "".join(chunks).strip()
+    if stream_err and not out:
+        raise RuntimeError(f"OpenRouter stream error: {stream_err}")
+    if not out:
+        raise RuntimeError(f"النموذج ({norm_model}) أعاد محتوى فارغًا")
+    return out
 
 
 def _pcm16_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
@@ -11003,24 +11055,30 @@ async def _run_ai_director_motion_pipeline(
     used_coder_model = ""
     raw_code_reply = ""
     for cm in coder_candidates:
+        t_c0 = time.time()
         try:
-            print(f"🎬 [Motion Director 5/5] التنفيذ الكامل عبر {cm} (بلا عينة 20%)…", flush=True)
-            raw_code_reply = await asyncio.to_thread(
+            print(f"🎬 [Motion Director 5/5] التنفيذ الكامل عبر {cm} (بث مباشر · بلا عينة 20%)…", flush=True)
+            cand_reply = await asyncio.to_thread(
                 _openrouter_chat_multimodal,
                 key,
                 cm,
                 coder_system,
                 master_prompt,
                 ref_image_blocks if ref_image_blocks else None,
-                240,
-                16000,
-                0.35,
+                180,
+                12000,
+                0.3,
+                "low",
             )
-            if raw_code_reply and ("<section" in raw_code_reply.lower() or "gsap" in raw_code_reply.lower()):
+            dt_c = time.time() - t_c0
+            print(f"✅ [Motion Director 5/5] استلمت {len(cand_reply)} حرفًا من {cm} في {dt_c:.1f}ث", flush=True)
+            if cand_reply and ("<section" in cand_reply.lower() or "gsap" in cand_reply.lower()):
+                raw_code_reply = cand_reply
                 used_coder_model = cm
                 break
+            print(f"⚠️ [Motion Director 5/5] رد {cm} غير مكتمل ({len(cand_reply)} حرفًا) — تجربة النموذج التالي…", flush=True)
         except Exception as exc:
-            print(f"⚠️ [Motion Director 5/5] تعذر {cm}: {exc}", flush=True)
+            print(f"⚠️ [Motion Director 5/5] تعذر {cm} بعد {time.time() - t_c0:.1f}ث: {exc}", flush=True)
             continue
 
     director_mode = "ai_director"
