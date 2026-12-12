@@ -1493,6 +1493,17 @@ def serialize_skill_md(sima: Dict[str, Any]) -> str:
             lines.append(f'background_image_prompt: "{bg["background_image_prompt"].replace(chr(34), chr(39))}"')
         if bg["background_aspect"] and bg["background_aspect"] != "auto":
             lines.append(f'background_aspect: "{bg["background_aspect"]}"')
+    derived = sima.get("derived_from") if isinstance(sima.get("derived_from"), dict) else None
+    if derived:
+        orig_name = str(derived.get("original_name") or derived.get("name") or "").replace(chr(34), chr(39)).strip()
+        orig_author = str(derived.get("original_author") or derived.get("author") or "").replace(chr(34), chr(39)).strip()
+        orig_url = str(derived.get("original_source_url") or derived.get("source_url") or "").replace(chr(34), chr(39)).strip()
+        if orig_name:
+            lines.append(f'derived_from: "{orig_name}"')
+        if orig_author:
+            lines.append(f'original_author: "{orig_author}"')
+        if orig_url:
+            lines.append(f'original_source_url: "{orig_url}"')
     lines.extend([
         "---",
         "",

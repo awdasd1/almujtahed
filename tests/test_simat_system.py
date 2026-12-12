@@ -1052,8 +1052,104 @@ tags: [عروض, شعر, HTML]
             "submitGithubPublish",
             "setGhPublishVisibility",
             "/api/github/publish",
+            "_ghUpdateAttributionNotice",
         ):
             self.assertIn(needle, gh_js)
+
+    def test_sima_github_rights_policy_and_automatic_attribution(self):
+        import json
+        import github_service
+        # 1) سمة من إنشاء المستخدم: يُسمح بالرفع دون إسناد إجباري
+        user_sima = {
+            "id": "my-custom-sima",
+            "name": "سمتي العلمية",
+            "category": "custom",
+            "builtin": False,
+            "source_url": "",
+            "instructions": "أخرج المبحث في بطاقات علمية مرتبة.",
+        }
+        r_user = github_service.assess_sima_publish_rights(user_sima)
+        self.assertTrue(r_user["can_publish"])
+        self.assertEqual(r_user["status"], "user_original")
+        self.assertFalse(r_user["requires_attribution"])
+
+        # 2) سمة مستوردة من GitHub/الويب كما هي: يُمنع رفعها ويُحفظ رابط الأصل للمشاركة
+        imported_sima = {
+            "id": "ext-sima",
+            "name": "سمة مستوردة",
+            "category": "imported",
+            "builtin": False,
+            "author": "original_dev",
+            "source_url": "https://github.com/original_dev/skills/tree/main/skills/ext",
+            "instructions": "تعليمات أصلية من المؤلف.",
+        }
+        r_imp = github_service.assess_sima_publish_rights(imported_sima)
+        self.assertFalse(r_imp["can_publish"])
+        self.assertEqual(r_imp["status"], "imported_original")
+        self.assertEqual(r_imp["share_source_url"], imported_sima["source_url"])
+
+        # 3) سمة أساسية مدمجة في المغني: يُمنع رفعها كما هي
+        builtin_sima = {
+            "id": "scholarly-interactive-html",
+            "name": "سمة المغني الأساسية",
+            "category": "interactive_html",
+            "builtin": True,
+            "instructions": "تعليمات المغني الأساسية.",
+        }
+        r_built = github_service.assess_sima_publish_rights(builtin_sima)
+        self.assertFalse(r_built["can_publish"])
+        self.assertEqual(r_built["status"], "builtin_original")
+
+        # 4) نسخة مشتقّة (Fork) بدون تعديل فعلي: تُمنع حتى يُطوّرها المستخدم
+        fp = github_service.compute_sima_content_fingerprint(imported_sima)
+        derived_unmodified = {
+            "id": "ext-sima-fork",
+            "name": "سمة مستوردة (نسخة مطوَّرة)",
+            "category": "custom",
+            "builtin": False,
+            "instructions": imported_sima["instructions"],
+            "derived_from": {
+                "original_name": imported_sima["name"],
+                "original_author": imported_sima["author"],
+                "original_source_url": imported_sima["source_url"],
+                "origin_kind": "imported",
+                "origin_id": imported_sima["id"],
+                "origin_fingerprint": fp,
+            },
+        }
+        r_unmod = github_service.assess_sima_publish_rights(derived_unmodified)
+        self.assertFalse(r_unmod["can_publish"])
+        self.assertEqual(r_unmod["status"], "derived_unmodified")
+
+        # 5) نسخة مشتقّة بعد تطوير وتعديل حقيقي: تُرفع مع إسناد آلي إلزامي في SKILL.md وREADME.md وsima.json
+        derived_modified = {
+            **derived_unmodified,
+            "instructions": imported_sima["instructions"] + "\nأضف جدول مقارنة بين المذاهب الأربعة وتفريعًا تحليليًا.",
+        }
+        r_mod = github_service.assess_sima_publish_rights(derived_modified)
+        self.assertTrue(r_mod["can_publish"])
+        self.assertEqual(r_mod["status"], "user_derived")
+        self.assertTrue(r_mod["requires_attribution"])
+
+        skill_md = simat_engine.serialize_skill_md(derived_modified)
+        self.assertIn('derived_from: "سمة مستوردة"', skill_md)
+        self.assertIn('original_author: "original_dev"', skill_md)
+        self.assertIn(imported_sima["source_url"], skill_md)
+
+        bundle = dict(github_service.build_sima_publish_files(derived_modified, skill_md))
+        readme_text = next(v for k, v in bundle.items() if k.endswith("README.md")).decode("utf-8")
+        sima_json_obj = json.loads(next(v for k, v in bundle.items() if k.endswith("sima.json")).decode("utf-8"))
+        self.assertIn("حفظ الحقوق والإسناد للأصل", readme_text)
+        self.assertIn("original_dev", readme_text)
+        self.assertIn(imported_sima["source_url"], readme_text)
+        self.assertTrue(sima_json_obj["attribution"]["derived"])
+        self.assertEqual(sima_json_obj["attribution"]["original_author"], "original_dev")
+        self.assertEqual(sima_json_obj["attribution"]["original_source_url"], imported_sima["source_url"])
+
+        # 6) التحقق من أزرار «رابط الأصل» و«تطوير نسخة» في simat.js
+        simat_js = (WEB_UI / "static" / "js" / "simat.js").read_text(encoding="utf-8")
+        for needle in ("_simaPublishRights", "shareSimaOriginalSource", "forkSimaForDevelopment", "رابط الأصل", "تطوير نسخة"):
+            self.assertIn(needle, simat_js)
 
 
 if __name__ == "__main__":

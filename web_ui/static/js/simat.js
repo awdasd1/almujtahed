@@ -14,6 +14,8 @@ const simatState = {
   filter: 'all',
   activeChatIds: [],
   editingId: null,
+  forkFromId: null,
+  editingDerivedFrom: null,
   playgroundSimaId: null,
   applyChatMsgIdx: null,
   githubDraft: null,
@@ -388,6 +390,122 @@ function filterSimat(cat, btn) {
 }
 window.filterSimat = filterSimat;
 
+function _simaPublishRights(s) {
+  if (s && s.publish_rights && typeof s.publish_rights === 'object') {
+    return s.publish_rights;
+  }
+  const item = s || {};
+  if (item.builtin) {
+    return {
+      can_publish: false,
+      status: 'builtin_original',
+      requires_attribution: false,
+      share_source_url: '',
+      attribution: null,
+      reason: 'هذه سمة أساسية مدمجة في تطبيق المغني ولا تُرفع كما هي؛ يمكنك الضغط على «تطوير نسخة» وتعديلها ثم نشرها مع إسناد آلي للأصل.',
+    };
+  }
+  if (item.derived_from && typeof item.derived_from === 'object') {
+    return {
+      can_publish: true,
+      status: 'user_derived',
+      requires_attribution: true,
+      share_source_url: item.derived_from.original_source_url || '',
+      attribution: item.derived_from,
+      reason: '',
+    };
+  }
+  const cat = String(item.category || '').toLowerCase();
+  const src = String(item.source_url || '').trim();
+  if (cat === 'imported' || src) {
+    return {
+      can_publish: false,
+      status: 'imported_original',
+      requires_attribution: false,
+      share_source_url: src,
+      attribution: null,
+      reason: 'حفظًا لحقوق المؤلف الأصلي، لا يمكن إعادة رفع سمة مستوردة كما هي؛ يمكنك مشاركة رابط المصدر الأصلي أو تطوير نسخة مشتقّة منها بإسناد آلي.',
+    };
+  }
+  return {
+    can_publish: true,
+    status: 'user_original',
+    requires_attribution: false,
+    share_source_url: '',
+    attribution: null,
+    reason: '',
+  };
+}
+window._simaPublishRights = _simaPublishRights;
+
+async function shareSimaOriginalSource(id) {
+  const s = simatState.items.find(x => x.id === id);
+  const url = (s?.source_url || s?.publish_rights?.share_source_url || '').trim();
+  if (!url) {
+    _simaToast('لا يوجد رابط مصدر خارجي محفوظ لهذه السمة');
+    return;
+  }
+  try {
+    await navigator.clipboard.writeText(url);
+    _simaToast('🔗 تم نسخ رابط المصدر الأصلي للمشاركة وحفظ حق المؤلف!');
+  } catch (e) {
+    window.open(url, '_blank', 'noopener,noreferrer');
+  }
+}
+window.shareSimaOriginalSource = shareSimaOriginalSource;
+
+function forkSimaForDevelopment(id) {
+  const s = simatState.items.find(x => x.id === id);
+  if (!s) return;
+  const baseDerived = (s.derived_from && typeof s.derived_from === 'object')
+    ? s.derived_from
+    : {
+        original_name: s.name || s.id,
+        original_author: s.author || (s.builtin ? 'المغني' : 'المؤلف الأصلي'),
+        original_source_url: s.source_url || '',
+        origin_kind: s.builtin ? 'builtin' : (s.source_url || String(s.category || '').toLowerCase() === 'imported' ? 'imported' : 'custom'),
+        origin_id: s.id,
+      };
+  const prefill = {
+    ...s,
+    id: undefined,
+    slug: undefined,
+    builtin: false,
+    category: (String(s.category || '').toLowerCase() === 'imported') ? 'custom' : (s.category || 'custom'),
+    name: `${s.name || 'سمة'} (نسخة مطوَّرة)`,
+    source_url: '',
+    derived_from: baseDerived,
+    fork_from_id: s.id,
+  };
+  openSimaEditorModal(null, prefill);
+  _simaToast('🔀 تم فتح نسخة مطوَّرة للتعديل — عدّل التعليمات أو القالب واحفظها ليُتاح نشرها بإسناد آلي للأصل');
+}
+window.forkSimaForDevelopment = forkSimaForDevelopment;
+
+function _renderSimaCardGithubActions(s) {
+  const r = _simaPublishRights(s);
+  const sid = _simaEsc(s.id);
+  if (r.can_publish) {
+    const title = r.requires_attribution
+      ? 'رفع نسختك المطوَّرة إلى GitHub (مع إسناد آلي إلزامي للمؤلف الأصلي)'
+      : 'رفع السمة إلى حسابك في GitHub (عام أو خاص)';
+    return `<button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishSimaToGithub('${sid}')" title="${_simaEsc(title)}"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> GitHub</button>`;
+  }
+  if (r.status === 'imported_original') {
+    const shareBtn = r.share_source_url
+      ? `<button type="button" class="btn-secondary-action sima-btn-sm" onclick="shareSimaOriginalSource('${sid}')" title="مشاركة ونسخ رابط المصدر الأصلي حفظًا لحق مؤلفها">🔗 رابط الأصل</button>`
+      : '';
+    return `${shareBtn}<button type="button" class="btn-secondary-action sima-btn-sm" onclick="forkSimaForDevelopment('${sid}')" title="إنشاء نسخة مشتقّة للتطوير والتعديل ثم نشرها بإسناد آلي للمؤلف الأصلي">🔀 تطوير نسخة</button>`;
+  }
+  if (r.status === 'builtin_original') {
+    return `<button type="button" class="btn-secondary-action sima-btn-sm" onclick="forkSimaForDevelopment('${sid}')" title="السمات المدمجة لا تُرفع كما هي — أنشئ نسخة مطوَّرة وعدّلها لنشرها بإسناد آلي">🔀 تطوير نسخة</button>`;
+  }
+  if (r.status === 'derived_unmodified') {
+    return `<button type="button" class="btn-secondary-action sima-btn-sm" onclick="openSimaEditorModal('${sid}')" title="${_simaEsc(r.reason)}" style="opacity:0.78;">⚖️ عدّل للنشر</button>`;
+  }
+  return '';
+}
+
 function renderSimatGrid() {
   const grid = document.getElementById('simatCardsGrid');
   if (!grid) return;
@@ -422,6 +540,14 @@ function renderSimatGrid() {
     const isEnabled = s.enabled !== false;
     const tagsHtml = (s.tags || []).slice(0, 4).map(t => `<span class="sima-tag">#${_simaEsc(t)}</span>`).join('');
     const modeBadge = _simaModeBadgeHtml(s.output_mode);
+    const rights = _simaPublishRights(s);
+    const originPill = s.builtin
+      ? '<span class="sima-builtin-pill">أساسية</span>'
+      : (rights.status === 'imported_original'
+          ? '<span class="sima-imported-pill" title="سمة مستوردة محفوظة الحقوق للمؤلف الأصلي">📥 مستوردة</span>'
+          : (s.derived_from
+              ? `<span class="sima-derived-pill" title="نسخة مطوَّرة عن: ${_simaEsc(s.derived_from.original_name || '')} (${_simaEsc(s.derived_from.original_author || '')})">🔀 مطوَّرة</span>`
+              : '<span class="sima-custom-pill">من إنشائك</span>'));
     return `
       <div class="sima-card ${isEnabled ? '' : 'is-disabled'}" data-sima-id="${_simaEsc(s.id)}">
         <div class="sima-card-head">
@@ -432,7 +558,7 @@ function renderSimatGrid() {
               <div class="sima-card-meta">
                 ${modeBadge}
                 <span class="sima-cat-pill">${_simaEsc(_simaCatLabel(s.category))}</span>
-                ${s.builtin ? '<span class="sima-builtin-pill">أساسية</span>' : '<span class="sima-custom-pill">مخصّصة</span>'}
+                ${originPill}
               </div>
             </div>
           </div>
@@ -448,7 +574,7 @@ function renderSimatGrid() {
           <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="openSimaPlayground('${_simaEsc(s.id)}')" title="تجربة تطبيق السمة بالذكاء الاصطناعي على نص تختاره">▶ تجربة على نصي</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openSimaEditorModal('${_simaEsc(s.id)}')" title="تعديل تعليمات SKILL.md والقالب">✏️ تعديل</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="exportSimaSkillMd('${_simaEsc(s.id)}')" title="تصدير بصيغة SKILL.md المعيارية">📤 SKILL.md</button>
-          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishSimaToGithub('${_simaEsc(s.id)}')" title="رفع السمة إلى حسابك في GitHub (عام أو خاص)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> GitHub</button>
+          ${_renderSimaCardGithubActions(s)}
           <button type="button" class="btn-secondary-action sima-btn-sm ${s.builtin ? '' : 'is-danger'}" onclick="deleteOrResetSima('${_simaEsc(s.id)}', ${!!s.builtin})" title="${s.builtin ? 'استعادة السمة الأصلية' : 'حذف السمة'}">${s.builtin ? '↺ استعادة' : '🗑️'}</button>
         </div>
       </div>
@@ -522,7 +648,8 @@ function _simaToggleModal(id, show) {
 // =============================================================================
 function _readSimaEditorDraft() {
   const bg = _readSimaBgConfig('ed');
-  return {
+  const existing = simatState.editingId ? simatState.items.find(x => x.id === simatState.editingId) : null;
+  const draft = {
     id: simatState.editingId || undefined,
     name: document.getElementById('simaEdName')?.value.trim() || '',
     icon: document.getElementById('simaEdIcon')?.value.trim() || '✨',
@@ -541,6 +668,10 @@ function _readSimaEditorDraft() {
     background_aspect: bg.background_aspect,
     enabled: true,
   };
+  if (existing?.builtin) draft.builtin = true;
+  if (simatState.forkFromId) draft.fork_from_id = simatState.forkFromId;
+  if (simatState.editingDerivedFrom) draft.derived_from = simatState.editingDerivedFrom;
+  return draft;
 }
 
 function _fillSimaEditorFields(s = {}) {
@@ -563,8 +694,37 @@ function openSimaEditorModal(simaId = null, prefill = null) {
   if (!modal) return;
   simatState.editingId = simaId;
   const s = prefill || (simaId ? simatState.items.find(x => x.id === simaId) : null) || {};
-  document.getElementById('simaEditorTitle').textContent = simaId ? `✏️ تعديل السمة: ${s.name || ''}` : '✨ إنشاء سمة جديدة (SKILL.md)';
+  simatState.forkFromId = prefill?.fork_from_id || null;
+  simatState.editingDerivedFrom = (s.derived_from && typeof s.derived_from === 'object') ? s.derived_from : null;
+  document.getElementById('simaEditorTitle').textContent = simaId
+    ? `✏️ تعديل السمة: ${s.name || ''}`
+    : (simatState.forkFromId ? `🔀 تطوير نسخة مشتقّة: ${s.derived_from?.original_name || ''}` : '✨ إنشاء سمة جديدة (SKILL.md)');
   _fillSimaEditorFields(s);
+
+  const rightsBanner = document.getElementById('simaEdRightsBanner');
+  const ghBtn = document.getElementById('simaEdGithubBtn');
+  const rights = _simaPublishRights(s);
+  if (rightsBanner) {
+    if (simatState.editingDerivedFrom) {
+      const d = simatState.editingDerivedFrom;
+      rightsBanner.hidden = false;
+      rightsBanner.innerHTML = `⚖️ <strong>نسخة مطوَّرة محفوظة الإسناد:</strong> مبنية على «${_simaEsc(d.original_name || '')}» للمؤلف <strong>${_simaEsc(d.original_author || '')}</strong>${d.original_source_url ? ` (<a href="${_simaEsc(d.original_source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-clay);text-decoration:underline;">رابط الأصل ↗</a>)` : ''}. عند الرفع إلى GitHub سيُدرج الإسناد آليًا في <code>SKILL.md</code> و<code>README.md</code> و<code>sima.json</code>.`;
+    } else if (!rights.can_publish && (simaId || s.source_url || s.builtin)) {
+      rightsBanner.hidden = false;
+      rightsBanner.innerHTML = `⚖️ <strong>حفظ حقوق المؤلف:</strong> ${_simaEsc(rights.reason)}`;
+    } else {
+      rightsBanner.hidden = true;
+      rightsBanner.innerHTML = '';
+    }
+  }
+  if (ghBtn) {
+    const blockedOriginal = !rights.can_publish && !simatState.forkFromId && (!!simaId || !!s.source_url || !!s.builtin);
+    ghBtn.disabled = blockedOriginal;
+    ghBtn.style.opacity = blockedOriginal ? '0.5' : '1';
+    ghBtn.title = blockedOriginal
+      ? rights.reason
+      : (simatState.editingDerivedFrom ? 'رفع النسخة المطوَّرة إلى GitHub مع إسناد آلي للأصل' : 'رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)');
+  }
   _simaPopulateModelSelect('simaEdAiModelSelect');
   const promptEl = document.getElementById('simaEdAiPrompt');
   if (promptEl) promptEl.value = '';
@@ -889,6 +1049,11 @@ window.publishArchitectDraftToGithub = publishArchitectDraftToGithub;
 
 function publishEditorDraftToGithub() {
   const draft = _readSimaEditorDraft();
+  const rights = _simaPublishRights(draft);
+  if (!rights.can_publish) {
+    _simaToast('⚖️ ' + (rights.reason || 'لا يمكن رفع هذه السمة كما هي حفظًا للحقوق'));
+    return;
+  }
   if (typeof publishDraftSimaToGithub === 'function') {
     publishDraftSimaToGithub(draft);
   }

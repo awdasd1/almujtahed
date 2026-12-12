@@ -43306,15 +43306,22 @@ def _save_owner_simat(owner_id: str, items: List[Dict[str, Any]]) -> None:
 
 @app.get("/api/simat")
 async def list_simat_endpoint(request: Request):
-    """جلب كافة السمات (المدمجة + المخصصة + المستوردة من GitHub) للحساب النشط."""
+    """جلب كافة السمات (المدمجة + المخصصة + المستوردة من GitHub) للحساب النشط مع حالة حقوق النشر."""
+    import github_service
     owner_id = current_owner_id(request)
     items = _load_owner_simat(owner_id)
-    return {"simat": items, "count": len(items)}
+    enriched = []
+    for item in items:
+        rec = dict(item)
+        rec["publish_rights"] = github_service.assess_sima_publish_rights(rec)
+        enriched.append(rec)
+    return {"simat": enriched, "count": len(enriched)}
 
 
 @app.post("/api/simat")
 async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
-    """إنشاء سمة جديدة أو تحديث سمة قائمة (مع فحص أمني تلقائي)."""
+    """إنشاء سمة جديدة أو تحديث سمة قائمة (مع فحص أمني تلقائي وحفظ حقوق الأصل للنسخ المشتقّة)."""
+    import github_service
     import simat_engine
     owner_id = current_owner_id(request)
     data = dict(payload or {})
@@ -43347,12 +43354,57 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
     if out_mode not in simat_engine._VALID_SIMA_MODES:
         out_mode = "interactive_html"
     bg_norm = simat_engine.normalize_sima_background(data)
+
+    # تحديد بيانات الأصل وحفظ الحقوق (النسخ المشتقّة أو حماية مصدر السمات المستوردة)
+    fork_from_id = str(data.get("fork_from_id") or "").strip()
+    derived_meta = None
+    if existing_idx is not None and isinstance(items[existing_idx].get("derived_from"), dict):
+        # لا يُسمح بمحو الإسناد الأصلي عن سمة مشتقّة عند تعديلها
+        derived_meta = github_service.normalize_sima_derived_from(items[existing_idx].get("derived_from"))
+    elif fork_from_id:
+        src_item = next((x for x in items if str(x.get("id")) == fork_from_id), None)
+        if src_item:
+            if isinstance(src_item.get("derived_from"), dict):
+                base_d = github_service.normalize_sima_derived_from(src_item.get("derived_from")) or {}
+                derived_meta = github_service.normalize_sima_derived_from({
+                    **base_d,
+                    "origin_fingerprint": github_service.compute_sima_content_fingerprint(src_item),
+                })
+            else:
+                src_kind = "builtin" if src_item.get("builtin") else ("imported" if (src_item.get("source_url") or str(src_item.get("category") or "").lower() == "imported") else "custom")
+                derived_meta = github_service.normalize_sima_derived_from({
+                    "original_name": src_item.get("name") or src_item.get("id"),
+                    "original_author": src_item.get("author") or ("المغني" if src_kind == "builtin" else "المؤلف الأصلي"),
+                    "original_source_url": src_item.get("source_url") or "",
+                    "origin_kind": src_kind,
+                    "origin_id": src_item.get("id") or "",
+                    "origin_fingerprint": github_service.compute_sima_content_fingerprint(src_item),
+                })
+    elif isinstance(data.get("derived_from"), dict):
+        derived_meta = github_service.normalize_sima_derived_from(data.get("derived_from"))
+
+    saved_category = str(data.get("category") or "custom").strip() or "custom"
+    saved_source_url = str(data.get("source_url") or "").strip()
+    if existing_idx is not None and not derived_meta:
+        old_item = items[existing_idx]
+        old_src = str(old_item.get("source_url") or "").strip()
+        old_cat = str(old_item.get("category") or "").strip().lower()
+        # حفظ حقوق السمة المستوردة عند تعديلها الموضعي: لا يمكن محو source_url أو صفة imported
+        if old_src and not saved_source_url:
+            saved_source_url = old_src
+        if old_cat == "imported" and not old_item.get("builtin"):
+            saved_category = "imported"
+    if derived_meta:
+        if saved_category == "imported":
+            saved_category = "custom"
+        saved_source_url = ""
+
     entry = {
         "id": raw_id,
         "slug": str(data.get("slug") or raw_id),
         "name": name[:120],
         "icon": str(data.get("icon") or "✨")[:6],
-        "category": str(data.get("category") or "custom").strip() or "custom",
+        "category": saved_category,
         "description": str(data.get("description") or "").strip()[:400],
         "output_mode": out_mode,
         "background_mode": bg_norm["background_mode"],
@@ -43365,11 +43417,13 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
         "version": str(data.get("version") or "1.0.0"),
         "author": str(data.get("author") or "المستخدم"),
         "tags": tags,
-        "source_url": str(data.get("source_url") or ""),
+        "source_url": saved_source_url,
         "instructions": instructions,
         "template_html": template_html or (items[existing_idx].get("template_html", "") if existing_idx is not None else ""),
         "updated_at": datetime.now().isoformat(timespec="seconds"),
     }
+    if derived_meta:
+        entry["derived_from"] = derived_meta
     if existing_idx is not None:
         old_item = items[existing_idx]
         if data.get("demo_sample"):
@@ -43388,7 +43442,9 @@ async def save_sima_endpoint(request: Request, payload: Any = Body(...)):
             entry["demo_subtitle"] = str(data.get("demo_subtitle") or entry["description"]).strip()[:240]
         items.append(entry)
     _save_owner_simat(owner_id, items)
-    return {"ok": True, "sima": entry, "safety": safety}
+    entry_out = dict(entry)
+    entry_out["publish_rights"] = github_service.assess_sima_publish_rights(entry_out)
+    return {"ok": True, "sima": entry_out, "safety": safety}
 
 
 @app.post("/api/simat/{sima_id}/toggle")
@@ -45124,14 +45180,41 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
     summary = str(data.get("description") or "").strip()[:600]
     files: List[Tuple[str, bytes]] = []
 
+    sima_attribution = None
     if kind == "sima":
-        sima_obj = data.get("sima") if isinstance(data.get("sima"), dict) else None
-        sima_id = str(data.get("sima_id") or "").strip()
-        if not sima_obj and sima_id:
-            items = _load_owner_simat(owner_id)
-            sima_obj = next((x for x in items if str(x.get("id")) == sima_id), None)
+        items = _load_owner_simat(owner_id)
+        sima_obj = dict(data.get("sima")) if isinstance(data.get("sima"), dict) else None
+        sima_id = str(data.get("sima_id") or (sima_obj.get("id") if sima_obj else "") or "").strip()
+        stored_match = next((x for x in items if str(x.get("id")) == sima_id), None) if sima_id else None
+        if not sima_obj and stored_match:
+            sima_obj = dict(stored_match)
+        elif sima_obj and stored_match:
+            # فرض مصدر السمة الحقيقي من السجل المحفوظ لمنع تجاوز حقوق الملكية عبر تعديل الحمولة
+            if stored_match.get("builtin"):
+                sima_obj["builtin"] = True
+            if stored_match.get("derived_from"):
+                sima_obj["derived_from"] = stored_match["derived_from"]
+            elif stored_match.get("source_url") or str(stored_match.get("category") or "").lower() == "imported":
+                sima_obj["source_url"] = stored_match.get("source_url") or sima_obj.get("source_url") or ""
+                sima_obj["category"] = "imported"
+        if sima_obj and sima_obj.get("fork_from_id") and not sima_obj.get("derived_from"):
+            src_fork = next((x for x in items if str(x.get("id")) == str(sima_obj.get("fork_from_id"))), None)
+            if src_fork:
+                src_kind = "builtin" if src_fork.get("builtin") else ("imported" if (src_fork.get("source_url") or str(src_fork.get("category") or "").lower() == "imported") else "custom")
+                sima_obj["derived_from"] = github_service.normalize_sima_derived_from({
+                    "original_name": src_fork.get("name") or src_fork.get("id"),
+                    "original_author": src_fork.get("author") or ("المغني" if src_kind == "builtin" else "المؤلف الأصلي"),
+                    "original_source_url": src_fork.get("source_url") or "",
+                    "origin_kind": src_kind,
+                    "origin_id": src_fork.get("id") or "",
+                    "origin_fingerprint": github_service.compute_sima_content_fingerprint(src_fork),
+                })
         if not sima_obj:
             raise HTTPException(status_code=404, detail="لم يُعثر على السمة المطلوبة للرفع.")
+        rights = github_service.assess_sima_publish_rights(sima_obj)
+        if not rights["can_publish"]:
+            raise HTTPException(status_code=403, detail=rights["reason"])
+        sima_attribution = rights.get("attribution")
         skill_md = simat_engine.serialize_skill_md(sima_obj)
         files = github_service.build_sima_publish_files(sima_obj, skill_md, folder_prefix=custom_path)
         if not commit_message:
@@ -45240,6 +45323,8 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
     prefs["default_repo"] = result["repo"]
     prefs["default_private"] = bool(result["private"])
     _save_github_prefs(owner_id, prefs)
+    if sima_attribution:
+        result["attribution"] = sima_attribution
     return result
 
 @app.post("/api/tools/fetch-repo")

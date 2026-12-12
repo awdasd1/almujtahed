@@ -356,6 +356,46 @@ function setGhPublishVisibility(isPrivate) {
 }
 window.setGhPublishVisibility = setGhPublishVisibility;
 
+function _ghSimaEligible(s) {
+  if (typeof _simaPublishRights === 'function') {
+    return _simaPublishRights(s);
+  }
+  if (!s) return { can_publish: false, reason: 'السمة غير موجودة' };
+  if (s.builtin) return { can_publish: false, status: 'builtin_original', reason: 'السمات الأساسية المدمجة لا تُرفع كما هي؛ طوّر نسخة مشتقّة أولًا.' };
+  if (s.derived_from) return { can_publish: true, status: 'user_derived', requires_attribution: true, attribution: s.derived_from, reason: '' };
+  if (String(s.category || '').toLowerCase() === 'imported' || String(s.source_url || '').trim()) {
+    return { can_publish: false, status: 'imported_original', reason: 'حفظًا لحقوق المؤلف الأصلي، لا تُعاد مشاركة سمة مستوردة كما هي.' };
+  }
+  return { can_publish: true, status: 'user_original', requires_attribution: false, reason: '' };
+}
+
+function _ghUpdateAttributionNotice() {
+  const banner = document.getElementById('ghPubAttributionBanner');
+  if (!banner) return;
+  if (githubState.publishKind !== 'sima') {
+    banner.hidden = true;
+    banner.innerHTML = '';
+    return;
+  }
+  let target = githubState.publishSimaDraft;
+  if (!target) {
+    const sel = document.getElementById('ghPubSimaSelect');
+    const id = sel?.value || '';
+    target = (typeof simatState !== 'undefined' && Array.isArray(simatState.items))
+      ? simatState.items.find(s => s.id === id)
+      : null;
+  }
+  const derived = target?.derived_from || target?.publish_rights?.attribution;
+  if (derived && typeof derived === 'object') {
+    banner.hidden = false;
+    banner.innerHTML = `⚖️ <strong>إسناد آلي إلزامي لحفظ الحقوق:</strong> ستُوثَّق هذه النسخة المطوَّرة بالإشارة إلى الأصل «${_ghEsc(derived.original_name || '')}» للمؤلف <strong>${_ghEsc(derived.original_author || '')}</strong>${derived.original_source_url ? ` (<a href="${_ghEsc(derived.original_source_url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent-clay);text-decoration:underline;">المصدر الأصلي ↗</a>)` : ''} داخل <code>SKILL.md</code> و<code>README.md</code> و<code>sima.json</code>.`;
+  } else {
+    banner.hidden = true;
+    banner.innerHTML = '';
+  }
+}
+window._ghUpdateAttributionNotice = _ghUpdateAttributionNotice;
+
 async function _ghPopulateSimaSelect(selectedId = '') {
   const sel = document.getElementById('ghPubSimaSelect');
   if (!sel) return;
@@ -365,13 +405,19 @@ async function _ghPopulateSimaSelect(selectedId = '') {
   if (!items.length && typeof loadSimatList === 'function') {
     try { items = await loadSimatList(); } catch (e) {}
   }
-  if (!items.length) {
-    sel.innerHTML = '<option value="">لا توجد سمات محفوظة بعد</option>';
+  const eligible = items.filter(s => _ghSimaEligible(s).can_publish);
+  if (!eligible.length) {
+    sel.innerHTML = '<option value="">لا توجد سمات من إنشائك أو مطوَّرة بعد — أنشئ سمة أو اضغط «تطوير نسخة»</option>';
+    _ghUpdateAttributionNotice();
     return;
   }
-  sel.innerHTML = items.map(s => `<option value="${_ghEsc(s.id)}">${_ghEsc(s.icon || '✨')} ${_ghEsc(s.name)}</option>`).join('');
-  if (selectedId && items.some(s => s.id === selectedId)) sel.value = selectedId;
+  sel.innerHTML = eligible.map(s => {
+    const tag = s.derived_from ? ' (🔀 مطوَّرة بإسناد)' : '';
+    return `<option value="${_ghEsc(s.id)}">${_ghEsc(s.icon || '✨')} ${_ghEsc(s.name)}${tag}</option>`;
+  }).join('');
+  if (selectedId && eligible.some(s => s.id === selectedId)) sel.value = selectedId;
   _ghSyncDefaultPath();
+  _ghUpdateAttributionNotice();
 }
 
 async function _ghPopulateAgentGroupSelect(selectedId = '') {
@@ -467,6 +513,7 @@ function setGhPublishKind(kind, opts = {}) {
   if (k === 'sima' && !githubState.publishSimaDraft) _ghPopulateSimaSelect(opts.simaId || '');
   if (k === 'agent_group') _ghPopulateAgentGroupSelect(opts.groupId || '');
   _ghSyncDefaultPath();
+  _ghUpdateAttributionNotice();
 }
 window.setGhPublishKind = setGhPublishKind;
 
@@ -691,12 +738,16 @@ async function submitGithubPublish() {
 
     if (resultBox) {
       resultBox.hidden = false;
+      const attrHtml = data.attribution
+        ? `<div style="font-size:12px;color:#0f6e56;margin-top:5px;">⚖️ تم توثيق الإسناد آليًا للأصل: <strong>${_ghEsc(data.attribution.original_name || '')}</strong> (${_ghEsc(data.attribution.original_author || '')})</div>`
+        : '';
       resultBox.innerHTML = `
         <div class="gh-publish-success">
           <div style="font-weight:800;color:#0f6e56;font-size:14px;">✅ تم الرفع بنجاح إلى مستودعك على GitHub!</div>
           <div style="font-size:12.5px;color:var(--text-muted);margin-top:4px;">
             المستودع: <strong dir="ltr">${_ghEsc(data.full_name)}</strong> · الخصوصية: <strong>${visLabel}</strong> · رُفع ${filesCount} ملف${data.created_repo ? ' (أُنشئ المستودع تلقائيًا ✨)' : ''}
           </div>
+          ${attrHtml}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <a href="${_ghEsc(shareUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary-gradient sima-btn-sm">فتح على GitHub ↗</a>
             <a href="${_ghEsc(data.repo_url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary-action sima-btn-sm">${GH_LOGO_SVG} المستودع كاملًا</a>
@@ -734,6 +785,16 @@ window.copyGithubShareLink = copyGithubShareLink;
 
 // اختصارات مريحة للاستدعاء من تبويب السمات وإعدادات الأنماط
 function publishSimaToGithub(simaId) {
+  const item = (typeof simatState !== 'undefined' && Array.isArray(simatState.items))
+    ? simatState.items.find(s => s.id === simaId)
+    : null;
+  if (item) {
+    const r = _ghSimaEligible(item);
+    if (!r.can_publish) {
+      _ghToast('⚖️ ' + (r.reason || 'لا يمكن رفع هذه السمة كما هي حفظًا لحقوق المؤلف الأصلي'));
+      return;
+    }
+  }
   openGithubPublishModal({ kind: 'sima', simaId });
 }
 window.publishSimaToGithub = publishSimaToGithub;
@@ -741,6 +802,11 @@ window.publishSimaToGithub = publishSimaToGithub;
 function publishDraftSimaToGithub(draft) {
   if (!draft || !draft.name || !draft.instructions) {
     _ghToast('أكمل اسم السمة وتعليماتها قبل الرفع إلى GitHub');
+    return;
+  }
+  const r = _ghSimaEligible(draft);
+  if (!r.can_publish) {
+    _ghToast('⚖️ ' + (r.reason || 'لا يمكن رفع هذه السمة كما هي حفظًا لحقوق المؤلف الأصلي'));
     return;
   }
   openGithubPublishModal({ kind: 'sima', draft, title: draft.name, description: draft.description || '' });

@@ -12,6 +12,7 @@ github_service.py — خدمة الربط والنشر المباشر مع GitHu
 from __future__ import annotations
 
 import base64
+import hashlib
 import json
 import re
 import urllib.error
@@ -355,18 +356,114 @@ def strip_secrets_from_share_obj(obj: Any) -> Any:
     return obj
 
 
+def compute_sima_content_fingerprint(sima: Dict[str, Any]) -> str:
+    """بصمة مختصرة للمحتوى الجوهري للسمة للتحقق من وجود تطوير فعلي في النسخ المشتقّة."""
+    if not isinstance(sima, dict):
+        return ""
+    norm = "\n".join([
+        " ".join(str(sima.get("instructions") or "").split()),
+        " ".join(str(sima.get("template_html") or "").split()),
+        str(sima.get("output_mode") or "").strip().lower(),
+    ])
+    return hashlib.sha256(norm.encode("utf-8")).hexdigest()[:24]
+
+
+def normalize_sima_derived_from(raw: Any) -> Optional[Dict[str, str]]:
+    """تطبيع بيانات الأصل للسمات المطوَّرة/المشتقّة لحفظ حقوق المؤلف الأصلي."""
+    if not isinstance(raw, dict):
+        return None
+    orig_name = str(raw.get("original_name") or raw.get("name") or "").strip()[:140]
+    orig_author = str(raw.get("original_author") or raw.get("author") or "").strip()[:120]
+    orig_url = str(raw.get("original_source_url") or raw.get("source_url") or "").strip()[:400]
+    orig_kind = str(raw.get("origin_kind") or ("imported" if orig_url else "builtin")).strip().lower()
+    if orig_kind not in ("imported", "builtin", "custom"):
+        orig_kind = "imported" if orig_url else "builtin"
+    orig_id = str(raw.get("origin_id") or "").strip()[:120]
+    orig_fp = str(raw.get("origin_fingerprint") or "").strip()[:64]
+    if not (orig_name or orig_author or orig_url or orig_id):
+        return None
+    return {
+        "original_name": orig_name or orig_id or "سمة أصلية",
+        "original_author": orig_author or ("المغني" if orig_kind == "builtin" else "المؤلف الأصلي"),
+        "original_source_url": orig_url,
+        "origin_kind": orig_kind,
+        "origin_id": orig_id,
+        "origin_fingerprint": orig_fp,
+    }
+
+
+def assess_sima_publish_rights(sima: Dict[str, Any]) -> Dict[str, Any]:
+    """تقييم أهلية رفع السمة إلى GitHub وفق سياسة حفظ الحقوق والإسناد الآلي المتوازنة."""
+    s = sima if isinstance(sima, dict) else {}
+    is_builtin = bool(s.get("builtin"))
+    category = str(s.get("category") or "").strip().lower()
+    source_url = str(s.get("source_url") or "").strip()
+    derived = normalize_sima_derived_from(s.get("derived_from"))
+
+    if is_builtin:
+        return {
+            "can_publish": False,
+            "status": "builtin_original",
+            "requires_attribution": False,
+            "share_source_url": "",
+            "attribution": None,
+            "reason": "هذه سمة أساسية مدمجة في تطبيق المغني ولا تُرفع كما هي؛ يمكنك الضغط على «تطوير نسخة» وتعديلها برؤيتك الخاصة ثم نشرها مع إسناد آلي للأصل.",
+        }
+
+    if derived:
+        orig_fp = derived.get("origin_fingerprint") or ""
+        cur_fp = compute_sima_content_fingerprint(s)
+        if orig_fp and cur_fp == orig_fp:
+            return {
+                "can_publish": False,
+                "status": "derived_unmodified",
+                "requires_attribution": True,
+                "share_source_url": derived.get("original_source_url") or source_url,
+                "attribution": derived,
+                "reason": "هذه النسخة المشتقّة مطابقة تمامًا للأصل ولم تُطوَّر بعد؛ أضف تعديلاتك على التعليمات أو القالب أولًا ثم انشرها كعمل مطوَّر مع إسناد آلي للمؤلف الأصلي.",
+            }
+        return {
+            "can_publish": True,
+            "status": "user_derived",
+            "requires_attribution": True,
+            "share_source_url": derived.get("original_source_url") or source_url,
+            "attribution": derived,
+            "reason": "",
+        }
+
+    if category == "imported" or bool(source_url):
+        return {
+            "can_publish": False,
+            "status": "imported_original",
+            "requires_attribution": False,
+            "share_source_url": source_url,
+            "attribution": None,
+            "reason": "حفظًا لحقوق المؤلف الأصلي، لا يمكن إعادة رفع سمة مستوردة من GitHub أو الويب كما هي. يمكنك مشاركة رابط المصدر الأصلي مباشرةً، أو الضغط على «تطوير نسخة» وتعديلها لنشرها كعمل مطوَّر مع إسناد آلي للمؤلف الأصلي.",
+        }
+
+    return {
+        "can_publish": True,
+        "status": "user_original",
+        "requires_attribution": False,
+        "share_source_url": "",
+        "attribution": None,
+        "reason": "",
+    }
+
+
 def build_sima_publish_files(
     sima: Dict[str, Any],
     skill_md_text: str,
     folder_prefix: str = "",
 ) -> List[Tuple[str, bytes]]:
-    """تجهيز ملفات سمة كاملة للرفع إلى GitHub بصيغة معيارية قابلة للاستيراد الفوري في المغني."""
+    """تجهيز ملفات سمة كاملة للرفع إلى GitHub بصيغة معيارية قابلة للاستيراد الفوري في المغني مع إسناد آلي للنسخ المشتقّة."""
     slug = slugify_item(str(sima.get("slug") or sima.get("id") or sima.get("name") or "sima"), "custom-sima")
     base_dir = sanitize_repo_path(folder_prefix or f"skills/{slug}", f"skills/{slug}")
     name = str(sima.get("name") or slug).strip()
     desc = str(sima.get("description") or "").strip()
     icon = str(sima.get("icon") or "✨").strip()
     out_mode = str(sima.get("output_mode") or "interactive_html").strip()
+    derived = normalize_sima_derived_from(sima.get("derived_from"))
     now_str = datetime.now().strftime("%Y-%m-%d")
 
     files: List[Tuple[str, bytes]] = [
@@ -376,42 +473,78 @@ def build_sima_publish_files(
     if template_html:
         files.append((f"{base_dir}/template.html", template_html.encode("utf-8")))
 
-    # حفظ سجل JSON كامل للسمة لتسهيل الاستيراد مع القالب والعينة وإعدادات الخلفية
-    export_meta = strip_secrets_from_share_obj({
+    # حفظ سجل JSON كامل للسمة لتسهيل الاستيراد مع القالب والعينة وإعدادات الخلفية وبيانات الإسناد
+    sima_record: Dict[str, Any] = {
+        "id": sima.get("id") or slug,
+        "slug": slug,
+        "name": name,
+        "icon": icon,
+        "category": sima.get("category") or "custom",
+        "output_mode": out_mode,
+        "description": desc,
+        "author": sima.get("author") or "المستخدم",
+        "tags": sima.get("tags") or [],
+        "instructions": sima.get("instructions") or "",
+        "template_html": template_html,
+        "demo_title": sima.get("demo_title") or name,
+        "demo_subtitle": sima.get("demo_subtitle") or desc,
+        "demo_sample": sima.get("demo_sample") or "",
+        "background_mode": sima.get("background_mode") or "none",
+        "background_image_model": sima.get("background_image_model") or "",
+        "background_image_prompt": sima.get("background_image_prompt") or "",
+        "background_aspect": sima.get("background_aspect") or "auto",
+    }
+    if derived:
+        sima_record["derived_from"] = {
+            "original_name": derived["original_name"],
+            "original_author": derived["original_author"],
+            "original_source_url": derived["original_source_url"],
+            "origin_kind": derived["origin_kind"],
+        }
+
+    export_payload: Dict[str, Any] = {
         "app": "almoghni-sima",
         "version": str(sima.get("version") or "1.0.0"),
         "exported_at": now_str,
-        "sima": {
-            "id": sima.get("id") or slug,
-            "slug": slug,
-            "name": name,
-            "icon": icon,
-            "category": sima.get("category") or "custom",
-            "output_mode": out_mode,
-            "description": desc,
-            "tags": sima.get("tags") or [],
-            "instructions": sima.get("instructions") or "",
-            "template_html": template_html,
-            "demo_title": sima.get("demo_title") or name,
-            "demo_subtitle": sima.get("demo_subtitle") or desc,
-            "demo_sample": sima.get("demo_sample") or "",
-            "background_mode": sima.get("background_mode") or "none",
-            "background_image_model": sima.get("background_image_model") or "",
-            "background_image_prompt": sima.get("background_image_prompt") or "",
-            "background_aspect": sima.get("background_aspect") or "auto",
-        },
-    })
+        "sima": sima_record,
+    }
+    if derived:
+        export_payload["attribution"] = {
+            "derived": True,
+            "original_name": derived["original_name"],
+            "original_author": derived["original_author"],
+            "original_source_url": derived["original_source_url"],
+            "origin_kind": derived["origin_kind"],
+        }
+
+    export_meta = strip_secrets_from_share_obj(export_payload)
     files.append((f"{base_dir}/sima.json", json.dumps(export_meta, ensure_ascii=False, indent=2).encode("utf-8")))
+
+    attribution_md = ""
+    if derived:
+        src_line = (
+            f"- **رابط المصدر الأصلي:** [{derived['original_source_url']}]({derived['original_source_url']})\n"
+            if derived["original_source_url"]
+            else "- **المصدر الأصلي:** تطبيق المغني (سمة أساسية مدمجة)\n"
+        )
+        attribution_md = (
+            "\n## ⚖️ حفظ الحقوق والإسناد للأصل (Attribution)\n"
+            "هذه السمة **نسخة مطوَّرة ومعدَّلة** مبنية على عمل أصلي محفوظ الحقوق:\n"
+            f"- **السمة الأصلية:** {derived['original_name']}\n"
+            f"- **المؤلف الأصلي:** {derived['original_author']}\n"
+            f"{src_line}"
+        )
 
     readme = (
         f"# {icon} {name}\n\n"
         f"{desc}\n\n"
         f"- **نمط الإخراج:** `{out_mode}`\n"
         f"- **المعيار:** `SKILL.md` (متوافق مع تطبيق **المغني** وClaude وCursor)\n"
-        f"- **تاريخ النشر:** {now_str}\n\n"
+        f"- **تاريخ النشر:** {now_str}\n"
+        f"{attribution_md}\n"
         "## طريقة الاستيراد داخل تطبيق المغني\n"
         "1. افتح تبويب **✨ سمات** داخل تطبيق المغني.\n"
-        "2. اضغط **🌐 استيراد من GitHub** والصق رابط هذا المجلد أو رابط ملف `SKILL.md`.\n"
+        "2. اضغط **استيراد من GitHub** والصق رابط هذا المجلد أو رابط ملف `SKILL.md`.\n"
         "3. اضغط **جلب وفحص أمني** ثم **اعتماد وحفظ السمة**.\n"
     )
     files.append((f"{base_dir}/README.md", readme.encode("utf-8")))

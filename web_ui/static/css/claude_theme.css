@@ -17306,8 +17306,42 @@ html[data-visual-lab="on"] .sc-stepper {
   border-top: 1px solid var(--border-subtle);
   background: var(--bg-surface);
 }
+.gh-rights-note {
+  margin-top: 6px;
+  font-size: 11.8px;
+  line-height: 1.65;
+  color: var(--text-muted);
+}
+.gh-attribution-banner {
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid rgba(15, 110, 86, 0.32);
+  background: rgba(15, 110, 86, 0.07);
+  font-size: 12.3px;
+  line-height: 1.7;
+  color: var(--text-main);
+}
+.sima-imported-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(217, 119, 6, 0.12);
+  color: #b45309;
+  border: 1px solid rgba(217, 119, 6, 0.32);
+}
+.sima-derived-pill {
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+  background: rgba(15, 110, 86, 0.12);
+  color: #0f6e56;
+  border: 1px solid rgba(15, 110, 86, 0.32);
+}
 #githubPublishModal [hidden],
-#paneSubtab-github [hidden] {
+#paneSubtab-github [hidden],
+#simaEditorModal [hidden] {
   display: none !important;
 }
 .sima-arch-chips {

@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.16">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.17">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -29,7 +29,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.16 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.17 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -4238,10 +4238,11 @@
                     <textarea id="simaEdDemoSample" class="form-textarea" rows="4" style="font-size:12.5px;" placeholder="محتوى HTML دلالي تجريبي للمعاينة الفورية بلا كلفة..."></textarea>
                     <input id="simaEdSourceUrl" class="form-input" style="margin-top:8px;" placeholder="رابط المصدر على GitHub (اختياري)">
                 </details>
+                <div id="simaEdRightsBanner" class="gh-attribution-banner" hidden></div>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-subtle);">
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
                         <button type="button" class="btn-secondary-action" onclick="previewSimaEditorDraft()" title="معاينة شكل السمة في العارض التفاعلي قبل الحفظ">👁️ معاينة قبل الحفظ</button>
-                        <button type="button" class="btn-secondary-action" onclick="publishEditorDraftToGithub()" title="رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
+                        <button type="button" id="simaEdGithubBtn" class="btn-secondary-action" onclick="publishEditorDraftToGithub()" title="رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
                     </div>
                     <div style="display:flex;gap:10px;">
                         <button type="button" class="btn-secondary-action" onclick="closeSimaEditorModal()">إلغاء</button>
@@ -4419,9 +4420,11 @@
                     <div id="ghPubDraftBanner" hidden style="padding:9px 12px;border-radius:10px;background:rgba(15,110,86,0.08);border:1px solid rgba(15,110,86,0.3);font-size:12.5px;font-weight:700;color:#0f6e56;"></div>
 
                     <div id="ghPubSimaWrap">
-                        <label class="form-label">اختر السمة المراد رفعها</label>
-                        <select id="ghPubSimaSelect" class="form-input" onchange="_ghSyncDefaultPath()"></select>
+                        <label class="form-label">اختر السمة المراد رفعها (من إنشائك أو مطوَّرة عن أصل)</label>
+                        <select id="ghPubSimaSelect" class="form-input" onchange="_ghSyncDefaultPath();_ghUpdateAttributionNotice()"></select>
+                        <div class="gh-rights-note">⚖️ حفظًا للحقوق: يُسمح برفع السمات التي أنشأتها أو طوَّرتها فقط. السمات المستوردة من GitHub/الويب والمدمجة تُشارَك برابط أصلها أو تُطوَّر كنسخة مشتقّة مع إسناد آلي للمؤلف الأصلي.</div>
                     </div>
+                    <div id="ghPubAttributionBanner" class="gh-attribution-banner" hidden></div>
 
                     <div id="ghPubGroupWrap" hidden>
                         <label class="form-label">اختر مجموعة الوكلاء / نمط البحث</label>
@@ -9298,11 +9301,11 @@
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
     <script src="/static/js/agents.js?v=1.16.10"></script>
-    <script src="/static/js/providers.js?v=1.16.16"></script>
+    <script src="/static/js/providers.js?v=1.16.17"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
-    <script src="/static/js/simat.js?v=1.16.16"></script>
-    <script src="/static/js/github.js?v=1.16.16"></script>
-    <script src="/static/js/mcp_so.js?v=1.16.16"></script>
+    <script src="/static/js/simat.js?v=1.16.17"></script>
+    <script src="/static/js/github.js?v=1.16.17"></script>
+    <script src="/static/js/mcp_so.js?v=1.16.17"></script>
     <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>
