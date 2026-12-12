@@ -356,6 +356,309 @@ def strip_secrets_from_share_obj(obj: Any) -> Any:
     return obj
 
 
+_ARABIC_TO_LATIN = {
+    "ا": "a", "أ": "a", "إ": "i", "آ": "a", "ى": "a", "ة": "h",
+    "ب": "b", "ت": "t", "ث": "th", "ج": "j", "ح": "h", "خ": "kh",
+    "د": "d", "ذ": "dh", "ر": "r", "ز": "z", "س": "s", "ش": "sh",
+    "ص": "s", "ض": "d", "ط": "t", "ظ": "z", "ع": "a", "غ": "gh",
+    "ف": "f", "ق": "q", "ك": "k", "ل": "l", "م": "m", "ن": "n",
+    "ه": "h", "و": "w", "ؤ": "w", "ي": "y", "ئ": "y", "ء": "",
+    "٠": "0", "١": "1", "٢": "2", "٣": "3", "٤": "4",
+    "٥": "5", "٦": "6", "٧": "7", "٨": "8", "٩": "9",
+}
+
+_CLAUDE_RESERVED_MARKETPLACE_NAMES = {
+    "claude-code-marketplace", "claude-code-plugins", "claude-plugins-official",
+    "anthropic-marketplace", "anthropic-plugins", "agent-skills", "anthropic-agent-skills",
+    "life-sciences", "knowledge-work-plugins", "claude-for-legal",
+    "claude-for-financial-services", "financial-services-plugins",
+    "first-party-plugins", "claude-tag-plugins",
+    "inline", "builtin", "skills-dir", "synced", "claude-plugin-test",
+}
+
+
+def slugify_ascii_identifier(text: str, fallback: str = "almoghni-skill", max_len: int = 60) -> str:
+    """توليد معرّف ASCII متوافق 100% مع شروط Claude Desktop / Claude Code Marketplace ([a-z0-9][a-z0-9._-]*)."""
+    raw = str(text or "").strip().lower()
+    # إزالة التشكيل العربي
+    raw = re.sub(r"[\u064b-\u065f\u0670\u0640]", "", raw)
+    out_chars: List[str] = []
+    for ch in raw:
+        if ch in _ARABIC_TO_LATIN:
+            out_chars.append(_ARABIC_TO_LATIN[ch])
+        elif ("a" <= ch <= "z") or ("0" <= ch <= "9") or ch in ("-", "_"):
+            out_chars.append(ch)
+        else:
+            out_chars.append("-")
+    slug = "".join(out_chars)
+    slug = re.sub(r"[^a-z0-9_-]+", "-", slug)
+    slug = re.sub(r"-{2,}", "-", slug).strip("-_")
+    if not slug or not slug[0].isalnum():
+        h = hashlib.sha1(raw.encode("utf-8")).hexdigest()[:6] if raw else ""
+        slug = f"{fallback}-{h}" if h else fallback
+    slug = slug[:max_len].strip("-_") or fallback
+    if slug in _CLAUDE_RESERVED_MARKETPLACE_NAMES:
+        slug = f"almoghni-{slug}"[:max_len]
+    return slug
+
+
+def github_get_file_text(
+    token: str,
+    owner: str,
+    repo: str,
+    path: str,
+    branch: str = "",
+) -> Optional[str]:
+    """قراءة محتوى ملف نصي من مستودع GitHub إن وجد، وإرجاع None عند عدم وجوده."""
+    clean_path = sanitize_repo_path(path, path)
+    encoded_path = "/".join(urllib.parse.quote(p, safe="") for p in clean_path.split("/"))
+    q = f"?ref={urllib.parse.quote(branch)}" if branch else ""
+    status, data, _ = _github_request("GET", f"/repos/{owner}/{repo}/contents/{encoded_path}{q}", token)
+    if status != 200 or not isinstance(data, dict):
+        return None
+    content_b64 = str(data.get("content") or "").replace("\n", "")
+    if not content_b64:
+        return None
+    try:
+        return base64.b64decode(content_b64).decode("utf-8", errors="replace")
+    except Exception:
+        return None
+
+
+def github_list_dir(
+    token: str,
+    owner: str,
+    repo: str,
+    path: str,
+    branch: str = "",
+) -> List[Dict[str, Any]]:
+    """استعراض عناصر مجلد داخل مستودع GitHub."""
+    clean_path = sanitize_repo_path(path, path)
+    encoded_path = "/".join(urllib.parse.quote(p, safe="") for p in clean_path.split("/"))
+    q = f"?ref={urllib.parse.quote(branch)}" if branch else ""
+    status, data, _ = _github_request("GET", f"/repos/{owner}/{repo}/contents/{encoded_path}{q}", token)
+    if status != 200 or not isinstance(data, list):
+        return []
+    return [x for x in data if isinstance(x, dict)]
+
+
+def build_claude_marketplace_manifest(
+    owner_login: str,
+    repo_name: str,
+    existing_manifest: Optional[Dict[str, Any]] = None,
+    skill_entries: Optional[List[Dict[str, Any]]] = None,
+    repo_description: str = "",
+    owner_name: str = "",
+) -> Dict[str, Any]:
+    """بناء أو تحديث ملف .claude-plugin/marketplace.json وفق مواصفات Anthropic Claude Desktop/Code الرسمية."""
+    base = dict(existing_manifest) if isinstance(existing_manifest, dict) else {}
+    mkt_name = slugify_ascii_identifier(str(base.get("name") or repo_name or owner_login), "almoghni-marketplace")
+    desc = str(
+        repo_description
+        or base.get("description")
+        or (base.get("metadata") or {}).get("description")
+        or "مكتبة سمات ومهارات تطبيق المغني المتوافقة مع Claude Desktop وCursor"
+    ).strip()[:300]
+    version = str(base.get("version") or (base.get("metadata") or {}).get("version") or "1.0.0").strip() or "1.0.0"
+
+    existing_owner = base.get("owner") if isinstance(base.get("owner"), dict) else {}
+    owner_obj: Dict[str, Any] = {
+        "name": str(existing_owner.get("name") or owner_name or owner_login or "Almoghni User").strip(),
+    }
+    if existing_owner.get("email"):
+        owner_obj["email"] = str(existing_owner["email"]).strip()
+    owner_url = str(existing_owner.get("url") or (f"https://github.com/{owner_login}" if owner_login else "")).strip()
+    if owner_url:
+        owner_obj["url"] = owner_url
+
+    plugins_by_skill_path: Dict[str, Dict[str, Any]] = {}
+    ordered_plugins: List[Dict[str, Any]] = []
+
+    def _norm_skill_rel(p: str) -> str:
+        s = str(p or "").strip().replace("\\", "/").lstrip("/")
+        if s.startswith("./"):
+            s = s[2:]
+        s = s.rstrip("/")
+        return f"./{s}" if s else "./skills"
+
+    # الحفاظ على الإضافات الموجودة مسبقًا في marketplace.json مع تصحيح أسمائها إذا لزم
+    for p in (base.get("plugins") or []):
+        if not isinstance(p, dict):
+            continue
+        p_copy = dict(p)
+        p_copy["name"] = slugify_ascii_identifier(str(p_copy.get("name") or "skill"), "almoghni-skill")
+        p_copy.setdefault("source", "./")
+        if p_copy.get("source") == "./" and "strict" not in p_copy:
+            p_copy["strict"] = False
+        if not str(p_copy.get("description") or "").strip():
+            p_copy["description"] = f"Skill {p_copy['name']} published from Almoghni"
+        ordered_plugins.append(p_copy)
+        skills_list = p_copy.get("skills")
+        if isinstance(skills_list, list):
+            for sp in skills_list:
+                plugins_by_skill_path[_norm_skill_rel(sp)] = p_copy
+        elif isinstance(skills_list, str) and skills_list.strip():
+            plugins_by_skill_path[_norm_skill_rel(skills_list)] = p_copy
+
+    # دمج السمات الجديدة أو المكتشفة داخل مجلد skills/
+    used_names = {str(p.get("name") or "") for p in ordered_plugins}
+    for entry in (skill_entries or []):
+        if not isinstance(entry, dict):
+            continue
+        rel_dir = _norm_skill_rel(str(entry.get("skill_path") or ""))
+        title = str(entry.get("title") or entry.get("name") or "").strip()
+        raw_slug = str(entry.get("slug") or rel_dir.split("/")[-1] or title or "skill").strip()
+        ascii_name = slugify_ascii_identifier(raw_slug or title, "almoghni-skill")
+        entry_desc = str(entry.get("description") or title or f"سمة {ascii_name} من تطبيق المغني").strip()[:300]
+        entry_ver = str(entry.get("version") or "1.0.0").strip() or "1.0.0"
+
+        if rel_dir in plugins_by_skill_path:
+            existing_p = plugins_by_skill_path[rel_dir]
+            existing_p["description"] = entry_desc
+            existing_p["version"] = entry_ver
+            if entry.get("tags") and isinstance(entry.get("tags"), list):
+                existing_p["tags"] = [str(t).strip() for t in entry["tags"][:8] if str(t).strip()]
+            continue
+
+        # ضمان عدم تكرار اسم plugin داخل نفس الـ marketplace
+        final_name = ascii_name
+        if final_name in used_names:
+            suffix = hashlib.sha1(rel_dir.encode("utf-8")).hexdigest()[:4]
+            final_name = f"{ascii_name[:55]}-{suffix}"
+        used_names.add(final_name)
+
+        plugin_obj: Dict[str, Any] = {
+            "name": final_name,
+            "description": entry_desc,
+            "version": entry_ver,
+            "source": "./",
+            "strict": False,
+            "skills": [rel_dir],
+        }
+        if entry.get("tags") and isinstance(entry.get("tags"), list):
+            clean_tags = [str(t).strip() for t in entry["tags"][:8] if str(t).strip()]
+            if clean_tags:
+                plugin_obj["tags"] = clean_tags
+        ordered_plugins.append(plugin_obj)
+        plugins_by_skill_path[rel_dir] = plugin_obj
+
+    return {
+        "name": mkt_name,
+        "description": desc,
+        "version": version,
+        "owner": owner_obj,
+        "metadata": {
+            "description": desc,
+            "version": version,
+        },
+        "plugins": ordered_plugins,
+    }
+
+
+def github_sync_claude_marketplace(
+    token: str,
+    repo_name: str,
+    new_skill_entry: Optional[Dict[str, Any]] = None,
+    repo_description: str = "",
+    branch: str = "",
+    owner_info: Optional[Dict[str, Any]] = None,
+) -> Dict[str, Any]:
+    """إنشاء أو تحديث .claude-plugin/marketplace.json في جذر المستودع ليقبله Claude Desktop فورًا عبر Add Marketplace."""
+    user = owner_info or github_get_user(token)
+    owner_login = user["login"]
+    clean_repo = sanitize_repo_name(repo_name)
+
+    st_r, repo_data, _ = _github_request("GET", f"/repos/{owner_login}/{clean_repo}", token)
+    if st_r != 200 or not isinstance(repo_data, dict):
+        raise GitHubServiceError(f"المستودع {owner_login}/{clean_repo} غير موجود بعد.", status_code=404)
+    target_branch = str(branch or repo_data.get("default_branch") or "main").strip()
+
+    existing_manifest = None
+    existing_raw = github_get_file_text(token, owner_login, clean_repo, ".claude-plugin/marketplace.json", target_branch)
+    if existing_raw:
+        try:
+            existing_manifest = json.loads(existing_raw)
+        except Exception:
+            existing_manifest = None
+
+    discovered_entries: List[Dict[str, Any]] = []
+    # استكشاف أي سمات منشورة مسبقًا داخل skills/ لضمّها تلقائيًا لفهرس Claude Marketplace
+    for item in github_list_dir(token, owner_login, clean_repo, "skills", target_branch):
+        if item.get("type") != "dir":
+            continue
+        dir_name = str(item.get("name") or "").strip()
+        if not dir_name:
+            continue
+        dir_rel = f"skills/{dir_name}"
+        meta_title = dir_name
+        meta_desc = ""
+        meta_ver = "1.0.0"
+        meta_tags: List[str] = []
+        sima_json_raw = github_get_file_text(token, owner_login, clean_repo, f"{dir_rel}/sima.json", target_branch)
+        if sima_json_raw:
+            try:
+                sj = json.loads(sima_json_raw)
+                s_obj = sj.get("sima") if isinstance(sj.get("sima"), dict) else sj
+                if isinstance(s_obj, dict):
+                    meta_title = str(s_obj.get("name") or dir_name).strip()
+                    meta_desc = str(s_obj.get("description") or "").strip()
+                    meta_ver = str(sj.get("version") or s_obj.get("version") or "1.0.0").strip()
+                    if isinstance(s_obj.get("tags"), list):
+                        meta_tags = [str(t) for t in s_obj["tags"] if str(t).strip()]
+            except Exception:
+                pass
+        else:
+            skill_md_raw = github_get_file_text(token, owner_login, clean_repo, f"{dir_rel}/SKILL.md", target_branch)
+            if not skill_md_raw:
+                continue
+            m_name = re.search(r'(?m)^name:\s*"?([^"\n]+)"?', skill_md_raw)
+            m_desc = re.search(r'(?m)^description:\s*"?([^"\n]+)"?', skill_md_raw)
+            if m_name:
+                meta_title = m_name.group(1).strip()
+            if m_desc:
+                meta_desc = m_desc.group(1).strip()
+        discovered_entries.append({
+            "skill_path": dir_rel,
+            "slug": dir_name,
+            "title": meta_title,
+            "description": meta_desc or meta_title,
+            "version": meta_ver,
+            "tags": meta_tags,
+        })
+
+    if new_skill_entry:
+        discovered_entries.append(new_skill_entry)
+
+    manifest = build_claude_marketplace_manifest(
+        owner_login=owner_login,
+        repo_name=clean_repo,
+        existing_manifest=existing_manifest,
+        skill_entries=discovered_entries,
+        repo_description=repo_description or str(repo_data.get("description") or ""),
+        owner_name=str(user.get("name") or owner_login),
+    )
+    manifest_bytes = (json.dumps(manifest, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    res = github_upsert_file(
+        token=token,
+        owner=owner_login,
+        repo=clean_repo,
+        path=".claude-plugin/marketplace.json",
+        content_bytes=manifest_bytes,
+        commit_message="تحديث فهرس Claude Desktop Marketplace (.claude-plugin/marketplace.json) من تطبيق المغني",
+        branch=target_branch,
+    )
+    return {
+        "ok": True,
+        "owner": owner_login,
+        "repo": clean_repo,
+        "full_name": f"{owner_login}/{clean_repo}",
+        "repo_url": f"https://github.com/{owner_login}/{clean_repo}",
+        "marketplace_file_url": res["html_url"],
+        "plugins_count": len(manifest.get("plugins") or []),
+        "manifest": manifest,
+    }
+
+
 def compute_sima_content_fingerprint(sima: Dict[str, Any]) -> str:
     """بصمة مختصرة للمحتوى الجوهري للسمة للتحقق من وجود تطوير فعلي في النسخ المشتقّة."""
     if not isinstance(sima, dict):
@@ -457,7 +760,7 @@ def build_sima_publish_files(
     folder_prefix: str = "",
 ) -> List[Tuple[str, bytes]]:
     """تجهيز ملفات سمة كاملة للرفع إلى GitHub بصيغة معيارية قابلة للاستيراد الفوري في المغني مع إسناد آلي للنسخ المشتقّة."""
-    slug = slugify_item(str(sima.get("slug") or sima.get("id") or sima.get("name") or "sima"), "custom-sima")
+    slug = slugify_ascii_identifier(str(sima.get("slug") or sima.get("id") or sima.get("name") or "sima"), "custom-sima")
     base_dir = sanitize_repo_path(folder_prefix or f"skills/{slug}", f"skills/{slug}")
     name = str(sima.get("name") or slug).strip()
     desc = str(sima.get("description") or "").strip()
@@ -542,10 +845,15 @@ def build_sima_publish_files(
         f"- **المعيار:** `SKILL.md` (متوافق مع تطبيق **المغني** وClaude وCursor)\n"
         f"- **تاريخ النشر:** {now_str}\n"
         f"{attribution_md}\n"
-        "## طريقة الاستيراد داخل تطبيق المغني\n"
+        "## طريقة الاستيراد داخل تطبيق المغني أو Claude Desktop\n"
+        "### في تطبيق المغني\n"
         "1. افتح تبويب **✨ سمات** داخل تطبيق المغني.\n"
         "2. اضغط **استيراد من GitHub** والصق رابط هذا المجلد أو رابط ملف `SKILL.md`.\n"
-        "3. اضغط **جلب وفحص أمني** ثم **اعتماد وحفظ السمة**.\n"
+        "3. اضغط **جلب وفحص أمني** ثم **اعتماد وحفظ السمة**.\n\n"
+        "### في Claude Desktop / Claude Code\n"
+        "1. افتح **Plugins ← Add Marketplace** في Claude Desktop.\n"
+        "2. الصق رابط هذا المستودع (يحتوي المستودع تلقائيًا على `.claude-plugin/marketplace.json`).\n"
+        "3. اضغط **Sync** ثم ثبّت المهارة مباشرةً.\n"
     )
     files.append((f"{base_dir}/README.md", readme.encode("utf-8")))
     return files

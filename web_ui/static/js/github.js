@@ -47,12 +47,31 @@ function _ghToggleModal(id, show) {
   return modal;
 }
 
+const _GH_AR_MAP = {
+  'ا':'a','أ':'a','إ':'i','آ':'a','ى':'a','ة':'h','ب':'b','ت':'t','ث':'th','ج':'j','ح':'h','خ':'kh',
+  'د':'d','ذ':'dh','ر':'r','ز':'z','س':'s','ش':'sh','ص':'s','ض':'d','ط':'t','ظ':'z','ع':'a','غ':'gh',
+  'ف':'f','ق':'q','ك':'k','ل':'l','م':'m','ن':'n','ه':'h','و':'w','ؤ':'w','ي':'y','ئ':'y','ء':'',
+  '٠':'0','١':'1','٢':'2','٣':'3','٤':'4','٥':'5','٦':'6','٧':'7','٨':'8','٩':'9',
+};
+
 function _ghSlugify(str, fallback = 'item') {
   const s = String(str || '').trim().toLowerCase()
     .replace(/[^\w\u0600-\u06ff-]+/g, '-')
     .replace(/-{2,}/g, '-')
     .replace(/^-+|-+$/g, '');
   return (s.slice(0, 64) || fallback);
+}
+
+function _ghAsciiSlug(str, fallback = 'almoghni-skill') {
+  const raw = String(str || '').trim().toLowerCase().replace(/[\u064b-\u065f\u0670\u0640]/g, '');
+  let out = '';
+  for (const ch of raw) {
+    if (_GH_AR_MAP[ch] !== undefined) out += _GH_AR_MAP[ch];
+    else if ((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch === '-' || ch === '_') out += ch;
+    else out += '-';
+  }
+  const clean = out.replace(/[^a-z0-9_-]+/g, '-').replace(/-{2,}/g, '-').replace(/^[-_]+|[-_]+$/g, '');
+  return (clean.slice(0, 56) || fallback);
 }
 
 // =============================================================================
@@ -302,10 +321,34 @@ function renderGithubReposList() {
         </div>
         ${r.description ? `<div style="font-size:12px;color:var(--text-muted);margin-top:3px;">${_ghEsc(r.description)}</div>` : ''}
       </div>
-      <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openGithubPublishModal({ kind: 'custom', repoName: '${_ghEsc(r.name)}', private: ${r.private ? 'true' : 'false'} })">⬆️ نشر هنا</button>
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="btn-secondary-action sima-btn-sm" onclick="syncRepoClaudeMarketplace('${_ghEsc(r.name)}')" title="إنشاء أو تحديث ملف .claude-plugin/marketplace.json ليقبل Claude Desktop هذا المستودع فورًا">⚡ تهيئة لكلود</button>
+        <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openGithubPublishModal({ kind: 'custom', repoName: '${_ghEsc(r.name)}', private: ${r.private ? 'true' : 'false'} })">⬆️ نشر هنا</button>
+      </div>
     </div>
   `).join('');
 }
+
+async function syncRepoClaudeMarketplace(repoName) {
+  if (!githubState.connected) {
+    _ghToast('اربط حسابك على GitHub أولًا');
+    return;
+  }
+  _ghToast(`⏳ جارٍ تهيئة ملف .claude-plugin/marketplace.json للمستودع ${repoName}...`);
+  try {
+    const res = await fetch('/api/github/sync-marketplace', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ repo_name: repoName }),
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.detail || 'تعذر تهيئة فهرس Claude Marketplace');
+    _ghToast(`✅ تم تجهيز ${data.full_name} لـ Claude Desktop (${data.plugins_count} مهارة)! أضف رابطه في Add Marketplace.`);
+  } catch (err) {
+    _ghToast('❌ ' + err.message);
+  }
+}
+window.syncRepoClaudeMarketplace = syncRepoClaudeMarketplace;
 
 function goToGithubServicesTab() {
   closeGithubPublishModal();
@@ -448,7 +491,7 @@ function _ghSyncDefaultPath() {
   if (kind === 'sima') {
     const draft = githubState.publishSimaDraft;
     if (draft && draft.name) {
-      const slug = _ghSlugify(draft.slug || draft.name, 'custom-sima');
+      const slug = _ghAsciiSlug(draft.slug || draft.name, 'custom-sima');
       pathEl.value = `skills/${slug}`;
       if (titleEl && !titleEl.value) titleEl.value = draft.name;
       return;
@@ -458,7 +501,7 @@ function _ghSyncDefaultPath() {
     const item = (typeof simatState !== 'undefined' && Array.isArray(simatState.items))
       ? simatState.items.find(s => s.id === id)
       : null;
-    const slug = _ghSlugify(item?.slug || item?.id || item?.name || 'sima', 'sima');
+    const slug = _ghAsciiSlug(item?.slug || item?.id || item?.name || 'sima', 'almoghni-sima');
     pathEl.value = `skills/${slug}`;
     if (titleEl && item?.name) titleEl.value = item.name;
   } else if (kind === 'visual_template') {
@@ -741,6 +784,9 @@ async function submitGithubPublish() {
       const attrHtml = data.attribution
         ? `<div style="font-size:12px;color:#0f6e56;margin-top:5px;">⚖️ تم توثيق الإسناد آليًا للأصل: <strong>${_ghEsc(data.attribution.original_name || '')}</strong> (${_ghEsc(data.attribution.original_author || '')})</div>`
         : '';
+      const mktHtml = data.claude_marketplace_ready
+        ? `<div style="font-size:12px;color:#0f6e56;margin-top:5px;">🤖 تم إنشاء/تحديث <code>.claude-plugin/marketplace.json</code> تلقائيًا (${data.marketplace_plugins_count || 1} مهارة) — جاهز للإضافة مباشرةً في <strong>Claude Desktop ← Add Marketplace</strong> عبر رابط المستودع!</div>`
+        : '';
       resultBox.innerHTML = `
         <div class="gh-publish-success">
           <div style="font-weight:800;color:#0f6e56;font-size:14px;">✅ تم الرفع بنجاح إلى مستودعك على GitHub!</div>
@@ -748,10 +794,12 @@ async function submitGithubPublish() {
             المستودع: <strong dir="ltr">${_ghEsc(data.full_name)}</strong> · الخصوصية: <strong>${visLabel}</strong> · رُفع ${filesCount} ملف${data.created_repo ? ' (أُنشئ المستودع تلقائيًا ✨)' : ''}
           </div>
           ${attrHtml}
+          ${mktHtml}
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <a href="${_ghEsc(shareUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary-gradient sima-btn-sm">فتح على GitHub ↗</a>
             <a href="${_ghEsc(data.repo_url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary-action sima-btn-sm">${GH_LOGO_SVG} المستودع كاملًا</a>
-            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="copyGithubShareLink('${_ghEsc(shareUrl)}')">📋 نسخ رابط المشاركة/الاستيراد</button>
+            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="copyGithubShareLink('${_ghEsc(shareUrl)}')">📋 نسخ رابط السمة للمغني</button>
+            ${data.claude_marketplace_ready ? `<button type="button" class="btn-secondary-action sima-btn-sm" onclick="copyGithubShareLink('${_ghEsc(data.repo_url)}')">🤖 نسخ رابط Claude Marketplace</button>` : ''}
           </div>
         </div>
       `;

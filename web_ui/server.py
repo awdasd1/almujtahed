@@ -45181,6 +45181,7 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
     files: List[Tuple[str, bytes]] = []
 
     sima_attribution = None
+    sima_marketplace_entry: Optional[Dict[str, Any]] = None
     if kind == "sima":
         items = _load_owner_simat(owner_id)
         sima_obj = dict(data.get("sima")) if isinstance(data.get("sima"), dict) else None
@@ -45217,10 +45218,19 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
         sima_attribution = rights.get("attribution")
         skill_md = simat_engine.serialize_skill_md(sima_obj)
         files = github_service.build_sima_publish_files(sima_obj, skill_md, folder_prefix=custom_path)
+        sima_base_dir = "/".join(files[0][0].split("/")[:-1]) if files else "skills/custom-sima"
+        sima_marketplace_entry = {
+            "skill_path": sima_base_dir,
+            "slug": sima_obj.get("slug") or sima_base_dir.split("/")[-1],
+            "title": sima_obj.get("name") or sima_id or "سمة المغني",
+            "description": sima_obj.get("description") or sima_obj.get("name") or "سمة منشورة من تطبيق المغني",
+            "version": str(sima_obj.get("version") or "1.0.0"),
+            "tags": sima_obj.get("tags") if isinstance(sima_obj.get("tags"), list) else [],
+        }
         if not commit_message:
             commit_message = f"نشر السمة: {sima_obj.get('name') or sima_id} من تطبيق المغني"
         if not repo_description:
-            repo_description = "مكتبة سمات (SKILL.md) وأنماط تطبيق المغني للبحث العلمي"
+            repo_description = "مكتبة سمات (SKILL.md) وأنماط تطبيق المغني المتوافقة مع Claude Desktop"
 
     elif kind in ("visual_template", "print_template"):
         tpl_payload = data.get("template_payload")
@@ -45304,7 +45314,7 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
             commit_message = f"نشر {title or files[0][0]} من تطبيق المغني"
 
     def _run_publish():
-        return github_service.github_publish_bundle(
+        pub = github_service.github_publish_bundle(
             token=token,
             repo_name=repo_name,
             files=files,
@@ -45313,6 +45323,23 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
             commit_message=commit_message,
             update_visibility=update_visibility,
         )
+        # توليد/تحديث ملف .claude-plugin/marketplace.json تلقائيًا ليقبل Claude Desktop المستودع عبر Add Marketplace فورًا
+        if sima_marketplace_entry:
+            try:
+                mkt = github_service.github_sync_claude_marketplace(
+                    token=token,
+                    repo_name=pub["repo"],
+                    new_skill_entry=sima_marketplace_entry,
+                    repo_description=repo_description,
+                    branch=pub.get("branch") or "",
+                )
+                pub["claude_marketplace_ready"] = True
+                pub["marketplace_file_url"] = mkt.get("marketplace_file_url") or ""
+                pub["marketplace_plugins_count"] = mkt.get("plugins_count") or 1
+            except Exception as _me:
+                pub["claude_marketplace_ready"] = False
+                pub["claude_marketplace_warning"] = str(_me)[:200]
+        return pub
 
     try:
         result = await asyncio.to_thread(_run_publish)
@@ -45326,6 +45353,33 @@ async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
     if sima_attribution:
         result["attribution"] = sima_attribution
     return result
+
+
+@app.post("/api/github/sync-marketplace")
+async def github_sync_marketplace_endpoint(request: Request, payload: Any = Body(...)):
+    """تهيئة أو تحديث .claude-plugin/marketplace.json لأي مستودع قائم في حساب المستخدم ليقبله Claude Desktop."""
+    import github_service
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    token = _owner_github_token(request, data.get("token"))
+    if not token:
+        raise HTTPException(status_code=400, detail="حساب GitHub غير مربوط بعد؛ اربطه أولًا من تبويب الخدمات ← GitHub.")
+    prefs = _load_github_prefs(owner_id)
+    repo_name = github_service.sanitize_repo_name(
+        str(data.get("repo_name") or prefs.get("default_repo") or "almoghni-library")
+    )
+    repo_description = str(data.get("repo_description") or "").strip()[:300]
+    try:
+        res = await asyncio.to_thread(
+            github_service.github_sync_claude_marketplace,
+            token,
+            repo_name,
+            None,
+            repo_description,
+        )
+        return res
+    except github_service.GitHubServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
 
 @app.post("/api/tools/fetch-repo")
 async def fetch_tool_repo_endpoint(req: FetchToolRepoRequest):

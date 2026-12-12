@@ -1471,11 +1471,13 @@ def serialize_skill_md(sima: Dict[str, Any]) -> str:
     tags = sima.get("tags") or []
     tags_str = "[" + ", ".join(str(t) for t in tags) + "]" if tags else "[]"
     bg = normalize_sima_background(sima)
+    sima_name = str(sima.get("name") or "").replace(chr(34), chr(39)).strip()
+    sima_desc = str(sima.get("description") or "").replace(chr(34), chr(39)).strip() or f"سمة {sima_name or 'المغني'} بصيغة SKILL.md"
     lines = [
         "---",
-        f'name: "{str(sima.get("name") or "").replace(chr(34), chr(39))}"',
+        f'name: "{sima_name}"',
         f'slug: "{str(sima.get("slug") or sima.get("id") or "")}"',
-        f'description: "{str(sima.get("description") or "").replace(chr(34), chr(39))}"',
+        f'description: "{sima_desc}"',
         f'icon: "{str(sima.get("icon") or "✨")}"',
         f'category: "{str(sima.get("category") or "custom")}"',
         f'output_mode: "{str(sima.get("output_mode") or "prompt_guide")}"',

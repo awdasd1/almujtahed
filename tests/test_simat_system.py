@@ -1151,6 +1151,104 @@ tags: [عروض, شعر, HTML]
         for needle in ("_simaPublishRights", "shareSimaOriginalSource", "forkSimaForDevelopment", "رابط الأصل", "تطوير نسخة"):
             self.assertIn(needle, simat_js)
 
+    def test_claude_desktop_marketplace_manifest_generation_and_sync(self):
+        import base64
+        import json
+        import re
+        from unittest import mock
+        import github_service
+
+        # 1) معرّفات ASCII الصالحة لشروط Claude Desktop + تجنب الأسماء المحجوزة
+        ar_slug = github_service.slugify_ascii_identifier("سمة جديدة للفقه")
+        self.assertRegex(ar_slug, r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+        reserved = github_service.slugify_ascii_identifier("agent-skills")
+        self.assertNotEqual(reserved, "agent-skills")
+        self.assertRegex(reserved, r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
+        # 2) بناء manifest قياسي ودمج أكثر من سمة دون تكرار
+        m1 = github_service.build_claude_marketplace_manifest(
+            owner_login="almoghniai",
+            repo_name="almoghniai",
+            skill_entries=[
+                {
+                    "skill_path": "skills/سمة-جديدة",
+                    "slug": "سمة-جديدة",
+                    "title": "سمة جديدة",
+                    "description": "وصف السمة الأولى",
+                    "version": "1.0.0",
+                }
+            ],
+        )
+        self.assertEqual(m1["name"], "almoghniai")
+        self.assertEqual(m1["owner"]["name"], "almoghniai")
+        self.assertEqual(len(m1["plugins"]), 1)
+        p0 = m1["plugins"][0]
+        self.assertRegex(p0["name"], r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+        self.assertEqual(p0["source"], "./")
+        self.assertFalse(p0["strict"])
+        self.assertEqual(p0["skills"], ["./skills/سمة-جديدة"])
+
+        m2 = github_service.build_claude_marketplace_manifest(
+            owner_login="almoghniai",
+            repo_name="almoghniai",
+            existing_manifest=m1,
+            skill_entries=[
+                {
+                    "skill_path": "skills/fiqh-cards",
+                    "slug": "fiqh-cards",
+                    "title": "بطاقات فقهية",
+                    "description": "بطاقات فقهية تفاعلية",
+                    "version": "1.1.0",
+                }
+            ],
+        )
+        self.assertEqual(len(m2["plugins"]), 2)
+        self.assertEqual(m2["plugins"][1]["name"], "fiqh-cards")
+        self.assertEqual(m2["plugins"][1]["skills"], ["./skills/fiqh-cards"])
+
+        # 3) اختبار المزامنة الكاملة github_sync_claude_marketplace مع استكشاف مجلد skills/ القائم
+        written_files = {}
+        existing_sima_json = json.dumps({
+            "app": "almoghni-sima",
+            "version": "1.0.0",
+            "sima": {"name": "سمة جديدة", "description": "وصف من المستودع القائم", "tags": ["فقه"]},
+        }, ensure_ascii=False).encode("utf-8")
+
+        def _fake_gh(method, path, token, payload=None, **kwargs):
+            if method == "GET" and path == "/user":
+                return 200, {"login": "almoghniai", "name": "Almoghni AI"}, {}
+            if method == "GET" and path == "/repos/almoghniai/almoghniai":
+                return 200, {"name": "almoghniai", "default_branch": "main", "description": "مكتبة سمات المغني"}, {}
+            if method == "GET" and ".claude-plugin/marketplace.json" in path:
+                return 404, {"message": "Not Found"}, {}
+            if method == "GET" and path.startswith("/repos/almoghniai/almoghniai/contents/skills?"):
+                return 200, [{"type": "dir", "name": "سمة-جديدة"}], {}
+            if method == "GET" and "sima.json" in path:
+                return 200, {"content": base64.b64encode(existing_sima_json).decode("ascii")}, {}
+            if method == "PUT" and ".claude-plugin/marketplace.json" in path:
+                raw = base64.b64decode(payload["content"]).decode("utf-8")
+                written_files[".claude-plugin/marketplace.json"] = json.loads(raw)
+                return 201, {
+                    "content": {
+                        "path": ".claude-plugin/marketplace.json",
+                        "sha": "mkt123",
+                        "html_url": "https://github.com/almoghniai/almoghniai/blob/main/.claude-plugin/marketplace.json",
+                    },
+                    "commit": {"html_url": "https://github.com/almoghniai/almoghniai/commit/2"},
+                }, {}
+            return 404, {}, {}
+
+        with mock.patch.object(github_service, "_github_request", side_effect=_fake_gh):
+            sync_res = github_service.github_sync_claude_marketplace(token="ghp_test", repo_name="almoghniai")
+
+        self.assertTrue(sync_res["ok"])
+        self.assertEqual(sync_res["plugins_count"], 1)
+        mkt = written_files[".claude-plugin/marketplace.json"]
+        self.assertEqual(mkt["name"], "almoghniai")
+        self.assertEqual(mkt["plugins"][0]["skills"], ["./skills/سمة-جديدة"])
+        self.assertEqual(mkt["plugins"][0]["description"], "وصف من المستودع القائم")
+        self.assertRegex(mkt["plugins"][0]["name"], r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
+
 
 if __name__ == "__main__":
     unittest.main()

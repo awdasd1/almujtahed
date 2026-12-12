@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.16.18 (نسخة تجريبية)
+
+- **توافق كامل وفوري مع Claude Desktop Marketplace (`.claude-plugin/marketplace.json`) عند رفع السمات إلى GitHub (`github_service.py`, `simat_engine.py`, `server.py`, `github.js`):**
+  - إنشاء وتحديث ملف `.claude-plugin/marketplace.json` تلقائيًا في جذر مستودع المستخدم عند كل عملية نشر لسمة إلى GitHub، وفق مواصفات Anthropic الرسمية (`name` بحروف ASCII صالحة، `owner`, `metadata`, وقائمة `plugins` بمسار `source: "./"`, `strict: false`, و`skills: ["./skills/<slug>"]`) مع دمج تلقائي لجميع السمات السابقة داخل المستودع دون حذف.
+  - إضافة مسار `POST /api/github/sync-marketplace` وزر **«⚡ تهيئة لكلود»** بجانب كل مستودع في تبويب «الخدمات ← GitHub» لتهيئة أي مستودع رُفعت إليه سمات مسبقًا بضغطة واحدة ليقبله **Claude Desktop ← Add Marketplace** فورًا.
+  - ضمان عدم خلو حقل `description` في `SKILL.md` واستخدام مسارات ASCII نظيفة تلقائيًا للسمات الجديدة.
+
 ## 1.16.17 (نسخة تجريبية)
 
 - **حفظ حقوق مؤلفي السمات عند النشر إلى GitHub (النموذج المتوازن مع الإسناد الآلي الإلزامي) (`github_service.py`, `simat_engine.py`, `server.py`, `simat.js`, `github.js`, `index.html`, `claude_theme.css`):**
