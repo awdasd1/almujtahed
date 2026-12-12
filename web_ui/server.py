@@ -10379,11 +10379,61 @@ def _media_duration(ffmpeg: str, path: Path) -> float:
     return 0.0
 
 
+def _user_motion_sfx_dir(owner_id: str) -> Path:
+    d = (UPLOADS_BUCKET_DIR / owner_id / "motion_sfx").resolve()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _load_motion_sfx_prefs(owner_id: str) -> Dict[str, Any]:
+    conn = _ensure_app_memory()
+    try:
+        row = conn.execute(
+            "SELECT payload FROM kv_documents WHERE key=?",
+            (_owner_key("motion_sfx_prefs", owner_id),),
+        ).fetchone()
+    finally:
+        conn.close()
+    if not row:
+        return {"custom_folder": ""}
+    try:
+        data = json.loads(row["payload"])
+        if isinstance(data, dict):
+            return {"custom_folder": str(data.get("custom_folder") or "").strip()}
+    except Exception:
+        pass
+    return {"custom_folder": ""}
+
+
+def _save_motion_sfx_prefs(owner_id: str, custom_folder: str) -> Dict[str, Any]:
+    prefs = {"custom_folder": str(custom_folder or "").strip()}
+    payload = json.dumps(prefs, ensure_ascii=False)
+    now = datetime.now().isoformat()
+    conn = _ensure_app_memory()
+    try:
+        conn.execute(
+            "INSERT INTO kv_documents (key, payload, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+            (_owner_key("motion_sfx_prefs", owner_id), payload, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+    return prefs
+
+
+class MotionSfxFolderRequest(BaseModel):
+    custom_folder: str = ""
+
+
 class MotionGraphicsRequest(BaseModel):
     text: str = ""
     title: Optional[str] = None
     aspect: str = "16:9"
     theme: str = "emerald_gold"
+    motion_style: str = "flat_kinetic_mix"
+    asset_mode: str = "auto"
+    sfx_folder_path: Optional[str] = None
     engine: str = "hyperframes_studio"
     with_audio: bool = True
     with_sfx: bool = True
@@ -10401,16 +10451,139 @@ class MotionGraphicsVideoRequest(BaseModel):
     with_sfx: bool = True
 
 
+@app.get("/api/chat/motion-graphics/options")
+async def chat_motion_graphics_options(request: Request):
+    """إرجاع أنماط الموشن الـ 10 (حسب ورشة خاطر أكاديمي) وأوضاع الصور/القصاصات ومحتويات مجلد الأصوات للحركة."""
+    import motion_sfx_assets as msa
+
+    owner_id = current_owner_id(request)
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    prefs = _load_motion_sfx_prefs(owner_id)
+    custom_folder = prefs.get("custom_folder") or ""
+    sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, custom_folder)
+    ordered_styles = [msa.MOTION_STYLES["flat_kinetic_mix"]] + [
+        v for k, v in msa.MOTION_STYLES.items() if k != "flat_kinetic_mix"
+    ]
+    return {
+        "status": "ok",
+        "styles": ordered_styles,
+        "asset_modes": list(msa.VISUAL_ASSET_MODES.values()),
+        "sfx": sfx_listing,
+    }
+
+
+@app.post("/api/chat/motion-graphics/sfx/folder")
+async def chat_motion_graphics_sfx_folder(req: MotionSfxFolderRequest, request: Request):
+    """حفظ أو مسح مسار مجلد أصوات الحركة المحلي الخاص بالمستخدم."""
+    import motion_sfx_assets as msa
+
+    owner_id = current_owner_id(request)
+    raw_folder = str(req.custom_folder or "").strip()
+    if raw_folder:
+        p = Path(os.path.expanduser(raw_folder)).resolve()
+        if not p.is_dir():
+            raise HTTPException(status_code=400, detail=f"المجلد غير موجود على الجهاز: {raw_folder}")
+        raw_folder = str(p)
+    _save_motion_sfx_prefs(owner_id, raw_folder)
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, raw_folder)
+    return {"status": "ok", "custom_folder": raw_folder, "sfx": sfx_listing}
+
+
+@app.post("/api/chat/motion-graphics/sfx/upload")
+async def chat_motion_graphics_sfx_upload(request: Request, files: List[UploadFile] = File(...)):
+    """رفع ملفات مؤثرات صوتية للحركة (WAV / MP3 / OGG / M4A / AAC / FLAC) إلى مجلد الأصوات المخصص."""
+    import motion_sfx_assets as msa
+
+    owner_id = current_owner_id(request)
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    saved: List[str] = []
+    for f in files[:30]:
+        orig = os.path.basename(str(f.filename or "sfx.wav")).strip()
+        ext = Path(orig).suffix.lower()
+        if ext not in msa.SUPPORTED_AUDIO_EXTS:
+            continue
+        stem = re.sub(r"[^\w\u0600-\u06FF.-]+", "_", Path(orig).stem).strip("._") or f"sfx_{secrets.token_hex(3)}"
+        safe_name = f"{stem[:80]}{ext}"
+        data = await f.read()
+        if not data or len(data) > 15 * 1024 * 1024:
+            continue
+        (user_sfx_dir / safe_name).write_bytes(data)
+        saved.append(safe_name)
+    if not saved:
+        raise HTTPException(status_code=400, detail="لم تُرفع أي ملفات صوتية صالحة (الصيغ المدعومة: WAV, MP3, OGG, M4A, AAC, FLAC)")
+    prefs = _load_motion_sfx_prefs(owner_id)
+    sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, prefs.get("custom_folder") or "")
+    return {"status": "ok", "saved": saved, "sfx": sfx_listing}
+
+
+@app.delete("/api/chat/motion-graphics/sfx/{filename}")
+async def chat_motion_graphics_sfx_delete(filename: str, request: Request):
+    """حذف ملف صوتي مرفوع من مجلد أصوات المستخدم."""
+    import motion_sfx_assets as msa
+
+    owner_id = current_owner_id(request)
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    safe_name = os.path.basename(urllib.parse.unquote(filename or "")).strip()
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="اسم الملف غير صالح")
+    target = (user_sfx_dir / safe_name).resolve()
+    if not str(target).startswith(str(user_sfx_dir)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="الملف غير موجود في مجلد أصواتك")
+    target.unlink(missing_ok=True)
+    prefs = _load_motion_sfx_prefs(owner_id)
+    sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, prefs.get("custom_folder") or "")
+    return {"status": "ok", "deleted": safe_name, "sfx": sfx_listing}
+
+
+@app.get("/api/chat/motion-graphics/sfx/preview/{scope}/{filename}")
+async def chat_motion_graphics_sfx_preview(scope: str, filename: str, request: Request):
+    """تشغيل معاينة ملف صوتي من مجلد الأصوات (المُدمج أو المرفوع أو المجلد المحلي المخصّص)."""
+    import motion_sfx_assets as msa
+
+    owner_id = current_owner_id(request)
+    safe_name = os.path.basename(urllib.parse.unquote(filename or "")).strip()
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="اسم الملف غير صالح")
+    sc = str(scope or "").strip().lower()
+    if sc == "builtin":
+        msa.ensure_builtin_sfx_folder()
+        base = msa.BUILTIN_SFX_DIR.resolve()
+    elif sc == "user":
+        base = _user_motion_sfx_dir(owner_id).resolve()
+    elif sc == "custom":
+        prefs = _load_motion_sfx_prefs(owner_id)
+        cf = prefs.get("custom_folder") or ""
+        if not cf:
+            raise HTTPException(status_code=404, detail="لا يوجد مجلد أصوات محلي مضبوط")
+        base = Path(os.path.expanduser(cf)).resolve()
+    else:
+        raise HTTPException(status_code=400, detail="نطاق الصوت غير صالح")
+    target = (base / safe_name).resolve()
+    if not str(target).startswith(str(base)) or not target.is_file() or target.suffix.lower() not in msa.SUPPORTED_AUDIO_EXTS:
+        raise HTTPException(status_code=404, detail="ملف الصوت غير موجود")
+    return FileResponse(str(target))
+
+
 @app.post("/api/chat/motion-graphics")
 async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
-    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية (وضع استوديو HyperFrames+GSAP 1080p أو وضع إنفوجرافيك فوري) (v1.15.16)."""
+    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية بـ 10 أنماط موشن ومقاس طولي/عرضي ومجلد أصوات وتقطيع/توليد الصور (v1.16.19)."""
     import motion_graphics_engine as mge
     import hyperframes_studio as hfs
+    import motion_sfx_assets as msa
 
     aspect = "9:16" if str(req.aspect or "").strip() == "9:16" else "16:9"
     theme = req.theme if req.theme in mge.THEMES else "emerald_gold"
+    style_meta = msa.resolve_motion_style(req.motion_style)
+    motion_style = style_meta["id"]
+    resolved_asset_mode = msa.resolve_asset_mode(req.asset_mode, motion_style)
     engine = "instant" if str(req.engine or "").strip().lower() == "instant" else "hyperframes_studio"
     key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
+
+    owner_id = current_owner_id(request)
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    prefs = _load_motion_sfx_prefs(owner_id)
+    custom_sfx_folder = str(req.sfx_folder_path if req.sfx_folder_path is not None else prefs.get("custom_folder") or "").strip()
 
     if req.demo_bukhari:
         script = hfs.build_bukhari_journey_script()
@@ -10426,8 +10599,22 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         parsed = _parse_almoghni_research(raw_text)
         clean_src = parsed.get("body_text") or parsed.get("plain_text") or raw_text
         fn_tail = (parsed.get("footnotes_text") or "")[:3000]
-        planner_input = clean_src[:38000] + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
-        sys_prompt = hfs.STUDIO_MOTION_PROMPT if engine == "hyperframes_studio" else mge.MOTION_SCRIPT_SYSTEM_PROMPT
+        aspect_hint = "طولي عمودي (9:16 — Reels/Shorts/TikTok)" if aspect == "9:16" else "عرضي أفقي (16:9 — YouTube/عروض)"
+        planner_input = (
+            f"نمط الموشن المختار: {style_meta['name_ar']} ({style_meta['name_en']})\n"
+            f"مقاس الشاشة: {aspect_hint}\n"
+            f"توجيه الإخراج الفني: {style_meta['prompt_directive']}\n\n"
+            + clean_src[:38000]
+            + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
+        )
+        base_prompt = hfs.STUDIO_MOTION_PROMPT if engine == "hyperframes_studio" else mge.MOTION_SCRIPT_SYSTEM_PROMPT
+        sys_prompt = (
+            base_prompt
+            + "\n\nتوجيه إلزامي لنمط الموشن المختار:\n"
+            + f"- Style: {style_meta['name_en']} ({style_meta['name_ar']})\n"
+            + f"- {style_meta['prompt_directive']}\n"
+            + "- لكل مشهد محوري أضف حقلًا اختياريًا بالإنجليزية باسم \"visual_prompt\" يصف العنصر البصري المناسب للنمط (بلا أي نص أو حروف داخل الصورة)."
+        )
 
         raw_reply = ""
         last_err: Optional[Exception] = None
@@ -10452,7 +10639,6 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         else:
             script = mge.validate_motion_script(parsed_json, fallback_title=req.title or "شرح تعليمي مرئي")
 
-    owner_id = current_owner_id(request)
     motion_dir = UPLOADS_BUCKET_DIR / owner_id / "motion"
     motion_dir.mkdir(parents=True, exist_ok=True)
     motion_id = f"mg_{int(time.time())}_{secrets.token_hex(3)}"
@@ -10514,21 +10700,41 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             shutil.rmtree(tmp_dir, ignore_errors=True)
 
     meta_path = motion_dir / f"{motion_id}.json"
+    sfx_files_used: List[str] = []
+    ai_images_count = 0
 
     if engine == "hyperframes_studio":
         proj_dir = motion_dir / motion_id
         proj_dir.mkdir(parents=True, exist_ok=True)
         assets_map: Dict[str, str] = {}
-        if req.with_ai_images and key:
+        should_gen_images = bool(
+            key and (
+                resolved_asset_mode in ("ai_cutout", "ai_realistic")
+                or (req.with_ai_images and resolved_asset_mode not in ("vector_svg", "icons_cards"))
+            )
+        )
+        if should_gen_images:
             img_model_id = _design_image_model_id(req.image_model)
-            img_jobs = hfs.collect_image_jobs(script)
+            img_jobs = hfs.collect_image_jobs(
+                script,
+                motion_style=motion_style,
+                asset_mode=resolved_asset_mode,
+                aspect=aspect,
+            )
 
-            async def _gen_one_img(job: Dict[str, str]) -> Tuple[str, str]:
+            async def _gen_one_img(job: Dict[str, Any]) -> Tuple[str, str]:
                 for m_try in (img_model_id, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
                     try:
                         raw_img = await asyncio.to_thread(_openrouter_image_bytes, key, job["prompt"], m_try, job["size"])
                         if raw_img and len(raw_img) > 1024:
-                            (proj_dir / job["filename"]).write_bytes(raw_img)
+                            final_bytes = raw_img
+                            if job.get("cutout"):
+                                final_bytes = await asyncio.to_thread(
+                                    msa.cutout_image_to_rgba_png,
+                                    raw_img,
+                                    bool(job.get("sticker_border")),
+                                )
+                            (proj_dir / job["filename"]).write_bytes(final_bytes)
                             return job["key"], job["filename"]
                     except Exception:
                         continue
@@ -10540,6 +10746,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                     if fn:
                         assets_map[k] = fn
 
+        ai_images_count = len(assets_map)
         proj_info = await asyncio.to_thread(
             hfs.build_hyperframes_project,
             script,
@@ -10549,7 +10756,13 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             audio_file_path,
             bool(req.with_sfx),
             assets_map,
+            motion_style,
+            resolved_asset_mode,
+            user_sfx_dir,
+            custom_sfx_folder,
         )
+        sfx_info = proj_info.get("sfx_info") or {}
+        sfx_files_used = list(sfx_info.get("used_files") or [])
         html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
         meta_path.write_text(json.dumps({
             "motion_id": motion_id,
@@ -10557,17 +10770,28 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             "project_dir": proj_info["project_dir"],
             "aspect": aspect,
             "theme": theme,
+            "motion_style": motion_style,
+            "motion_style_ar": style_meta["name_ar"],
+            "asset_mode": resolved_asset_mode,
+            "custom_sfx_folder": custom_sfx_folder,
+            "sfx_files_used": sfx_files_used,
             "with_sfx": bool(req.with_sfx),
             "with_ai_images": bool(assets_map),
-            "ai_images_count": len(assets_map),
+            "ai_images_count": ai_images_count,
             "audio_path": audio_file_path,
             "audio_url": audio_url,
             "html_url": html_url,
             "script": script,
         }, ensure_ascii=False, indent=2), encoding="utf-8")
     else:
-        html_interactive = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url=audio_url, headless_export=False, with_sfx=bool(req.with_sfx))
-        html_export = mge.render_motion_html(script, aspect=aspect, theme=theme, audio_url="", headless_export=True, with_sfx=False)
+        html_interactive = mge.render_motion_html(
+            script, aspect=aspect, theme=theme, audio_url=audio_url,
+            headless_export=False, with_sfx=bool(req.with_sfx), motion_style=motion_style,
+        )
+        html_export = mge.render_motion_html(
+            script, aspect=aspect, theme=theme, audio_url="",
+            headless_export=True, with_sfx=False, motion_style=motion_style,
+        )
         html_path = motion_dir / f"{motion_id}.html"
         export_html_path = motion_dir / f"{motion_id}_export.html"
         html_path.write_text(html_interactive, encoding="utf-8")
@@ -10578,6 +10802,10 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             "engine": "instant",
             "aspect": aspect,
             "theme": theme,
+            "motion_style": motion_style,
+            "motion_style_ar": style_meta["name_ar"],
+            "asset_mode": resolved_asset_mode,
+            "custom_sfx_folder": custom_sfx_folder,
             "with_sfx": bool(req.with_sfx),
             "audio_path": audio_file_path,
             "audio_url": audio_url,
@@ -10593,6 +10821,11 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         "discipline": script.get("discipline") or "",
         "aspect": aspect,
         "theme": theme,
+        "motion_style": motion_style,
+        "motion_style_ar": style_meta["name_ar"],
+        "asset_mode": resolved_asset_mode,
+        "ai_images_count": ai_images_count,
+        "sfx_files_used": sfx_files_used,
         "html_url": html_url,
         "audio_url": audio_url,
         "total_duration": script.get("total_duration") or 0,
@@ -10602,7 +10835,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
 
 @app.post("/api/chat/motion-graphics/video")
 async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: Request):
-    """تصدير عرض الموشن جرافيك إلى MP4 عبر HyperFrames CLI (1080p 30fps GPU) أو Playwright + FFmpeg (v1.15.16)."""
+    """تصدير عرض الموشن جرافيك إلى MP4 عبر HyperFrames CLI (1080p 30fps GPU) أو Playwright + FFmpeg (v1.16.19)."""
     import motion_graphics_engine as mge
     import hyperframes_studio as hfs
 
@@ -10646,6 +10879,9 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     audio_path = meta.get("audio_path") or ""
     total_dur = float(script.get("total_duration") or 20.0)
     use_sfx = bool(req.with_sfx) and bool(meta.get("with_sfx", True))
+    motion_style = str(meta.get("motion_style") or "flat_kinetic_mix")
+    user_sfx_dir = _user_motion_sfx_dir(owner_id)
+    custom_sfx_folder = str(meta.get("custom_sfx_folder") or _load_motion_sfx_prefs(owner_id).get("custom_folder") or "")
     try:
         info = await asyncio.to_thread(
             mge.export_motion_to_mp4,
@@ -10657,6 +10893,9 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
             int(req.fps or 24),
             script,
             use_sfx,
+            motion_style,
+            user_sfx_dir,
+            custom_sfx_folder,
         )
     except Exception as exc:
         raise HTTPException(status_code=500, detail=f"تعذر تصدير فيديو MP4: {exc}")

@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
 import motion_graphics_engine as mge
+import motion_sfx_assets as msa
 
 
 STUDIO_MOTION_PROMPT = """أنت مخرج استوديو موشن جرافيك تعليمي (HyperFrames + GSAP Motions Lab) في «منظومة المغني».
@@ -778,31 +779,97 @@ def build_bukhari_journey_script() -> Dict[str, Any]:
     return validate_studio_script(raw)
 
 
-def collect_image_jobs(script: Dict[str, Any]) -> List[Dict[str, str]]:
-    """استخراج قائمة مهام توليد الصور الفنية عبر OpenRouter (بلا أي نص داخل الصور) للخلفية ومعالم المدن."""
-    jobs: List[Dict[str, str]] = []
+def collect_image_jobs(
+    script: Dict[str, Any],
+    motion_style: str = "flat_kinetic_mix",
+    asset_mode: str = "auto",
+    aspect: str = "16:9",
+) -> List[Dict[str, Any]]:
+    """
+    استخراج قائمة مهام توليد الصور/القصاصات عبر نماذج توليد الصور في OpenRouter حسب نوع الموشن ونوع الأصول:
+    - vector_svg / icons_cards: لا حاجة لتوليد صور نقطية (يُعتمد على الفيكتور والأيقونات).
+    - ai_cutout: توليد عناصر/شخصيات/معالم معزولة على خلفية صافية لقصّها تلقائيًا إلى PNG شفافة (وكولاج ورقي).
+    - ai_realistic: توليد خلفيات ومشاهد حقيقية أو ثلاثية الأبعاد متوافقة مع مقاس الشاشة (عرضي/طولي).
+    """
+    resolved_mode = msa.resolve_asset_mode(asset_mode, motion_style)
+    if resolved_mode in ("vector_svg", "icons_cards"):
+        return []
+
+    st_info = msa.resolve_motion_style(motion_style)
+    style_art = st_info.get("image_style_prompt") or "Editorial painterly-vector Islamic heritage illustration"
+    is_vertical = str(aspect or "16:9").strip() == "9:16"
+    bg_size = "1024x1536" if is_vertical else "1536x1024"
+    is_cutout = resolved_mode == "ai_cutout"
+    is_collage = str(motion_style or "").strip().lower() == "collage_cutout"
+
     no_text_guard = (
         "Strictly NO text, NO letters, NO Arabic writing, NO numbers, NO labels, NO watermarks. "
-        "Editorial painterly-vector Islamic heritage illustration, deep emerald teal and warm antique gold color palette, dramatic soft lighting."
+        f"Art direction: {style_art}."
     )
-    for s_idx, sc in enumerate(script.get("scenes") or []):
+    cutout_guard = (
+        "Isolated single subject centered cleanly with generous margin on a 100% pure uniform solid #FFFFFF white background, "
+        "crisp silhouette edges, no floor shadow, no frame, ready for alpha background cutout. "
+        f"{no_text_guard}"
+    )
+
+    jobs: List[Dict[str, Any]] = []
+    scenes = script.get("scenes") or []
+    content_art_count = 0
+
+    for s_idx, sc in enumerate(scenes):
         sc_type = sc.get("type") or ""
+        heading = str(sc.get("heading") or script.get("title") or "Islamic scholarship").strip()
         if sc_type == "title":
-            base_p = sc.get("hero_image_prompt") or f"Atmospheric editorial illustration inspired by {script.get('title', 'Islamic scholarship')}, illuminated heritage architecture and golden geometric light"
-            jobs.append({
-                "key": "hero_bg",
-                "filename": "hero_bg.png",
-                "size": "1536x1024",
-                "prompt": f"{base_p}. Wide cinematic background with darker calm center area for typography overlay. {no_text_guard}",
-            })
+            base_p = sc.get("hero_image_prompt") or f"Symbolic iconic visual representing {heading}"
+            if is_cutout:
+                jobs.append({
+                    "key": f"scene_cutout_{s_idx}",
+                    "filename": f"scene_cutout_{s_idx}.png",
+                    "size": "1024x1024",
+                    "cutout": True,
+                    "sticker_border": is_collage,
+                    "prompt": f"{base_p}. {cutout_guard}",
+                })
+            else:
+                jobs.append({
+                    "key": "hero_bg",
+                    "filename": "hero_bg.png",
+                    "size": bg_size,
+                    "cutout": False,
+                    "sticker_border": False,
+                    "prompt": f"{base_p}. Cinematic composition with calm darker center area for clean Arabic typography overlay. {no_text_guard}",
+                })
         elif sc_type == "journey_map":
-            for st_idx, stp in enumerate((sc.get("stops") or [])[:6]):
-                city_en = stp.get("landmark_prompt") or f"Iconic historic Islamic landmark architecture of {stp.get('city', 'historic city')}, dome and arches at twilight"
+            for st_idx, stp in enumerate((sc.get("stops") or [])[:5]):
+                city_en = stp.get("landmark_prompt") or f"Iconic historic landmark architecture of {stp.get('city', 'historic city')}"
                 jobs.append({
                     "key": f"map_{s_idx}_stop_{st_idx}",
                     "filename": f"map_{s_idx}_stop_{st_idx}.png",
                     "size": "1024x1024",
-                    "prompt": f"{city_en}. Clean centered square iconic landmark vignette portrait, rich details, crisp silhouette. {no_text_guard}",
+                    "cutout": is_cutout,
+                    "sticker_border": is_collage,
+                    "prompt": f"{city_en}. {cutout_guard if is_cutout else 'Clean centered square iconic landmark vignette portrait, rich details. ' + no_text_guard}",
+                })
+        elif content_art_count < 3 and sc_type in ("pillars", "visual_timeline", "steps", "examples", "decision_tree", "quote_outro"):
+            content_art_count += 1
+            sc_hint = str(sc.get("visual_prompt") or sc.get("subtitle") or heading).strip()
+            if is_cutout:
+                jobs.append({
+                    "key": f"scene_cutout_{s_idx}",
+                    "filename": f"scene_cutout_{s_idx}.png",
+                    "size": "1024x1024",
+                    "cutout": True,
+                    "sticker_border": is_collage,
+                    "prompt": f"Clean symbolic object or illustrated character representing: {sc_hint}. {cutout_guard}",
+                })
+            else:
+                jobs.append({
+                    "key": f"scene_art_{s_idx}",
+                    "filename": f"scene_art_{s_idx}.png",
+                    "size": "1024x1024",
+                    "cutout": False,
+                    "sticker_border": False,
+                    "prompt": f"High-craft visual scene representing: {sc_hint}. {no_text_guard}",
                 })
     return jobs[:7]
 
@@ -1250,6 +1317,29 @@ def _render_scene_html_and_gsap(
             f'tl.from("#{cid}_sr .src-chip", {{ scale: 0.75, opacity: 0, duration: 0.38, stagger: 0.16, ease: "back.out(1.7)" }}, {st + 1.25:.2f});',
         ])
 
+    # إدراج طبقة الصورة المقصوصة الشفافة (Cutout PNG) أو الصورة الواقعية/3D الخاصة بالمشهد إن وُجدت
+    cutout_fn = assets_map.get(f"scene_cutout_{idx}") or ""
+    art_fn = assets_map.get(f"scene_art_{idx}") or ""
+    if cutout_fn and "</section>" in html:
+        pos_style = (
+            "bottom:145px;left:50%;transform:translateX(-50%);width:320px;height:320px;"
+            if is_vertical
+            else ("bottom:112px;left:72px;width:300px;height:300px;" if idx % 2 == 0 else "bottom:112px;right:72px;width:300px;height:300px;")
+        )
+        cut_block = f'  <div class="scene-cutout-wrap" id="{cid}_cut" style="{pos_style}"><img class="scene-cutout-img" src="./{_esc(cutout_fn)}" alt="" /></div>\n</section>'
+        html = html.replace("</section>", cut_block, 1)
+        js.append(f'tl.from("#{cid}_cut", {{ scale: 0.45, y: 45, rotation: {(-7 if idx % 2 == 0 else 7)}, opacity: 0, duration: 0.65, ease: "back.out(1.7)" }}, {st + 0.35:.2f});')
+        js.append(f'tl.to("#{cid}_cut", {{ y: -12, rotation: {(2 if idx % 2 == 0 else -2)}, duration: {max(1.2, dur - 0.9):.2f}, ease: "sine.inOut" }}, {st + 0.85:.2f});')
+    elif art_fn and "</section>" in html:
+        pos_style = (
+            "bottom:146px;left:50%;transform:translateX(-50%);width:420px;height:230px;right:auto;top:auto;"
+            if is_vertical
+            else ("bottom:118px;left:64px;right:auto;top:auto;width:340px;height:215px;" if idx % 2 == 0 else "bottom:118px;right:64px;left:auto;top:auto;width:340px;height:215px;")
+        )
+        art_block = f'  <div class="scene-realistic-frame" id="{cid}_art" style="{pos_style}"><img src="./{_esc(art_fn)}" alt="" /></div>\n</section>'
+        html = html.replace("</section>", art_block, 1)
+        js.append(f'tl.from("#{cid}_art", {{ scale: 0.82, y: 30, opacity: 0, duration: 0.6, ease: "power3.out" }}, {st + 0.32:.2f});')
+
     if not is_last:
         js.append(f'tl.to("#{cid}", {{ scale: 1.06, opacity: 0, duration: 0.36, ease: "power2.in" }}, {exit_t:.2f});')
 
@@ -1264,8 +1354,12 @@ def build_hyperframes_project(
     narration_audio_path: str = "",
     with_sfx: bool = True,
     assets_map: Optional[Dict[str, str]] = None,
+    motion_style: str = "flat_kinetic_mix",
+    asset_mode: str = "auto",
+    user_sfx_dir: Optional[Path] = None,
+    custom_sfx_folder: str = "",
 ) -> Dict[str, Any]:
-    """إنشاء مجلد مشروع HyperFrames كامل (index.html + preview.html + gsap.min.js + sfx.wav + صور AI + audio)."""
+    """إنشاء مجلد مشروع HyperFrames كامل (index.html + preview.html + gsap.min.js + sfx.wav من مجلد الأصوات + صور AI/Cutout + audio)."""
     assets_map = assets_map or {}
     project_dir.mkdir(parents=True, exist_ok=True)
     th = mge.THEMES.get(theme) or mge.THEMES["emerald_gold"]
@@ -1273,17 +1367,30 @@ def build_hyperframes_project(
     w, h = (1080, 1920) if is_vertical else (1920, 1080)
     scenes = script.get("scenes") or []
     total_dur = max(3.0, float(script.get("total_duration") or 20.0))
+    resolved_style = msa.resolve_motion_style(motion_style)["id"]
+    resolved_asset_mode = msa.resolve_asset_mode(asset_mode, resolved_style)
 
     # 1) نسخ gsap.min.js المحلي
     gsap_src = find_gsap_js()
     if gsap_src:
         shutil.copy2(gsap_src, project_dir / "gsap.min.js")
 
-    # 2) توليد مسار المؤثرات الصوتية الاستوديوية sfx.wav
+    # 2) مزج مسار المؤثرات الصوتية مباشرةً من مجلد الأصوات المخصّص للحركة (مع بديل تلقائي)
     sfx_cues = _compute_studio_sfx_cues(script)
     has_sfx = False
+    sfx_info: Dict[str, Any] = {"ok": False, "used_files": [], "folder_files_count": 0}
     if with_sfx:
-        has_sfx = mge.synthesize_sfx_wav(sfx_cues, total_dur, str(project_dir / "sfx.wav"))
+        sfx_info = msa.mix_sfx_from_folder(
+            sfx_cues,
+            total_dur,
+            str(project_dir / "sfx.wav"),
+            user_sfx_dir=user_sfx_dir,
+            custom_folder=custom_sfx_folder,
+            motion_style=resolved_style,
+        )
+        has_sfx = bool(sfx_info.get("ok"))
+        if not has_sfx:
+            has_sfx = mge.synthesize_sfx_wav(sfx_cues, total_dur, str(project_dir / "sfx.wav"))
 
     # 3) نسخ مسار التعليق الصوتي العربي (إن وُجد)
     has_narration = False
@@ -1343,6 +1450,7 @@ def build_hyperframes_project(
     disc_esc = _esc(script.get("discipline") or "المغني الإنفوجرافي")
     gsap_tag = '<script src="./gsap.min.js"></script>' if gsap_src else '<script src="https://cdn.jsdelivr.net/npm/gsap@3/dist/gsap.min.js"></script>'
 
+    style_extra_css = msa.build_motion_style_css(resolved_style)
     shared_css = f"""
   :root {{
     --bg-deep: {th['bg1']};
@@ -1480,10 +1588,11 @@ def build_hyperframes_project(
   .sub-bar {{ position: absolute; bottom: 16px; left: 48px; right: 48px; z-index: 45; height: 96px; text-align: center; pointer-events: none; }}
   .sub-pill {{ width: max-content; max-width: 96%; padding: 12px 32px; border-radius: 24px; background: rgba(2, 13, 11, 0.90); border: 1.8px solid rgba(240, 201, 105, 0.45); font-size: {"23px" if is_vertical else "27px"}; font-weight: 800; line-height: 1.46; color: #ffffff; box-shadow: 0 12px 34px rgba(0,0,0,0.45); backdrop-filter: blur(10px); }}
   #wipeRing {{ position: absolute; left: 50%; top: 50%; width: 220px; height: 220px; margin: -110px 0 0 -110px; border-radius: 50%; border: 4px solid var(--gold); opacity: 0; pointer-events: none; z-index: 35; }}
+{style_extra_css}
 """
 
     composition_body = f"""
-<div id="root" data-composition-id="root" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
+<div id="root" data-composition-id="root" data-motion-style="{_esc(resolved_style)}" data-asset-mode="{_esc(resolved_asset_mode)}" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
   {"".join(audio_tags)}
   {global_bg_html}
   <div class="bg-layer bg-grid"></div>
@@ -1721,6 +1830,9 @@ requestAnimationFrame(tick);
         "duration": total_dur,
         "has_sfx": has_sfx,
         "has_narration": has_narration,
+        "motion_style": resolved_style,
+        "asset_mode": resolved_asset_mode,
+        "sfx_info": sfx_info,
     }
 
 

@@ -474,8 +474,9 @@ def render_motion_html(
     audio_url: str = "",
     headless_export: bool = False,
     with_sfx: bool = True,
+    motion_style: str = "flat_kinetic_mix",
 ) -> str:
-    """توليد صفحة موشن جرافيك إنفوجرافي تفاعلي (فقاعات + مسارات + أسهم متحركة + مؤثرات صوتية WebAudio) جاهز للمعاينة وتصدير MP4."""
+    """توليد صفحة موشن جرافيك إنفوجرافي تفاعلي (فقاعات + مسارات + أسهم متحركة + مؤثرات صوتية) جاهز للمعاينة وتصدير MP4."""
     th = THEMES.get(theme) or THEMES["emerald_gold"]
     is_vertical = str(aspect or "16:9").strip() == "9:16"
     w, h = (720, 1280) if is_vertical else (1280, 720)
@@ -484,6 +485,12 @@ def render_motion_html(
     sfx_cues_json = json.dumps([{"t": t, "k": k} for t, k in sfx_cues], ensure_ascii=False)
     title_esc = _esc(script.get("title") or "موشن جرافيك تعليمي")
     controls_display = "none" if headless_export else "flex"
+    style_extra_css = ""
+    try:
+        import motion_sfx_assets as _msa
+        style_extra_css = _msa.build_motion_style_css(motion_style)
+    except Exception:
+        style_extra_css = ""
 
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -492,6 +499,7 @@ def render_motion_html(
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
 <style>
+  {style_extra_css}
   :root {{
     --bg1: {th['bg1']};
     --bg2: {th['bg2']};
@@ -1595,8 +1603,11 @@ def export_motion_to_mp4(
     fps: int = 24,
     script: Optional[Dict[str, Any]] = None,
     with_sfx: bool = True,
+    motion_style: str = "flat_kinetic_mix",
+    user_sfx_dir: Optional[Path] = None,
+    custom_sfx_folder: str = "",
 ) -> Dict[str, Any]:
-    """تصدير موشن جرافيك حتمي الإطارات إلى فيديو MP4 (H.264 + AAC) مع دمج التعليق الصوتي والمؤثرات الإنفوجرافية."""
+    """تصدير موشن جرافيك حتمي الإطارات إلى فيديو MP4 (H.264 + AAC) مع دمج التعليق الصوتي والمؤثرات الصوتية من مجلد الأصوات."""
     ffmpeg = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
     if not ffmpeg:
         raise RuntimeError("أداة ffmpeg غير مثبّتة على النظام لتصدير الفيديو")
@@ -1617,7 +1628,21 @@ def export_motion_to_mp4(
             fd, tmp_sfx_wav = tempfile.mkstemp(prefix="mg_sfx_", suffix=".wav")
             os.close(fd)
             cues = compute_sfx_cues(script)
-            has_sfx = synthesize_sfx_wav(cues, dur, tmp_sfx_wav)
+            try:
+                import motion_sfx_assets as _msa
+                mix_res = _msa.mix_sfx_from_folder(
+                    cues,
+                    dur,
+                    tmp_sfx_wav,
+                    user_sfx_dir=user_sfx_dir,
+                    custom_folder=custom_sfx_folder,
+                    motion_style=motion_style,
+                )
+                has_sfx = bool(mix_res.get("ok"))
+            except Exception:
+                has_sfx = False
+            if not has_sfx:
+                has_sfx = synthesize_sfx_wav(cues, dur, tmp_sfx_wav)
         except Exception:
             has_sfx = False
 

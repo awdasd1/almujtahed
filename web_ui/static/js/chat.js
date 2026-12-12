@@ -2612,12 +2612,13 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
-    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.15.16: يدعم HyperFrames Studio 1080p والوضع السريع)
+    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.16.19: 10 أنماط موشن + طولي/عرضي + مجلد أصوات + تقطيع وتوليد الصور)
+    const _mgAssetLabels = { vector_svg: 'فيكتور SVG', icons_cards: 'أيقونات', ai_cutout: 'قصاصات مقصوصة AI', ai_realistic: 'صور حقيقية AI' };
     const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
       <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
-        <div class="chat-audio-summary-head" style="margin-bottom:8px;">
-          <span>${msg.motion_graphics.engine === 'hyperframes_studio' ? '✨ استوديو HyperFrames' : '🎬 موشن جرافيك تعليمي'}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
-          <span class="chat-audio-voice">${msg.motion_graphics.engine === 'hyperframes_studio' ? 'Full HD 1080p · GSAP · ' : ''}${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث · ${escapeHtml(msg.motion_graphics.aspect || '16:9')}${msg.motion_graphics.audio_url ? ' · بصوت عربي' : ' · مؤثرات'}</span>
+        <div class="chat-audio-summary-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+          <span>${msg.motion_graphics.engine === 'hyperframes_studio' ? '✨ استوديو الموشن' : '🎬 موشن جرافيك'}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات من المجلد` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
         </div>
         <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
           <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>
@@ -16162,87 +16163,351 @@ window.openLiveTraceModal = openLiveTraceModal;
 window.openSavedMessageTrace = openSavedMessageTrace;
 window.closeLiveTraceModal = closeLiveTraceModal;
 
-// ===== محرك الموشن جرافيك التعليمي داخل المحادثة (v1.15.14) =====
-function openMotionGraphicsModal(idx, btn) {
+// ===== محرك الموشن جرافيك التعليمي داخل المحادثة (v1.16.19: 10 أنماط موشن + طولي/عرضي + مجلد أصوات + تقطيع وتوليد الصور) =====
+const _MG_FALLBACK_STYLES = [
+  { id: 'flat_kinetic_mix', name_ar: 'مزيج مسطح + حركي (موصى به)', name_en: 'Flat 2D + Kinetic Mix', icon: '🎯', summary_ar: 'الجمع المتوازن بين الفيكتور المسطح والخطوط الحركية — الأكثر ملاءمةً للشروحات الحديثة.', default_asset_mode: 'vector_svg' },
+  { id: 'flat_2d', name_ar: 'فلات ثنائي الأبعاد (Flat 2D)', name_en: 'Flat Design / 2D', icon: '🎨', summary_ar: 'أشكال هندسية نظيفة وألوان متناغمة بلا تعقيد مع حركة سلسة ومريحة للعين.', default_asset_mode: 'vector_svg' },
+  { id: 'minimal', name_ar: 'مينيمال بسيط (Minimal)', name_en: 'Minimal Motion Graphics', icon: '◻️', summary_ar: 'مساحات بيضاء واسعة وخطوط رفيعة وتركيز بصري حاد على فكرة واحدة في كل مشهد.', default_asset_mode: 'icons_cards' },
+  { id: 'kinetic_typography', name_ar: 'تايبوجرافي متحرك (Kinetic)', name_en: 'Kinetic Typography', icon: '🔤', summary_ar: 'النص العربي نفسه هو البطل: كلمات كبيرة متزامنة مع الإيقاع والصوت.', default_asset_mode: 'vector_svg' },
+  { id: 'animated_infographics', name_ar: 'إنفوجرافيك متحرك (Infographics)', name_en: 'Animated Infographics', icon: '📊', summary_ar: 'أرقام وبيانات وجداول وخطوط زمنية وخرائط تتحول إلى قصة بصرية تفاعلية.', default_asset_mode: 'icons_cards' },
+  { id: 'character_based', name_ar: 'شخصيات متحركة (Character-Based)', name_en: 'Character-Based Animation', icon: '🧑', summary_ar: 'شخصيات توضيحية مقصوصة بخلفية شفافة تشرح القصة وتقرّب المعنى للمشاهد.', default_asset_mode: 'ai_cutout' },
+  { id: 'motion_3d', name_ar: 'موشن ثلاثي الأبعاد (3D Motion)', name_en: '3D Motion Graphics', icon: '🧊', summary_ar: 'مجسمات وإضاءة سينمائية بعمق بصري ومشاهد ثلاثية الأبعاد مولّدة بالذكاء الاصطناعي.', default_asset_mode: 'ai_realistic' },
+  { id: 'collage_cutout', name_ar: 'كولاج وقصاصات (Collage & Cutout)', name_en: 'Collage & Cutout', icon: '✂️', summary_ar: 'صور وعناصر تُقصّ تلقائيًا كقصاصات ورقية بحواف بيضاء وطابع فني إبداعي.', default_asset_mode: 'ai_cutout' },
+  { id: 'whiteboard', name_ar: 'سبورة بيضاء (Whiteboard)', name_en: 'Whiteboard Animation', icon: '✏️', summary_ar: 'أسلوب الرسم التخطيطي بالقلم على سبورة تعليمية للشروحات الأكاديمية والشرعية.', default_asset_mode: 'vector_svg' },
+  { id: 'ui_saas', name_ar: 'واجهات وتطبيقات (UI / SaaS)', name_en: 'UI / SaaS Animation', icon: '💻', summary_ar: 'بطاقات نوافذ ونقرات ومؤشرات تفاعلية لشرح الأنظمة والخطوات التطبيقية.', default_asset_mode: 'icons_cards' },
+];
+const _MG_FALLBACK_ASSET_MODES = [
+  { id: 'auto', name_ar: 'تلقائي حسب نوع الموشن', icon: '✨', desc_ar: 'يختار تلقائيًا الأنسب للنمط (فيكتور أو أيقونات أو قصاصات مقصوصة أو صور حقيقية).' },
+  { id: 'vector_svg', name_ar: 'فيكتور ورسوم متجهة (SVG)', icon: '📐', desc_ar: 'رسوم متجهة حادة وخرائط ومخططات نظيفة وسريعة بلا صور نقطية.' },
+  { id: 'icons_cards', name_ar: 'أيقونات وبطاقات نظيفة', icon: '🧩', desc_ar: 'أيقونات SVG وبطاقات إنفوجرافيك وواجهات UI متناسقة وسريعة.' },
+  { id: 'ai_cutout', name_ar: 'توليد وتقطيع صور شفافة (Cutout PNG)', icon: '✂️', desc_ar: 'توليد العناصر والشخصيات بنموذج الصور ثم تفريغ خلفيتها وتقطيعها تلقائيًا كقصاصات.' },
+  { id: 'ai_realistic', name_ar: 'صور حقيقية ومشاهد AI', icon: '🖼️', desc_ar: 'توليد خلفيات ومشاهد واقعية أو ثلاثية الأبعاد عالية الدقة بنموذج الصور المختار.' },
+];
+
+let _mgSfxAudioPlayer = null;
+function _mgCollectImageModels() {
+  const presets = [
+    { id: 'gpt54', label: 'GPT-5.4 Image 2 (الأدق للتقطيع والصور الواقعية)' },
+    { id: 'gemini', label: 'Gemini 3 Pro Image (سريع وتفاصيل غنية)' },
+    { id: 'gpt', label: 'GPT Image 2.6 Sunburst' },
+  ];
+  const seen = new Set(presets.map(p => p.id));
+  const raw = Array.isArray(window.openrouterModelsList) ? window.openrouterModelsList : [];
+  for (const m of raw) {
+    const id = String(m && (m.id || m) || '').trim();
+    if (!id || seen.has(id)) continue;
+    const outMod = Array.isArray(m?.architecture?.output_modalities) ? m.architecture.output_modalities : [];
+    const low = id.toLowerCase();
+    const isImg = outMod.includes('image') || /(image|flux|imagen|ideogram|recraft|seedream|dall-e|riverflow)/.test(low);
+    if (isImg) {
+      seen.add(id);
+      presets.push({ id, label: `${m.name || id} (${id})` });
+    }
+  }
+  return presets;
+}
+
+async function openMotionGraphicsModal(idx, btn) {
   const existing = document.getElementById('mgOptionsModal');
   if (existing) existing.remove();
+
   const overlay = document.createElement('div');
   overlay.id = 'mgOptionsModal';
-  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(2,10,8,0.62);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);';
+  overlay.style.cssText = 'position:fixed;inset:0;z-index:10050;background:rgba(2,10,8,0.66);display:flex;align-items:center;justify-content:center;padding:14px;backdrop-filter:blur(5px);';
   overlay.innerHTML = `
-    <div style="width:min(460px,96vw);background:var(--bg-card,#fff);color:var(--text-primary,#1e293b);border:1px solid var(--border-subtle,#e2e8f0);border-radius:16px;padding:20px;direction:rtl;box-shadow:0 24px 60px rgba(0,0,0,0.35);">
-      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;">
-        <h3 style="margin:0;font-size:17px;">🎬 إنشاء موشن جرافيك تعليمي</h3>
-        <button type="button" id="mgCloseBtn" style="border:0;background:transparent;font-size:20px;cursor:pointer;color:inherit;">×</button>
+    <div style="width:min(640px,97vw);max-height:90vh;overflow-y:auto;background:var(--bg-card,#fff);color:var(--text-primary,#1e293b);border:1px solid var(--border-subtle,#e2e8f0);border-radius:18px;padding:20px;direction:rtl;box-shadow:0 24px 64px rgba(0,0,0,0.38);">
+      <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;position:sticky;top:-20px;background:var(--bg-card,#fff);padding:6px 0 10px;border-bottom:1px solid var(--border-subtle,#e2e8f0);z-index:2;">
+        <div>
+          <h3 style="margin:0;font-size:17px;">🎬 استوديو الموشن جرافيك</h3>
+          <div style="font-size:11.5px;color:var(--text-muted,#64748b);margin-top:2px;">10 أنماط موشن · شاشة طولي/عرضي · مجلد أصوات للحركة · تقطيع وإنشاء الصور والأيقونات</div>
+        </div>
+        <button type="button" id="mgCloseBtn" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:inherit;line-height:1;">×</button>
       </div>
-      <div style="display:flex;flex-direction:column;gap:12px;font-size:13.5px;">
-        <label style="display:flex;flex-direction:column;gap:5px;">
-          <strong>محرك الإخراج:</strong>
-          <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;">
-            <option value="hyperframes_studio">✨ استوديو احترافي (HyperFrames + GSAP · Full HD 1080p)</option>
-            <option value="instant">⚡ الوضع السريع (إنفوجرافيك فوري · 720p)</option>
-          </select>
-        </label>
-        <label style="display:flex;flex-direction:column;gap:5px;">
-          <strong>مقاس العرض:</strong>
-          <select id="mgAspectSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
-            <option value="16:9">16:9 أفقي (يوتيوب / عرض تعليمي)</option>
-            <option value="9:16">9:16 عمودي (ريلز / تيك توك / شورتس)</option>
-          </select>
-        </label>
-        <label style="display:flex;flex-direction:column;gap:5px;">
-          <strong>الهوية البصرية:</strong>
-          <select id="mgThemeSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
-            <option value="emerald_gold">زمردي ذهبي تراثي (افتراضي)</option>
-            <option value="academic_navy">أزرق أكاديمي حديث</option>
-            <option value="parchment_light">مخطوطة نهارية</option>
-          </select>
-        </label>
+
+      <div style="display:flex;flex-direction:column;gap:14px;font-size:13.5px;">
+        <!-- 1. مقاس الشاشة: طولي / عرضي -->
+        <div>
+          <strong style="display:block;margin-bottom:6px;">📐 مقاس الشاشة:</strong>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <button type="button" class="mg-aspect-btn" data-aspect="16:9" style="padding:10px 12px;border-radius:10px;border:2px solid #0f766e;background:rgba(15,118,110,0.12);color:inherit;cursor:pointer;font-weight:700;text-align:center;">
+              📺 عرضي (16:9)
+              <div style="font-size:11px;font-weight:500;opacity:0.8;margin-top:2px;">يوتيوب · عروض · شاشات</div>
+            </button>
+            <button type="button" class="mg-aspect-btn" data-aspect="9:16" style="padding:10px 12px;border-radius:10px;border:1.5px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;cursor:pointer;font-weight:700;text-align:center;">
+              📱 طولي (9:16)
+              <div style="font-size:11px;font-weight:500;opacity:0.8;margin-top:2px;">ريلز · شورتس · تيك توك</div>
+            </button>
+          </div>
+        </div>
+
+        <!-- 2. نوع الموشن (الأنماط الـ 10 من الورشة) -->
+        <div>
+          <strong style="display:block;margin-bottom:6px;">🎨 نوع الموشن (10 أنماط):</strong>
+          <select id="mgStyleSel" style="width:100%;padding:9px 11px;border-radius:10px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;font-size:13.5px;"></select>
+          <div id="mgStyleDesc" style="margin-top:6px;padding:8px 11px;border-radius:9px;background:rgba(15,118,110,0.08);border:1px solid rgba(15,118,110,0.22);font-size:12px;line-height:1.55;"></div>
+        </div>
+
+        <!-- 3. تقطيع وإنشاء الصور والأيقونات -->
+        <div style="padding:12px;border-radius:12px;border:1px solid var(--border-subtle,#e2e8f0);background:var(--bg-surface,rgba(0,0,0,0.02));display:flex;flex-direction:column;gap:9px;">
+          <strong style="display:block;">✂️ الصور والأيقونات والتقطيع (فيكتور / أيقونات / مقصوصة / صور حقيقية):</strong>
+          <select id="mgAssetModeSel" style="width:100%;padding:8px 10px;border-radius:9px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;"></select>
+          <div id="mgAssetModeDesc" style="font-size:11.8px;color:var(--text-muted,#64748b);line-height:1.5;"></div>
+          <div id="mgImgModelWrap" style="display:flex;flex-direction:column;gap:5px;">
+            <label style="font-size:12.5px;font-weight:700;">نموذج توليد الصور (عند اختيار صور حقيقية أو قصاصات مقصوصة أو تلقائي):</label>
+            <select id="mgImgModelSel" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;"></select>
+          </div>
+        </div>
+
+        <!-- 4. مجلد الأصوات المخصص للحركة (SFX Folder) -->
+        <div style="padding:12px;border-radius:12px;border:1px solid var(--border-subtle,#e2e8f0);background:var(--bg-surface,rgba(0,0,0,0.02));display:flex;flex-direction:column;gap:9px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:700;">
+              <input type="checkbox" id="mgSfxChk" checked />
+              <span>🔊 مؤثرات الحركة من مجلد الأصوات (SFX Folder)</span>
+            </label>
+            <span id="mgSfxCountBadge" style="font-size:11.5px;padding:3px 9px;border-radius:999px;background:rgba(15,118,110,0.14);color:#0f766e;font-weight:700;">جارٍ الفحص...</span>
+          </div>
+          <div id="mgSfxBody" style="display:flex;flex-direction:column;gap:8px;">
+            <div id="mgSfxChips" style="display:flex;flex-wrap:wrap;gap:6px;max-height:92px;overflow-y:auto;padding:6px;border-radius:8px;background:var(--bg-card,#fff);border:1px dashed var(--border-subtle,#cbd5e1);font-size:11.5px;"></div>
+            <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+              <label class="btn-msg-export" style="cursor:pointer;margin:0;font-size:12px;">
+                📤 رفع أصوات للمجلد (.wav/.mp3/.m4a)
+                <input type="file" id="mgSfxUploadInp" accept=".wav,.mp3,.ogg,.m4a,.aac,.flac,audio/*" multiple style="display:none;" />
+              </label>
+              <span id="mgSfxUploadStatus" style="font-size:11.5px;color:var(--text-muted,#64748b);"></span>
+            </div>
+            <div style="display:flex;gap:6px;align-items:center;">
+              <input type="text" id="mgSfxCustomFolderInp" placeholder="مسار مجلد أصوات محلي اختياري (مثل ~/Desktop/Sound Effects)" style="flex:1;padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-size:12px;direction:ltr;text-align:left;" />
+              <button type="button" id="mgSfxSaveFolderBtn" class="btn-msg-export" style="font-size:12px;white-space:nowrap;">📂 حفظ المجلد</button>
+            </div>
+          </div>
+        </div>
+
+        <!-- 5. الهوية + المحرك + التعليق الصوتي -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <label style="display:flex;flex-direction:column;gap:5px;">
+            <strong>الهوية اللونية:</strong>
+            <select id="mgThemeSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
+              <option value="emerald_gold">زمردي ذهبي تراثي</option>
+              <option value="academic_navy">أزرق أكاديمي حديث</option>
+              <option value="parchment_light">مخطوطة نهارية</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:5px;">
+            <strong>محرك الإخراج:</strong>
+            <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
+              <option value="hyperframes_studio">✨ استوديو 1080p (HyperFrames+GSAP)</option>
+              <option value="instant">⚡ الوضع السريع (720p)</option>
+            </select>
+          </label>
+        </div>
+
         <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
           <input type="checkbox" id="mgAudioChk" checked />
-          <span>توليد تعليق صوتي عربي متزامن مع المشاهد (Algieba)</span>
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-          <input type="checkbox" id="mgSfxChk" checked />
-          <span>🔔 تفعيل المؤثرات الصوتية الإنفوجرافية (انتقالات وفقاعات ودبابيس وأسهم)</span>
-        </label>
-        <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
-          <input type="checkbox" id="mgAiImgChk" checked />
-          <span>🎨 توليد صور الخلفية ومعالم المدن بالذكاء الاصطناعي (OpenRouter)</span>
-        </label>
-        <label id="mgImgModelWrap" style="display:flex;flex-direction:column;gap:5px;">
-          <strong>نموذج توليد الصور (OpenRouter):</strong>
-          <select id="mgImgModelSel" style="padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
-            <option value="gpt54">GPT-5.4 Image 2 (الأدق للمعالم والخلفيات)</option>
-            <option value="gemini">Gemini 3 Pro Image (سريع وتفاصيل غنية)</option>
-            <option value="gpt">GPT Image 2.6 Sunburst</option>
-          </select>
+          <span>🎙️ توليد تعليق صوتي عربي متزامن مع المشاهد (Algieba)</span>
         </label>
       </div>
-      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;">
+
+      <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:18px;padding-top:12px;border-top:1px solid var(--border-subtle,#e2e8f0);">
         <button type="button" id="mgCancelBtn" class="btn-msg-export">إلغاء</button>
-        <button type="button" id="mgStartBtn" class="btn-msg-export" style="background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700;">🎬 توليد الموشن جرافيك</button>
+        <button type="button" id="mgStartBtn" class="btn-msg-export" style="background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700;padding:8px 18px;">🎬 إنشاء الموشن جرافيك</button>
       </div>
     </div>
   `;
   document.body.appendChild(overlay);
-  const close = () => overlay.remove();
+
+  let selectedAspect = '16:9';
+  let stylesList = _MG_FALLBACK_STYLES;
+  let assetModesList = _MG_FALLBACK_ASSET_MODES;
+
+  const close = () => {
+    if (_mgSfxAudioPlayer) { try { _mgSfxAudioPlayer.pause(); } catch (e) {} }
+    overlay.remove();
+  };
   overlay.querySelector('#mgCloseBtn').onclick = close;
   overlay.querySelector('#mgCancelBtn').onclick = close;
   overlay.addEventListener('click', (e) => { if (e.target === overlay) close(); });
-  const imgChk = overlay.querySelector('#mgAiImgChk');
+
+  // تبديل طولي / عرضي
+  const aspectBtns = Array.from(overlay.querySelectorAll('.mg-aspect-btn'));
+  const paintAspectBtns = () => {
+    aspectBtns.forEach(b => {
+      const active = b.dataset.aspect === selectedAspect;
+      b.style.border = active ? '2px solid #0f766e' : '1.5px solid var(--border-subtle,#cbd5e1)';
+      b.style.background = active ? 'rgba(15,118,110,0.14)' : 'var(--bg-surface,#f8fafc)';
+    });
+  };
+  aspectBtns.forEach(b => {
+    b.onclick = () => { selectedAspect = b.dataset.aspect || '16:9'; paintAspectBtns(); };
+  });
+
+  const styleSel = overlay.querySelector('#mgStyleSel');
+  const styleDesc = overlay.querySelector('#mgStyleDesc');
+  const assetSel = overlay.querySelector('#mgAssetModeSel');
+  const assetDesc = overlay.querySelector('#mgAssetModeDesc');
   const imgWrap = overlay.querySelector('#mgImgModelWrap');
-  if (imgChk && imgWrap) imgChk.onchange = () => { imgWrap.style.display = imgChk.checked ? 'flex' : 'none'; };
+  const imgModelSel = overlay.querySelector('#mgImgModelSel');
+  const sfxChk = overlay.querySelector('#mgSfxChk');
+  const sfxBody = overlay.querySelector('#mgSfxBody');
+  const sfxChips = overlay.querySelector('#mgSfxChips');
+  const sfxBadge = overlay.querySelector('#mgSfxCountBadge');
+  const sfxUploadInp = overlay.querySelector('#mgSfxUploadInp');
+  const sfxUploadStatus = overlay.querySelector('#mgSfxUploadStatus');
+  const sfxFolderInp = overlay.querySelector('#mgSfxCustomFolderInp');
+  const sfxSaveFolderBtn = overlay.querySelector('#mgSfxSaveFolderBtn');
+
+  const fillImageModels = () => {
+    const models = _mgCollectImageModels();
+    imgModelSel.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
+  };
+  fillImageModels();
+
+  const updateStyleAndAssetUi = () => {
+    const st = stylesList.find(x => x.id === styleSel.value) || stylesList[0];
+    const am = assetModesList.find(x => x.id === assetSel.value) || assetModesList[0];
+    const recMode = assetModesList.find(x => x.id === (st && st.default_asset_mode));
+    styleDesc.innerHTML = `${st ? `${st.icon || ''} <strong>${escapeHtml(st.name_ar)}</strong> — ${escapeHtml(st.summary_ar)}` : ''}${recMode ? `<div style="margin-top:3px;opacity:0.85;">الأصول المقترحة تلقائيًا لهذا النمط: <strong>${recMode.icon || ''} ${escapeHtml(recMode.name_ar)}</strong></div>` : ''}`;
+    assetDesc.textContent = am ? (am.desc_ar || '') : '';
+    const effective = (am && am.id === 'auto') ? (st && st.default_asset_mode || 'vector_svg') : (am && am.id || 'vector_svg');
+    const needsImgModel = effective === 'ai_cutout' || effective === 'ai_realistic';
+    imgWrap.style.display = needsImgModel ? 'flex' : 'none';
+  };
+
+  const populateSelects = () => {
+    styleSel.innerHTML = stylesList.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || '')} ${escapeHtml(s.name_ar)} — ${escapeHtml(s.name_en || '')}</option>`).join('');
+    assetSel.innerHTML = assetModesList.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.icon || '')} ${escapeHtml(a.name_ar)}</option>`).join('');
+    updateStyleAndAssetUi();
+  };
+  populateSelects();
+  styleSel.onchange = updateStyleAndAssetUi;
+  assetSel.onchange = updateStyleAndAssetUi;
+  sfxChk.onchange = () => { sfxBody.style.display = sfxChk.checked ? 'flex' : 'none'; };
+
+  const renderSfxList = (sfxObj) => {
+    const files = (sfxObj && Array.isArray(sfxObj.files)) ? sfxObj.files : [];
+    const customCount = files.filter(f => f.scope === 'custom').length;
+    const userCount = files.filter(f => f.scope === 'user').length;
+    const builtinCount = files.filter(f => f.scope === 'builtin').length;
+    sfxBadge.textContent = `${files.length} صوت جاهز (${builtinCount} مُدمج${userCount ? ` · ${userCount} مرفوع` : ''}${customCount ? ` · ${customCount} من مجلدك` : ''})`;
+    if (sfxObj && typeof sfxObj.custom_folder === 'string') {
+      sfxFolderInp.value = sfxObj.custom_folder;
+    }
+    if (!files.length) {
+      sfxChips.innerHTML = '<span style="opacity:0.7;">لا توجد ملفات صوتية بعد.</span>';
+      return;
+    }
+    const scopeLbl = { custom: 'مجلدك', user: 'مرفوع', builtin: 'مُدمج' };
+    sfxChips.innerHTML = files.map(f => `
+      <span style="display:inline-flex;align-items:center;gap:4px;padding:3px 8px;border-radius:999px;background:rgba(15,118,110,0.10);border:1px solid rgba(15,118,110,0.28);">
+        <button type="button" class="mg-sfx-play" data-scope="${escapeHtml(f.scope)}" data-name="${escapeHtml(f.name)}" style="border:0;background:transparent;cursor:pointer;padding:0;color:inherit;font-size:11.5px;" title="استماع سريع">▶ ${escapeHtml(f.name)}</button>
+        <span style="font-size:10px;opacity:0.72;">(${scopeLbl[f.scope] || f.scope})</span>
+        ${f.scope === 'user' ? `<button type="button" class="mg-sfx-del" data-name="${escapeHtml(f.name)}" style="border:0;background:transparent;cursor:pointer;color:#dc2626;font-weight:800;padding:0 2px;" title="حذف الصوت">×</button>` : ''}
+      </span>
+    `).join('');
+    sfxChips.querySelectorAll('.mg-sfx-play').forEach(pb => {
+      pb.onclick = () => {
+        const url = `/api/chat/motion-graphics/sfx/preview/${encodeURIComponent(pb.dataset.scope)}/${encodeURIComponent(pb.dataset.name)}`;
+        if (_mgSfxAudioPlayer) { try { _mgSfxAudioPlayer.pause(); } catch (e) {} }
+        _mgSfxAudioPlayer = new Audio(url);
+        _mgSfxAudioPlayer.play().catch(() => {});
+      };
+    });
+    sfxChips.querySelectorAll('.mg-sfx-del').forEach(db => {
+      db.onclick = async () => {
+        try {
+          const r = await fetch(`/api/chat/motion-graphics/sfx/${encodeURIComponent(db.dataset.name)}`, { method: 'DELETE' });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && d.sfx) renderSfxList(d.sfx);
+        } catch (e) {}
+      };
+    });
+  };
+
+  // تحميل خيارات السيرفر + محتويات مجلد الأصوات
+  fetch('/api/chat/motion-graphics/options').then(r => r.json()).then(d => {
+    if (d && d.status === 'ok') {
+      if (Array.isArray(d.styles) && d.styles.length) stylesList = d.styles;
+      if (Array.isArray(d.asset_modes) && d.asset_modes.length) assetModesList = d.asset_modes;
+      populateSelects();
+      if (d.sfx) renderSfxList(d.sfx);
+    }
+  }).catch(() => { sfxBadge.textContent = 'المجلد المُدمج جاهز'; });
+
+  // تحديث قائمة نماذج الصور من OpenRouter في الخلفية إن لم تكن محمّلة
+  if (!Array.isArray(window.openrouterModelsList) || !window.openrouterModelsList.length) {
+    fetch('/api/openrouter/models').then(r => r.json()).then(d => {
+      const list = Array.isArray(d) ? d : (Array.isArray(d && d.models) ? d.models : []);
+      if (list.length) {
+        window.openrouterModelsList = list;
+        fillImageModels();
+      }
+    }).catch(() => {});
+  }
+
+  sfxUploadInp.onchange = async () => {
+    const fl = Array.from(sfxUploadInp.files || []);
+    if (!fl.length) return;
+    sfxUploadStatus.textContent = '⏳ جارٍ رفع الأصوات...';
+    const fd = new FormData();
+    fl.forEach(f => fd.append('files', f));
+    try {
+      const r = await fetch('/api/chat/motion-graphics/sfx/upload', { method: 'POST', body: fd });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.status !== 'ok') throw new Error(d.detail || 'فشل الرفع');
+      sfxUploadStatus.textContent = `✅ رُفع ${(d.saved || []).length} ملف صوتي للمجلد`;
+      if (d.sfx) renderSfxList(d.sfx);
+    } catch (err) {
+      sfxUploadStatus.textContent = `❌ ${err.message}`;
+    } finally {
+      sfxUploadInp.value = '';
+    }
+  };
+
+  sfxSaveFolderBtn.onclick = async () => {
+    const custom_folder = (sfxFolderInp.value || '').trim();
+    sfxSaveFolderBtn.disabled = true;
+    try {
+      const r = await fetch('/api/chat/motion-graphics/sfx/folder', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ custom_folder }),
+      });
+      const d = await r.json().catch(() => ({}));
+      if (!r.ok || d.status !== 'ok') throw new Error(d.detail || 'تعذر حفظ المجلد');
+      if (d.sfx) renderSfxList(d.sfx);
+      if (typeof showToast === 'function') showToast(custom_folder ? '📂 تم ربط مجلد أصوات الحركة بنجاح' : 'تمت العودة إلى مجلد الأصوات الافتراضي');
+    } catch (err) {
+      if (typeof showToast === 'function') showToast(`تعذر حفظ مجلد الأصوات: ${err.message}`, true);
+    } finally {
+      sfxSaveFolderBtn.disabled = false;
+    }
+  };
+
   overlay.querySelector('#mgStartBtn').onclick = () => {
+    const motionStyle = styleSel.value || 'flat_kinetic_mix';
+    const assetMode = assetSel.value || 'auto';
     const engine = overlay.querySelector('#mgEngineSel').value || 'hyperframes_studio';
-    const aspect = overlay.querySelector('#mgAspectSel').value || '16:9';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
-    const withSfx = !!overlay.querySelector('#mgSfxChk').checked;
-    const withAiImages = !!(imgChk && imgChk.checked);
-    const imageModel = overlay.querySelector('#mgImgModelSel')?.value || 'gpt54';
+    const withSfx = !!sfxChk.checked;
+    const imageModel = imgModelSel.value || 'gpt54';
+    const sfxFolderPath = (sfxFolderInp.value || '').trim();
+    const stObj = stylesList.find(x => x.id === motionStyle);
+    const effectiveMode = assetMode === 'auto' ? (stObj && stObj.default_asset_mode || 'vector_svg') : assetMode;
+    const withAiImages = effectiveMode === 'ai_cutout' || effectiveMode === 'ai_realistic';
     close();
-    runGenerateMotionGraphics(idx, btn, { engine, aspect, theme, withAudio, withSfx, withAiImages, imageModel });
+    runGenerateMotionGraphics(idx, btn, {
+      engine,
+      aspect: selectedAspect,
+      theme,
+      motionStyle,
+      assetMode,
+      sfxFolderPath,
+      withAudio,
+      withSfx,
+      withAiImages,
+      imageModel,
+    });
   };
 }
 
@@ -16267,6 +16532,9 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         engine: opts.engine || 'hyperframes_studio',
         aspect: opts.aspect || '16:9',
         theme: opts.theme || 'emerald_gold',
+        motion_style: opts.motionStyle || 'flat_kinetic_mix',
+        asset_mode: opts.assetMode || 'auto',
+        sfx_folder_path: opts.sfxFolderPath || undefined,
         with_audio: opts.withAudio !== false,
         with_sfx: opts.withSfx !== false,
         with_ai_images: !!opts.withAiImages,
@@ -16285,6 +16553,11 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       discipline: data.discipline,
       aspect: data.aspect,
       theme: data.theme,
+      motion_style: data.motion_style || opts.motionStyle || 'flat_kinetic_mix',
+      motion_style_ar: data.motion_style_ar || '',
+      asset_mode: data.asset_mode || opts.assetMode || 'auto',
+      ai_images_count: data.ai_images_count || 0,
+      sfx_files_used: Array.isArray(data.sfx_files_used) ? data.sfx_files_used : [],
       html_url: data.html_url,
       audio_url: data.audio_url || '',
       total_duration: data.total_duration,
@@ -16293,7 +16566,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
     };
     if (typeof saveChatSessions === 'function') saveChatSessions();
     if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);
-    if (typeof showToast === 'function') showToast(`🎬 اكتمل الموشن جرافيك (${data.scenes_count} مشاهد)`);
+    if (typeof showToast === 'function') showToast(`🎬 اكتمل الموشن جرافيك (${data.motion_style_ar || ''} · ${data.scenes_count} مشاهد)`);
   } catch (err) {
     if (typeof showToast === 'function') showToast(`تعذر توليد الموشن جرافيك: ${err.message}`, true);
   } finally {
