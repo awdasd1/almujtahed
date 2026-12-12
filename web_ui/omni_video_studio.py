@@ -132,11 +132,13 @@ def build_omni_scenario_system_prompt(
         '  "parts": [\n'
         "    {\n"
         '      "part_index": 1,\n'
-        '      "kicker_ar": "ترويسة قصيرة (2-3 كلمات مثل: الفصل الأول)",\n'
-        '      "title_ar": "عنوان عربي موجز وبارز يُركَّب على الشاشة (3-6 كلمات)",\n'
-        '      "onscreen_text_ar": "عبارة مفتاحية عربية قصيرة جدًا (3-8 كلمات)",\n'
-        '      "bullets_ar": ["نقطة موجزة 1 (حتى 7 كلمات)", "نقطة موجزة 2 (حتى 7 كلمات)"],\n'
-        f'      "narration_ar": "التعليق الصوتي العربي الفصيح المشكول السلس لهذا الجزء (لا يتجاوز {max_words} كلمة حتى يناسب مدة المقطع بأريحية)",\n'
+        '      "kicker_ar": "ترويسة المحور (2-4 كلمات مثل: المحور الأول · التأسيس)",\n'
+        '      "title_ar": "عنوان عربي رصين ومكتمل المعنى يُركَّب على الشاشة (3-8 كلمات)",\n'
+        '      "onscreen_text_ar": "فكرة محورية مركّزة ومختلفة عن العنوان (6-14 كلمة بلا تكرار للعنوان)",\n'
+        '      "bullets_ar": ["نقطة علمية مكتملة 1 (5-12 كلمة)", "نقطة علمية مكتملة 2 (5-12 كلمة)", "نقطة علمية مكتملة 3 (5-12 كلمة)"],\n'
+        '      "stat_value": "قيمة رقمية أو مفهوم مفتاحي اختياري قصير (مثل: 3 شروط أو 100%) وإلا فارغ",\n'
+        '      "stat_label": "تفسير موجز للرقم إن وُجد (2-5 كلمات) وإلا فارغ",\n'
+        f'      "narration_ar": "التعليق الصوتي العربي الفصيح المشكول السلس الكامل لهذا الجزء (لا يتجاوز {max_words} كلمة حتى يناسب مدة المقطع بأريحية)",\n'
         '      "visual_scene_en": "Rich vivid cinematic English description of a PURE SILENT moving background video tailored strictly to this exact context (e.g., if discussing magic/sorcery: thick dark curling smoke, knotted ancient ropes, barren arid desert, dimly lit shadowed places). Slow cinematic camera glide. NO text, NO letters, NO music.",\n'
         f'      "duration_sec": {max_c}\n'
         "    }\n"
@@ -181,12 +183,16 @@ def validate_omni_scenario(
     for idx, p in enumerate(raw_parts[:6]):
         if not isinstance(p, dict):
             continue
-        kicker_ar = str(p.get("kicker_ar") or p.get("kicker") or f"المحور {idx + 1}").strip()[:48]
-        title_ar = str(p.get("title_ar") or p.get("headline") or f"الجزء {idx + 1}").strip()[:85]
-        onscreen_ar = str(p.get("onscreen_text_ar") or p.get("subline") or p.get("highlight_phrase") or title_ar).strip()[:120]
+        kicker_ar = str(p.get("kicker_ar") or p.get("kicker") or f"المحور {idx + 1}").strip()[:56]
+        title_ar = str(p.get("title_ar") or p.get("headline") or f"الجزء {idx + 1}").strip()[:96]
+        onscreen_ar = str(p.get("onscreen_text_ar") or p.get("subline") or p.get("highlight_phrase") or "").strip()[:160]
+        if onscreen_ar and re.sub(r"\s+", " ", onscreen_ar) == re.sub(r"\s+", " ", title_ar):
+            onscreen_ar = ""
         raw_bullets = p.get("bullets_ar") if isinstance(p.get("bullets_ar"), list) else (p.get("bullets") if isinstance(p.get("bullets"), list) else [])
-        bullets_ar = [str(b).strip()[:90] for b in raw_bullets if str(b).strip()][:3]
-        narration_ar = str(p.get("narration_ar") or p.get("narration") or f"{title_ar}. {onscreen_ar}").strip()[:420]
+        bullets_ar = [str(b).strip()[:120] for b in raw_bullets if str(b).strip()][:4]
+        stat_value = str(p.get("stat_value") or "").strip()[:28]
+        stat_label = str(p.get("stat_label") or "").strip()[:56]
+        narration_ar = str(p.get("narration_ar") or p.get("narration") or f"{title_ar}. {onscreen_ar}").strip()[:480]
         visual_en = str(
             p.get("visual_scene_en")
             or p.get("video_bg_prompt")
@@ -213,6 +219,8 @@ def validate_omni_scenario(
             "onscreen_text_ar": onscreen_ar,
             "highlight_phrase": onscreen_ar,
             "bullets": bullets_ar,
+            "stat_value": stat_value,
+            "stat_label": stat_label,
             "narration_ar": narration_ar,
             "narration": narration_ar,
             "visual_scene_en": visual_en,

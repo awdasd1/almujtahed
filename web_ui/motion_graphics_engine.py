@@ -492,12 +492,24 @@ def render_motion_html(
     except Exception:
         style_extra_css = ""
 
+    # ── تضمين الخطوط العربية المحلية (Cairo/Amiri) داخل المعاينة وملف التصدير المستقل ──
+    _mge_font_tag = '<link href="/static/css/local_fonts.css" rel="stylesheet" />'
+    if headless_export:
+        try:
+            import motion_styles_studio as _mss_fonts
+            _b64_css = _mss_fonts.build_base64_fonts_css(("Cairo", "Amiri", "Tajawal"))
+            if _b64_css:
+                _mge_font_tag = f'<style data-almoghni-local-fonts="1">{_b64_css}</style>'
+        except Exception:
+            pass
+
     return f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
+{_mge_font_tag}
 <style>
   {style_extra_css}
   :root {{

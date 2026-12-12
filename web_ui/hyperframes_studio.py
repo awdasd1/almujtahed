@@ -1658,19 +1658,14 @@ window.__timelines = window.__timelines || {{}};
 window.__timelines["root"] = tl;
 </script>"""
 
-    # ملف index.html الخالص لمحرك HyperFrames CLI (0 lint errors)
-    _local_fonts_dir = (Path(__file__).resolve().parent / "static" / "fonts" / "google")
-    _local_fonts_css_path = (Path(__file__).resolve().parent / "static" / "css" / "local_fonts.css")
-    _cairo_file_css = ""
-    if _local_fonts_css_path.exists():
-        try:
-            _raw_lcss = _local_fonts_css_path.read_text(encoding="utf-8")
-            _cairo_blocks = re.findall(r"/\*\s*Cairo[^*]*\*/\s*@font-face\s*\{[^}]+\}", _raw_lcss, flags=re.I)
-            if _cairo_blocks:
-                _cairo_file_css = "\n".join(_cairo_blocks).replace("/static/fonts/google/", _local_fonts_dir.as_uri() + "/")
-        except Exception:
-            _cairo_file_css = ""
-    _cairo_style_tag = f"<style>{_cairo_file_css}</style>" if _cairo_file_css else ""
+    # ملف index.html الخالص لمحرك HyperFrames CLI — نسخ خطوط .woff2 محليًا داخل assets/fonts بمسار نسبي
+    import motion_styles_studio as _mss_fonts
+    _cairo_file_css = _mss_fonts.stage_project_local_fonts(
+        project_dir,
+        html_hint=shared_css + "\n" + composition_body,
+        extra_families=("Cairo", "Amiri"),
+    )
+    _cairo_style_tag = f'<style data-almoghni-local-fonts="1">{_cairo_file_css}</style>' if _cairo_file_css else ""
 
     index_html = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
@@ -1863,6 +1858,13 @@ def render_hyperframes_project_to_mp4(
     cli = find_hyperframes_cli()
     if not cli:
         raise RuntimeError("محرك HyperFrames CLI غير مثبّت في web_ui/hyperframes_runtime")
+
+    # ضمان وجود ملفات الخطوط العربية (.woff2) داخل project_dir/assets/fonts بمسار نسبي (بدل file:// المحجوب في Chromium)
+    try:
+        import motion_styles_studio as _mss_fonts
+        _mss_fonts.ensure_project_local_fonts_for_export(Path(project_dir))
+    except Exception:
+        pass
 
     fps = max(24, min(60, int(fps or 30)))
     workers = max(1, min(8, int(workers or 4)))

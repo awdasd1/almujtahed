@@ -661,6 +661,103 @@ window.__timelines["root"] = tl;
         self.assertIn("mgOmniPanel", chat_js)
         self.assertIn("mgOmniModelSel", chat_js)
 
+    def test_local_fonts_bundled_inside_project_and_disciplined_cvb_typography(self):
+        """التحقق من تضمين خطوط .woff2 محليًا داخل project_dir/assets/fonts بلا file:// (لحفظ الخطوط عند التصدير لـ MP4) ومن جودة وانضباط واكتمال الكتابة فوق الفيديو الصامت."""
+        import motion_styles_studio as mss
+
+        script = mss.validate_styles_script(
+            {
+                "title": "ضوابط الفتوى ومقاصدها",
+                "discipline": "أصول الفقه",
+                "total_duration": 36.0,
+                "scenes": [
+                    {
+                        "start_sec": 0.0, "end_sec": 12.0, "duration": 12.0,
+                        "kicker": "المحور الأول",
+                        "headline": "مفهوم الفتوى الشرعية ومكانتها",
+                        "highlight_phrase": "الإخبار عن حكم الله تعالى بدليله المعتبر",
+                        "bullets": ["نقطة أولى في المشهد الافتتاحي", "نقطة ثانية في المشهد الافتتاحي"],
+                        "narration": "الفتوى إخبار عن حكم الله تعالى بدليله المعتبر، وهي منصب عظيم يتطلب علمًا وتثبتًا.",
+                    },
+                    {
+                        "start_sec": 12.0, "end_sec": 24.0, "duration": 12.0,
+                        "kicker": "المحور الثاني",
+                        "headline": "شروط المفتي وأهليته العلمية",
+                        "highlight_phrase": "الجمع بين فقه النصوص وفقه الواقع",
+                        "bullets": ["إحاطة بالكتاب والسنة والإجماع", "معرفة مقاصد الشريعة وقواعدها", "فهم دقيق لأحوال المستفتي"],
+                        "stat_value": "٣ شروط",
+                        "stat_label": "ركائز الأهلية",
+                        "narration": "لا يتصدر للفتوى إلا من جمع بين العلم بالنصوص الشرعية وفهم الواقع المعيش بدقة.",
+                    },
+                    {
+                        "start_sec": 24.0, "end_sec": 36.0, "duration": 12.0,
+                        "kicker": "الخلاصة",
+                        "headline": "أثر الفتوى المنضبطة في المجتمع",
+                        "highlight_phrase": "تحقيق الاستقرار الشرعي ورفع الحرج",
+                        "bullets": ["صيانة الدين من القول بلا علم", "تيسير منضبط بالأدلة الصحيحة"],
+                        "narration": "وبانضباط الفتوى يستقر المجتمع ويُصان الدين من الفوضى والقول على الله بغير علم.",
+                    },
+                ],
+            },
+            "cinematic_video_bg",
+        )
+
+        with tempfile.TemporaryDirectory() as td:
+            # 1) فحص أنماط متعددة للتأكد من وجود ملفات .woff2 النسبية وعدم وجود file:// إطلاقًا
+            for style_id, expected_font in (
+                ("collage_cutout", "Aref Ruqaa"),
+                ("kinetic_typography", "Lalezar"),
+                ("cinematic_video_bg", "Amiri"),
+            ):
+                pdir = Path(td) / style_id
+                mss.build_styles_motion_project(
+                    script,
+                    pdir,
+                    motion_style=style_id,
+                    aspect="16:9",
+                    asset_mode="ai_video_bg" if style_id == "cinematic_video_bg" else "svg_only",
+                    with_sfx=False,
+                    assets_map={"scene_video_0": "assets/v0.mp4"} if style_id == "cinematic_video_bg" else {},
+                )
+                idx_txt = (pdir / "index.html").read_text(encoding="utf-8")
+                self.assertNotIn("file://", idx_txt, msg=f"file:// leaked in {style_id}")
+                self.assertIn('data-almoghni-local-fonts="1"', idx_txt)
+                self.assertIn("./assets/fonts/", idx_txt)
+                self.assertIn("font-display: block;", idx_txt)
+                self.assertIn(f"font-family: '{expected_font}'", idx_txt)
+                font_files = list((pdir / "assets" / "fonts").glob("*.woff2"))
+                self.assertGreater(len(font_files), 0, msg=f"No woff2 copied for {style_id}")
+
+                if style_id == "cinematic_video_bg":
+                    # انضباط واكتمال الكتابة فوق الفيديو الصامت
+                    self.assertIn("cvb-card-hero", idx_txt)
+                    self.assertIn("cvb-card-side", idx_txt)
+                    self.assertIn("cvb-caption-pill", idx_txt)
+                    self.assertIn("cvbProgFill", idx_txt)
+                    self.assertNotIn("text-align: left", idx_txt)
+                    # التأكد من عدم حذف أي نقطة من أي مشهد!
+                    for sc in script["scenes"]:
+                        for b in sc["bullets"]:
+                            self.assertIn(b, idx_txt)
+
+            # 2) فحص الترقية التلقائية لمشروع قديم يحتوي file:// قبل تصدير MP4
+            legacy_dir = Path(td) / "legacy_proj"
+            legacy_dir.mkdir()
+            legacy_html = (
+                '<!DOCTYPE html><html lang="ar" dir="rtl"><head><meta charset="utf-8"/>'
+                '<style>/* Cairo (arabic) */\n@font-face{font-family:\'Cairo\';src:url(file:///tmp/bad/cairo.woff2) format(\'woff2\');}</style>'
+                '<style>body{font-family:"Aref Ruqaa","Cairo",serif;}</style>'
+                '</head><body><div id="root">تجربة</div></body></html>'
+            )
+            (legacy_dir / "index.html").write_text(legacy_html, encoding="utf-8")
+            upgraded = mss.ensure_project_local_fonts_for_export(legacy_dir)
+            self.assertTrue(upgraded)
+            new_idx = (legacy_dir / "index.html").read_text(encoding="utf-8")
+            self.assertNotIn("file://", new_idx)
+            self.assertIn("./assets/fonts/", new_idx)
+            self.assertIn("font-family: 'Aref Ruqaa'", new_idx)
+            self.assertTrue(any((legacy_dir / "assets" / "fonts").glob("aref-ruqaa-*.woff2")))
+
 
 if __name__ == "__main__":
     unittest.main()

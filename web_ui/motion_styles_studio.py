@@ -18,6 +18,7 @@
 
 from __future__ import annotations
 
+import base64
 import html as _html
 import json
 import math
@@ -26,7 +27,7 @@ import random
 import re
 import shutil
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Tuple
 
 import hyperframes_studio as hfs
 import motion_graphics_engine as mge
@@ -1304,22 +1305,106 @@ def _render_generic_bespoke_style(
     return css, "\n".join(html_parts), "\n".join(js_parts), cues
 
 
+def _split_narration_captions(narration: str, max_words: int = 12) -> List[str]:
+    """تقسيم التعليق الصوتي العربي إلى شرائح ترجمة متوازنة ومضبوطة الطول لتتزامن مع الصوت أسفل الشاشة."""
+    txt = re.sub(r"\s+", " ", str(narration or "")).strip()
+    if not txt:
+        return []
+    raw_clauses = [c.strip() for c in re.split(r"(?<=[.،؛؟!:…])\s+", txt) if c.strip()]
+    chunks: List[str] = []
+    cur_words: List[str] = []
+    for clause in raw_clauses:
+        words = clause.split()
+        if not words:
+            continue
+        if len(words) > max_words:
+            if cur_words:
+                chunks.append(" ".join(cur_words))
+                cur_words = []
+            step = max(6, max_words)
+            for i in range(0, len(words), step):
+                part = words[i : i + step]
+                if len(part) <= 3 and chunks:
+                    chunks[-1] = f"{chunks[-1]} {' '.join(part)}"
+                else:
+                    chunks.append(" ".join(part))
+        elif len(cur_words) + len(words) <= max_words:
+            cur_words.extend(words)
+        else:
+            if cur_words:
+                chunks.append(" ".join(cur_words))
+            cur_words = list(words)
+    if cur_words:
+        if len(cur_words) <= 3 and chunks:
+            chunks[-1] = f"{chunks[-1]} {' '.join(cur_words)}"
+        else:
+            chunks.append(" ".join(cur_words))
+    return chunks[:6]
+
+
 def _render_cinematic_video_bg(
     scenes: List[Dict[str, Any]],
     is_v: bool,
     assets_map: Dict[str, str],
+    *,
+    project_title: str = "",
+    discipline: str = "",
 ) -> Tuple[str, str, str, List[Tuple[float, str]]]:
-    """محرك إخراج وثائقي سينمائي بخلفية فيديوهات حية متحركة تحت الشرح العربي مع 6 تخطيطات تايبوجرافي متنوعة."""
+    """محرك إخراج وثائقي سينمائي بخلفية فيديوهات صامتة مع تايبوجرافي عربي منضبط ومكتمل (HUD + 3 تكوينات RTL محكمة + ترجمة متزامنة)."""
+    total_dur = max(4.0, float(scenes[-1]["end_sec"]) if scenes else 8.0)
+    total_sc = max(1, len(scenes))
+    ar_digits = str.maketrans("0123456789", "٠١٢٣٤٥٦٧٨٩")
+    hud_label = _esc(discipline or project_title or "عرض وثائقي سينمائي")
+
     css = f"""
+  .cvb-progress-rail {{
+    position: absolute; top: 0; left: 0; right: 0; height: 5px;
+    background: rgba(255,255,255,0.12); z-index: 60; pointer-events: none;
+  }}
+  .cvb-progress-fill {{
+    height: 100%; width: 0%;
+    background: linear-gradient(90deg, #f5c451, #fbbf24, #38bdf8);
+    box-shadow: 0 0 14px rgba(245,196,81,0.7);
+  }}
+  .cvb-topbar {{
+    position: absolute; top: {"28px" if is_v else "22px"}; left: {"36px" if is_v else "48px"}; right: {"36px" if is_v else "48px"};
+    display: flex; align-items: center; justify-content: space-between; gap: 16px;
+    z-index: 55; pointer-events: none; direction: rtl;
+    font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+  }}
+  .cvb-topbar-brand {{
+    display: inline-flex; align-items: center; gap: 10px;
+    padding: {"8px 20px" if is_v else "8px 22px"}; border-radius: 999px;
+    background: rgba(7, 11, 20, 0.74); backdrop-filter: blur(12px);
+    border: 1.5px solid rgba(245, 196, 81, 0.42);
+    font-size: {"20px" if is_v else "19px"}; font-weight: 800; color: #f5c451;
+    box-shadow: 0 8px 24px rgba(0,0,0,0.4);
+  }}
+  .cvb-topbar-dot {{
+    width: 9px; height: 9px; border-radius: 50%; background: #f5c451;
+    box-shadow: 0 0 12px rgba(245,196,81,0.85); flex: 0 0 auto;
+  }}
+  .cvb-topbar-ch-wrap {{
+    position: relative; min-width: {"240px" if is_v else "340px"}; height: 44px;
+  }}
+  .cvb-topbar-ch {{
+    position: absolute; top: 0; left: 0; opacity: 0;
+    padding: {"7px 18px" if is_v else "7px 20px"}; border-radius: 999px;
+    background: rgba(7, 11, 20, 0.74); backdrop-filter: blur(12px);
+    border: 1.5px solid rgba(255, 255, 255, 0.18);
+    font-size: {"19px" if is_v else "18px"}; font-weight: 800; color: #e2e8f0;
+    white-space: nowrap; max-width: {"420px" if is_v else "520px"}; overflow: hidden; text-overflow: ellipsis;
+  }}
+
   .cvb-scene {{
     position: absolute; inset: 0; overflow: hidden; opacity: 0;
-    background: #07090e; color: #f8fafc; direction: rtl;
+    background: #060911; color: #f8fafc; direction: rtl;
     font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
   }}
   .cvb-video {{
     position: absolute; inset: 0; width: 100%; height: 100%;
     object-fit: cover; pointer-events: none; z-index: 0;
-    filter: contrast(1.06) saturate(0.95);
+    filter: contrast(1.06) saturate(0.96) brightness(0.92);
   }}
   .cvb-fallback-bg {{
     position: absolute; inset: 0; z-index: 0;
@@ -1328,85 +1413,199 @@ def _render_cinematic_video_bg(
   .cvb-scrim {{
     position: absolute; inset: 0; z-index: 1; pointer-events: none;
   }}
-  .cvb-scrim-0 {{ background: linear-gradient(180deg, rgba(6,8,14,0.34) 0%, rgba(6,8,14,0.18) 38%, rgba(6,8,14,0.82) 100%); }}
-  .cvb-scrim-1 {{ background: radial-gradient(ellipse at 50% 48%, rgba(6,8,14,0.58) 0%, rgba(6,8,14,0.32) 48%, rgba(6,8,14,0.84) 100%); }}
-  .cvb-scrim-2 {{ background: linear-gradient(270deg, rgba(6,8,14,0.84) 0%, rgba(6,8,14,0.48) 50%, rgba(6,8,14,0.18) 100%); }}
-  .cvb-scrim-3 {{ background: linear-gradient(90deg, rgba(6,8,14,0.84) 0%, rgba(6,8,14,0.46) 52%, rgba(6,8,14,0.16) 100%); }}
-  .cvb-scrim-4 {{ background: linear-gradient(0deg, rgba(6,8,14,0.86) 0%, rgba(6,8,14,0.28) 55%, rgba(6,8,14,0.55) 100%); }}
-  .cvb-scrim-5 {{ background: radial-gradient(circle at 50% 50%, rgba(8,10,16,0.48) 0%, rgba(5,7,12,0.88) 100%); }}
+  .cvb-scrim-hero {{
+    background: radial-gradient(ellipse at 50% 48%, rgba(5,9,18,0.46) 0%, rgba(4,7,14,0.82) 100%);
+  }}
+  .cvb-scrim-side {{
+    background: linear-gradient(270deg, rgba(5,9,18,0.82) 0%, rgba(5,9,18,0.52) 48%, rgba(5,9,18,0.16) 100%);
+  }}
+  .cvb-scrim-dock {{
+    background: linear-gradient(180deg, rgba(5,9,18,0.22) 0%, rgba(5,9,18,0.26) 40%, rgba(5,9,18,0.86) 100%);
+  }}
 
-  .cvb-layer {{
+  .cvb-stage {{
     position: relative; z-index: 2; width: 100%; height: 100%;
-    padding: {"130px 64px" if is_v else "84px 104px"};
-    display: flex; flex-direction: column;
+    padding: {"104px 44px 156px" if is_v else "88px 64px 136px"};
+    display: flex; flex-direction: column; direction: rtl;
   }}
-  .cvb-layout-0 {{ justify-content: flex-end; align-items: flex-start; text-align: right; }}
-  .cvb-layout-1 {{ justify-content: center; align-items: center; text-align: center; }}
-  .cvb-layout-2 {{ justify-content: center; align-items: flex-start; text-align: right; max-width: {"100%" if is_v else "66%"}; }}
-  .cvb-layout-3 {{ justify-content: center; align-items: flex-end; text-align: left; margin-inline-start: auto; max-width: {"100%" if is_v else "64%"}; }}
-  .cvb-layout-4 {{ justify-content: space-between; align-items: flex-start; text-align: right; }}
-  .cvb-layout-5 {{ justify-content: center; align-items: center; text-align: center; }}
+  .cvb-stage-hero {{ justify-content: center; align-items: center; }}
+  .cvb-stage-side {{ justify-content: center; align-items: flex-start; }}
+  .cvb-stage-dock {{ justify-content: flex-end; align-items: stretch; }}
 
-  .cvb-kicker {{
+  /* البطاقة التحريرية الزجاجية المحكمة (انضباط بصري كامل + وضوح عالٍ فوق الفيديو) */
+  .cvb-card {{
+    position: relative; direction: rtl;
+    background: rgba(7, 11, 20, 0.72);
+    backdrop-filter: blur(16px);
+    -webkit-backdrop-filter: blur(16px);
+    border: 1.5px solid rgba(245, 196, 81, 0.30);
+    border-radius: {"24px" if is_v else "26px"};
+    box-shadow: 0 26px 68px rgba(0, 0, 0, 0.62), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+    overflow: hidden;
+  }}
+  .cvb-card-hero {{
+    width: {"100%" if is_v else "min(1340px, 84%)"};
+    padding: {"42px 38px" if is_v else "44px 56px"};
+    text-align: center;
+    display: flex; flex-direction: column; align-items: center; gap: {"18px" if is_v else "18px"};
+    border-top: 4px solid #f5c451;
+  }}
+  .cvb-card-side {{
+    width: {"100%" if is_v else "min(1040px, 58%)"};
+    padding: {"36px 34px" if is_v else "40px 46px"};
+    text-align: right;
+    display: flex; flex-direction: column; align-items: stretch; gap: {"16px" if is_v else "16px"};
+    border-right: 6px solid #f5c451;
+  }}
+  .cvb-card-dock {{
+    width: 100%;
+    padding: {"32px 32px" if is_v else "34px 44px"};
+    text-align: right;
+    display: grid;
+    grid-template-columns: {"1fr" if is_v else "1.08fr 1fr"};
+    gap: {"20px" if is_v else "36px"};
+    align-items: center;
+    border-right: 6px solid #f5c451;
+  }}
+  .cvb-dock-col {{
+    display: flex; flex-direction: column; align-items: stretch; gap: {"14px" if is_v else "14px"};
+  }}
+
+  .cvb-kicker-row {{
     display: inline-flex; align-items: center; gap: 12px;
-    font-size: {"26px" if is_v else "24px"}; font-weight: 800; letter-spacing: 0.04em;
-    color: #f5b942; text-transform: none; margin-bottom: 18px;
-    text-shadow: 0 3px 16px rgba(0,0,0,0.85);
   }}
+  .cvb-card-hero .cvb-kicker-row {{ justify-content: center; }}
+  .cvb-kicker {{
+    display: inline-flex; align-items: center; gap: 8px;
+    padding: {"7px 20px" if is_v else "7px 22px"}; border-radius: 999px;
+    background: rgba(245, 196, 81, 0.16);
+    border: 1.5px solid rgba(245, 196, 81, 0.55);
+    font-size: {"22px" if is_v else "21px"}; font-weight: 800; color: #f5c451;
+    line-height: 1.25;
+  }}
+  .cvb-sec-idx {{
+    display: inline-flex; align-items: center; justify-content: center;
+    padding: 5px 14px; border-radius: 999px;
+    background: rgba(255,255,255,0.08); border: 1px solid rgba(255,255,255,0.16);
+    font-size: {"19px" if is_v else "18px"}; font-weight: 800; color: #cbd5e1;
+  }}
+
   .cvb-accent-rule {{
-    width: 88px; height: 4px; border-radius: 99px;
-    background: linear-gradient(90deg, #f5b942, #e07a38);
-    box-shadow: 0 0 18px rgba(245,185,66,0.55);
-    margin-bottom: 20px; transform-origin: right center;
+    width: {"110px" if is_v else "120px"}; height: 4px; border-radius: 99px;
+    background: linear-gradient(90deg, #f5c451, #e07a38);
+    box-shadow: 0 0 16px rgba(245,196,81,0.55);
+    transform-origin: right center;
   }}
-  .cvb-layout-1 .cvb-accent-rule, .cvb-layout-5 .cvb-accent-rule {{ transform-origin: center; }}
+  .cvb-card-hero .cvb-accent-rule {{ transform-origin: center; }}
+
   .cvb-headline {{
     font-family: "Amiri", "Cairo", serif;
-    font-size: {"68px" if is_v else "78px"}; font-weight: 900; line-height: 1.2;
-    color: #fffdf8; text-shadow: 0 8px 34px rgba(0,0,0,0.88), 0 2px 6px rgba(0,0,0,0.9);
-    max-width: {"940px" if is_v else "1240px"};
+    font-size: {"56px" if is_v else "62px"}; font-weight: 700; line-height: 1.24;
+    color: #fffdf8;
+    text-shadow: 0 4px 20px rgba(0,0,0,0.65);
   }}
+  .cvb-card-dock .cvb-headline {{
+    font-size: {"48px" if is_v else "52px"};
+  }}
+
   .cvb-highlight {{
-    margin-top: 22px; display: inline-block;
-    font-size: {"34px" if is_v else "34px"}; font-weight: 800; line-height: 1.45;
-    color: #fde68a; border-inline-start: 5px solid #f5b942; padding-inline-start: 20px;
-    text-shadow: 0 4px 20px rgba(0,0,0,0.9);
-    max-width: {"900px" if is_v else "1060px"};
+    font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+    font-size: {"28px" if is_v else "28px"}; font-weight: 800; line-height: 1.5;
+    color: #fde68a;
+    background: rgba(245, 196, 81, 0.10);
+    border-right: 4px solid #f5c451;
+    border-radius: 12px;
+    padding: {"12px 18px" if is_v else "12px 22px"};
+    text-align: right;
   }}
-  .cvb-layout-1 .cvb-highlight, .cvb-layout-5 .cvb-highlight {{
-    border-inline-start: none; padding-inline-start: 0;
-    border-bottom: 3px solid rgba(245,185,66,0.75); padding-bottom: 10px;
+  .cvb-card-hero .cvb-highlight {{
+    border-right: none;
+    border-bottom: 3px solid rgba(245, 196, 81, 0.65);
+    text-align: center;
+    max-width: {"920px" if is_v else "1080px"};
   }}
+
   .cvb-bullets {{
-    margin-top: 28px; list-style: none; display: flex; flex-direction: column; gap: 14px;
-    max-width: {"920px" if is_v else "980px"};
+    list-style: none; width: 100%;
+    display: flex; flex-direction: column; gap: {"12px" if is_v else "12px"};
+  }}
+  .cvb-card-hero .cvb-bullets {{
+    display: grid;
+    grid-template-columns: {"1fr" if is_v else "repeat(auto-fit, minmax(300px, 1fr))"};
+    gap: 14px;
+    text-align: right;
+    margin-top: 4px;
   }}
   .cvb-bullets li {{
-    font-size: {"29px" if is_v else "28px"}; font-weight: 700; color: rgba(248,250,252,0.95);
-    display: flex; align-items: center; gap: 14px;
-    text-shadow: 0 3px 16px rgba(0,0,0,0.92);
+    display: flex; align-items: flex-start; gap: 14px;
+    background: rgba(255, 255, 255, 0.06);
+    border: 1px solid rgba(255, 255, 255, 0.13);
+    border-radius: 14px;
+    padding: {"13px 16px" if is_v else "13px 18px"};
+    font-size: {"25px" if is_v else "25px"}; font-weight: 700; line-height: 1.48;
+    color: #f8fafc;
   }}
-  .cvb-dot {{
-    width: 10px; height: 10px; border-radius: 50%; flex: 0 0 auto;
-    background: #f5b942; box-shadow: 0 0 12px rgba(245,185,66,0.75);
+  .cvb-num {{
+    flex: 0 0 36px; width: 36px; height: 36px; border-radius: 10px;
+    background: linear-gradient(135deg, #f5c451, #d97706);
+    color: #070b14; font-size: 20px; font-weight: 900;
+    display: inline-flex; align-items: center; justify-content: center;
+    margin-top: 2px;
   }}
+
   .cvb-stat {{
-    margin-top: 24px; display: inline-flex; align-items: baseline; gap: 16px;
-    background: rgba(10,14,24,0.52); backdrop-filter: blur(8px);
-    border: 1px solid rgba(245,185,66,0.42); border-radius: 14px;
-    padding: 12px 24px;
+    display: inline-flex; align-items: baseline; gap: 14px; align-self: flex-start;
+    background: rgba(245, 196, 81, 0.12);
+    border: 1.5px solid rgba(245, 196, 81, 0.48); border-radius: 14px;
+    padding: 10px 22px;
   }}
-  .cvb-stat-val {{ font-size: {"46px" if is_v else "48px"}; font-weight: 900; color: #f5b942; }}
-  .cvb-stat-lbl {{ font-size: {"24px" if is_v else "23px"}; font-weight: 700; color: #e2e8f0; }}
+  .cvb-card-hero .cvb-stat {{ align-self: center; }}
+  .cvb-stat-val {{ font-size: {"38px" if is_v else "40px"}; font-weight: 900; color: #f5c451; }}
+  .cvb-stat-lbl {{ font-size: {"22px" if is_v else "21px"}; font-weight: 700; color: #e2e8f0; }}
+
+  /* شريط الترجمة العربية المتزامنة مع التعليق الصوتي (يضمن اكتمال النص 100%) */
+  .cvb-caption-dock {{
+    position: absolute; bottom: {"26px" if is_v else "20px"}; left: {"32px" if is_v else "56px"}; right: {"32px" if is_v else "56px"};
+    z-index: 55; height: {"104px" if is_v else "92px"};
+    display: flex; align-items: center; justify-content: center;
+    pointer-events: none; direction: rtl;
+  }}
+  .cvb-caption-pill {{
+    position: absolute; opacity: 0;
+    max-width: 96%; padding: {"12px 26px" if is_v else "12px 34px"};
+    border-radius: 20px;
+    background: rgba(5, 9, 18, 0.88);
+    backdrop-filter: blur(12px);
+    border: 1.5px solid rgba(245, 196, 81, 0.45);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+    font-family: "Cairo", "IBM Plex Sans Arabic", sans-serif;
+    font-size: {"24px" if is_v else "26px"}; font-weight: 800; line-height: 1.48;
+    color: #ffffff; text-align: center;
+  }}
 """
     sections: List[str] = []
-    js_lines: List[str] = []
+    hud_chapters: List[str] = []
+    sub_pills: List[str] = []
+    js_lines: List[str] = [
+        f'tl.to("#cvbProgFill", {{ width: "100%", duration: {total_dur:.2f}, ease: "none" }}, 0);'
+    ]
     cues: List[Tuple[float, str]] = []
+    sub_counter = 0
 
     for idx, sc in enumerate(scenes):
         st = float(sc.get("start_sec") or 0.0)
-        dur = float(sc.get("duration") or 8.0)
-        layout_i = idx % 6
+        dur = max(4.0, float(sc.get("duration") or 8.0))
+        is_first = idx == 0
+        is_last = idx == len(scenes) - 1
+
+        # 3 تكوينات RTL محكمة ومنضبطة (الافتتاح والختام بطاقة محورية، والوسط يتناوب بين اللوحة الجانبية اليمنى والشريط السفلي المنظم)
+        if is_first or is_last:
+            comp = "hero"
+        elif idx % 2 == 1:
+            comp = "side"
+        else:
+            comp = "dock"
+
         vid_src = assets_map.get(f"scene_video_{idx}") or assets_map.get("scene_video_0") or ""
         if vid_src:
             bg_html = (
@@ -1417,12 +1616,23 @@ def _render_cinematic_video_bg(
         else:
             bg_html = '<div class="cvb-fallback-bg"></div>'
 
+        kicker_txt = str(sc.get("kicker") or f"المحور {idx + 1}").strip()
+        headline_txt = str(sc.get("headline") or sc.get("title_ar") or sc.get("heading") or "").strip()
+        highlight_txt = str(sc.get("highlight_phrase") or sc.get("onscreen_text_ar") or sc.get("subline") or "").strip()
+        # منع تكرار نفس الجملة بين العنوان والعبارة المفتاحية
+        if highlight_txt and headline_txt and re.sub(r"\s+", " ", highlight_txt) == re.sub(r"\s+", " ", headline_txt):
+            highlight_txt = ""
+
+        # الحفاظ على جميع النقاط كاملة دون حذف أي مشهد!
+        raw_bullets = [str(b).strip() for b in (sc.get("bullets") or []) if str(b).strip()][:4]
         bullets_li = "".join(
-            f'<li class="cvb-b-{idx}"><span class="cvb-dot"></span><span>{_esc(b)}</span></li>'
-            for b in (sc.get("bullets") or [])[:3]
+            f'<li class="cvb-b-{idx}"><span class="cvb-num">{str(bi + 1).translate(ar_digits)}</span><span>{_esc(b)}</span></li>'
+            for bi, b in enumerate(raw_bullets)
         )
+        bullets_block = f'<ul class="cvb-bullets">{bullets_li}</ul>' if bullets_li else ""
+
         stat_html = ""
-        if sc.get("stat_value") and layout_i in (2, 3, 4):
+        if sc.get("stat_value"):
             stat_html = (
                 f'<div class="cvb-stat cvb-s-{idx}">'
                 f'<span class="cvb-stat-val">{_esc(sc.get("stat_value"))}</span>'
@@ -1430,60 +1640,299 @@ def _render_cinematic_video_bg(
                 f'</div>'
             )
 
+        idx_badge = f"{str(idx + 1).translate(ar_digits)} / {str(total_sc).translate(ar_digits)}"
+        hud_chapters.append(
+            f'<div class="cvb-topbar-ch" id="cvbTopCh_{idx}">{idx_badge} · {_esc(kicker_txt)}</div>'
+        )
+
+        highlight_block = f'<div class="cvb-highlight cvb-hi-{idx}">{_esc(highlight_txt)}</div>' if highlight_txt else ""
+        header_block = (
+            f'<div class="cvb-kicker-row cvb-k-{idx}">'
+            f'<span class="cvb-kicker">{_esc(kicker_txt)}</span>'
+            f'<span class="cvb-sec-idx">{idx_badge}</span>'
+            f'</div>'
+            f'<div class="cvb-accent-rule cvb-r-{idx}"></div>'
+            f'<h1 class="cvb-headline cvb-h-{idx}">{_esc(headline_txt)}</h1>'
+            f'{highlight_block}'
+        )
+
+        if comp == "dock" and bullets_block:
+            card_inner = (
+                f'<div class="cvb-dock-col">{header_block}</div>'
+                f'<div class="cvb-dock-col">{bullets_block}{stat_html}</div>'
+            )
+        else:
+            card_inner = f"{header_block}{bullets_block}{stat_html}"
+
         sections.append(f"""
 <section class="cvb-scene" id="sc_{idx}">
   {bg_html}
-  <div class="cvb-scrim cvb-scrim-{layout_i}"></div>
-  <div class="cvb-layer cvb-layout-{layout_i}">
-    <div class="cvb-kicker cvb-k-{idx}">{_esc(sc.get("kicker") or f"الفصل {idx + 1}")}</div>
-    <div class="cvb-accent-rule cvb-r-{idx}"></div>
-    <h1 class="cvb-headline cvb-h-{idx}">{_esc(sc.get("headline") or "")}</h1>
-    <div class="cvb-highlight cvb-hi-{idx}">{_esc(sc.get("highlight_phrase") or "")}</div>
-    {f'<ul class="cvb-bullets">{bullets_li}</ul>' if bullets_li and layout_i in (0, 2, 3, 4) else ''}
-    {stat_html}
+  <div class="cvb-scrim cvb-scrim-{comp}"></div>
+  <div class="cvb-stage cvb-stage-{comp}">
+    <div class="cvb-card cvb-card-{comp} cvb-card-anim-{idx}">
+      {card_inner}
+    </div>
   </div>
 </section>""")
 
-        cues.append((st + 0.08, "boom" if idx == 0 else "whoosh"))
-        cues.append((st + min(1.3, dur * 0.25), "chime"))
+        # شرائح الترجمة المتزامنة من التعليق الصوتي الكامل لكل مشهد
+        narr_txt = str(sc.get("narration") or sc.get("narration_ar") or "").strip()
+        cap_chunks = _split_narration_captions(narr_txt, max_words=11 if is_v else 14)
+        if cap_chunks:
+            weights = [max(4, len(c.split())) for c in cap_chunks]
+            w_sum = float(sum(weights)) or 1.0
+            usable_dur = max(1.8, dur - 0.35)
+            c_cursor = st + 0.12
+            for ci, c_txt in enumerate(cap_chunks):
+                c_dur = max(1.2, usable_dur * (weights[ci] / w_sum))
+                c_end = min(st + dur - 0.12, c_cursor + c_dur)
+                sid = f"cvbCap_{sub_counter}"
+                sub_counter += 1
+                sub_pills.append(f'<div class="cvb-caption-pill" id="{sid}">{_esc(c_txt)}</div>')
+                js_lines.append(
+                    f'tl.fromTo("#{sid}", {{ y: 14, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.24, ease: "power2.out" }}, {c_cursor:.2f});'
+                )
+                js_lines.append(
+                    f'tl.to("#{sid}", {{ opacity: 0, duration: 0.20, ease: "power1.in" }}, {max(c_cursor + 0.35, c_end - 0.20):.2f});'
+                )
+                c_cursor = c_end
+
+        # تفعيل شارة الفصل في الترويسة العلوية
+        js_lines.append(f'tl.to("#cvbTopCh_{idx}", {{ opacity: 1, duration: 0.25 }}, {st:.2f});')
+        if not is_last:
+            js_lines.append(f'tl.to("#cvbTopCh_{idx}", {{ opacity: 0, duration: 0.22 }}, {max(st + 0.5, st + dur - 0.28):.2f});')
+
+        # توزيع ظهور النقاط تدريجيًا على امتداد المشهد ليبقى المشهد حيًا ومنضبطًا
+        n_b = len(raw_bullets)
+        b_stagger = min(1.35, max(0.38, (dur - 2.4) / max(1, n_b))) if n_b > 1 else 0.35
+
+        cues.append((st + 0.08, "boom" if is_first else "whoosh"))
+        cues.append((st + min(1.2, dur * 0.22), "chime"))
         js_lines.append(f"""
 tl.set("#sc_{idx}", {{ opacity: 1, zIndex: {10 + idx} }}, {st:.2f});
-tl.fromTo("#sc_{idx}", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.55, ease: "power2.out" }}, {st:.2f});
-tl.fromTo(".cvb-k-{idx}", {{ y: 20, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.45, ease: "power3.out" }}, {st + 0.12:.2f});
-tl.fromTo(".cvb-r-{idx}", {{ scaleX: 0, opacity: 0 }}, {{ scaleX: 1, opacity: 1, duration: 0.55, ease: "expo.out" }}, {st + 0.20:.2f});
-tl.fromTo(".cvb-h-{idx}", {{ y: 38, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.72, ease: "power3.out" }}, {st + 0.28:.2f});
-tl.fromTo(".cvb-hi-{idx}", {{ y: 24, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.62, ease: "power2.out" }}, {st + 0.65:.2f});
-tl.fromTo(".cvb-b-{idx}", {{ x: 26, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.52, stagger: 0.22, ease: "power2.out" }}, {st + 1.05:.2f});
-tl.fromTo(".cvb-s-{idx}", {{ y: 22, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.55, ease: "back.out(1.4)" }}, {st + 1.35:.2f});
+tl.fromTo("#sc_{idx}", {{ opacity: 0 }}, {{ opacity: 1, duration: 0.50, ease: "power2.out" }}, {st:.2f});
+tl.fromTo(".cvb-card-anim-{idx}", {{ y: 26, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.58, ease: "power3.out" }}, {st + 0.08:.2f});
+tl.fromTo(".cvb-k-{idx}", {{ y: 14, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.40, ease: "power3.out" }}, {st + 0.20:.2f});
+tl.fromTo(".cvb-r-{idx}", {{ scaleX: 0, opacity: 0 }}, {{ scaleX: 1, opacity: 1, duration: 0.48, ease: "expo.out" }}, {st + 0.28:.2f});
+tl.fromTo(".cvb-h-{idx}", {{ y: 26, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.62, ease: "power3.out" }}, {st + 0.34:.2f});
 """)
-        if idx < len(scenes) - 1:
-            out_t = max(st + 1.0, st + dur - 0.45)
-            js_lines.append(f'tl.to("#sc_{idx}", {{ opacity: 0, duration: 0.45, ease: "power2.inOut" }}, {out_t:.2f});\n')
+        if highlight_txt:
+            js_lines.append(
+                f'tl.fromTo(".cvb-hi-{idx}", {{ y: 18, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.52, ease: "power2.out" }}, {st + 0.68:.2f});'
+            )
+        if bullets_li:
+            js_lines.append(
+                f'tl.fromTo(".cvb-b-{idx}", {{ x: 24, opacity: 0 }}, {{ x: 0, opacity: 1, duration: 0.48, stagger: {b_stagger:.2f}, ease: "power2.out" }}, {st + 1.05:.2f});'
+            )
+        if stat_html:
+            js_lines.append(
+                f'tl.fromTo(".cvb-s-{idx}", {{ y: 18, opacity: 0 }}, {{ y: 0, opacity: 1, duration: 0.50, ease: "back.out(1.4)" }}, {st + 1.40:.2f});'
+            )
+        if not is_last:
+            out_t = max(st + 1.0, st + dur - 0.42)
+            js_lines.append(f'tl.to("#sc_{idx}", {{ opacity: 0, duration: 0.42, ease: "power2.inOut" }}, {out_t:.2f});\n')
 
-    total_end = scenes[-1]["end_sec"] if scenes else 8.0
-    js_lines.append(f'tl.to({{}}, {{ duration: 0.01 }}, {total_end:.2f});\n')
-    return css, "\n".join(sections), "\n".join(js_lines), cues
+    chrome_html = (
+        '<div class="cvb-progress-rail"><div class="cvb-progress-fill" id="cvbProgFill"></div></div>'
+        f'<div class="cvb-topbar">'
+        f'<div class="cvb-topbar-brand"><span class="cvb-topbar-dot"></span><span>{hud_label}</span></div>'
+        f'<div class="cvb-topbar-ch-wrap">{"".join(hud_chapters)}</div>'
+        f'</div>'
+        + "\n".join(sections)
+        + (f'<div class="cvb-caption-dock">{"".join(sub_pills)}</div>' if sub_pills else "")
+    )
+    js_lines.append(f'tl.to({{}}, {{ duration: 0.01 }}, {total_dur:.2f});\n')
+    return css, chrome_html, "\n".join(js_lines), cues
 
 
 # =============================================================================
 # 6) بناء المشروع الكامل (index.html + preview.html + sfx.wav + gsap.min.js)
 # =============================================================================
-def _build_local_fonts_inline_css() -> str:
-    """تضمين الخطوط المحلية المستخدمة في الأنماط (Cairo, Amiri, Aref Ruqaa, Lalezar, Rubik, IBM Plex Sans Arabic, Lemonada, El Messiri) لتصدير HyperFrames 1080p."""
-    fonts_dir = Path(__file__).resolve().parent / "static" / "fonts" / "google"
+_CORE_STUDIO_FONTS: Tuple[str, ...] = (
+    "Cairo", "Amiri", "Aref Ruqaa", "Lalezar",
+    "Rubik", "IBM Plex Sans Arabic", "Lemonada", "El Messiri",
+)
+_ALL_LOCAL_FONT_FAMILIES: Tuple[str, ...] = (
+    "Amiri", "Amiri Quran", "Noto Naskh Arabic", "Noto Sans Arabic", "Noto Kufi Arabic",
+    "Scheherazade New", "Lateef", "Markazi Text", "Aref Ruqaa", "Mirza", "Cairo",
+    "Tajawal", "Almarai", "IBM Plex Sans Arabic", "Readex Pro", "El Messiri",
+    "Changa", "Mada", "Harmattan", "Kufam", "Reem Kufi", "Lemonada", "Rubik",
+    "Lalezar", "Rakkas", "Katibeh", "Inter",
+)
+
+
+def _select_font_families(html_hint: str = "", extra_families: Optional[Iterable[str]] = None) -> List[str]:
+    """تحديد عائلات الخطوط المحلية المستخدمة فعليًا في المشروع مع إبقاء Cairo وAmiri دائمًا."""
+    selected: List[str] = []
+    seen = set()
+
+    def _add(name: str) -> None:
+        key = name.strip().lower()
+        if key and key not in seen:
+            seen.add(key)
+            selected.append(name.strip())
+
+    for core in ("Cairo", "Amiri"):
+        _add(core)
+    if extra_families:
+        for f in extra_families:
+            if f:
+                _add(str(f))
+
+    hint_low = (html_hint or "").lower()
+    if hint_low:
+        for fam in _ALL_LOCAL_FONT_FAMILIES:
+            if fam.lower() in hint_low:
+                _add(fam)
+    else:
+        for fam in _CORE_STUDIO_FONTS:
+            _add(fam)
+    return selected
+
+
+def stage_project_local_fonts(
+    project_dir: Path,
+    html_hint: str = "",
+    extra_families: Optional[Iterable[str]] = None,
+) -> str:
+    """
+    نسخ ملفات الخطوط العربية (.woff2) الفعلية إلى `project_dir/assets/fonts/` وإرجاع قواعد `@font-face`
+    بمسار نسبي (`./assets/fonts/...`) + `font-display: block` حتى يلتقطها محرك HyperFrames CLI ويضمّنها
+    كـ data URI داخل تصدير MP4 دون أن يحجبها Chromium (على عكس `file://` المحجوب أمنيًا).
+    """
+    fonts_src_dir = Path(__file__).resolve().parent / "static" / "fonts" / "google"
     css_path = Path(__file__).resolve().parent / "static" / "css" / "local_fonts.css"
-    if not css_path.exists():
+    if not css_path.exists() or not fonts_src_dir.is_dir():
         return ""
+
+    families = _select_font_families(html_hint, extra_families)
     try:
         raw = css_path.read_text(encoding="utf-8")
-        wanted = ("Cairo", "Amiri", "Aref Ruqaa", "Lalezar", "Rubik", "IBM Plex Sans Arabic", "Lemonada", "El Messiri")
-        pat = r"/\*\s*(?:" + "|".join(re.escape(w) for w in wanted) + r")[^*]*\*/\s*@font-face\s*\{[^}]+\}"
+        pat = r"/\*\s*(?:" + "|".join(re.escape(w) for w in families) + r")\s*\([^)]*\)\s*\*/\s*@font-face\s*\{[^}]+\}"
         blocks = re.findall(pat, raw, flags=re.I)
-        if blocks:
-            return "\n".join(blocks).replace("/static/fonts/google/", fonts_dir.as_uri() + "/")
+        if not blocks:
+            pat_fb = r"/\*\s*(?:" + "|".join(re.escape(w) for w in families) + r")[^*]*\*/\s*@font-face\s*\{[^}]+\}"
+            blocks = re.findall(pat_fb, raw, flags=re.I)
+        if not blocks:
+            return ""
+
+        dst_dir = Path(project_dir) / "assets" / "fonts"
+        dst_dir.mkdir(parents=True, exist_ok=True)
+        joined = "\n".join(blocks)
+        for fn in set(re.findall(r"/static/fonts/google/([A-Za-z0-9._-]+\.woff2)", joined)):
+            src_f = fonts_src_dir / fn
+            dst_f = dst_dir / fn
+            if src_f.is_file():
+                if not dst_f.is_file() or dst_f.stat().st_size != src_f.stat().st_size:
+                    shutil.copy2(src_f, dst_f)
+
+        css_out = re.sub(
+            r"url\(['\"]?/static/fonts/google/([A-Za-z0-9._-]+\.woff2)['\"]?\)",
+            r'url("./assets/fonts/\1")',
+            joined,
+        )
+        css_out = re.sub(r"font-display\s*:\s*swap\s*;", "font-display: block;", css_out, flags=re.I)
+        return css_out
     except Exception:
-        pass
-    return ""
+        return ""
+
+
+def build_base64_fonts_css(families: Iterable[str] = ("Cairo", "Amiri")) -> str:
+    """توليد قواعد `@font-face` مدمجة بـ base64 للملفات المفردة المستقلة (مثل `_export.html`)."""
+    fonts_src_dir = Path(__file__).resolve().parent / "static" / "fonts" / "google"
+    css_path = Path(__file__).resolve().parent / "static" / "css" / "local_fonts.css"
+    if not css_path.exists() or not fonts_src_dir.is_dir():
+        return ""
+    fams = [str(f).strip() for f in families if str(f).strip()] or ["Cairo", "Amiri"]
+    try:
+        raw = css_path.read_text(encoding="utf-8")
+        pat = r"/\*\s*(?:" + "|".join(re.escape(w) for w in fams) + r")\s*\([^)]*\)\s*\*/\s*@font-face\s*\{[^}]+\}"
+        blocks = re.findall(pat, raw, flags=re.I)
+        if not blocks:
+            return ""
+        joined = "\n".join(blocks)
+        cache: Dict[str, str] = {}
+
+        def _repl(m: re.Match) -> str:
+            fn = m.group(1)
+            if fn not in cache:
+                src_f = fonts_src_dir / fn
+                if not src_f.is_file():
+                    return m.group(0)
+                b64 = base64.b64encode(src_f.read_bytes()).decode("ascii")
+                cache[fn] = f'url("data:font/woff2;base64,{b64}")'
+            return cache[fn]
+
+        css_out = re.sub(r"url\(['\"]?/static/fonts/google/([A-Za-z0-9._-]+\.woff2)['\"]?\)", _repl, joined)
+        css_out = re.sub(r"font-display\s*:\s*swap\s*;", "font-display: block;", css_out, flags=re.I)
+        return css_out
+    except Exception:
+        return ""
+
+
+def ensure_project_local_fonts_for_export(project_dir: Path) -> bool:
+    """
+    ترقية/إصلاح ملف `index.html` في أي مشروع HyperFrames قبل التصدير إلى MP4:
+    يزيل أي روابط `file://` أو `/static/fonts/google/` المحجوبة داخل Chromium، وينسخ ملفات `.woff2`
+    إلى `project_dir/assets/fonts/` بمسارات نسبية `./assets/fonts/...` يلتقطها HyperFrames حتميًا.
+    """
+    pdir = Path(project_dir)
+    idx_path = pdir / "index.html"
+    if not idx_path.is_file():
+        return False
+    try:
+        html_txt = idx_path.read_text(encoding="utf-8")
+    except Exception:
+        return False
+
+    needs_fix = (
+        "file://" in html_txt
+        or "/static/fonts/google/" in html_txt
+        or "/static/css/local_fonts.css" in html_txt
+        or 'data-almoghni-local-fonts="1"' not in html_txt
+    )
+    if not needs_fix:
+        # تأكد فقط من وجود ملفات .woff2 المشار إليها فعليًا
+        referenced = re.findall(r"\./assets/fonts/([A-Za-z0-9._-]+\.woff2)", html_txt)
+        if referenced and all((pdir / "assets" / "fonts" / fn).is_file() for fn in referenced):
+            return False
+
+    staged_css = stage_project_local_fonts(pdir, html_hint=html_txt)
+    if not staged_css:
+        return False
+
+    # إزالة كتل <style> القديمة التي تحتوي file:// أو /static/fonts/google/ أو data-almoghni-local-fonts
+    def _strip_old_font_style(m: re.Match) -> str:
+        full = m.group(0)
+        if (
+            "data-almoghni-local-fonts" in full
+            or ("@font-face" in full and ("file://" in full or "/static/fonts/google/" in full))
+        ):
+            return ""
+        return full
+
+    cleaned = re.sub(r"<style[^>]*>[\s\S]*?</style>", _strip_old_font_style, html_txt, flags=re.I)
+    cleaned = re.sub(r'<link[^>]+local_fonts\.css[^>]*>\s*', "", cleaned, flags=re.I)
+
+    font_style_tag = f'<style data-almoghni-local-fonts="1">\n{staged_css}\n</style>\n'
+    if re.search(r"</head>", cleaned, flags=re.I):
+        updated = re.sub(r"</head>", lambda _m: font_style_tag + "</head>", cleaned, count=1, flags=re.I)
+    else:
+        updated = font_style_tag + cleaned
+
+    idx_path.write_text(updated, encoding="utf-8")
+    return True
+
+
+def _build_local_fonts_inline_css(
+    project_dir: Optional[Path] = None,
+    html_hint: str = "",
+    extra_families: Optional[Iterable[str]] = None,
+) -> str:
+    """بناء CSS للخطوط المحلية: ينسخ ملفات `.woff2` إلى `project_dir/assets/fonts/` بمسار نسبي آمن لـ HyperFrames."""
+    if project_dir is not None:
+        return stage_project_local_fonts(Path(project_dir), html_hint=html_hint, extra_families=extra_families)
+    return build_base64_fonts_css(_select_font_families(html_hint, extra_families))
 
 
 def build_styles_motion_project(
@@ -1522,7 +1971,13 @@ def build_styles_motion_project(
 
     # 3) استدعاء محرك النمط المستقل المختار
     if resolved_style == "cinematic_video_bg" or resolved_asset_mode == "ai_video_bg":
-        style_css, sections_html, scenes_js, sfx_cues = _render_cinematic_video_bg(scenes, is_v, assets_map)
+        style_css, sections_html, scenes_js, sfx_cues = _render_cinematic_video_bg(
+            scenes,
+            is_v,
+            assets_map,
+            project_title=str(script.get("title") or ""),
+            discipline=str(script.get("discipline") or ""),
+        )
     elif resolved_style == "collage_cutout":
         style_css, sections_html, scenes_js, sfx_cues = _render_collage_cutout(scenes, is_v, assets_map, has_kraft)
     elif resolved_style == "whiteboard":
@@ -1587,14 +2042,14 @@ window.__timelines = window.__timelines || {{}};
 window.__timelines["root"] = tl;
 </script>"""
 
-    inline_fonts = _build_local_fonts_inline_css()
+    inline_fonts = stage_project_local_fonts(project_dir, html_hint=base_css + "\n" + composition_body)
     index_html = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
-{f"<style>{inline_fonts}</style>" if inline_fonts else ""}
+{f'<style data-almoghni-local-fonts="1">{inline_fonts}</style>' if inline_fonts else ""}
 {gsap_tag}
 <style>{base_css}</style>
 </head>

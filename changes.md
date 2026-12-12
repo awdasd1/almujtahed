@@ -1,5 +1,14 @@
 # سجل الإصدارات
 
+## 1.16.29 (نسخة تجريبية)
+
+- **إصلاح جذري لمشكلة تغيّر الخطوط العربية إلى الخطوط القياسية عند تحويل أي نوع من أنواع الموشن جرافيك إلى فيديو MP4 (`motion_styles_studio.py`, `hyperframes_studio.py`, `motion_director_pipeline.py`, `motion_graphics_engine.py`):**
+  - اكتشاف السبب الجذري: كانت ملفات `index.html` تشير إلى الخطوط عبر روابط `file:///.../static/fonts/google/...` التي يحجبها متصفح Chromium أمنيًا ويرفض `HyperFrames` تضمينها داخل حزمة التصدير، فتتراجع جميع الأنماط إلى الخط القياسي للنظام عند التصدير إلى MP4.
+  - إضافة `stage_project_local_fonts` و`ensure_project_local_fonts_for_export` لنسخ ملفات `.woff2` العربية الفعلية لكل نمط (`Amiri`, `Cairo`, `Aref Ruqaa`, `Lalezar`, `Rubik`, `IBM Plex Sans Arabic`, `Lemonada`, `El Messiri`, ...) إلى `project_dir/assets/fonts/` بمسارات نسبية `./assets/fonts/...` وخاصية `font-display: block` يلتقطها `HyperFrames` ويضمّنها تلقائيًا كـ `data:font/woff2;base64` — مع ترقية تلقائية حتى للمشاريع المُولَّدة سابقًا قبل التصدير مباشرة.
+- **إعادة تصميم وتجويد الكتابة فوق الفيديو الصامت (`cinematic_video_bg` / `omni_all_in_one`) لتضاهي جودة وانضباط بقية أنواع الموشن (`motion_styles_studio.py`, `omni_video_studio.py`, `motion_director_pipeline.py`):**
+  - إزالة التشتيت العشوائي (`justify-content: space-between` ومحاذاة `text-align: left`) وإزالة الحذف غير المقصود للنقاط في بعض المشاهد.
+  - اعتماد 3 تكوينات RTL محكمة ببطاقات تحريرية زجاجية داكنة عالية الوضوح (بطاقة افتتاح/ختام محورية، لوحة جانبية يمنى تترك مساحة الفيديو حرة، وشريط سفلي منظّم بعمودين)، مع **شريط تقدّم علوي + ترويسة فصول HUD + جميع النقاط المرقّمة كاملة بظهور تدريجي + شريط ترجمة عربية متزامنة أسفل الشاشة** يعرض كامل التعليق الصوتي دون نقص أو تداخل.
+
 ## 1.16.28 (نسخة تجريبية)
 
 - **تحويل جميع مقاطع الفيديو المولَّدة بالذكاء الاصطناعي إلى «فيديو صامت نقي 100%» وتركيب الكتابة العربية الدقيقة والتعليق الصوتي (Algieba) فوقها كما كان سابقًا (`omni_video_studio.py`, `motion_sfx_assets.py`, `server.py`, `chat.js`):**

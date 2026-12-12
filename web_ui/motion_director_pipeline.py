@@ -401,11 +401,10 @@ STYLE_CRAFT_GUIDES: Dict[str, Dict[str, Any]] = {
             "  if discussing history/jurisprudence: warm sunlit stone arches, desert horizon at dusk, drifting ink/parchment dust, calm flowing water).\n"
             "- MANDATORY UNBREAKABLE VIDEO RULE: ALL living beings (humans, travelers, scholars, animals, birds) in EVERY video MUST be filmed "
             "  STRICTLY FROM BEHIND (rear back-view only, NEVER front-facing or showing faces) without exception.\n"
-            "- Overlay craft: Place a refined semi-transparent dark vignette/gradient scrim (`rgba(5,8,14,0.38)` → `rgba(5,8,14,0.78)`) over each video so "
-            "  Arabic typography pops cleanly while keeping 70%+ of the moving video clearly visible! NEVER hide the video behind solid opaque walls.\n"
-            "- Vary overlay layouts across EVERY scene: cinematic center reveal with gold hairline, sleek frosted lower-third editorial card, "
-            "  asymmetric side callout column, bold documentary chapter title + animated SVG divider, and memorable final verdict card.\n"
-            "- Motion signature: slow cinematic fades, silky `power3.out` masked text rises, glowing gold/amber accent rules, smooth crossfades between video scenes.\n"
+            "- Overlay craft: Place a refined semi-transparent dark vignette/gradient scrim (`rgba(5,9,18,0.28)` → `rgba(5,9,18,0.84)`) over each video AND wrap Arabic copy inside sleek, disciplined frosted dark editorial glass cards (`background: rgba(7,11,20,0.72); backdrop-filter: blur(16px); border: 1.5px solid rgba(245,196,81,0.32); border-radius: 24px`) so Arabic typography is razor-sharp while keeping the moving AI video clearly visible around it.\n"
+            "- STRICT RTL DISCIPLINE (ZERO scattered text!): ALWAYS keep `direction: rtl; text-align: right` (or centered hero card for opening/closing). NEVER use `justify-content: space-between` on a full-height flex container (which scatters elements to opposite screen edges), NEVER use `text-align: left` for Arabic, and NEVER drop bullet points on any scene! Always preserve ALL bullets cleanly in numbered cards + include a synchronized bottom Arabic narration caption bar (`bottom: 20px`) with safe bottom padding so cards never collide with captions.\n"
+            "- Use 3 disciplined compositions across scenes: (1) centered architectural hero card for opening & conclusion, (2) right-anchored frosted documentary panel (`width: 56%`, leaving the left 40% open for the video), and (3) structured lower-third 2-column editorial dock above the subtitle bar.\n"
+            "- Motion signature: slow cinematic fades, silky `power3.out` card & text reveals, glowing gold/amber accent rules, progressive bullet stagger across the scene duration, and smooth crossfades between silent video scenes.\n"
             "- Typography: Regal editorial Arabic (`Amiri` / `El Messiri` display + `Cairo` / `IBM Plex Sans Arabic` clean body)."
         ),
         "recommended_fonts": ["Amiri", "Cairo", "El Messiri"],
@@ -1302,14 +1301,19 @@ if (!window.__timelines["root"] && typeof tl !== "undefined") {{
 }}
 </script>"""
 
-    inline_fonts = mss._build_local_fonts_inline_css()
+    brief_fonts = (brief.get("fonts") or {}).values() if isinstance(brief.get("fonts"), dict) else []
+    inline_fonts = mss.stage_project_local_fonts(
+        project_dir,
+        html_hint=base_css + "\n" + composition_body,
+        extra_families=brief_fonts,
+    )
     index_html = f"""<!DOCTYPE html>
 <html lang="ar" dir="rtl">
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1.0" />
 <title>{title_esc}</title>
-{f"<style>{inline_fonts}</style>" if inline_fonts else ""}
+{f'<style data-almoghni-local-fonts="1">{inline_fonts}</style>' if inline_fonts else ""}
 {gsap_tag}
 <style>
   html, body {{ width: {width}px; height: {height}px; margin: 0; padding: 0; overflow: hidden; background: #0b0b0f; }}
