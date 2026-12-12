@@ -104,9 +104,9 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.13", index_html)
+        self.assertIn("simat.js?v=1.16.14", index_html)
         self.assertIn("chat.js?v=1.16.11", index_html)
-        self.assertIn("claude_theme.css?v=1.16.13", index_html)
+        self.assertIn("claude_theme.css?v=1.16.14", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
         self.assertIn("#simaEditorModal .modal-body", theme_css)
         self.assertIn("overflow-y: auto;", theme_css)
@@ -917,6 +917,130 @@ tags: [عروض, شعر, HTML]
             "exportSimaCardAs",
         ):
             self.assertIn(needle, simat_js)
+
+    def test_github_service_publish_public_private_and_ui_wiring(self):
+        import github_service
+        from unittest import mock
+
+        # 1) تنظيف الأسماء والمسارات وحذف المفاتيح السرية تلقائيًا
+        self.assertEqual(github_service.sanitize_repo_name("my/custom repo!!"), "custom-repo")
+        self.assertEqual(github_service.sanitize_repo_path("../../skills/fiqh/SKILL.md"), "skills/fiqh/SKILL.md")
+        cleaned = github_service.strip_secrets_from_share_obj({
+            "name": "فريق فقهي",
+            "api_key": "sk-secret",
+            "openrouter": "sk-or-secret",
+            "nested": {"auth_token": "tok", "model": "google/gemini-3.8-flash"},
+        })
+        self.assertNotIn("api_key", cleaned)
+        self.assertNotIn("openrouter", cleaned)
+        self.assertNotIn("auth_token", cleaned["nested"])
+        self.assertEqual(cleaned["nested"]["model"], "google/gemini-3.8-flash")
+
+        # 2) تجهيز حزمة ملفات سمة كاملة للرفع (SKILL.md + template.html + sima.json + README.md)
+        sample_sima = {
+            "id": "fiqh-summary",
+            "slug": "fiqh-summary",
+            "name": "خلاصة فقهية",
+            "icon": "⚖️",
+            "output_mode": "pdf",
+            "description": "تلخيص المسائل الفقهية مع الأدلة",
+            "instructions": "أخرج خلاصة فقهية موثقة.",
+            "template_html": "<!DOCTYPE html><html><body>{{CONTENT}}</body></html>",
+        }
+        skill_md = simat_engine.serialize_skill_md(sample_sima)
+        bundle = github_service.build_sima_publish_files(sample_sima, skill_md)
+        paths = [p for p, _ in bundle]
+        self.assertEqual(paths, [
+            "skills/fiqh-summary/SKILL.md",
+            "skills/fiqh-summary/template.html",
+            "skills/fiqh-summary/sima.json",
+            "skills/fiqh-summary/README.md",
+        ])
+
+        # 3) اختبار النشر لـ Public و Private (مع إنشاء المستودع تلقائيًا) عبر Mock
+        calls = []
+
+        def _fake_req(method, path, token, payload=None, timeout=25):
+            calls.append((method, path, payload))
+            if method == "GET" and path == "/user":
+                return 200, {"login": "researcher1", "name": "باحث", "html_url": "https://github.com/researcher1"}, {"x-oauth-scopes": "repo"}
+            if method == "GET" and path.startswith("/repos/researcher1/my-public-simat/contents/"):
+                return 404, {"message": "Not Found"}, {}
+            if method == "GET" and path == "/repos/researcher1/my-public-simat":
+                return 404, {"message": "Not Found"}, {}
+            if method == "POST" and path == "/user/repos":
+                return 201, {
+                    "name": payload["name"],
+                    "full_name": f"researcher1/{payload['name']}",
+                    "owner": {"login": "researcher1"},
+                    "private": bool(payload["private"]),
+                    "html_url": f"https://github.com/researcher1/{payload['name']}",
+                    "default_branch": "main",
+                }, {}
+            if method == "PUT" and "/contents/" in path:
+                rel = path.split("/contents/", 1)[1]
+                return 201, {
+                    "content": {
+                        "path": rel,
+                        "sha": "abc123",
+                        "html_url": f"https://github.com/researcher1/my-public-simat/blob/main/{rel}",
+                        "download_url": f"https://raw.githubusercontent.com/researcher1/my-public-simat/main/{rel}",
+                    },
+                    "commit": {"html_url": "https://github.com/researcher1/my-public-simat/commit/1"},
+                }, {}
+            return 200, {}, {}
+
+        with mock.patch.object(github_service, "_github_request", side_effect=_fake_req):
+            pub_res = github_service.github_publish_bundle(
+                token="ghp_test_token",
+                repo_name="my-public-simat",
+                files=bundle,
+                private=False,
+            )
+        self.assertTrue(pub_res["ok"])
+        self.assertFalse(pub_res["private"])
+        self.assertTrue(pub_res["created_repo"])
+        self.assertEqual(pub_res["full_name"], "researcher1/my-public-simat")
+        self.assertEqual(len(pub_res["uploaded_files"]), 4)
+        self.assertIn("/tree/main/skills/fiqh-summary", pub_res["folder_url"])
+
+        # اختبار خيار الخاص (Private = True)
+        calls.clear()
+        with mock.patch.object(github_service, "_github_request", side_effect=_fake_req):
+            priv_res = github_service.github_publish_bundle(
+                token="ghp_test_token",
+                repo_name="my-public-simat",
+                files=[("shared/private-note.md", b"# Private")],
+                private=True,
+            )
+        self.assertTrue(priv_res["private"])
+        create_call = next(c for c in calls if c[0] == "POST" and c[1] == "/user/repos")
+        self.assertTrue(create_call[2]["private"])
+
+        # 4) التحقق من تسجيل خدمة GitHub في server.py وواجهة تبويب الخدمات ونافذة النشر
+        self.assertIn("github", server.PROVIDER_ENV_KEYS)
+        index_html = (WEB_UI / "templates" / "index.html").read_text(encoding="utf-8")
+        for needle in (
+            'id="btnSubtab-github"',
+            'id="paneSubtab-github"',
+            'id="githubTokenInput"',
+            'id="githubDefVisPublic"',
+            'id="githubDefVisPrivate"',
+            'id="githubPublishModal"',
+            'id="ghPubVisPublic"',
+            'id="ghPubVisPrivate"',
+            'github.js?v=1.16.14',
+        ):
+            self.assertIn(needle, index_html)
+        gh_js = (WEB_UI / "static" / "js" / "github.js").read_text(encoding="utf-8")
+        for needle in (
+            "connectGithubAccount",
+            "openGithubPublishModal",
+            "submitGithubPublish",
+            "setGhPublishVisibility",
+            "/api/github/publish",
+        ):
+            self.assertIn(needle, gh_js)
 
 
 if __name__ == "__main__":

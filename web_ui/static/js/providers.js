@@ -719,7 +719,7 @@ function applyModelSelection(modelId) {
 // =============================================================================
 
 function switchProviderSubtab(tabName) {
-  const subtabs = ['models', 'consumption', 'construction', 'web'];
+  const subtabs = ['models', 'consumption', 'construction', 'web', 'github'];
   subtabs.forEach(t => {
     const btn = document.getElementById(`btnSubtab-${t}`);
     const pane = document.getElementById(`paneSubtab-${t}`);
@@ -733,6 +733,8 @@ function switchProviderSubtab(tabName) {
 
   if (tabName === 'consumption') {
     loadOpenRouterCredits(false);
+  } else if (tabName === 'github' && typeof initGithubService === 'function') {
+    initGithubService(false);
   }
 }
 

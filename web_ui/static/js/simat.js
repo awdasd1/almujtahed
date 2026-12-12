@@ -448,6 +448,7 @@ function renderSimatGrid() {
           <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="openSimaPlayground('${_simaEsc(s.id)}')" title="تجربة تطبيق السمة بالذكاء الاصطناعي على نص تختاره">▶ تجربة على نصي</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openSimaEditorModal('${_simaEsc(s.id)}')" title="تعديل تعليمات SKILL.md والقالب">✏️ تعديل</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="exportSimaSkillMd('${_simaEsc(s.id)}')" title="تصدير بصيغة SKILL.md المعيارية">📤 SKILL.md</button>
+          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishSimaToGithub('${_simaEsc(s.id)}')" title="رفع السمة إلى حسابك في GitHub (عام أو خاص)">🐙 GitHub</button>
           <button type="button" class="btn-secondary-action sima-btn-sm ${s.builtin ? '' : 'is-danger'}" onclick="deleteOrResetSima('${_simaEsc(s.id)}', ${!!s.builtin})" title="${s.builtin ? 'استعادة السمة الأصلية' : 'حذف السمة'}">${s.builtin ? '↺ استعادة' : '🗑️'}</button>
         </div>
       </div>
@@ -877,6 +878,22 @@ function openArchitectDraftInEditor() {
   openSimaEditorModal(null, simaArchitectState.draft);
 }
 window.openArchitectDraftInEditor = openArchitectDraftInEditor;
+
+function publishArchitectDraftToGithub() {
+  if (!simaArchitectState.draft) return;
+  if (typeof publishDraftSimaToGithub === 'function') {
+    publishDraftSimaToGithub(simaArchitectState.draft);
+  }
+}
+window.publishArchitectDraftToGithub = publishArchitectDraftToGithub;
+
+function publishEditorDraftToGithub() {
+  const draft = _readSimaEditorDraft();
+  if (typeof publishDraftSimaToGithub === 'function') {
+    publishDraftSimaToGithub(draft);
+  }
+}
+window.publishEditorDraftToGithub = publishEditorDraftToGithub;
 
 function openArchitectPreviewFullscreen() {
   if (!simaArchitectState.previewUrl) return;

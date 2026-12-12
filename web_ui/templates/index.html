@@ -8,7 +8,7 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.13">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.14">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
@@ -24,7 +24,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.13 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.14 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -2538,6 +2538,15 @@
                         </svg>
                         <span>مزود الويب (Tavily AI)</span>
                     </button>
+
+                    <button type="button" class="provider-subtab-btn" id="btnSubtab-github"
+                        onclick="switchProviderSubtab('github')">
+                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+                            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.27-.01-1.18-.02-2.14-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
+                        </svg>
+                        <span>GitHub والنشر</span>
+                        <span class="badge-subtab-pill" id="subtabGithubBadge" hidden></span>
+                    </button>
                 </div>
 
                 <!-- ===============================================================
@@ -3134,6 +3143,121 @@
                                 </div>
                             </div>
                         </div>
+                    </div>
+
+                </div>
+
+                <!-- ===============================================================
+             التبويب الفرعي الرابع: ربط حساب GitHub والنشر العام/الخاص
+             =============================================================== -->
+                <div class="provider-subtab-pane" id="paneSubtab-github" style="display: none; flex-direction: column; gap: 16px;">
+
+                    <div class="result-card provider-main-card" id="githubAccountCard">
+                        <div class="result-header">
+                            <div class="result-book-meta">
+                                <span class="book-title-tag">🐙 ربط حساب GitHub والنشر السحابي</span>
+                                <span class="author-tag">انشر سماتك وأنماطك ومشاركاتك مباشرةً على مستودعك في GitHub (عام للجمهور أو خاص بك)</span>
+                            </div>
+                            <span class="score-badge" id="githubStatusBadge">غير مربوط</span>
+                        </div>
+
+                        <div style="padding: 16px 20px; display: flex; flex-direction: column; gap: 16px;">
+                            <div id="githubAccountProfileBox" hidden></div>
+
+                            <p style="color: var(--text-muted); font-size: 14px; line-height: 1.8; margin: 0;">
+                                اربط حسابك على <strong>GitHub</strong> مرة واحدة لرفع ما تنشئه في <strong>المغني</strong> — مثل
+                                <strong>السمات (<code>SKILL.md</code>)</strong>، و<strong>الأنماط البصرية وقوالب الطباعة</strong>،
+                                و<strong>مجموعات الوكلاء</strong>، أو <strong>أي ملف أو بحث أو محتوى</strong> — إلى مستودعك مباشرةً
+                                مع التحكم الكامل في جعله <strong>🌍 عامًا للجمهور</strong> ليستفيد منه الآخرون أو <strong>🔒 خاصًا بحسابك</strong>.
+                            </p>
+
+                            <div class="form-group" style="margin-bottom: 0;">
+                                <label>رمز دخول GitHub الشخصي (Personal Access Token — بصلاحية <code>repo</code>):</label>
+                                <div class="input-with-button-wrap" style="display: flex; gap: 8px; flex-wrap: wrap;">
+                                    <input type="password" id="githubTokenInput" class="form-input"
+                                        placeholder="ghp_... أو github_pat_..." style="flex: 1; min-width: 220px; direction: ltr;">
+                                    <button type="button" class="btn-secondary-action" onclick="toggleGithubTokenVisibility()" title="إظهار / إخفاء">👁️</button>
+                                    <button type="button" class="btn-primary-gradient" id="githubConnectBtn" onclick="connectGithubAccount()">
+                                        <span>🔗 حفظ وربط الحساب</span>
+                                    </button>
+                                    <button type="button" class="btn-secondary-action" onclick="testGithubConnection()">
+                                        <span>اختبار الاتصال ⚡</span>
+                                    </button>
+                                    <button type="button" class="btn-secondary-action" id="githubDisconnectBtn" onclick="disconnectGithubAccount()" hidden style="color:#b91c1c;">
+                                        <span>فصل الحساب</span>
+                                    </button>
+                                </div>
+                                <small style="color: var(--text-muted); font-size: 12.5px; display: block; margin-top: 6px;">
+                                    أنشئ رمز دخول مجاني خلال ثوانٍ بصلاحية <code>repo</code> من:
+                                    <a href="https://github.com/settings/tokens/new?scopes=repo&description=Almoghni" target="_blank" rel="noopener noreferrer" style="color: var(--accent-clay); text-decoration: underline; font-weight: 700;">صفحة إنشاء رمز GitHub المباشرة ↗</a>
+                                    — يُحفظ الرمز في حسابك الخاص داخل المغني ولا يُشارَك أبدًا عند النشر.
+                                </small>
+                            </div>
+
+                            <div class="gh-defaults-bar">
+                                <div style="flex: 1; min-width: 210px;">
+                                    <label class="form-label" style="margin-bottom: 4px;">اسم المستودع الافتراضي للنشر</label>
+                                    <div style="display: flex; gap: 8px;">
+                                        <input type="text" id="githubDefaultRepoInput" class="form-input" value="almoghni-library" placeholder="almoghni-library" style="direction: ltr; flex: 1;">
+                                        <button type="button" class="btn-secondary-action sima-btn-sm" onclick="saveGithubDefaults(true)">حفظ</button>
+                                    </div>
+                                </div>
+                                <div style="min-width: 230px;">
+                                    <label class="form-label" style="margin-bottom: 4px;">خصوصية المستودع الافتراضية</label>
+                                    <div class="sima-arch-bg-pills">
+                                        <button type="button" class="sima-bg-pill is-active" id="githubDefVisPublic" onclick="setGithubDefaultVisibility(false)">🌍 عام (Public)</button>
+                                        <button type="button" class="sima-bg-pill" id="githubDefVisPrivate" onclick="setGithubDefaultVisibility(true)">🔒 خاص (Private)</button>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- مركز النشر السريع إلى GitHub -->
+                    <div class="result-card provider-main-card" id="githubQuickPublishCard">
+                        <div class="result-header">
+                            <div class="result-book-meta">
+                                <span class="book-title-tag">🚀 النشر والمشاركة على GitHub</span>
+                                <span class="author-tag">اختر ما تريد رفعه الآن إلى مستودعك (عامًا للجمهور أو خاصًا بك)</span>
+                            </div>
+                            <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="openGithubPublishModal({ kind: 'sima' })">⬆️ نافذة النشر</button>
+                        </div>
+                        <div style="padding: 16px 20px;">
+                            <div class="gh-quick-grid">
+                                <button type="button" class="gh-quick-card" onclick="openGithubPublishModal({ kind: 'sima' })">
+                                    <strong>✨ رفع سمة (SKILL.md)</strong>
+                                    <span>ارفع أي سمة أنشأتها مع قالبها ليستوردها الآخرون مباشرةً في المغني أو Claude/Cursor.</span>
+                                </button>
+                                <button type="button" class="gh-quick-card" onclick="openGithubPublishModal({ kind: 'visual_template' })">
+                                    <strong>🎨 رفع نمط بصري / واجهة</strong>
+                                    <span>شارك ألوانك وخطوطك وخلفيات الواجهة البصرية كحزمة جاهزة للاستيراد.</span>
+                                </button>
+                                <button type="button" class="gh-quick-card" onclick="openGithubPublishModal({ kind: 'print_template' })">
+                                    <strong>🖨️ رفع نمط / قالب طباعة</strong>
+                                    <span>ارفع إعدادات الورقة الأكاديمية وخطوطها وخلفيتها ليستخدمها الباحثون.</span>
+                                </button>
+                                <button type="button" class="gh-quick-card" onclick="openGithubPublishModal({ kind: 'agent_group' })">
+                                    <strong>🤖 رفع نمط وكلاء / فريق بحث</strong>
+                                    <span>شارك فرق الوكلاء ومنهجياتها بأمان (مع إزالة كل المفاتيح الخاصة تلقائيًا).</span>
+                                </button>
+                                <button type="button" class="gh-quick-card" onclick="openGithubPublishModal({ kind: 'custom' })">
+                                    <strong>📦 رفع أي نص أو ملف مخصّص</strong>
+                                    <span>ارفع أي بحث أو كود أو ملف PDF/ZIP/HTML/Markdown إلى مستودع عام أو خاص.</span>
+                                </button>
+                            </div>
+                        </div>
+                    </div>
+
+                    <!-- قائمة مستودعات المستخدم -->
+                    <div class="result-card provider-main-card">
+                        <div class="result-header">
+                            <div class="result-book-meta">
+                                <span class="book-title-tag">📂 مستودعاتك على GitHub</span>
+                                <span class="author-tag">انقر «نشر هنا» للرفع المباشر إلى أي مستودع قائم</span>
+                            </div>
+                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="refreshGithubRepos(true)">🔄 تحديث المستودعات</button>
+                        </div>
+                        <div id="githubReposListBox" style="padding: 12px 18px; display: flex; flex-direction: column; gap: 8px;"></div>
                     </div>
 
                 </div>
@@ -4112,7 +4236,10 @@
                     <input id="simaEdSourceUrl" class="form-input" style="margin-top:8px;" placeholder="رابط المصدر على GitHub (اختياري)">
                 </details>
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-subtle);">
-                    <button type="button" class="btn-secondary-action" onclick="previewSimaEditorDraft()" title="معاينة شكل السمة في العارض التفاعلي قبل الحفظ">👁️ معاينة قبل الحفظ</button>
+                    <div style="display:flex;gap:8px;flex-wrap:wrap;">
+                        <button type="button" class="btn-secondary-action" onclick="previewSimaEditorDraft()" title="معاينة شكل السمة في العارض التفاعلي قبل الحفظ">👁️ معاينة قبل الحفظ</button>
+                        <button type="button" class="btn-secondary-action" onclick="publishEditorDraftToGithub()" title="رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)">🐙 رفع إلى GitHub</button>
+                    </div>
                     <div style="display:flex;gap:10px;">
                         <button type="button" class="btn-secondary-action" onclick="closeSimaEditorModal()">إلغاء</button>
                         <button type="button" class="btn-primary-gradient" onclick="saveSimaFromEditor()">حفظ السمة ✨</button>
@@ -4214,6 +4341,7 @@
                             <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openArchitectDraftInEditor()">✏️ فتح في المحرر</button>
                             <button type="button" class="btn-secondary-action sima-btn-sm" id="simaArchitectFullPreviewBtn" onclick="openArchitectPreviewFullscreen()" hidden>🔍 ملء الشاشة</button>
                             <a class="btn-secondary-action sima-btn-sm" id="simaArchitectArtifactDownloadLink" href="#" download hidden>⬇️ تحميل الملف</a>
+                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishArchitectDraftToGithub()" title="رفع مسودة السمة إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
                             <button type="button" class="btn-primary-gradient sima-btn-sm" id="simaArchitectSaveBtn" onclick="saveSimaFromArchitect()">اعتماد وحفظ السمة ✨</button>
                         </div>
                     </div>
@@ -4247,6 +4375,116 @@
                     <button type="button" id="simaGhSearchBtn" class="btn-secondary-action" onclick="searchSimatOnGithub()">🐙 بحث في GitHub</button>
                 </div>
                 <div id="simaGithubResultsBox" style="max-height:48vh;overflow-y:auto;"></div>
+            </div>
+        </div>
+    </div>
+
+    <!-- نافذة النشر والرفع الموحدة إلى GitHub (السمات · الأنماط · الوكلاء · أي ملف/نص — عام أو خاص) -->
+    <div class="modal-overlay" id="githubPublishModal" hidden onclick="if(event.target.id==='githubPublishModal')closeGithubPublishModal()">
+        <div class="modal-window" style="max-width:740px;max-height:92vh;overflow-y:auto;">
+            <div class="modal-header">
+                <div class="modal-title">🐙 رفع ونشر إلى حسابك في GitHub</div>
+                <button type="button" class="btn-icon" onclick="closeGithubPublishModal()" title="إغلاق">✕</button>
+            </div>
+            <div class="modal-body" style="display:flex;flex-direction:column;gap:14px;padding:18px 22px;">
+                <div id="ghPubNotConnectedBox" hidden style="padding:12px 14px;border-radius:12px;border:1.5px solid rgba(217,119,6,0.45);background:rgba(217,119,6,0.08);display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">
+                    <span style="font-size:13px;font-weight:700;color:#b45309;">⚠️ لم يتم ربط حساب GitHub بعد في تبويب الخدمات.</span>
+                    <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="goToGithubServicesTab()">🔗 اربط حساب GitHub الآن</button>
+                </div>
+
+                <div id="ghPubFormWrap" style="display:flex;flex-direction:column;gap:12px;">
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                        <div>
+                            <label class="form-label">ماذا تريد أن ترفع إلى GitHub؟</label>
+                            <select id="ghPubKindSelect" class="form-input" onchange="githubState.publishSimaDraft=null;setGhPublishKind(this.value)">
+                                <option value="sima">✨ سمة (SKILL.md + القالب)</option>
+                                <option value="visual_template">🎨 نمط بصري / قالب واجهة</option>
+                                <option value="print_template">🖨️ نمط / قالب طباعة</option>
+                                <option value="agent_group">🤖 نمط / مجموعة وكلاء</option>
+                                <option value="custom">📦 أي نص أو ملف مخصّص للمشاركة</option>
+                            </select>
+                        </div>
+                        <div>
+                            <label class="form-label">عنوان المشاركة</label>
+                            <input id="ghPubTitleInput" class="form-input" placeholder="مثال: سمة إخراج فقهي / نمط طباعة تراثي" oninput="_ghSyncDefaultPath()">
+                        </div>
+                    </div>
+
+                    <div id="ghPubDraftBanner" hidden style="padding:9px 12px;border-radius:10px;background:rgba(15,110,86,0.08);border:1px solid rgba(15,110,86,0.3);font-size:12.5px;font-weight:700;color:#0f6e56;"></div>
+
+                    <div id="ghPubSimaWrap">
+                        <label class="form-label">اختر السمة المراد رفعها</label>
+                        <select id="ghPubSimaSelect" class="form-input" onchange="_ghSyncDefaultPath()"></select>
+                    </div>
+
+                    <div id="ghPubGroupWrap" hidden>
+                        <label class="form-label">اختر مجموعة الوكلاء / نمط البحث</label>
+                        <select id="ghPubGroupSelect" class="form-input" onchange="_ghSyncDefaultPath()"></select>
+                    </div>
+
+                    <div id="ghPubStyleHint" hidden style="padding:9px 12px;border-radius:10px;background:var(--bg-surface);border:1px solid var(--border-subtle);font-size:12.5px;color:var(--text-muted);line-height:1.7;"></div>
+
+                    <div id="ghPubCustomWrap" hidden style="display:flex;flex-direction:column;gap:8px;">
+                        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                            <input type="file" id="ghPubCustomFileInput" hidden onchange="handleGhCustomFilePick(event)">
+                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="document.getElementById('ghPubCustomFileInput')?.click()">📎 اختر ملفًا من جهازك (PDF / ZIP / HTML / MD ...)</button>
+                            <span id="ghPubCustomFileLabel" style="font-size:12.5px;font-weight:700;color:#0f6e56;"></span>
+                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="clearGhCustomFile()" title="إزالة الملف">✕</button>
+                        </div>
+                        <textarea id="ghPubCustomContent" class="form-textarea" rows="5" placeholder="أو اكتب/الصق هنا أي نص أو بحث أو تعليمات Markdown أو كود تريد مشاركته في مستودعك..."></textarea>
+                    </div>
+
+                    <!-- اختيار المستودع + خيار عام (Public) أو خاص (Private) -->
+                    <div class="gh-repo-picker-box">
+                        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                            <div>
+                                <label class="form-label">مستودع قائم في حسابك</label>
+                                <select id="ghPubRepoSelect" class="form-input" style="direction:ltr;" onchange="onGhPubRepoSelectChange()"></select>
+                            </div>
+                            <div>
+                                <label class="form-label">اسم المستودع (يُنشأ تلقائيًا إن كان جديدًا)</label>
+                                <input id="ghPubRepoName" class="form-input" style="direction:ltr;" placeholder="almoghni-library">
+                            </div>
+                        </div>
+
+                        <div style="margin-top:10px;">
+                            <label class="form-label" style="margin-bottom:6px;">خصوصية المستودع عند الإنشاء أو التحديث</label>
+                            <div class="gh-vis-cards-row">
+                                <button type="button" class="gh-vis-toggle-card is-active" id="ghPubVisPublic" onclick="setGhPublishVisibility(false)">
+                                    <strong>🌍 عام (Public)</strong>
+                                    <span>متاح للجمهور — يستطيع الجميع مشاهدته واستيراده في المغني</span>
+                                </button>
+                                <button type="button" class="gh-vis-toggle-card" id="ghPubVisPrivate" onclick="setGhPublishVisibility(true)">
+                                    <strong>🔒 خاص (Private)</strong>
+                                    <span>محفوظ في حسابك الخاص بك وحدك ولا يراه الآخرون</span>
+                                </button>
+                            </div>
+                            <label style="display:inline-flex;align-items:center;gap:6px;margin-top:8px;font-size:12px;color:var(--text-muted);cursor:pointer;">
+                                <input type="checkbox" id="ghPubUpdateVisCb">
+                                <span>تطبيق خيار (عام/خاص) هذا أيضًا على المستودع إذا كان موجودًا مسبقًا</span>
+                            </label>
+                        </div>
+                    </div>
+
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+                        <div>
+                            <label class="form-label">المسار داخل المستودع</label>
+                            <input id="ghPubPathInput" class="form-input" style="direction:ltr;" placeholder="skills/my-sima">
+                        </div>
+                        <div>
+                            <label class="form-label">وصف مختصر / ملاحظة الإيداع (اختياري)</label>
+                            <input id="ghPubDescInput" class="form-input" placeholder="وصف مختصر يظهر في صفحة المشاركة">
+                        </div>
+                    </div>
+                    <input id="ghPubCommitMsg" class="form-input" style="font-size:12.5px;" placeholder="رسالة الحفظ في سجل GitHub (اختياري — تُكتب تلقائيًا إن تُركت فارغة)">
+                </div>
+
+                <div id="ghPubResultBox" hidden></div>
+
+                <div style="display:flex;justify-content:flex-end;gap:10px;padding-top:8px;border-top:1px solid var(--border-subtle);">
+                    <button type="button" class="btn-secondary-action" onclick="closeGithubPublishModal()">إغلاق</button>
+                    <button type="button" class="btn-primary-gradient" id="ghPubSubmitBtn" onclick="submitGithubPublish()">🐙 رفع ونشر إلى GitHub الآن</button>
+                </div>
             </div>
         </div>
     </div>
@@ -5375,6 +5613,7 @@
                                 onchange="handleTemplateUpload(event)">
                             <div class="lab-row" style="margin-top: 10px;">
                                 <button type="button" class="btn-flat-secondary" onclick="exportVisualTemplate()">تصدير القالب الحالي</button>
+                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'visual_template' })" title="رفع هذا النمط البصري إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
                                 <button type="button" class="btn-flat-secondary" onclick="resetVisualLab()">إعادة الألوان إلى الثيم</button>
                             </div>
                             <span class="form-help">التصدير ينزّل ملف ZIP باسم القالب وفيه ألوانه وخطوطه وخلفيته وشعاره وصورة قسم المخطوطات. الاستيراد يعيد هذه الصور مع الثيم.</span>
@@ -5754,6 +5993,7 @@
                             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                                 <button type="button" class="btn-flat-secondary" onclick="exportPrintTemplate()">⬇️ تصدير القالب</button>
                                 <button type="button" class="btn-flat-secondary" onclick="sharePrintTemplate()">↗️ مشاركة القالب</button>
+                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'print_template' })" title="رفع هذا النمط الطباعي إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
                                 <label for="printTemplateInput" class="btn-flat-secondary" style="cursor:pointer;" title="استيراد قالب طباعة">📥 استيراد قالب</label>
                                 <input type="file" id="printTemplateInput" class="form-input" style="display:none;"
                                     accept=".zip,application/zip" onchange="importPrintTemplate(event)">
@@ -9053,9 +9293,10 @@
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
     <script src="/static/js/agents.js?v=1.16.10"></script>
-    <script src="/static/js/providers.js?v=1.16.9"></script>
+    <script src="/static/js/providers.js?v=1.16.14"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
-    <script src="/static/js/simat.js?v=1.16.13"></script>
+    <script src="/static/js/simat.js?v=1.16.14"></script>
+    <script src="/static/js/github.js?v=1.16.14"></script>
     <script src="/static/js/mcp_so.js?v=1.16.12"></script>
     <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>

@@ -17123,6 +17123,145 @@ html[data-visual-lab="on"] .sc-stepper {
   background: rgba(124, 58, 237, 0.13);
   color: #6d28d9;
 }
+/* ===== خدمة GitHub والنشر العام/الخاص ===== */
+.gh-profile-card {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(15, 110, 86, 0.35);
+  background: rgba(15, 110, 86, 0.06);
+}
+.gh-profile-avatar {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  object-fit: cover;
+  border: 2px solid rgba(15, 110, 86, 0.45);
+}
+.gh-profile-avatar-fallback {
+  width: 44px;
+  height: 44px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(15, 110, 86, 0.12);
+  font-size: 20px;
+}
+.gh-defaults-bar {
+  display: flex;
+  gap: 14px;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  padding: 12px 14px;
+  border-radius: 12px;
+  background: var(--bg-muted, var(--bg-surface));
+  border: 1px solid var(--border-subtle);
+}
+.gh-quick-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: 10px;
+}
+.gh-quick-card {
+  text-align: right;
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-muted, var(--bg-surface));
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  transition: all 0.15s ease;
+}
+.gh-quick-card:hover {
+  border-color: #0f6e56;
+  background: rgba(15, 110, 86, 0.07);
+  transform: translateY(-1px);
+}
+.gh-quick-card strong {
+  color: var(--text-main);
+  font-size: 13.5px;
+}
+.gh-quick-card span {
+  color: var(--text-muted);
+  font-size: 12px;
+  line-height: 1.6;
+}
+.gh-repo-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 10px 12px;
+  border-radius: 10px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface, var(--bg-card));
+}
+.gh-vis-pill {
+  font-size: 11.5px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 999px;
+}
+.gh-vis-pill.is-public {
+  background: rgba(15, 110, 86, 0.12);
+  color: #0f6e56;
+}
+.gh-vis-pill.is-private {
+  background: rgba(217, 119, 6, 0.14);
+  color: #b45309;
+}
+.gh-repo-picker-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1px solid var(--border-subtle);
+  background: var(--bg-surface, var(--bg-card));
+}
+.gh-vis-cards-row {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 10px;
+}
+.gh-vis-toggle-card {
+  text-align: right;
+  padding: 10px 12px;
+  border-radius: 11px;
+  border: 1.5px solid var(--border-subtle);
+  background: var(--bg-card, transparent);
+  cursor: pointer;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  transition: all 0.15s ease;
+}
+.gh-vis-toggle-card strong {
+  font-size: 13px;
+  color: var(--text-main);
+}
+.gh-vis-toggle-card span {
+  font-size: 11.8px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+.gh-vis-toggle-card.is-active {
+  border-color: #0f6e56;
+  background: rgba(15, 110, 86, 0.1);
+}
+.gh-vis-toggle-card.is-active strong {
+  color: #0f6e56;
+}
+.gh-publish-success {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(15, 110, 86, 0.45);
+  background: rgba(15, 110, 86, 0.08);
+}
 .sima-arch-chips {
   display: flex;
   gap: 7px;

@@ -537,6 +537,7 @@ PROVIDER_ENV_KEYS = {
     "hf": "HF_TOKEN",
     "ayrshare": "AYRSHARE_API_KEY",
     "zernio": "ZERNIO_API_KEY",
+    "github": "GITHUB_TOKEN",
 }
 
 def _normalize_provider_name(name: str) -> str:
@@ -14508,6 +14509,10 @@ def _provider_key_ok(provider: str, key: str) -> bool:
     elif name == "ayrshare":
         url = "https://api.ayrshare.com/api/profiles"
         headers["Authorization"] = f"Bearer {key}"
+    elif name == "github":
+        url = "https://api.github.com/user"
+        headers["Authorization"] = f"Bearer {key}"
+        headers["User-Agent"] = "Almoghni-GitHub-Service/1.0"
     else:
         return False
     request = urllib.request.Request(url, headers=headers, method="GET")
@@ -42599,6 +42604,7 @@ def _share_key_spec(raw: str):
         "groq": ("groq", "groq", "Groq"),
         "hf": ("hf", "hf", "Hugging Face"),
         "huggingface": ("hf", "hf", "Hugging Face"),
+        "github": ("github", "github", "GitHub"),
     }
     return catalog.get(name)
 
@@ -44926,6 +44932,315 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
         return await asyncio.to_thread(_run_apply)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر تطبيق السمة: {str(exc)[:240]}")
+
+
+# =============================================================================
+# خدمة ربط حساب GitHub والنشر العام/الخاص (السمات + الأنماط + أي محتوى/ملف)
+# =============================================================================
+
+def _load_github_prefs(owner_id: str) -> Dict[str, Any]:
+    conn = _ensure_app_memory()
+    try:
+        row = conn.execute(
+            "SELECT payload FROM kv_documents WHERE key=?",
+            (_owner_key("github_prefs", owner_id),),
+        ).fetchone()
+    finally:
+        conn.close()
+    if row:
+        try:
+            data = json.loads(row["payload"])
+            if isinstance(data, dict):
+                return data
+        except Exception:
+            pass
+    return {"default_repo": "almoghni-library", "default_private": False, "user": None}
+
+
+def _save_github_prefs(owner_id: str, prefs: Dict[str, Any]) -> None:
+    payload = json.dumps(prefs or {}, ensure_ascii=False)
+    now = datetime.now().isoformat()
+    conn = _ensure_app_memory()
+    try:
+        conn.execute(
+            "INSERT INTO kv_documents (key, payload, updated_at) VALUES (?, ?, ?) "
+            "ON CONFLICT(key) DO UPDATE SET payload=excluded.payload, updated_at=excluded.updated_at",
+            (_owner_key("github_prefs", owner_id), payload, now),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+
+def _owner_github_token(request: Request, explicit_token: Optional[str] = None) -> str:
+    tok = str(explicit_token or "").strip()
+    if tok:
+        return tok
+    return (load_provider_keys(current_owner_id(request)).get("github") or "").strip()
+
+
+@app.get("/api/github/status")
+async def github_status_endpoint(request: Request, verify: int = 0):
+    """حالة ربط حساب GitHub للمستخدم الحالي مع الإعدادات الافتراضية للمستودع والخصوصية."""
+    import github_service
+    owner_id = current_owner_id(request)
+    token = _owner_github_token(request)
+    prefs = _load_github_prefs(owner_id)
+    user_info = prefs.get("user") if isinstance(prefs.get("user"), dict) else None
+
+    if token and (verify or not user_info):
+        try:
+            user_info = await asyncio.to_thread(github_service.github_get_user, token)
+            prefs["user"] = user_info
+            _save_github_prefs(owner_id, prefs)
+        except github_service.GitHubServiceError as exc:
+            if verify:
+                return {
+                    "ok": False,
+                    "connected": False,
+                    "has_token": True,
+                    "error": str(exc),
+                    "default_repo": prefs.get("default_repo") or "almoghni-library",
+                    "default_private": bool(prefs.get("default_private", False)),
+                }
+
+    return {
+        "ok": True,
+        "connected": bool(token and user_info),
+        "has_token": bool(token),
+        "user": user_info,
+        "default_repo": prefs.get("default_repo") or "almoghni-library",
+        "default_private": bool(prefs.get("default_private", False)),
+    }
+
+
+@app.post("/api/github/connect")
+async def github_connect_endpoint(request: Request, payload: Any = Body(...)):
+    """ربط حساب GitHub للمستخدم الحالي عبر Personal Access Token والتحقق الفوري منه."""
+    import github_service
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    token = str(data.get("token") or "").strip() or _owner_github_token(request)
+    if not token:
+        raise HTTPException(status_code=400, detail="يرجى إدخال رمز دخول GitHub (Personal Access Token) أولًا.")
+    default_repo = github_service.sanitize_repo_name(str(data.get("default_repo") or "almoghni-library"))
+    default_private = bool(data.get("default_private", False))
+
+    def _verify_and_list():
+        user_info = github_service.github_get_user(token)
+        repos = github_service.github_list_repos(token, per_page=60)
+        return user_info, repos
+
+    try:
+        user_info, repos = await asyncio.to_thread(_verify_and_list)
+    except github_service.GitHubServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    keys = load_provider_keys(owner_id)
+    keys["github"] = token
+    save_provider_keys(owner_id, keys)
+
+    prefs = {
+        "default_repo": default_repo,
+        "default_private": default_private,
+        "user": user_info,
+        "connected_at": datetime.now().isoformat(timespec="seconds"),
+    }
+    _save_github_prefs(owner_id, prefs)
+    return {
+        "ok": True,
+        "connected": True,
+        "user": user_info,
+        "repos": repos,
+        "default_repo": default_repo,
+        "default_private": default_private,
+    }
+
+
+@app.post("/api/github/prefs")
+async def github_save_prefs_endpoint(request: Request, payload: Any = Body(...)):
+    """تحديث تفضيلات المستودع الافتراضي والخصوصية الافتراضية (عام/خاص) لحساب GitHub."""
+    import github_service
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    prefs = _load_github_prefs(owner_id)
+    if "default_repo" in data:
+        prefs["default_repo"] = github_service.sanitize_repo_name(str(data.get("default_repo") or "almoghni-library"))
+    if "default_private" in data:
+        prefs["default_private"] = bool(data.get("default_private"))
+    _save_github_prefs(owner_id, prefs)
+    return {"ok": True, "default_repo": prefs["default_repo"], "default_private": bool(prefs["default_private"])}
+
+
+@app.post("/api/github/disconnect")
+async def github_disconnect_endpoint(request: Request):
+    """فصل حساب GitHub وحذف رمز الدخول من حساب المستخدم الحالي."""
+    owner_id = current_owner_id(request)
+    keys = load_provider_keys(owner_id)
+    keys.pop("github", None)
+    save_provider_keys(owner_id, keys)
+    prefs = _load_github_prefs(owner_id)
+    prefs["user"] = None
+    _save_github_prefs(owner_id, prefs)
+    return {"ok": True, "connected": False}
+
+
+@app.get("/api/github/repos")
+async def github_repos_endpoint(request: Request):
+    """استعراض مستودعات حساب GitHub المربوط للمستخدم الحالي."""
+    import github_service
+    token = _owner_github_token(request)
+    if not token:
+        raise HTTPException(status_code=400, detail="حساب GitHub غير مربوط بعد؛ اربطه من تبويب الخدمات ← GitHub.")
+    try:
+        repos = await asyncio.to_thread(github_service.github_list_repos, token, 60)
+        return {"ok": True, "repos": repos, "count": len(repos)}
+    except github_service.GitHubServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+
+@app.post("/api/github/publish")
+async def github_publish_endpoint(request: Request, payload: Any = Body(...)):
+    """نشر سمة أو نمط (بصري/طباعي) أو مجموعة وكلاء أو أي نص/ملف مخصّص إلى مستودع المستخدم على GitHub (عام أو خاص)."""
+    import github_service
+    import simat_engine
+    owner_id = current_owner_id(request)
+    data = dict(payload or {})
+    token = _owner_github_token(request, data.get("token"))
+    if not token:
+        raise HTTPException(status_code=400, detail="حساب GitHub غير مربوط بعد؛ اربطه أولًا من تبويب الخدمات ← GitHub.")
+
+    prefs = _load_github_prefs(owner_id)
+    kind = str(data.get("kind") or "custom").strip().lower()
+    repo_name = github_service.sanitize_repo_name(
+        str(data.get("repo_name") or prefs.get("default_repo") or "almoghni-library")
+    )
+    private = bool(data.get("private", prefs.get("default_private", False)))
+    update_visibility = bool(data.get("update_visibility", False))
+    repo_description = str(data.get("repo_description") or "").strip()[:300]
+    custom_path = str(data.get("path") or "").strip()
+    commit_message = str(data.get("commit_message") or "").strip()[:240]
+    title = str(data.get("title") or "").strip()[:140]
+    summary = str(data.get("description") or "").strip()[:600]
+    files: List[Tuple[str, bytes]] = []
+
+    if kind == "sima":
+        sima_obj = data.get("sima") if isinstance(data.get("sima"), dict) else None
+        sima_id = str(data.get("sima_id") or "").strip()
+        if not sima_obj and sima_id:
+            items = _load_owner_simat(owner_id)
+            sima_obj = next((x for x in items if str(x.get("id")) == sima_id), None)
+        if not sima_obj:
+            raise HTTPException(status_code=404, detail="لم يُعثر على السمة المطلوبة للرفع.")
+        skill_md = simat_engine.serialize_skill_md(sima_obj)
+        files = github_service.build_sima_publish_files(sima_obj, skill_md, folder_prefix=custom_path)
+        if not commit_message:
+            commit_message = f"نشر السمة: {sima_obj.get('name') or sima_id} من تطبيق المغني"
+        if not repo_description:
+            repo_description = "مكتبة سمات (SKILL.md) وأنماط تطبيق المغني للبحث العلمي"
+
+    elif kind in ("visual_template", "print_template"):
+        tpl_payload = data.get("template_payload")
+        if not isinstance(tpl_payload, dict):
+            raise HTTPException(status_code=400, detail="بيانات النمط/القالب غير مكتملة.")
+        clean_tpl = github_service.strip_secrets_from_share_obj(tpl_payload)
+        tpl_name = title or str(clean_tpl.get("name") or ("نمط بصري" if kind == "visual_template" else "نمط طباعي")).strip()
+        slug = github_service.slugify_item(tpl_name, "style")
+        sub = "visual" if kind == "visual_template" else "print"
+        folder = github_service.sanitize_repo_path(custom_path or f"styles/{sub}/{slug}", f"styles/{sub}/{slug}")
+        kind_ar = "نمط واجهة بصرية" if kind == "visual_template" else "نمط طباعة أكاديمية"
+        files.append((f"{folder}/style.json", json.dumps(clean_tpl, ensure_ascii=False, indent=2).encode("utf-8")))
+        zip_b64 = str(data.get("zip_base64") or "").strip()
+        if zip_b64:
+            try:
+                zip_bytes = base64.b64decode(zip_b64)
+                if 0 < len(zip_bytes) <= 20 * 1024 * 1024:
+                    zname = github_service.sanitize_repo_path(str(data.get("zip_filename") or f"{slug}.zip")).split("/")[-1]
+                    files.append((f"{folder}/{zname}", zip_bytes))
+            except Exception:
+                pass
+        readme = (
+            f"# 🎨 {tpl_name}\n\n"
+            f"- **النوع:** {kind_ar} — تطبيق **المغني**\n"
+            + (f"- **الوصف:** {summary}\n" if summary else "")
+            + f"- **تاريخ النشر:** {datetime.now().strftime('%Y-%m-%d')}\n\n"
+            "يمكن تنزيل ملف `style.json` أو الحزمة المرفقة واستيرادها داخل إعدادات تطبيق المغني.\n"
+        )
+        files.append((f"{folder}/README.md", readme.encode("utf-8")))
+        if not commit_message:
+            commit_message = f"نشر {kind_ar}: {tpl_name}"
+
+    elif kind == "agent_group":
+        group_obj = data.get("group") if isinstance(data.get("group"), dict) else None
+        group_id = str(data.get("group_id") or "").strip()
+        if not group_obj and group_id:
+            groups = _load_owned_list(owner_id, "agent_groups") or []
+            group_obj = next((g for g in groups if str(g.get("id")) == group_id), None)
+        if not group_obj:
+            raise HTTPException(status_code=404, detail="لم يُعثر على مجموعة الوكلاء المطلوبة.")
+        clean_group = github_service.strip_secrets_from_share_obj(group_obj)
+        g_name = title or str(clean_group.get("name") or "مجموعة وكلاء").strip()
+        slug = github_service.slugify_item(g_name, "agents")
+        folder = github_service.sanitize_repo_path(custom_path or f"agents/{slug}", f"agents/{slug}")
+        files.append((f"{folder}/agent-group.json", json.dumps(clean_group, ensure_ascii=False, indent=2).encode("utf-8")))
+        readme = (
+            f"# 🤖 {g_name}\n\n"
+            f"{summary or str(clean_group.get('description') or 'مجموعة وكلاء/نمط بحث من تطبيق المغني (منزوعة المفاتيح الخاصة تلقائيًا).')}\n"
+        )
+        files.append((f"{folder}/README.md", readme.encode("utf-8")))
+        if not commit_message:
+            commit_message = f"نشر نمط/مجموعة وكلاء: {g_name}"
+
+    else:
+        # نشر حر لأي محتوى نصي أو ملف يريد المستخدم مشاركته مع الجمهور أو حفظه في مستودعه
+        content_b64 = str(data.get("content_base64") or "").strip()
+        content_text = str(data.get("content") or "")
+        filename = str(data.get("filename") or "").strip()
+        if content_b64:
+            try:
+                raw_bytes = base64.b64decode(content_b64)
+            except Exception:
+                raise HTTPException(status_code=400, detail="تعذر فك تشفير الملف المرفق.")
+            if len(raw_bytes) > 20 * 1024 * 1024:
+                raise HTTPException(status_code=400, detail="حجم الملف يتجاوز 20 ميجابايت.")
+            target_path = github_service.sanitize_repo_path(
+                custom_path or f"shared/{filename or 'file.bin'}",
+                "shared/file.bin",
+            )
+            files.append((target_path, raw_bytes))
+        elif content_text.strip():
+            default_name = filename or f"{github_service.slugify_item(title or 'note', 'note')}.md"
+            target_path = github_service.sanitize_repo_path(
+                custom_path or f"shared/{default_name}",
+                f"shared/{default_name}",
+            )
+            files.append((target_path, content_text.encode("utf-8")))
+        else:
+            raise HTTPException(status_code=400, detail="أدخل النص أو اختر ملفًا لرفعه إلى GitHub.")
+        if not commit_message:
+            commit_message = f"نشر {title or files[0][0]} من تطبيق المغني"
+
+    def _run_publish():
+        return github_service.github_publish_bundle(
+            token=token,
+            repo_name=repo_name,
+            files=files,
+            private=private,
+            repo_description=repo_description,
+            commit_message=commit_message,
+            update_visibility=update_visibility,
+        )
+
+    try:
+        result = await asyncio.to_thread(_run_publish)
+    except github_service.GitHubServiceError as exc:
+        raise HTTPException(status_code=exc.status_code, detail=str(exc))
+
+    # تذكّر آخر مستودع وخصوصية استخدمهما المستخدم للتسهيل في المرات القادمة
+    prefs["default_repo"] = result["repo"]
+    prefs["default_private"] = bool(result["private"])
+    _save_github_prefs(owner_id, prefs)
+    return result
 
 @app.post("/api/tools/fetch-repo")
 async def fetch_tool_repo_endpoint(req: FetchToolRepoRequest):
