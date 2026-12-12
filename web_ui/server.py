@@ -10644,6 +10644,7 @@ def _generate_bg_video_clip_sync(
         payload: Dict[str, Any] = {
             "model": mid,
             "prompt": safe_prompt,
+            "generate_audio": False,
         }
         if durations:
             in_band = [d for d in durations if 4 <= d <= 8]
@@ -10660,18 +10661,22 @@ def _generate_bg_video_clip_sync(
         else:
             payload["aspect_ratio"] = want_aspect
 
-        try:
-            res = _openrouter_json("https://openrouter.ai/api/v1/videos", key, payload, 90)
-            if res.get("id") or res.get("polling_url"):
-                submitted = res
-                used_model = mid
-                print(f"🎥 [Motion Video BG] بدأ التوليد عبر {used_model} ({want_aspect}, {payload.get('duration', '?')}s)", flush=True)
-                break
-            errors.append(f"{mid}: بلا معرّف مهمة")
-        except Exception as exc:
-            errors.append(f"{mid}: {str(exc)[:140]}")
-            print(f"⚠️ [Motion Video BG] رُفض {mid}: {exc}", flush=True)
-            continue
+        att_list = [dict(payload), {k: v for k, v in payload.items() if k != "generate_audio"}]
+        for att in att_list:
+            try:
+                res = _openrouter_json("https://openrouter.ai/api/v1/videos", key, att, 90)
+                if res.get("id") or res.get("polling_url"):
+                    submitted = res
+                    used_model = mid
+                    print(f"🎥 [Motion Video BG] بدأ التوليد الصامت عبر {used_model} ({want_aspect}, {att.get('duration', '?')}s)", flush=True)
+                    break
+                errors.append(f"{mid}: بلا معرّف مهمة")
+            except Exception as exc:
+                errors.append(f"{mid}: {str(exc)[:140]}")
+                print(f"⚠️ [Motion Video BG] رُفض {mid}: {exc}", flush=True)
+                continue
+        if submitted:
+            break
 
     if not submitted:
         raise RuntimeError("تعذر إرسال مهمة توليد الفيديو: " + " | ".join(errors)[:420])
@@ -11121,8 +11126,11 @@ async def _run_ai_director_motion_pipeline(
                             out_file = proj_dir / job["filename"]
                             out_file.parent.mkdir(parents=True, exist_ok=True)
                             out_file.write_bytes(raw_mp4)
+                            # نزع أي مسار صوتي/موسيقي نهائيًا من المقطع لضمان خلفية فيديو صامتة 100%
+                            import omni_video_studio as _ovs_strip
+                            await asyncio.to_thread(_ovs_strip.strip_video_audio_track, out_file, _ffmpeg_exe())
                             print(
-                                f"🎥 [Director Video BG] {job['filename']} ({used_vm} · {len(raw_mp4)//1024} KB)",
+                                f"🎥 [Director Video BG] {job['filename']} صامت ({used_vm} · {out_file.stat().st_size//1024} KB)",
                                 flush=True,
                             )
                             return {
@@ -11533,7 +11541,7 @@ def _generate_omni_segment_sync(
         "duration": int(chosen_dur),
         "resolution": "720p" if "720p" in supported_res else supported_res[0],
         "aspect_ratio": want_aspect if want_aspect in supported_asps else supported_asps[0],
-        "generate_audio": True,
+        "generate_audio": False,
     }
     if seed is not None and meta.get("supports_seed"):
         payload["seed"] = int(seed)
@@ -11608,25 +11616,28 @@ async def _run_omni_all_in_one_pipeline(
     aspect: str,
     theme: str,
     style_meta: Dict[str, Any],
+    user_sfx_dir: Optional[Path] = None,
+    custom_sfx_folder: str = "",
 ) -> Dict[str, Any]:
-    """مسار الفيديو الشامل (Gemini Omni 1.2 Flash / Flux 3.1 Video):
-    1) تجزئة السيناريو إلى أجزاء مترابطة (≤15–20 ثانية لكل جزء)
-    2) إرسال جميع الأجزاء دفعةً واحدة بالتوازي إلى نموذج الفيديو الشامل (صوت + كتابة + خلفية فيديو)
-    3) تجميع المقاطع بـ FFmpeg في فيديو MP4 واحد متصل وعرضه مباشرةً.
+    """مسار الفيديو المتوازي الصامت مع الشرح العربي (Gemini Omni 1.2 Flash / Flux 3.1 Video):
+    1) تجزئة السيناريو إلى أجزاء مترابطة (≤15ث لـ Gemini Omni و≤20ث لـ Flux 3.1)
+    2) بالتوازي دفعةً واحدة:
+       - إرسال جميع أجزاء الفيديو لإنتاج مقاطع صامتة نقية تمامًا (بلا موسيقى، بلا كلام، بلا كتابة مشوَّهة، وتصوير من الخلف فقط) + نزع الصوت بـ FFmpeg
+       - توليد التعليق الصوتي العربي الفصيح المتزامن عبر Algieba (كما كان سابقًا)
+    3) تركيب الكتابة العربية الدقيقة والصوت الفصيح ومؤثرات الحركة فوق المقاطع الصامتة وعرضها فورًا مع تصدير MP4 1080p.
     """
     import motion_director_pipeline as mdp
+    import motion_graphics_engine as mge
+    import motion_styles_studio as mss
     import omni_video_studio as ovs
 
     raw_text = (req.text or "").strip()
     if len(raw_text) < 40:
-        raise HTTPException(status_code=400, detail="نص الإجابة قصير جدًا لإنشاء فيديو شامل")
+        raise HTTPException(status_code=400, detail="نص الإجابة قصير جدًا لإنشاء الفيديو")
     if not key:
         raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
 
     ffmpeg_exe = _ffmpeg_exe()
-    if not ffmpeg_exe:
-        raise HTTPException(status_code=501, detail="محرك FFmpeg غير متوفر لتجميع أجزاء الفيديو الشامل")
-
     omni_model = str(req.omni_model or "google/gemini-omni-1.2-flash").strip() or "google/gemini-omni-1.2-flash"
     live_v_models = await asyncio.to_thread(_fetch_openrouter_video_models_safe, key)
     model_meta = ovs.resolve_omni_model_meta(omni_model, live_v_models)
@@ -11646,9 +11657,10 @@ async def _run_omni_all_in_one_pipeline(
     motion_id = f"mg_{int(time.time())}_{secrets.token_hex(3)}"
     proj_dir = motion_dir / motion_id
     proj_dir.mkdir(parents=True, exist_ok=True)
+    (proj_dir / "assets").mkdir(parents=True, exist_ok=True)
 
     # ── المرحلة 1: تجزئة السيناريو إلى أجزاء مترابطة ≤ max_clip_sec ثانية ──
-    print(f"🎬 [Omni Video 1/3] تجزئة السيناريو إلى {target_parts} أجزاء (≤{max_clip_sec}ث/جزء) لنموذج {omni_model}…", flush=True)
+    print(f"🎬 [Omni Silent Video 1/3] تجزئة السيناريو إلى {target_parts} أجزاء صامتة (≤{max_clip_sec}ث/جزء) لنموذج {omni_model}…", flush=True)
     sys_prompt = ovs.build_omni_scenario_system_prompt(
         aspect=aspect,
         max_clip_sec=max_clip_sec,
@@ -11683,47 +11695,92 @@ async def _run_omni_all_in_one_pipeline(
                     break
         except Exception as exc:
             last_err = exc
-            print(f"⚠️ [Omni Video 1/3] تعذر {pm}: {exc}", flush=True)
+            print(f"⚠️ [Omni Silent Video 1/3] تعذر {pm}: {exc}", flush=True)
 
     if not parsed_scenario:
-        raise HTTPException(status_code=502, detail=f"تعذر تجزئة السيناريو للفيديو الشامل: {last_err}")
+        raise HTTPException(status_code=502, detail=f"تعذر تجزئة السيناريو للفيديو: {last_err}")
 
     scenario = ovs.validate_omni_scenario(
         parsed_scenario,
-        fallback_title=req.title or "فيديو شامل بالذكاء الاصطناعي",
+        fallback_title=req.title or "فيديو سينمائي صامت مع الشرح العربي",
         max_clip_sec=max_clip_sec,
         aspect=aspect,
         omni_model=omni_model,
     )
     parts = scenario["parts"]
     style_bible = scenario["style_bible"]
-    (proj_dir / "storyboard.json").write_text(json.dumps(scenario, ensure_ascii=False, indent=2), encoding="utf-8")
 
-    # بناء برومبت كل جزء وحفظ وثائق السيناريو والبرومبت للمراجعة
+    # بناء برومبتات الفيديو الصامت النقي وحفظ الوثائق للمراجعة
     clip_prompts: List[str] = []
     md_sections: List[str] = [
-        f"# سيناريو الفيديو الشامل — {scenario['title']}\n\n"
-        f"- **النموذج:** `{omni_model}`\n"
+        f"# سيناريو الفيديو المتوازي الصامت + الشرح العربي — {scenario['title']}\n\n"
+        f"- **نموذج الفيديو الصامت:** `{omni_model}`\n"
         f"- **المقاس:** `{aspect}` · **عدد الأجزاء:** `{len(parts)}` · **أقصى مدة للجزء:** `{max_clip_sec}ث`\n"
-        f"- **قاعدة إلزامية:** جميع الكائنات الحية تُصوَّر من الخلف فقط دون استثناء.\n"
+        f"- **القواعد الحتمية:** فيديو صامت 100% (بلا موسيقى ولا كتابة داخل الفيديو) + تصوير جميع الكائنات الحية من الخلف فقط + الكتابة العربية الواضحة والتعليق الصوتي العربي الفصيح (Algieba) تُركَّب بدقة فوق المقاطع.\n"
     ]
     for p in parts:
         cp = ovs.build_omni_clip_prompt(p, style_bible, aspect=aspect, total_parts=len(parts))
         clip_prompts.append(cp)
         md_sections.append(
             f"\n## الجزء {p['part_index']}: {p['title_ar']} ({p['duration_sec']}ث)\n"
-            f"- **الكتابة على الشاشة:** {p['onscreen_text_ar']}\n"
-            f"- **التعليق الصوتي:** {p['narration_ar']}\n\n"
+            f"- **العنوان على الشاشة:** {p['title_ar']}\n"
+            f"- **العبارة المفتاحية:** {p['onscreen_text_ar']}\n"
+            f"- **التعليق الصوتي (Algieba):** {p['narration_ar']}\n\n"
             f"```text\n{cp}\n```\n"
         )
     (proj_dir / "brief.md").write_text(md_sections[0], encoding="utf-8")
     (proj_dir / "production_prompt.md").write_text("\n".join(md_sections), encoding="utf-8")
 
-    # ── المرحلة 2: إرسال جميع الأجزاء دفعةً واحدة بالتوازي ──
-    print(f"🚀 [Omni Video 2/3] إرسال جميع الأجزاء ({len(parts)}) دفعةً واحدة بالتوازي إلى {omni_model}…", flush=True)
+    # ── المرحلة 2: بالتوازي دفعةً واحدة — (أ) التعليق الصوتي العربي Algieba + (ب) جميع أجزاء الفيديو الصامتة ──
+    print(f"🚀 [Omni Silent Video 2/3] إرسال جميع الأجزاء ({len(parts)}) دفعةً واحدة بالتوازي إلى {omni_model} (فيديو صامت) + توليد صوت Algieba…", flush=True)
     shared_seed = int.from_bytes(secrets.token_bytes(3), "big") % 999999 + 1
+    tts_model = (req.tts_model or "").strip() or AUDIO_TTS_MODEL
 
-    async def _gen_one_part(idx: int, part: Dict[str, Any], prompt_txt: str) -> Tuple[int, Optional[Path], str]:
+    async def _build_voiceover_task() -> Tuple[str, str, List[float]]:
+        if not req.with_audio:
+            return "", "", []
+        tmp_dir = motion_dir / f"_tmp_{motion_id}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _synth_one(idx: int, part: Dict[str, Any]) -> str:
+            narr = str(part.get("narration_ar") or part.get("title_ar") or "").strip()
+            if not narr:
+                return ""
+            for with_inst in (True, False):
+                try:
+                    raw_bytes = await asyncio.to_thread(_openrouter_tts, key, narr, with_inst, None, None, tts_model)
+                    if not raw_bytes:
+                        continue
+                    is_mp3 = raw_bytes[:3] == b"ID3" or raw_bytes[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
+                    if is_mp3:
+                        p_f = tmp_dir / f"s{idx:02d}.mp3"
+                        p_f.write_bytes(raw_bytes)
+                        return str(p_f)
+                    pcm = raw_bytes[44:] if raw_bytes[:4] == b"RIFF" else raw_bytes
+                    mp3 = _pcm16_to_mp3(pcm)
+                    if mp3:
+                        p_f = tmp_dir / f"s{idx:02d}.mp3"
+                        p_f.write_bytes(mp3)
+                        return str(p_f)
+                    p_f = tmp_dir / f"s{idx:02d}.wav"
+                    p_f.write_bytes(_pcm16_to_wav(pcm))
+                    return str(p_f)
+                except Exception:
+                    continue
+            return ""
+
+        try:
+            scene_audio_paths = await asyncio.gather(*[_synth_one(i, p) for i, p in enumerate(parts)])
+            if scene_audio_paths and all(scene_audio_paths):
+                out_mp3 = motion_dir / f"{motion_id}.mp3"
+                ok_cat, exact_durs = await asyncio.to_thread(mge.concat_scene_audios, list(scene_audio_paths), str(out_mp3), 0.35)
+                if ok_cat and len(exact_durs) == len(parts):
+                    return f"/uploads/{owner_id}/motion/{motion_id}.mp3", str(out_mp3), list(exact_durs)
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        return "", "", []
+
+    async def _gen_one_silent_part(idx: int, part: Dict[str, Any], prompt_txt: str) -> Tuple[int, str, str]:
         try:
             raw_mp4, used_m = await asyncio.to_thread(
                 _generate_omni_segment_sync,
@@ -11735,66 +11792,97 @@ async def _run_omni_all_in_one_pipeline(
                 seed=shared_seed,
                 model_meta=model_meta,
             )
-            clip_file = proj_dir / f"part_{idx + 1:02d}.mp4"
+            rel_fn = f"assets/part_{idx + 1:02d}_bg.mp4"
+            clip_file = proj_dir / rel_fn
+            clip_file.parent.mkdir(parents=True, exist_ok=True)
             clip_file.write_bytes(raw_mp4)
-            print(f"✅ [Omni Video] اكتمل الجزء {idx + 1}/{len(parts)} ({len(raw_mp4)//1024} KB · {used_m})", flush=True)
-            return idx, clip_file, ""
+            # إزالة المسار الصوتي/الموسيقي نهائيًا لضمان فيديو صامت 100%
+            if ffmpeg_exe:
+                await asyncio.to_thread(ovs.strip_video_audio_track, clip_file, ffmpeg_exe)
+            print(f"✅ [Omni Silent Video] اكتمل الجزء الصامت {idx + 1}/{len(parts)} ({clip_file.stat().st_size//1024} KB · {used_m})", flush=True)
+            return idx, rel_fn, ""
         except Exception as exc:
-            print(f"⚠️ [Omni Video] تعذر الجزء {idx + 1}/{len(parts)}: {exc}", flush=True)
-            return idx, None, str(exc)
+            print(f"⚠️ [Omni Silent Video] تعذر الجزء {idx + 1}/{len(parts)}: {exc}", flush=True)
+            return idx, "", str(exc)
 
-    gen_results = await asyncio.gather(*[
-        _gen_one_part(i, p, clip_prompts[i]) for i, p in enumerate(parts)
-    ])
-    gen_results.sort(key=lambda x: x[0])
-    succeeded_clips: List[Path] = [r[1] for r in gen_results if r[1] is not None]
-    failed_msgs: List[str] = [f"الجزء {r[0] + 1}: {r[2]}" for r in gen_results if r[1] is None]
+    (audio_url, audio_file_path, exact_durs), gen_results = await asyncio.gather(
+        _build_voiceover_task(),
+        asyncio.gather(*[_gen_one_silent_part(i, p, clip_prompts[i]) for i, p in enumerate(parts)]),
+    )
 
-    if not succeeded_clips:
+    gen_results = sorted(list(gen_results), key=lambda x: x[0])
+    assets_map: Dict[str, str] = {}
+    failed_msgs: List[str] = []
+    first_ok_rel = ""
+    succeeded_count = 0
+    for idx, rel_fn, err_m in gen_results:
+        if rel_fn:
+            assets_map[f"scene_video_{idx}"] = rel_fn
+            succeeded_count += 1
+            if not first_ok_rel:
+                first_ok_rel = rel_fn
+        else:
+            failed_msgs.append(f"الجزء {idx + 1}: {err_m}")
+
+    if not first_ok_rel:
         raise HTTPException(
             status_code=502,
-            detail=f"تعذر توليد أي جزء من الفيديو الشامل عبر {omni_model}: {' | '.join(failed_msgs)[:360]}",
+            detail=f"تعذر توليد أي مقطع فيديو صامت عبر {omni_model}: {' | '.join(failed_msgs)[:360]}",
         )
 
-    # ── المرحلة 3: تجميع جميع المقاطع في فيديو MP4 واحد متصل عبر FFmpeg ──
-    print(f"🎞️ [Omni Video 3/3] تجميع {len(succeeded_clips)} مقاطع في فيديو MP4 واحد متصل…", flush=True)
-    out_w, out_h = (720, 1280) if aspect == "9:16" else (1280, 720)
-    final_mp4 = motion_dir / f"{motion_id}.mp4"
-    ok_cat, real_total_dur, part_durs, cat_err = await asyncio.to_thread(
-        ovs.concat_mp4_clips,
-        succeeded_clips,
-        final_mp4,
-        ffmpeg_exe,
-        width=out_w,
-        height=out_h,
-    )
-    if not ok_cat or not final_mp4.is_file():
-        raise HTTPException(status_code=502, detail=f"تعذر تجميع أجزاء الفيديو الشامل: {cat_err}")
+    # إذا فشل جزء واحد ونجحت البقية نعيد تدوير مقطع صامت ناجح حتى لا يبقى أي مشهد بلا خلفية
+    for i in range(len(parts)):
+        if f"scene_video_{i}" not in assets_map:
+            assets_map[f"scene_video_{i}"] = first_ok_rel
 
-    video_url = f"/uploads/{owner_id}/motion/{motion_id}.mp4"
-    # مزامنة توقيت الأجزاء الناجحة في السيناريو وصفحة المعاينة التفاعلية
-    ok_indices = [r[0] for r in gen_results if r[1] is not None]
-    scenario_ok = dict(scenario)
-    scenario_ok["parts"] = [parts[i] for i in ok_indices]
-    scenario_ok["scenes"] = scenario_ok["parts"]
-    scenario_ok["total_duration"] = real_total_dur or scenario["total_duration"]
+    # مزامنة التوقيت بالثانية مع التعليق الصوتي العربي الفصيح (Algieba)
+    if exact_durs and len(exact_durs) == len(parts):
+        cursor = 0.0
+        for p, d_sec in zip(parts, exact_durs):
+            d_clean = max(4.0, round(float(d_sec), 2))
+            p["duration"] = d_clean
+            p["start_sec"] = round(cursor, 2)
+            cursor += d_clean
+            p["end_sec"] = round(cursor, 2)
+        scenario["total_duration"] = round(cursor, 2)
 
-    await asyncio.to_thread(
-        ovs.build_omni_preview_html,
+    (proj_dir / "storyboard.json").write_text(json.dumps(scenario, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # ── المرحلة 3: تركيب الكتابة العربية الواضحة + التعليق الصوتي (Algieba) + مؤثرات الحركة فوق المقاطع الصامتة ──
+    print(f"🎞️ [Omni Silent Video 3/3] تركيب الكتابة العربية الواضحة وصوت Algieba فوق {succeeded_count} مقاطع صامتة…", flush=True)
+    style_script = {
+        "title": scenario["title"],
+        "discipline": scenario["discipline"],
+        "motion_style": "cinematic_video_bg",
+        "total_duration": scenario["total_duration"],
+        "scenes": parts,
+    }
+    proj_info = await asyncio.to_thread(
+        mss.build_styles_motion_project,
+        style_script,
         proj_dir,
-        scenario_ok,
-        video_url,
-        part_durs,
-        aspect,
+        motion_style="cinematic_video_bg",
+        aspect=aspect,
+        asset_mode="ai_video_bg",
+        narration_audio_path=audio_file_path,
+        with_sfx=bool(req.with_sfx),
+        assets_map=assets_map,
+        user_sfx_dir=user_sfx_dir,
+        custom_sfx_folder=custom_sfx_folder,
     )
+    sfx_info = proj_info.get("sfx_info") or {}
+    sfx_files_used = list(sfx_info.get("used_files") or [])
+
     audit_report = {
         "passed": len(failed_msgs) == 0,
         "engine": "omni_all_in_one",
+        "mode": "silent_video_with_arabic_overlay_and_algieba_tts",
         "omni_model": omni_model,
         "parts_requested": len(parts),
-        "parts_succeeded": len(succeeded_clips),
-        "part_durations": part_durs,
-        "total_duration": scenario_ok["total_duration"],
+        "parts_succeeded": succeeded_count,
+        "audio_stripped_silent": True,
+        "has_algieba_narration": bool(audio_file_path),
+        "total_duration": scenario["total_duration"],
         "shared_seed": shared_seed,
         "errors": failed_msgs,
     }
@@ -11810,16 +11898,19 @@ async def _run_omni_all_in_one_pipeline(
         "aspect": aspect,
         "theme": theme,
         "motion_style": "cinematic_video_bg",
-        "motion_style_ar": "فيديو شامل AI (صوت + كتابة + خلفية)",
+        "motion_style_ar": "فيديو صامت متوازٍ + كتابة وتعليق عربي",
         "asset_mode": "ai_video_bg",
-        "ai_videos_count": len(succeeded_clips),
+        "ai_videos_count": succeeded_count,
         "parts_count": len(parts),
-        "parts_succeeded": len(succeeded_clips),
+        "parts_succeeded": succeeded_count,
+        "custom_sfx_folder": custom_sfx_folder,
+        "sfx_files_used": sfx_files_used,
+        "with_sfx": bool(req.with_sfx),
+        "audio_path": audio_file_path,
+        "audio_url": audio_url,
         "html_url": html_url,
-        "video_url": video_url,
-        "video_path": str(final_mp4),
         "audit_report": audit_report,
-        "script": scenario_ok,
+        "script": scenario,
     }, ensure_ascii=False, indent=2), encoding="utf-8")
 
     return {
@@ -11828,23 +11919,23 @@ async def _run_omni_all_in_one_pipeline(
         "engine": "omni_all_in_one",
         "coder_model": omni_model,
         "omni_model": omni_model,
-        "title": scenario_ok["title"],
-        "discipline": scenario_ok["discipline"],
+        "title": scenario["title"],
+        "discipline": scenario["discipline"],
         "aspect": aspect,
         "theme": theme,
         "motion_style": "cinematic_video_bg",
-        "motion_style_ar": "فيديو شامل AI (صوت + كتابة + خلفية)",
+        "motion_style_ar": "فيديو صامت متوازٍ + كتابة وتعليق عربي",
         "asset_mode": "ai_video_bg",
         "ai_images_count": 0,
-        "ai_videos_count": len(succeeded_clips),
+        "ai_videos_count": succeeded_count,
         "parts_count": len(parts),
-        "parts_succeeded": len(succeeded_clips),
-        "sfx_files_used": [],
+        "parts_succeeded": succeeded_count,
+        "sfx_files_used": sfx_files_used,
         "html_url": html_url,
-        "video_url": video_url,
-        "audio_url": "",
-        "total_duration": scenario_ok["total_duration"],
-        "scenes_count": len(succeeded_clips),
+        "video_url": "",
+        "audio_url": audio_url,
+        "total_duration": scenario["total_duration"],
+        "scenes_count": len(parts),
         "audit_passed": len(failed_msgs) == 0,
         "auto_fixed": False,
         "has_artifacts": True,
@@ -11890,6 +11981,8 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             aspect=aspect,
             theme=theme,
             style_meta=style_meta,
+            user_sfx_dir=user_sfx_dir,
+            custom_sfx_folder=custom_sfx_folder,
         )
 
     if engine == "ai_director" and not req.demo_bukhari and not req.demo_sujud:
@@ -12062,8 +12155,11 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                             out_file = proj_dir / job["filename"]
                             out_file.parent.mkdir(parents=True, exist_ok=True)
                             out_file.write_bytes(raw_mp4)
+                            # نزع المسار الصوتي/الموسيقي نهائيًا لضمان فيديو خلفية صامت 100%
+                            import omni_video_studio as _ovs_strip
+                            await asyncio.to_thread(_ovs_strip.strip_video_audio_track, out_file, _ffmpeg_exe())
                             print(
-                                f"🎥 [Motion Video BG] {job['filename']} ({used_vm} · {len(raw_mp4)//1024} KB)",
+                                f"🎥 [Motion Video BG] {job['filename']} صامت ({used_vm} · {out_file.stat().st_size//1024} KB)",
                                 flush=True,
                             )
                             return job["key"], job["filename"]
@@ -12280,7 +12376,7 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
             "engine": "omni_all_in_one",
         }
 
-    if engine in ("ai_director", "motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
+    if engine in ("ai_director", "omni_all_in_one", "motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
         try:
             info = await asyncio.to_thread(
                 hfs.render_hyperframes_project_to_mp4,

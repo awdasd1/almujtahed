@@ -417,13 +417,16 @@ window.__timelines["root"] = tl;
         )
         enforced = msa.enforce_video_bg_prompt_rules(risky_prompt)
         low = enforced.lower()
-        body_part, rule_part = low.split("mandatory strict camera rule", 1)
+        body_part, rule_part = low.split("mandatory strict camera", 1)
         self.assertNotIn("front-facing", body_part)
         self.assertNotIn("looking at the camera", body_part)
         self.assertNotIn("close-up face", body_part)
         self.assertIn("strictly from behind", rule_part)
         self.assertIn("rear back-view only", rule_part)
         self.assertIn("never show any front view", rule_part)
+        self.assertIn("silent pure visual footage only", rule_part)
+        self.assertIn("no music", rule_part)
+        self.assertIn("no on-screen text", rule_part)
 
         # 2) فحص مسار الإخراج الاحترافي (ai_director) مع النمط الجديد
         brief = mdp.validate_brief(
@@ -596,14 +599,21 @@ window.__timelines["root"] = tl;
         self.assertEqual(sc["parts"][1]["duration_sec"], 14)
 
         p1 = ovs.build_omni_clip_prompt(sc["parts"][0], sc["style_bible"], aspect="16:9", total_parts=2)
-        body_part, rule_part = p1.lower().split("mandatory strict camera rule", 1)
+        body_part, rule_part = p1.lower().split("mandatory strict camera", 1)
         self.assertNotIn("front-facing", body_part)
         self.assertNotIn("looking at the camera", body_part)
         self.assertIn("strictly from behind", rule_part)
-        self.assertIn("ظلمات السحر والعقد", p1)
-        self.assertIn("السحر من أعظم الموبقات", p1)
+        self.assertIn("completely silent video only", rule_part)
+        self.assertIn("no background music", rule_part)
+        self.assertIn("strictly zero on-screen text", rule_part)
+        # التأكد من عدم حقن النص العربي أو التعليق داخل برومبت الفيديو حتى لا يكتب النموذج نصوصًا مشوّهة أو يقرأ بالعربية
+        self.assertNotIn("ظلمات السحر والعقد", p1)
+        self.assertNotIn("السحر من أعظم الموبقات", p1)
+        # بينما تبقى الكتابة العربية والتعليق محفوظة للتركيب الدقيق وصوت Algieba
+        self.assertEqual(sc["parts"][0]["headline"], "ظلمات السحر والعقد")
+        self.assertIn("السحر من أعظم الموبقات", sc["parts"][0]["narration"])
 
-        # 3) فحص تجميع مقاطع MP4 حقيقية عبر FFmpeg (مقطع بصوت + مقطع بلا صوت) وبناء مشغل الفصول
+        # 3) فحص نزع المسار الصوتي/الموسيقي نهائيًا من MP4 وتجميع مقاطع صامتة عبر FFmpeg
         ffmpeg_exe = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
         if ffmpeg_exe and Path(ffmpeg_exe).is_file():
             with tempfile.TemporaryDirectory() as td:
@@ -619,6 +629,10 @@ window.__timelines["root"] = tl;
                     ],
                     check=True, capture_output=True, timeout=30,
                 )
+                self.assertTrue(ovs._probe_has_audio(ffmpeg_exe, c1))
+                self.assertTrue(ovs.strip_video_audio_track(c1, ffmpeg_exe))
+                self.assertFalse(ovs._probe_has_audio(ffmpeg_exe, c1))
+
                 subprocess.run(
                     [
                         ffmpeg_exe, "-y",
@@ -629,18 +643,13 @@ window.__timelines["root"] = tl;
                 )
                 out_mp4 = td_p / "merged.mp4"
                 ok, total_dur, part_durs, err = ovs.concat_mp4_clips(
-                    [c1, c2], out_mp4, ffmpeg_exe, width=320, height=180
+                    [c1, c2], out_mp4, ffmpeg_exe, width=320, height=180, silent=True
                 )
                 self.assertTrue(ok, msg=f"FFmpeg concat failed: {err}")
                 self.assertTrue(out_mp4.is_file())
                 self.assertGreater(total_dur, 3.5)
                 self.assertEqual(len(part_durs), 2)
-
-                prev = ovs.build_omni_preview_html(td_p, sc, "/uploads/test/merged.mp4", part_durs, aspect="16:9")
-                self.assertTrue(prev.is_file())
-                prev_txt = prev.read_text(encoding="utf-8")
-                self.assertIn("omniPlayer", prev_txt)
-                self.assertIn("ظلمات السحر والعقد", prev_txt)
+                self.assertFalse(ovs._probe_has_audio(ffmpeg_exe, out_mp4))
 
         # 4) التحقق من الربط في server.py و chat.js
         server_py = (ROOT / "web_ui" / "server.py").read_text(encoding="utf-8")

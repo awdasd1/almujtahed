@@ -223,13 +223,13 @@ MOTION_STYLES: Dict[str, Dict[str, Any]] = {
 
 # التوجيه الحتمي اللازم في جميع فيديوهات الخلفية دون استثناء
 MANDATORY_BACK_VIEW_VIDEO_RULE = (
-    "MANDATORY STRICT CAMERA RULE (ZERO EXCEPTIONS): "
-    "ALL living beings (humans, people, travelers, riders, scholars, animals, birds, horses, camels, or any creature) "
+    "MANDATORY STRICT CAMERA & AUDIO RULES (ZERO EXCEPTIONS): "
+    "1) ALL living beings (humans, people, travelers, riders, scholars, animals, birds, horses, camels, or any creature) "
     "MUST be filmed STRICTLY FROM BEHIND (rear back-view only / walking away / back silhouette). "
     "NEVER show any front view, face, eyes, profile face, or front-facing head of any human or living creature under ANY circumstance. "
-    "Prioritize atmospheric scenery, symbolic objects, smoke, light, shadows, landscapes, and textures. "
-    "Smooth slow cinematic camera motion suitable as a subtle video background under Arabic typography. "
-    "STRICTLY NO on-screen text, NO letters, NO numbers, NO logos, NO watermarks."
+    "2) SILENT PURE VISUAL FOOTAGE ONLY: NO music, NO musical instruments, NO singing, NO soundtrack, NO speech, NO audio. "
+    "3) STRICTLY NO on-screen text, NO Arabic or English letters, NO captions, NO numbers, NO logos, NO watermarks. "
+    "Prioritize atmospheric scenery, symbolic objects, smoke, light, shadows, landscapes, and textures with smooth slow cinematic camera motion suitable as a clean silent video background under Arabic typography."
 )
 
 
