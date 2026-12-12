@@ -8,12 +8,17 @@
     <meta name="description"
         content="منظومة المغني - من الفكرة إلي النشر، مع محادثة ذكية ووكلاء مساعدين">
     <link rel="stylesheet" href="/static/css/local_fonts.css?v=1.15.47">
-    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.15">
+    <link rel="stylesheet" href="/static/css/claude_theme.css?v=1.16.16">
     <link rel="stylesheet" href="/static/vendor/katex/katex.min.css">
     <script src="https://cdn.jsdelivr.net/npm/lucide@0.460.0/dist/umd/lucide.min.js" defer></script>
 </head>
 
 <body>
+    <svg style="position:absolute;width:0;height:0;overflow:hidden;" aria-hidden="true">
+        <symbol id="alm-github-mark" viewBox="0 0 24 24">
+            <path d="M12 1C5.923 1 1 5.923 1 12c0 4.867 3.149 8.979 7.521 10.436.55.096.756-.233.756-.522 0-.262-.013-1.128-.013-2.049-2.764.509-3.479-.674-3.699-1.292-.124-.317-.66-1.293-1.127-1.554-.385-.207-.936-.715-.014-.729.866-.014 1.485.797 1.691 1.128.99 1.663 2.571 1.196 3.204.907.096-.715.385-1.196.701-1.471-2.448-.275-5.005-1.224-5.005-5.432 0-1.196.426-2.186 1.128-2.956-.111-.275-.496-1.402.11-2.915 0 0 .921-.288 3.024 1.128a10.193 10.193 0 0 1 2.75-.371c.936 0 1.871.123 2.75.371 2.104-1.43 3.025-1.128 3.025-1.128.605 1.513.221 2.64.111 2.915.701.77 1.127 1.747 1.127 2.956 0 4.222-2.571 5.157-5.019 5.432.399.344.743 1.004.743 2.035 0 1.471-.014 2.654-.014 3.025 0 .289.206.632.756.522C19.851 20.979 23 16.854 23 12c0-6.077-4.922-11-11-11Z"/>
+        </symbol>
+    </svg>
 
     <!-- =======================================================================
        الترويسة الرئيسية (هوية المغني — رملي · طيني · زمردي)
@@ -24,7 +29,7 @@
                 <div class="brand-title">
                     <img class="brand-mark" src="/static/brand-mark.png?v=1.10.983" alt="المغني">
                 </div>
-                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.15 (نسخة تجريبية)</span>
+                <span class="brand-subtitle-1" id="appVersionLabel">إصدار رقم 1.16.16 (نسخة تجريبية)</span>
             </div>
 
             <div class="header-actions">
@@ -2541,9 +2546,7 @@
 
                     <button type="button" class="provider-subtab-btn" id="btnSubtab-github"
                         onclick="switchProviderSubtab('github')">
-                        <svg width="15" height="15" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
-                            <path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.4 7.86 10.92.58.11.79-.25.79-.56 0-.27-.01-1.18-.02-2.14-3.2.7-3.88-1.36-3.88-1.36-.52-1.33-1.28-1.68-1.28-1.68-1.05-.72.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.76 2.7 1.25 3.36.96.1-.75.4-1.25.73-1.54-2.55-.29-5.24-1.28-5.24-5.68 0-1.25.45-2.28 1.19-3.08-.12-.29-.52-1.46.11-3.04 0 0 .97-.31 3.17 1.18a11 11 0 0 1 5.77 0c2.2-1.49 3.17-1.18 3.17-1.18.63 1.58.23 2.75.11 3.04.74.8 1.19 1.83 1.19 3.08 0 4.41-2.69 5.38-5.26 5.67.41.36.78 1.06.78 2.14 0 1.54-.01 2.79-.01 3.17 0 .31.21.68.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5Z"/>
-                        </svg>
+                        <svg class="gh-logo-ico" width="15" height="15" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg>
                         <span>GitHub والنشر</span>
                         <span class="badge-subtab-pill" id="subtabGithubBadge" hidden></span>
                     </button>
@@ -3155,7 +3158,7 @@
                     <div class="result-card provider-main-card" id="githubAccountCard">
                         <div class="result-header">
                             <div class="result-book-meta">
-                                <span class="book-title-tag">🐙 ربط حساب GitHub والنشر السحابي</span>
+                                <span class="book-title-tag"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> ربط حساب GitHub والنشر السحابي</span>
                                 <span class="author-tag">انشر سماتك وأنماطك ومشاركاتك مباشرةً على مستودعك في GitHub (عام للجمهور أو خاص بك)</span>
                             </div>
                             <span class="score-badge" id="githubStatusBadge">غير مربوط</span>
@@ -4088,7 +4091,7 @@
                             <span>بحث في الويب (Tavily) 🌐</span>
                         </button>
                         <button type="button" class="btn-secondary-action" onclick="openSimatGithubModal('github')" title="البحث عن مهارات Claude/Cursor على GitHub واستيرادها بضغطة زر">
-                            <span>استيراد من GitHub 🐙</span>
+                            <span>استيراد من GitHub <svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg></span>
                         </button>
                         <label class="btn-secondary-action native-file-btn" title="استيراد ملف SKILL.md أو حزمة JSON محلية">
                             <span>استيراد SKILL.md 📥</span>
@@ -4110,7 +4113,7 @@
                         <button type="button" class="simat-filter-pill" data-cat="prosody" onclick="filterSimat('prosody', this)">🎵 عروض وأدب</button>
                         <button type="button" class="simat-filter-pill" data-cat="research" onclick="filterSimat('research', this)">⚖️ بحث وتأصيل</button>
                         <button type="button" class="simat-filter-pill" data-cat="study" onclick="filterSimat('study', this)">🎓 مراجعة وتعليم</button>
-                        <button type="button" class="simat-filter-pill" data-cat="custom" onclick="filterSimat('custom', this)">🐙 مستوردة / مخصّصة</button>
+                        <button type="button" class="simat-filter-pill" data-cat="custom" onclick="filterSimat('custom', this)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> مستوردة / مخصّصة</button>
                     </div>
                     <input type="search" id="simatSearchBox" class="form-input" placeholder="ابحث في السمات بالاسم أو الوسم..." oninput="renderSimatGrid()" style="max-width:260px;padding:7px 12px;font-size:13px;">
                 </div>
@@ -4238,7 +4241,7 @@
                 <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;padding-top:8px;border-top:1px solid var(--border-subtle);">
                     <div style="display:flex;gap:8px;flex-wrap:wrap;">
                         <button type="button" class="btn-secondary-action" onclick="previewSimaEditorDraft()" title="معاينة شكل السمة في العارض التفاعلي قبل الحفظ">👁️ معاينة قبل الحفظ</button>
-                        <button type="button" class="btn-secondary-action" onclick="publishEditorDraftToGithub()" title="رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)">🐙 رفع إلى GitHub</button>
+                        <button type="button" class="btn-secondary-action" onclick="publishEditorDraftToGithub()" title="رفع هذه السمة إلى مستودعك في GitHub (عام أو خاص)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
                     </div>
                     <div style="display:flex;gap:10px;">
                         <button type="button" class="btn-secondary-action" onclick="closeSimaEditorModal()">إلغاء</button>
@@ -4341,7 +4344,7 @@
                             <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openArchitectDraftInEditor()">✏️ فتح في المحرر</button>
                             <button type="button" class="btn-secondary-action sima-btn-sm" id="simaArchitectFullPreviewBtn" onclick="openArchitectPreviewFullscreen()" hidden>🔍 ملء الشاشة</button>
                             <a class="btn-secondary-action sima-btn-sm" id="simaArchitectArtifactDownloadLink" href="#" download hidden>⬇️ تحميل الملف</a>
-                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishArchitectDraftToGithub()" title="رفع مسودة السمة إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
+                            <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishArchitectDraftToGithub()" title="رفع مسودة السمة إلى مستودعك في GitHub"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
                             <button type="button" class="btn-primary-gradient sima-btn-sm" id="simaArchitectSaveBtn" onclick="saveSimaFromArchitect()">اعتماد وحفظ السمة ✨</button>
                         </div>
                     </div>
@@ -4372,7 +4375,7 @@
                 <div style="display:flex;gap:8px;flex-wrap:wrap;border-top:1px dashed var(--border-subtle);padding-top:12px;">
                     <input id="simaGithubSearchInput" class="form-input" style="flex:1;min-width:220px;" placeholder="ابحث عن سمات ومهارات (مثال: إنفوجرافيك، عروض، frontend, writing, cards)..." onkeydown="if(event.key==='Enter')_runActiveSimaWebSearch()">
                     <button type="button" id="simaTavilySearchBtn" class="btn-primary-gradient" onclick="searchSimatOnTavily()">🌐 بحث في الويب (Tavily)</button>
-                    <button type="button" id="simaGhSearchBtn" class="btn-secondary-action" onclick="searchSimatOnGithub()">🐙 بحث في GitHub</button>
+                    <button type="button" id="simaGhSearchBtn" class="btn-secondary-action" onclick="searchSimatOnGithub()"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> بحث في GitHub</button>
                 </div>
                 <div id="simaGithubResultsBox" style="max-height:48vh;overflow-y:auto;"></div>
             </div>
@@ -4384,7 +4387,7 @@
         <div class="modal-window" style="max-width:740px;">
             <div class="modal-header">
                 <div class="modal-title" style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span>🐙 رفع ونشر إلى حسابك في GitHub</span>
+                    <span><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع ونشر إلى حسابك في GitHub</span>
                     <span id="ghPubConnectedPill" class="gh-connected-pill" hidden></span>
                 </div>
                 <button type="button" class="btn-icon" onclick="closeGithubPublishModal()" title="إغلاق">✕</button>
@@ -4486,7 +4489,7 @@
             </div>
             <div class="gh-publish-footer">
                 <button type="button" class="btn-secondary-action" onclick="closeGithubPublishModal()">إغلاق</button>
-                <button type="button" class="btn-primary-gradient" id="ghPubSubmitBtn" onclick="submitGithubPublish()">🐙 رفع ونشر إلى GitHub الآن</button>
+                <button type="button" class="btn-primary-gradient" id="ghPubSubmitBtn" onclick="submitGithubPublish()"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع ونشر إلى GitHub الآن</button>
             </div>
         </div>
     </div>
@@ -5615,7 +5618,7 @@
                                 onchange="handleTemplateUpload(event)">
                             <div class="lab-row" style="margin-top: 10px;">
                                 <button type="button" class="btn-flat-secondary" onclick="exportVisualTemplate()">تصدير القالب الحالي</button>
-                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'visual_template' })" title="رفع هذا النمط البصري إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
+                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'visual_template' })" title="رفع هذا النمط البصري إلى مستودعك في GitHub"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
                                 <button type="button" class="btn-flat-secondary" onclick="resetVisualLab()">إعادة الألوان إلى الثيم</button>
                             </div>
                             <span class="form-help">التصدير ينزّل ملف ZIP باسم القالب وفيه ألوانه وخطوطه وخلفيته وشعاره وصورة قسم المخطوطات. الاستيراد يعيد هذه الصور مع الثيم.</span>
@@ -5995,7 +5998,7 @@
                             <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
                                 <button type="button" class="btn-flat-secondary" onclick="exportPrintTemplate()">⬇️ تصدير القالب</button>
                                 <button type="button" class="btn-flat-secondary" onclick="sharePrintTemplate()">↗️ مشاركة القالب</button>
-                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'print_template' })" title="رفع هذا النمط الطباعي إلى مستودعك في GitHub">🐙 رفع إلى GitHub</button>
+                                <button type="button" class="btn-flat-secondary" onclick="openGithubPublishModal({ kind: 'print_template' })" title="رفع هذا النمط الطباعي إلى مستودعك في GitHub"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> رفع إلى GitHub</button>
                                 <label for="printTemplateInput" class="btn-flat-secondary" style="cursor:pointer;" title="استيراد قالب طباعة">📥 استيراد قالب</label>
                                 <input type="file" id="printTemplateInput" class="form-input" style="display:none;"
                                     accept=".zip,application/zip" onchange="importPrintTemplate(event)">
@@ -9295,11 +9298,11 @@
     <script src="/static/js/designs.js?v=1.15.22"></script>
     <script src="/static/js/texts.js?v=1.10.983"></script>
     <script src="/static/js/agents.js?v=1.16.10"></script>
-    <script src="/static/js/providers.js?v=1.16.15"></script>
+    <script src="/static/js/providers.js?v=1.16.16"></script>
     <script src="/static/js/tools.js?v=1.15.10"></script>
-    <script src="/static/js/simat.js?v=1.16.15"></script>
-    <script src="/static/js/github.js?v=1.16.15"></script>
-    <script src="/static/js/mcp_so.js?v=1.16.12"></script>
+    <script src="/static/js/simat.js?v=1.16.16"></script>
+    <script src="/static/js/github.js?v=1.16.16"></script>
+    <script src="/static/js/mcp_so.js?v=1.16.16"></script>
     <script src="/static/js/shamela_link.js?v=1.15.81"></script>
     <script src="/static/js/projects.js?v=1.15.55"></script>
     <script src="/static/js/mcp_engineer.js?v=1.15.72"></script>

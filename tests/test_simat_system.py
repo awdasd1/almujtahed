@@ -639,7 +639,7 @@ tags: [عروض, شعر, HTML]
         idx_html = (ROOT / "web_ui" / "templates" / "index.html").read_text(encoding="utf-8")
         self.assertIn("mcp_so_directory.py", mac_sh)
         self.assertIn("mcp_so_directory.py", win_sh)
-        self.assertIn("mcp_so.js?v=1.16.12", idx_html)
+        self.assertIn("mcp_so.js?v=", idx_html)
         self.assertIn("id=\"mcpSoModal\"", idx_html)
         self.assertIn("id=\"mcpSoSourcePills\"", idx_html)
         self.assertIn("id=\"mcpAuthTokenInput\"", idx_html)
@@ -1030,6 +1030,7 @@ tags: [عروض, شعر, HTML]
             'id="ghPubVisPublic"',
             'id="ghPubVisPrivate"',
             'id="ghPubConnectedPill"',
+            'id="alm-github-mark"',
             'class="gh-not-connected-box" hidden',
             'class="gh-custom-wrap" hidden',
             'class="gh-publish-footer"',

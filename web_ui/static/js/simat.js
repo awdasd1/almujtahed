@@ -448,7 +448,7 @@ function renderSimatGrid() {
           <button type="button" class="btn-primary-gradient sima-btn-sm" onclick="openSimaPlayground('${_simaEsc(s.id)}')" title="تجربة تطبيق السمة بالذكاء الاصطناعي على نص تختاره">▶ تجربة على نصي</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="openSimaEditorModal('${_simaEsc(s.id)}')" title="تعديل تعليمات SKILL.md والقالب">✏️ تعديل</button>
           <button type="button" class="btn-secondary-action sima-btn-sm" onclick="exportSimaSkillMd('${_simaEsc(s.id)}')" title="تصدير بصيغة SKILL.md المعيارية">📤 SKILL.md</button>
-          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishSimaToGithub('${_simaEsc(s.id)}')" title="رفع السمة إلى حسابك في GitHub (عام أو خاص)">🐙 GitHub</button>
+          <button type="button" class="btn-secondary-action sima-btn-sm" onclick="publishSimaToGithub('${_simaEsc(s.id)}')" title="رفع السمة إلى حسابك في GitHub (عام أو خاص)"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> GitHub</button>
           <button type="button" class="btn-secondary-action sima-btn-sm ${s.builtin ? '' : 'is-danger'}" onclick="deleteOrResetSima('${_simaEsc(s.id)}', ${!!s.builtin})" title="${s.builtin ? 'استعادة السمة الأصلية' : 'حذف السمة'}">${s.builtin ? '↺ استعادة' : '🗑️'}</button>
         </div>
       </div>
@@ -1063,7 +1063,7 @@ async function searchSimatOnTavily() {
         <div class="sima-gh-item">
           <div>
             <strong>${_simaEsc(r.name_ar || r.name)}</strong>
-            <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border-subtle);color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">${r.is_github ? '🐙 ' : '🌐 '}${_simaEsc(r.domain || r.repo || '')}</span>
+            <span style="font-size:11px;padding:1px 7px;border-radius:999px;background:var(--bg-surface);border:1px solid var(--border-subtle);color:var(--text-muted);margin-right:6px;direction:ltr;display:inline-block;">${r.is_github ? '<svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> ' : '🌐 '}${_simaEsc(r.domain || r.repo || '')}</span>
             <div style="font-size:12.5px;color:var(--text-muted);margin-top:3px;">${_simaEsc(r.description_ar || r.description || '')}</div>
           </div>
           <div style="display:flex;gap:6px;flex-shrink:0;align-items:center;">
@@ -1120,7 +1120,7 @@ async function searchSimatOnGithub() {
     }
     if (live.length) {
       const trBadge = data.translated ? ' <span style="font-size:11px;font-weight:700;padding:2px 8px;border-radius:999px;background:rgba(15,110,86,0.12);color:#0f6e56;margin-right:6px;">🌐 مترجمة للعربية</span>' : '';
-      html += `<div class="sima-gh-section-title" style="margin-top:14px;">🐙 نتائج البحث الحي في GitHub (Claude & Cursor Skills)${trBadge}</div>`;
+      html += `<div class="sima-gh-section-title" style="margin-top:14px;"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> نتائج البحث الحي في GitHub (Claude & Cursor Skills)${trBadge}</div>`;
       html += live.map(r => `
         <div class="sima-gh-item">
           <div>

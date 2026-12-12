@@ -17151,6 +17151,14 @@ html[data-visual-lab="on"] .sc-stepper {
   background: rgba(15, 110, 86, 0.12);
   font-size: 20px;
 }
+.gh-logo-ico {
+  display: inline-block;
+  width: 1.08em;
+  height: 1.08em;
+  vertical-align: -0.18em;
+  flex-shrink: 0;
+  fill: currentColor;
+}
 .gh-defaults-bar {
   display: flex;
   gap: 14px;

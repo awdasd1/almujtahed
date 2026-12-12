@@ -12,6 +12,8 @@
  *   مع خيار واضح لكل عملية نشر: عام (Public) أو خاص (Private)
  */
 
+const GH_LOGO_SVG = '<svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg>';
+
 const githubState = {
   connected: false,
   hasToken: false,
@@ -114,7 +116,7 @@ function renderGithubServicePanel() {
       profileBox.hidden = false;
       profileBox.innerHTML = `
         <div class="gh-profile-card">
-          ${u.avatar_url ? `<img src="${_ghEsc(u.avatar_url)}" alt="${_ghEsc(u.login)}" class="gh-profile-avatar">` : '<div class="gh-profile-avatar-fallback">🐙</div>'}
+          ${u.avatar_url ? `<img src="${_ghEsc(u.avatar_url)}" alt="${_ghEsc(u.login)}" class="gh-profile-avatar">` : `<div class="gh-profile-avatar-fallback">${GH_LOGO_SVG}</div>`}
           <div style="flex:1;min-width:180px;">
             <div style="font-weight:800;font-size:14.5px;">${_ghEsc(u.name || u.login)} <span style="font-weight:500;color:var(--text-muted);direction:ltr;display:inline-block;">@${_ghEsc(u.login)}</span></div>
             <div style="font-size:12.5px;color:var(--text-muted);margin-top:2px;">
@@ -697,7 +699,7 @@ async function submitGithubPublish() {
           </div>
           <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:10px;">
             <a href="${_ghEsc(shareUrl)}" target="_blank" rel="noopener noreferrer" class="btn-primary-gradient sima-btn-sm">فتح على GitHub ↗</a>
-            <a href="${_ghEsc(data.repo_url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary-action sima-btn-sm">المستودع كاملًا 🐙</a>
+            <a href="${_ghEsc(data.repo_url)}" target="_blank" rel="noopener noreferrer" class="btn-secondary-action sima-btn-sm">${GH_LOGO_SVG} المستودع كاملًا</a>
             <button type="button" class="btn-secondary-action sima-btn-sm" onclick="copyGithubShareLink('${_ghEsc(shareUrl)}')">📋 نسخ رابط المشاركة/الاستيراد</button>
           </div>
         </div>
@@ -715,7 +717,7 @@ async function submitGithubPublish() {
     _ghToast('❌ ' + err.message);
   } finally {
     githubState.busy = false;
-    if (btn) { btn.disabled = false; btn.textContent = '🐙 رفع ونشر إلى GitHub الآن'; }
+    if (btn) { btn.disabled = false; btn.innerHTML = `${GH_LOGO_SVG} رفع ونشر إلى GitHub الآن`; }
   }
 }
 window.submitGithubPublish = submitGithubPublish;

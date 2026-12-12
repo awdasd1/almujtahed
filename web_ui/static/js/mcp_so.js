@@ -221,7 +221,7 @@ function _renderMcpSoDetailHtml(s, idx) {
   const links = [];
   if (s.page_url) links.push(`<a href="${_mcpSoEsc(s.page_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">${_mcpSoEsc(s.source_label || '🌐 صفحة الدليل')} ↗</a>`);
   if (s.website_url && s.website_url !== s.page_url) links.push(`<a href="${_mcpSoEsc(s.website_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🏠 الموقع الرسمي ↗</a>`);
-  if (s.repo_url) links.push(`<a href="${_mcpSoEsc(s.repo_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">🐙 GitHub ↗</a>`);
+  if (s.repo_url) links.push(`<a href="${_mcpSoEsc(s.repo_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm"><svg class="gh-logo-ico" viewBox="0 0 24 24" aria-hidden="true"><use href="#alm-github-mark"></use></svg> GitHub ↗</a>`);
   if (s.docs_url) links.push(`<a href="${_mcpSoEsc(s.docs_url)}" target="_blank" rel="noopener" class="btn-secondary-action sima-btn-sm">📖 التوثيق ↗</a>`);
 
   const tools = s.tools || [];
