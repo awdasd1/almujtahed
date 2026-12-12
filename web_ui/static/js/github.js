@@ -502,8 +502,12 @@ window.clearGhCustomFile = clearGhCustomFile;
 async function openGithubPublishModal(opts = {}) {
   const modal = _ghToggleModal('githubPublishModal', true);
   if (!modal) return;
+  const bodyEl = modal.querySelector('.modal-body');
+  if (bodyEl) bodyEl.scrollTop = 0;
 
-  if (!githubState.loaded) await initGithubService(false);
+  if (!githubState.loaded || !githubState.connected) {
+    await initGithubService(false);
+  }
   if (githubState.connected && !githubState.repos.length) {
     await refreshGithubRepos(false).catch(() => {});
   }
@@ -512,6 +516,7 @@ async function openGithubPublishModal(opts = {}) {
   githubState.publishCustomFile = null;
 
   const notConnBox = document.getElementById('ghPubNotConnectedBox');
+  const connPill = document.getElementById('ghPubConnectedPill');
   const formWrap = document.getElementById('ghPubFormWrap');
   const resultBox = document.getElementById('ghPubResultBox');
   const submitBtn = document.getElementById('ghPubSubmitBtn');
@@ -523,10 +528,17 @@ async function openGithubPublishModal(opts = {}) {
   const updVisCb = document.getElementById('ghPubUpdateVisCb');
   const fileLabel = document.getElementById('ghPubCustomFileLabel');
 
+  const isConn = !!githubState.connected;
   if (resultBox) { resultBox.hidden = true; resultBox.innerHTML = ''; }
-  if (notConnBox) notConnBox.hidden = !!githubState.connected;
-  if (formWrap) formWrap.style.opacity = githubState.connected ? '1' : '0.55';
-  if (submitBtn) submitBtn.disabled = !githubState.connected;
+  if (notConnBox) notConnBox.hidden = isConn;
+  if (connPill) {
+    connPill.hidden = !(isConn && githubState.user?.login);
+    if (isConn && githubState.user?.login) {
+      connPill.textContent = `✓ @${githubState.user.login}`;
+    }
+  }
+  if (formWrap) formWrap.style.opacity = isConn ? '1' : '0.55';
+  if (submitBtn) submitBtn.disabled = !isConn;
   if (titleInp) titleInp.value = opts.title || '';
   if (descInp) descInp.value = opts.description || '';
   if (contentInp) contentInp.value = opts.content || '';
@@ -562,6 +574,9 @@ async function _blobToBase64(blob) {
 
 async function submitGithubPublish() {
   if (githubState.busy) return;
+  if (!githubState.connected) {
+    await initGithubService(false);
+  }
   if (!githubState.connected) {
     _ghToast('اربط حسابك على GitHub أولًا من تبويب الخدمات ← GitHub');
     return;
@@ -687,6 +702,7 @@ async function submitGithubPublish() {
           </div>
         </div>
       `;
+      resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     _ghToast(`✅ تم الرفع إلى ${data.full_name} بنجاح!`);
     refreshGithubRepos(false).catch(() => {});
@@ -694,6 +710,7 @@ async function submitGithubPublish() {
     if (resultBox) {
       resultBox.hidden = false;
       resultBox.innerHTML = `<div style="color:#b91c1c;font-size:13px;font-weight:700;">❌ ${_ghEsc(err.message)}</div>`;
+      resultBox.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
     }
     _ghToast('❌ ' + err.message);
   } finally {

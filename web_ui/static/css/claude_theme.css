@@ -17262,6 +17262,46 @@ html[data-visual-lab="on"] .sc-stepper {
   border: 1.5px solid rgba(15, 110, 86, 0.45);
   background: rgba(15, 110, 86, 0.08);
 }
+.gh-not-connected-box {
+  padding: 12px 14px;
+  border-radius: 12px;
+  border: 1.5px solid rgba(217, 119, 6, 0.45);
+  background: rgba(217, 119, 6, 0.08);
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  flex-wrap: wrap;
+}
+.gh-custom-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+.gh-connected-pill {
+  font-family: var(--font-ui, inherit);
+  font-size: 12px;
+  font-weight: 700;
+  padding: 3px 10px;
+  border-radius: 999px;
+  background: rgba(16, 185, 129, 0.14);
+  color: #059669;
+  border: 1px solid rgba(16, 185, 129, 0.45);
+  direction: ltr;
+}
+.gh-publish-footer {
+  flex: 0 0 auto;
+  display: flex;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 12px 22px;
+  border-top: 1px solid var(--border-subtle);
+  background: var(--bg-surface);
+}
+#githubPublishModal [hidden],
+#paneSubtab-github [hidden] {
+  display: none !important;
+}
 .sima-arch-chips {
   display: flex;
   gap: 7px;
@@ -17340,13 +17380,14 @@ html[data-visual-lab="on"] .sc-stepper {
   font-family: inherit;
 }
 
-/* ضبط التمرير السلس لنوافذ نظام «سمات» مع بقاء الترويسة ثابتة */
+/* ضبط التمرير السلس لنوافذ نظام «سمات» والنشر إلى GitHub مع بقاء الترويسة ثابتة */
 #simaEditorModal .modal-window,
 #simaArchitectModal .modal-window,
 #simaGithubModal .modal-window,
 #simaPlaygroundModal .modal-window,
 #applySimaChatModal .modal-window,
-#mcpSoModal .modal-window {
+#mcpSoModal .modal-window,
+#githubPublishModal .modal-window {
   height: auto;
   max-height: 92vh;
   overflow: hidden;
@@ -17358,7 +17399,8 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaGithubModal .modal-header,
 #simaPlaygroundModal .modal-header,
 #applySimaChatModal .modal-header,
-#mcpSoModal .modal-header {
+#mcpSoModal .modal-header,
+#githubPublishModal .modal-header {
   flex: 0 0 auto;
 }
 #simaEditorModal .modal-body,
@@ -17366,7 +17408,8 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaGithubModal .modal-body,
 #simaPlaygroundModal .modal-body,
 #applySimaChatModal .modal-body,
-#mcpSoModal .modal-body {
+#mcpSoModal .modal-body,
+#githubPublishModal .modal-body {
   flex: 1 1 auto;
   min-height: 0;
   overflow-x: hidden;
@@ -17379,7 +17422,8 @@ html[data-visual-lab="on"] .sc-stepper {
 #simaGithubModal .modal-body > *,
 #simaPlaygroundModal .modal-body > *,
 #applySimaChatModal .modal-body > *,
-#mcpSoModal .modal-body > * {
+#mcpSoModal .modal-body > *,
+#githubPublishModal .modal-body > * {
   flex-shrink: 0;
 }
 

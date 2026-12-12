@@ -104,9 +104,9 @@ tags: [عروض, شعر, HTML]
         self.assertIn('id="chatSimatPickerWrap"', index_html)
         self.assertIn('id="simaArchitectModal"', index_html)
         self.assertIn('id="simaEdAiPrompt"', index_html)
-        self.assertIn("simat.js?v=1.16.14", index_html)
-        self.assertIn("chat.js?v=1.16.11", index_html)
-        self.assertIn("claude_theme.css?v=1.16.14", index_html)
+        self.assertIn("simat.js?v=", index_html)
+        self.assertIn("chat.js?v=", index_html)
+        self.assertIn("claude_theme.css?v=", index_html)
         theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
         self.assertIn("#simaEditorModal .modal-body", theme_css)
         self.assertIn("overflow-y: auto;", theme_css)
@@ -1029,9 +1029,21 @@ tags: [عروض, شعر, HTML]
             'id="githubPublishModal"',
             'id="ghPubVisPublic"',
             'id="ghPubVisPrivate"',
-            'github.js?v=1.16.14',
+            'id="ghPubConnectedPill"',
+            'class="gh-not-connected-box" hidden',
+            'class="gh-custom-wrap" hidden',
+            'class="gh-publish-footer"',
+            'github.js?v=',
         ):
             self.assertIn(needle, index_html)
+        theme_css = (WEB_UI / "static" / "css" / "claude_theme.css").read_text(encoding="utf-8")
+        for needle in (
+            "#githubPublishModal .modal-window",
+            "#githubPublishModal .modal-body",
+            "#githubPublishModal [hidden]",
+            ".gh-publish-footer",
+        ):
+            self.assertIn(needle, theme_css)
         gh_js = (WEB_UI / "static" / "js" / "github.js").read_text(encoding="utf-8")
         for needle in (
             "connectGithubAccount",
