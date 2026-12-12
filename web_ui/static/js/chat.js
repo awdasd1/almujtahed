@@ -2612,23 +2612,27 @@ function renderSessionMessages(sessionId, options) {
       </div>
     ` : '';
 
-    // بطاقة الموشن جرافيك التعليمي التفاعلي + تصدير MP4 (v1.16.25: 11 نمط موشن + خلفيات فيديو AI + طولي/عرضي + مجلد أصوات)
+    // بطاقة الموشن جرافيك / الفيديو الشامل التفاعلي + تصدير MP4 (v1.16.27: 11 نمط موشن + خلفيات فيديو AI + Gemini Omni 1.2 Flash الشامل)
     const _mgAssetLabels = { vector_svg: 'فيكتور SVG', icons_cards: 'أيقونات', ai_cutout: 'قصاصات مقصوصة AI', ai_realistic: 'صور حقيقية AI', ai_video_bg: 'خلفيات فيديو AI' };
-    const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
+    const _isOmniVideo = !!(msg.motion_graphics && msg.motion_graphics.engine === 'omni_all_in_one' && msg.motion_graphics.video_url);
+    const motionGraphicsHtml = (!isUser && msg.motion_graphics && (msg.motion_graphics.html_url || msg.motion_graphics.video_url)) ? `
       <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
         <div class="chat-audio-summary-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
-          <span>${msg.motion_graphics.engine === 'ai_director' ? '🎬 استوديو الإخراج الاحترافي' : ((msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك')}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
-          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.coder_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.coder_model).split('/').pop())}` : ''}${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_videos_count ? ` · 🎥 ${msg.motion_graphics.ai_videos_count} فيديو خلفية AI` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
+          <span>${_isOmniVideo ? '🌟 فيديو شامل AI (Gemini Omni)' : (msg.motion_graphics.engine === 'ai_director' ? '🎬 استوديو الإخراج الاحترافي' : ((msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك'))}${msg.motion_graphics.motion_style_ar && !_isOmniVideo ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} ${_isOmniVideo ? 'أجزاء مجمّعة' : 'مشاهد'} · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.omni_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.omni_model).split('/').pop())}` : (msg.motion_graphics.coder_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.coder_model).split('/').pop())}` : '')}${(!_isOmniVideo && msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode]) ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${(!_isOmniVideo && msg.motion_graphics.ai_videos_count) ? ` · 🎥 ${msg.motion_graphics.ai_videos_count} فيديو خلفية AI` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : (_isOmniVideo ? ' · صوت وكتابة مدمجة' : '')}</span>
         </div>
-        <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
-          <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>
+        <div style="border-radius:8px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
+          ${_isOmniVideo
+            ? `<video controls playsinline preload="metadata" src="${escapeHtml(msg.motion_graphics.video_url)}" style="width:100%;max-height:${msg.motion_graphics.aspect === '9:16' ? '560px' : '460px'};display:block;background:#000;"></video>`
+            : `<iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>`
+          }
         </div>
         <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
-          <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>
-          <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>
-          ${(msg.motion_graphics.has_artifacts || msg.motion_graphics.engine === 'ai_director') ? `<button type="button" class="btn-msg-export" onclick="openMotionPipelineArtifacts(${idx})" title="عرض البريف والسكربت والبرومبت الهندسي وتقرير المراجعة الآلية">📋 البريف والبرومبت والتقرير</button>` : ''}
-          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${(msg.motion_graphics.engine === 'ai_director' || msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
-          ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="موشن-جرافيك-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
+          ${msg.motion_graphics.html_url ? `<a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="${_isOmniVideo ? 'فتح مشغل الفصول التفاعلي بملء الشاشة' : 'فتح الموشن جرافيك بملء الشاشة'}">${_isOmniVideo ? '🎞️ مشغل الفصول التفاعلي' : '🔍 ملء الشاشة'}</a>` : ''}
+          ${(!_isOmniVideo && msg.motion_graphics.html_url) ? `<a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>` : ''}
+          ${(msg.motion_graphics.has_artifacts || msg.motion_graphics.engine === 'ai_director' || _isOmniVideo) ? `<button type="button" class="btn-msg-export" onclick="openMotionPipelineArtifacts(${idx})" title="عرض السيناريو والبرومبت والتقرير">📋 ${_isOmniVideo ? 'السيناريو والأجزاء والتقرير' : 'البريف والبرومبت والتقرير'}</button>` : ''}
+          ${!_isOmniVideo ? `<button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${(msg.motion_graphics.engine === 'ai_director' || msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>` : ''}
+          ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="فيديو-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
         </div>
       </div>
     ` : '';
@@ -16188,6 +16192,7 @@ const _MG_FALLBACK_ASSET_MODES = [
 ];
 const _MG_FALLBACK_VIDEO_MODELS = [
   { id: 'black-forest-labs/flux-3-1-video', label: 'Flux 3.1 Video (فائق السرعة ~20 ثانية — موصى به)' },
+  { id: 'google/gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash (شامل: فيديو + صوت + كتابة)' },
   { id: 'google/veo-3.1-fast', label: 'Google Veo 3.1 Fast (سريع واحترافي)' },
   { id: 'bytedance/seedance-2.5-flash', label: 'Seedance 2.5 Flash (سينمائي سريع)' },
   { id: 'google/veo-3.1-lite', label: 'Google Veo 3.1 Lite (اقتصادي وسريع)' },
@@ -16196,6 +16201,11 @@ const _MG_FALLBACK_VIDEO_MODELS = [
   { id: 'minimax/hailuo-3', label: 'MiniMax Hailuo 3 (مؤثرات سينمائية)' },
   { id: 'x-ai/grok-imagine-video-1.5-lite', label: 'Grok Imagine Video 1.5 Lite' },
   { id: 'google/veo-3.1', label: 'Google Veo 3.1 (أعلى جودة سينمائية)' },
+];
+const _MG_FALLBACK_OMNI_MODELS = [
+  { id: 'google/gemini-omni-1.2-flash', label: 'Google Gemini Omni 1.2 Flash (فيديو شامل: صوت + كتابة + خلفية · حتى 15ث/مقطع — موصى به)' },
+  { id: 'black-forest-labs/flux-3-1-video', label: 'Flux 3.1 Video (سريع ~20ث · صوت + كتابة + خلفية · حتى 20ث/مقطع)' },
+  { id: 'google/gemini-omni-1.1-flash', label: 'Google Gemini Omni 1.1 Flash (شامل · حتى 10ث/مقطع)' },
 ];
 
 let _mgSfxAudioPlayer = null;
@@ -16232,13 +16242,25 @@ async function openMotionGraphicsModal(idx, btn) {
     <div style="width:min(640px,97vw);max-height:90vh;overflow-y:auto;background:var(--bg-card,#fff);color:var(--text-primary,#1e293b);border:1px solid var(--border-subtle,#e2e8f0);border-radius:18px;padding:20px;direction:rtl;box-shadow:0 24px 64px rgba(0,0,0,0.38);">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:14px;position:sticky;top:-20px;background:var(--bg-card,#fff);padding:6px 0 10px;border-bottom:1px solid var(--border-subtle,#e2e8f0);z-index:2;">
         <div>
-          <h3 style="margin:0;font-size:17px;">🎬 استوديو الموشن جرافيك</h3>
-          <div style="font-size:11.5px;color:var(--text-muted,#64748b);margin-top:2px;">11 نمط موشن · خلفيات فيديو AI متحركة · طولي/عرضي · مجلد أصوات للحركة · تقطيع الصور</div>
+          <h3 style="margin:0;font-size:17px;">🎬 استوديو الموشن والفيديو الشامل</h3>
+          <div style="font-size:11.5px;color:var(--text-muted,#64748b);margin-top:2px;">فيديو شامل Gemini Omni 1.2 Flash · 11 نمط موشن · خلفيات فيديو AI · طولي/عرضي</div>
         </div>
         <button type="button" id="mgCloseBtn" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:inherit;line-height:1;">×</button>
       </div>
 
       <div style="display:flex;flex-direction:column;gap:14px;font-size:13.5px;">
+        <!-- 0. اختيار المسار الرئيسي: موشن جرافيك vs فيديو شامل Gemini Omni -->
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <button type="button" class="mg-mode-btn" data-mode="motion" style="padding:10px 11px;border-radius:11px;border:2px solid #0f766e;background:rgba(15,118,110,0.13);color:inherit;cursor:pointer;font-weight:800;text-align:center;">
+            🎬 استوديو الموشن (11 نمطًا)
+            <div style="font-size:11px;font-weight:500;opacity:0.82;margin-top:2px;">كولاج · فلات · سبورة · خلفيات فيديو AI</div>
+          </button>
+          <button type="button" class="mg-mode-btn" data-mode="omni" style="padding:10px 11px;border-radius:11px;border:1.5px solid rgba(217,119,6,0.45);background:rgba(217,119,6,0.06);color:inherit;cursor:pointer;font-weight:800;text-align:center;">
+            🌟 فيديو شامل AI (Gemini Omni)
+            <div style="font-size:11px;font-weight:500;opacity:0.82;margin-top:2px;">صوت + كتابة + خلفية · يُجزَّأ ويُرسل مرة واحدة</div>
+          </button>
+        </div>
+
         <!-- 1. مقاس الشاشة: طولي / عرضي -->
         <div>
           <strong style="display:block;margin-bottom:6px;">📐 مقاس الشاشة:</strong>
@@ -16337,7 +16359,37 @@ async function openMotionGraphicsModal(idx, btn) {
           </div>
         </div>
 
-        <!-- 6. الهوية + المحرك + التعليق الصوتي -->
+        <!-- 6. لوحة الفيديو الشامل بالذكاء الاصطناعي (Gemini Omni 1.2 Flash) -->
+        <div id="mgOmniPanel" style="display:none;padding:12px;border-radius:12px;border:1.5px solid rgba(217,119,6,0.48);background:rgba(217,119,6,0.08);flex-direction:column;gap:9px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <strong>🌟 الفيديو الشامل بالذكاء الاصطناعي (صوت + كتابة + خلفية فيديو في لقطة واحدة):</strong>
+            <span style="font-size:11px;color:#b45309;font-weight:800;">تجزئة السيناريو ← إرسال دفعة واحدة بالتوازي ← تجميع MP4</span>
+          </div>
+          <div style="display:grid;grid-template-columns:2fr 1fr;gap:8px;">
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span style="font-size:12px;font-weight:700;">🤖 نموذج الفيديو الشامل:</span>
+              <select id="mgOmniModelSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;"></select>
+            </label>
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span style="font-size:12px;font-weight:700;">🎞️ عدد الأجزاء:</span>
+              <select id="mgOmniPartsSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;">
+                <option value="0">تلقائي (3–5 أجزاء)</option>
+                <option value="2">جزآن (~30ث)</option>
+                <option value="3">3 أجزاء (~45ث)</option>
+                <option value="4">4 أجزاء (~60ث)</option>
+                <option value="5">5 أجزاء (~75ث)</option>
+                <option value="6">6 أجزاء (~90ث)</option>
+              </select>
+            </label>
+          </div>
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span style="font-size:12px;font-weight:700;">📝 توجيه إخراجي إضافي للسيناريو (اختياري):</span>
+            <textarea id="mgOmniBriefInp" rows="2" placeholder="اختياري: صف الجو البصري أو نبرة الصوت... مثلاً: أجواء غامضة بدخان وحبال معقدة وصحراء قاحلة عند الحديث عن السحر" style="width:100%;padding:7px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-size:12.5px;resize:vertical;font-family:inherit;"></textarea>
+          </label>
+          <div style="font-size:11.5px;line-height:1.55;color:#92400e;font-weight:700;">🔒 توجيه حتمي لازم في جميع الأجزاء دون استثناء: يُولَّد كل جزء كاملًا بالكتابة العربية والصوت والخلفية الفيديوية بالتوازي ثم يُجمَّع في فيديو MP4 واحد، وجميع الكائنات الحية تُصوَّر من الخلف فقط لا من الأمام أبدًا.</div>
+        </div>
+
+        <!-- 7. الهوية + المحرك + التعليق الصوتي -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <label style="display:flex;flex-direction:column;gap:5px;">
             <strong>الهوية اللونية:</strong>
@@ -16351,7 +16403,8 @@ async function openMotionGraphicsModal(idx, btn) {
             <strong>محرك الإخراج:</strong>
             <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;">
               <option value="ai_director">🎬 الإخراج الاحترافي بـ 5 مراحل (بريف ← برومبت ← كود ومراجعة · 1080p)</option>
-              <option value="motion_styles_studio">✨ استوديو الأنماط السريع (10 أنماط مستقلة · 1080p)</option>
+              <option value="omni_all_in_one">🌟 الفيديو الشامل AI — Gemini Omni 1.2 Flash (يجزّئ ويرسل مرة واحدة ويجمع MP4 بصوت وكتابة)</option>
+              <option value="motion_styles_studio">✨ استوديو الأنماط السريع (11 نمطًا مستقلًا · 1080p)</option>
               <option value="hyperframes_studio">📊 القالب الإنفوجرافي الكلاسيكي (النظام القديم)</option>
               <option value="instant">⚡ الوضع الفوري (720p)</option>
             </select>
@@ -16415,16 +16468,53 @@ async function openMotionGraphicsModal(idx, btn) {
   const sfxSaveFolderBtn = overlay.querySelector('#mgSfxSaveFolderBtn');
   const engineSel = overlay.querySelector('#mgEngineSel');
   const directorPanel = overlay.querySelector('#mgDirectorPanel');
+  const omniPanel = overlay.querySelector('#mgOmniPanel');
+  const omniModelSel = overlay.querySelector('#mgOmniModelSel');
+  const omniPartsSel = overlay.querySelector('#mgOmniPartsSel');
+  const omniBriefInp = overlay.querySelector('#mgOmniBriefInp');
   const coderModelSel = overlay.querySelector('#mgCoderModelSel');
   const briefNotesInp = overlay.querySelector('#mgBriefNotesInp');
   const useRefsChk = overlay.querySelector('#mgUseRefsChk');
   const refUploadInp = overlay.querySelector('#mgRefUploadInp');
   const refListEl = overlay.querySelector('#mgRefList');
   const refStatusEl = overlay.querySelector('#mgRefStatus');
+  const startBtn = overlay.querySelector('#mgStartBtn');
 
-  const syncDirectorPanelVis = () => {
-    if (directorPanel) directorPanel.style.display = (engineSel && engineSel.value === 'ai_director') ? 'flex' : 'none';
+  const fillOmniModels = (oList) => {
+    const models = (Array.isArray(oList) && oList.length) ? oList : _MG_FALLBACK_OMNI_MODELS;
+    if (omniModelSel) {
+      omniModelSel.innerHTML = models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
+    }
   };
+  fillOmniModels(_MG_FALLBACK_OMNI_MODELS);
+
+  const modeBtns = Array.from(overlay.querySelectorAll('.mg-mode-btn'));
+  const syncDirectorPanelVis = () => {
+    const eng = engineSel ? engineSel.value : 'ai_director';
+    const isOmni = eng === 'omni_all_in_one';
+    if (directorPanel) directorPanel.style.display = (eng === 'ai_director') ? 'flex' : 'none';
+    if (omniPanel) omniPanel.style.display = isOmni ? 'flex' : 'none';
+    modeBtns.forEach(mb => {
+      const act = (mb.dataset.mode === 'omni') ? isOmni : !isOmni;
+      mb.style.border = act ? (isOmni ? '2px solid #d97706' : '2px solid #0f766e') : '1.5px solid var(--border-subtle,#cbd5e1)';
+      mb.style.background = act ? (isOmni ? 'rgba(217,119,6,0.16)' : 'rgba(15,118,110,0.14)') : 'var(--bg-surface,#f8fafc)';
+    });
+    if (startBtn) {
+      startBtn.textContent = isOmni
+        ? '🌟 إنشاء الفيديو الشامل وتجميعه (MP4)'
+        : '🎬 إنشاء الموشن جرافيك';
+    }
+  };
+  modeBtns.forEach(mb => {
+    mb.onclick = () => {
+      if (!engineSel) return;
+      engineSel.value = (mb.dataset.mode === 'omni') ? 'omni_all_in_one' : 'ai_director';
+      syncDirectorPanelVis();
+      if (mb.dataset.mode === 'omni' && omniPanel) {
+        try { omniPanel.scrollIntoView({ behavior: 'smooth', block: 'nearest' }); } catch (e) {}
+      }
+    };
+  });
   if (engineSel) engineSel.onchange = syncDirectorPanelVis;
   syncDirectorPanelVis();
 
@@ -16569,6 +16659,9 @@ async function openMotionGraphicsModal(idx, btn) {
       if (Array.isArray(d.video_models) && d.video_models.length) {
         fillVideoModels(d.video_models);
       }
+      if (Array.isArray(d.omni_models) && d.omni_models.length) {
+        fillOmniModels(d.omni_models);
+      }
     }
   }).catch(() => { sfxBadge.textContent = 'المجلد المُدمج جاهز'; });
 
@@ -16631,9 +16724,14 @@ async function openMotionGraphicsModal(idx, btn) {
     const withSfx = !!sfxChk.checked;
     const imageModel = imgModelSel.value || 'gpt54';
     const videoModel = videoModelSel ? (videoModelSel.value || 'black-forest-labs/flux-3-1-video') : 'black-forest-labs/flux-3-1-video';
+    const omniModel = omniModelSel ? (omniModelSel.value || 'google/gemini-omni-1.2-flash') : 'google/gemini-omni-1.2-flash';
+    const omniPartsRaw = omniPartsSel ? parseInt(omniPartsSel.value || '0', 10) : 0;
+    const omniParts = (omniPartsRaw >= 2 && omniPartsRaw <= 6) ? omniPartsRaw : undefined;
     const sfxFolderPath = (sfxFolderInp.value || '').trim();
     const coderModel = coderModelSel ? (coderModelSel.value || 'anthropic/claude-opus-5.5') : 'anthropic/claude-opus-5.5';
-    const briefNotes = briefNotesInp ? (briefNotesInp.value || '').trim() : '';
+    const briefNotes = (engine === 'omni_all_in_one' && omniBriefInp && (omniBriefInp.value || '').trim())
+      ? (omniBriefInp.value || '').trim()
+      : (briefNotesInp ? (briefNotesInp.value || '').trim() : '');
     const useReferences = useRefsChk ? !!useRefsChk.checked : true;
     const stObj = stylesList.find(x => x.id === motionStyle);
     const effectiveMode = assetMode === 'auto' ? (stObj && stObj.default_asset_mode || 'vector_svg') : assetMode;
@@ -16648,6 +16746,8 @@ async function openMotionGraphicsModal(idx, btn) {
       sfxFolderPath,
       coderModel,
       videoModel,
+      omniModel,
+      omniParts,
       briefNotes,
       useReferences,
       withAudio,
@@ -16669,9 +16769,11 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
   const chosenEngine = opts.engine || 'ai_director';
   if (btn) {
     btn.disabled = true;
-    btn.innerHTML = chosenEngine === 'ai_director'
-      ? '⏳ جارٍ الإخراج (1 بريف ← 2 مشاهد ← 3 خامات ← 4 برومبت ← 5 كود ومراجعة)...'
-      : '⏳ جارٍ إخراج الموشن...';
+    btn.innerHTML = chosenEngine === 'omni_all_in_one'
+      ? '⏳ جارٍ تجزئة السيناريو وإرسال جميع الأجزاء دفعةً واحدة وتجميع الفيديو (Gemini Omni)...'
+      : (chosenEngine === 'ai_director'
+        ? '⏳ جارٍ الإخراج (1 بريف ← 2 مشاهد ← 3 خامات ← 4 برومبت ← 5 كود ومراجعة)...'
+        : '⏳ جارٍ إخراج الموشن...');
   }
   try {
     let apiKey = '';
@@ -16690,6 +16792,8 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         sfx_folder_path: opts.sfxFolderPath || undefined,
         coder_model: opts.coderModel || 'anthropic/claude-opus-5.5',
         video_model: opts.videoModel || 'black-forest-labs/flux-3-1-video',
+        omni_model: opts.omniModel || 'google/gemini-omni-1.2-flash',
+        omni_parts: opts.omniParts || undefined,
         brief_notes: opts.briefNotes || '',
         use_references: opts.useReferences !== false,
         with_audio: opts.withAudio !== false,
@@ -16708,6 +16812,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       engine: data.engine || chosenEngine,
       director_mode: data.director_mode || '',
       coder_model: data.coder_model || '',
+      omni_model: data.omni_model || '',
       has_artifacts: !!data.has_artifacts,
       audit_passed: data.audit_passed,
       auto_fixed: !!data.auto_fixed,
@@ -16725,7 +16830,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       audio_url: data.audio_url || '',
       total_duration: data.total_duration,
       scenes_count: data.scenes_count,
-      video_url: '',
+      video_url: data.video_url || '',
     };
     if (typeof saveChatSessions === 'function') saveChatSessions();
     if (typeof renderSessionMessages === 'function') renderSessionMessages(activeSessionId);

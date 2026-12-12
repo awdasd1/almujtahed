@@ -10548,6 +10548,8 @@ class MotionGraphicsRequest(BaseModel):
     engine: str = "ai_director"
     coder_model: Optional[str] = None
     video_model: Optional[str] = None
+    omni_model: Optional[str] = None
+    omni_parts: Optional[int] = None
     brief_notes: Optional[str] = None
     use_references: bool = True
     with_audio: bool = True
@@ -10562,6 +10564,7 @@ class MotionGraphicsRequest(BaseModel):
 
 MOTION_VIDEO_BG_MODELS = [
     {"id": "black-forest-labs/flux-3-1-video", "label": "Flux 3.1 Video (فائق السرعة ~20 ثانية — موصى به)"},
+    {"id": "google/gemini-omni-1.2-flash", "label": "Google Gemini Omni 1.2 Flash (شامل: فيديو + صوت + كتابة)"},
     {"id": "google/veo-3.1-fast", "label": "Google Veo 3.1 Fast (سريع واحترافي)"},
     {"id": "bytedance/seedance-2.5-flash", "label": "Seedance 2.5 Flash (سينمائي سريع)"},
     {"id": "google/veo-3.1-lite", "label": "Google Veo 3.1 Lite (اقتصادي وسريع)"},
@@ -10732,6 +10735,7 @@ async def chat_motion_graphics_options(request: Request):
         {"id": "google/gemini-4-carbon", "label": "Gemini 4 Carbon"},
         {"id": "google/gemini-3.8-flash", "label": "Gemini 3.8 Flash (فائق السرعة)"},
     ]
+    import omni_video_studio as ovs
     return {
         "status": "ok",
         "styles": ordered_styles,
@@ -10740,6 +10744,7 @@ async def chat_motion_graphics_options(request: Request):
         "references": refs_listing,
         "coder_models": coder_models,
         "video_models": MOTION_VIDEO_BG_MODELS,
+        "omni_models": ovs.OMNI_VIDEO_MODELS,
     }
 
 
@@ -11501,9 +11506,354 @@ async def _run_ai_director_motion_pipeline(
     }
 
 
+def _generate_omni_segment_sync(
+    prompt: str,
+    key: str,
+    *,
+    model_id: str = "google/gemini-omni-1.2-flash",
+    aspect: str = "16:9",
+    duration_sec: int = 14,
+    seed: Optional[int] = None,
+    model_meta: Optional[Dict[str, Any]] = None,
+) -> Tuple[bytes, str]:
+    """توليد جزء فيديو شامل (صوت عربي + كتابة عربية + خلفية فيديو) عبر OpenRouter /api/v1/videos."""
+    import omni_video_studio as ovs
+
+    safe_prompt = ovs.enforce_omni_back_view_rule(prompt)
+    want_aspect = "9:16" if str(aspect or "16:9").strip() == "9:16" else "16:9"
+    meta = model_meta or ovs.resolve_omni_model_meta(model_id)
+    supported_durs = meta.get("supported_durations") or list(range(3, int(meta.get("max_clip_sec") or 15) + 1))
+    supported_res = meta.get("supported_resolutions") or ["720p", "1080p"]
+    supported_asps = meta.get("supported_aspect_ratios") or ["16:9", "9:16"]
+
+    chosen_dur = min(supported_durs, key=lambda d: abs(int(d) - int(duration_sec)))
+    payload: Dict[str, Any] = {
+        "model": model_id,
+        "prompt": safe_prompt,
+        "duration": int(chosen_dur),
+        "resolution": "720p" if "720p" in supported_res else supported_res[0],
+        "aspect_ratio": want_aspect if want_aspect in supported_asps else supported_asps[0],
+        "generate_audio": True,
+    }
+    if seed is not None and meta.get("supports_seed"):
+        payload["seed"] = int(seed)
+
+    # محاولة الإرسال؛ وإذا رفض مزوّد حقلًا اختياريًا مثل generate_audio أو seed نعيد بدون الحقل الإضافي
+    submitted = None
+    last_exc: Optional[Exception] = None
+    attempts = [dict(payload)]
+    if "seed" in payload:
+        p2 = dict(payload)
+        p2.pop("seed", None)
+        attempts.append(p2)
+    p3 = {k: v for k, v in payload.items() if k not in ("seed", "generate_audio")}
+    attempts.append(p3)
+
+    for att in attempts:
+        try:
+            res = _openrouter_json("https://openrouter.ai/api/v1/videos", key, att, 90)
+            if res.get("id") or res.get("polling_url"):
+                submitted = res
+                print(
+                    f"🎬 [Omni Video] أُرسل الجزء عبر {model_id} ({att.get('aspect_ratio')}, {att.get('duration')}s, {att.get('resolution')})",
+                    flush=True,
+                )
+                break
+        except Exception as exc:
+            last_exc = exc
+            print(f"⚠️ [Omni Video] محاولة {model_id} تعثرت: {exc}", flush=True)
+            continue
+
+    if not submitted:
+        raise RuntimeError(f"تعذر إرسال جزء الفيديو إلى {model_id}: {last_exc}")
+
+    polling = str(submitted.get("polling_url") or "")
+    job_id = str(submitted.get("id") or "")
+    if polling.startswith("/"):
+        polling = "https://openrouter.ai" + polling
+    if not polling and job_id:
+        polling = f"https://openrouter.ai/api/v1/videos/{job_id}"
+    if not polling:
+        raise RuntimeError("قُبل طلب الفيديو الشامل بلا رابط متابعة")
+
+    status = submitted
+    for _poll in range(85):
+        state = str(status.get("status") or "").lower()
+        if state in ("completed", "succeeded", "success", "failed", "error", "cancelled", "canceled"):
+            break
+        time.sleep(3)
+        status = _openrouter_json(polling, key, None, 40)
+
+    state = str(status.get("status") or "").lower()
+    if state in ("failed", "error", "cancelled", "canceled"):
+        raise RuntimeError(str(status.get("error") or "فشل توليد جزء الفيديو الشامل")[:240])
+    if state not in ("completed", "succeeded", "success"):
+        raise RuntimeError("انتهت مهلة انتظار توليد جزء الفيديو الشامل")
+
+    urls = status.get("unsigned_urls") or []
+    content_url = str(urls[0]) if urls else (f"https://openrouter.ai/api/v1/videos/{job_id}/content" if job_id else "")
+    if not content_url:
+        raise RuntimeError("اكتمل التوليد بلا رابط تحميل للفيديو")
+    raw = _download_bytes(content_url, key, 180)
+    if not raw or len(raw) < 4096:
+        raise RuntimeError("ملف الفيديو المحمّل فارغ أو تالف")
+    return raw, model_id
+
+
+async def _run_omni_all_in_one_pipeline(
+    *,
+    req: MotionGraphicsRequest,
+    owner_id: str,
+    key: str,
+    aspect: str,
+    theme: str,
+    style_meta: Dict[str, Any],
+) -> Dict[str, Any]:
+    """مسار الفيديو الشامل (Gemini Omni 1.2 Flash / Flux 3.1 Video):
+    1) تجزئة السيناريو إلى أجزاء مترابطة (≤15–20 ثانية لكل جزء)
+    2) إرسال جميع الأجزاء دفعةً واحدة بالتوازي إلى نموذج الفيديو الشامل (صوت + كتابة + خلفية فيديو)
+    3) تجميع المقاطع بـ FFmpeg في فيديو MP4 واحد متصل وعرضه مباشرةً.
+    """
+    import motion_director_pipeline as mdp
+    import omni_video_studio as ovs
+
+    raw_text = (req.text or "").strip()
+    if len(raw_text) < 40:
+        raise HTTPException(status_code=400, detail="نص الإجابة قصير جدًا لإنشاء فيديو شامل")
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+
+    ffmpeg_exe = _ffmpeg_exe()
+    if not ffmpeg_exe:
+        raise HTTPException(status_code=501, detail="محرك FFmpeg غير متوفر لتجميع أجزاء الفيديو الشامل")
+
+    omni_model = str(req.omni_model or "google/gemini-omni-1.2-flash").strip() or "google/gemini-omni-1.2-flash"
+    live_v_models = await asyncio.to_thread(_fetch_openrouter_video_models_safe, key)
+    model_meta = ovs.resolve_omni_model_meta(omni_model, live_v_models)
+    max_clip_sec = int(model_meta.get("max_clip_sec") or 15)
+
+    parsed = _parse_almoghni_research(raw_text)
+    clean_src = parsed.get("body_text") or parsed.get("plain_text") or raw_text
+    fn_tail = (parsed.get("footnotes_text") or "")[:2000]
+    src_words = len(re.findall(r"\S+", clean_src))
+    if req.omni_parts and 2 <= int(req.omni_parts) <= 6:
+        target_parts = int(req.omni_parts)
+    else:
+        target_parts = 3 if src_words < 160 else (4 if src_words < 450 else 5)
+
+    motion_dir = UPLOADS_BUCKET_DIR / owner_id / "motion"
+    motion_dir.mkdir(parents=True, exist_ok=True)
+    motion_id = f"mg_{int(time.time())}_{secrets.token_hex(3)}"
+    proj_dir = motion_dir / motion_id
+    proj_dir.mkdir(parents=True, exist_ok=True)
+
+    # ── المرحلة 1: تجزئة السيناريو إلى أجزاء مترابطة ≤ max_clip_sec ثانية ──
+    print(f"🎬 [Omni Video 1/3] تجزئة السيناريو إلى {target_parts} أجزاء (≤{max_clip_sec}ث/جزء) لنموذج {omni_model}…", flush=True)
+    sys_prompt = ovs.build_omni_scenario_system_prompt(
+        aspect=aspect,
+        max_clip_sec=max_clip_sec,
+        motion_style_ar=style_meta["name_ar"],
+        target_parts=target_parts,
+    )
+    user_notes = str(req.brief_notes or "").strip()
+    user_input = (
+        f"العنوان المقترح: {req.title or ''}\n"
+        + (f"توجيهات المستخدم الإضافية: {user_notes}\n" if user_notes else "")
+        + f"\nالمحتوى المصدر:\n{clean_src[:30000]}"
+        + (f"\n\nأهم المصادر:\n{fn_tail}" if fn_tail else "")
+    )
+
+    planner_models: List[str] = []
+    for pm in ("anthropic/claude-sonnet-5.5", "google/gemini-3.8-flash", *AUDIO_SUMMARY_MODELS):
+        npm = normalize_model_id(pm)
+        if npm not in planner_models:
+            planner_models.append(npm)
+
+    parsed_scenario = None
+    last_err: Optional[Exception] = None
+    for pm in planner_models:
+        try:
+            reply = await asyncio.to_thread(
+                _openrouter_chat_multimodal, key, pm, sys_prompt, user_input, None, 150, 6500, 0.35, "low"
+            )
+            if reply and "{" in reply:
+                cand = mdp.extract_json_resilient(reply)
+                if isinstance(cand, dict) and isinstance(cand.get("parts") or cand.get("scenes"), list):
+                    parsed_scenario = cand
+                    break
+        except Exception as exc:
+            last_err = exc
+            print(f"⚠️ [Omni Video 1/3] تعذر {pm}: {exc}", flush=True)
+
+    if not parsed_scenario:
+        raise HTTPException(status_code=502, detail=f"تعذر تجزئة السيناريو للفيديو الشامل: {last_err}")
+
+    scenario = ovs.validate_omni_scenario(
+        parsed_scenario,
+        fallback_title=req.title or "فيديو شامل بالذكاء الاصطناعي",
+        max_clip_sec=max_clip_sec,
+        aspect=aspect,
+        omni_model=omni_model,
+    )
+    parts = scenario["parts"]
+    style_bible = scenario["style_bible"]
+    (proj_dir / "storyboard.json").write_text(json.dumps(scenario, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # بناء برومبت كل جزء وحفظ وثائق السيناريو والبرومبت للمراجعة
+    clip_prompts: List[str] = []
+    md_sections: List[str] = [
+        f"# سيناريو الفيديو الشامل — {scenario['title']}\n\n"
+        f"- **النموذج:** `{omni_model}`\n"
+        f"- **المقاس:** `{aspect}` · **عدد الأجزاء:** `{len(parts)}` · **أقصى مدة للجزء:** `{max_clip_sec}ث`\n"
+        f"- **قاعدة إلزامية:** جميع الكائنات الحية تُصوَّر من الخلف فقط دون استثناء.\n"
+    ]
+    for p in parts:
+        cp = ovs.build_omni_clip_prompt(p, style_bible, aspect=aspect, total_parts=len(parts))
+        clip_prompts.append(cp)
+        md_sections.append(
+            f"\n## الجزء {p['part_index']}: {p['title_ar']} ({p['duration_sec']}ث)\n"
+            f"- **الكتابة على الشاشة:** {p['onscreen_text_ar']}\n"
+            f"- **التعليق الصوتي:** {p['narration_ar']}\n\n"
+            f"```text\n{cp}\n```\n"
+        )
+    (proj_dir / "brief.md").write_text(md_sections[0], encoding="utf-8")
+    (proj_dir / "production_prompt.md").write_text("\n".join(md_sections), encoding="utf-8")
+
+    # ── المرحلة 2: إرسال جميع الأجزاء دفعةً واحدة بالتوازي ──
+    print(f"🚀 [Omni Video 2/3] إرسال جميع الأجزاء ({len(parts)}) دفعةً واحدة بالتوازي إلى {omni_model}…", flush=True)
+    shared_seed = int.from_bytes(secrets.token_bytes(3), "big") % 999999 + 1
+
+    async def _gen_one_part(idx: int, part: Dict[str, Any], prompt_txt: str) -> Tuple[int, Optional[Path], str]:
+        try:
+            raw_mp4, used_m = await asyncio.to_thread(
+                _generate_omni_segment_sync,
+                prompt_txt,
+                key,
+                model_id=omni_model,
+                aspect=aspect,
+                duration_sec=int(part.get("duration_sec") or max_clip_sec),
+                seed=shared_seed,
+                model_meta=model_meta,
+            )
+            clip_file = proj_dir / f"part_{idx + 1:02d}.mp4"
+            clip_file.write_bytes(raw_mp4)
+            print(f"✅ [Omni Video] اكتمل الجزء {idx + 1}/{len(parts)} ({len(raw_mp4)//1024} KB · {used_m})", flush=True)
+            return idx, clip_file, ""
+        except Exception as exc:
+            print(f"⚠️ [Omni Video] تعذر الجزء {idx + 1}/{len(parts)}: {exc}", flush=True)
+            return idx, None, str(exc)
+
+    gen_results = await asyncio.gather(*[
+        _gen_one_part(i, p, clip_prompts[i]) for i, p in enumerate(parts)
+    ])
+    gen_results.sort(key=lambda x: x[0])
+    succeeded_clips: List[Path] = [r[1] for r in gen_results if r[1] is not None]
+    failed_msgs: List[str] = [f"الجزء {r[0] + 1}: {r[2]}" for r in gen_results if r[1] is None]
+
+    if not succeeded_clips:
+        raise HTTPException(
+            status_code=502,
+            detail=f"تعذر توليد أي جزء من الفيديو الشامل عبر {omni_model}: {' | '.join(failed_msgs)[:360]}",
+        )
+
+    # ── المرحلة 3: تجميع جميع المقاطع في فيديو MP4 واحد متصل عبر FFmpeg ──
+    print(f"🎞️ [Omni Video 3/3] تجميع {len(succeeded_clips)} مقاطع في فيديو MP4 واحد متصل…", flush=True)
+    out_w, out_h = (720, 1280) if aspect == "9:16" else (1280, 720)
+    final_mp4 = motion_dir / f"{motion_id}.mp4"
+    ok_cat, real_total_dur, part_durs, cat_err = await asyncio.to_thread(
+        ovs.concat_mp4_clips,
+        succeeded_clips,
+        final_mp4,
+        ffmpeg_exe,
+        width=out_w,
+        height=out_h,
+    )
+    if not ok_cat or not final_mp4.is_file():
+        raise HTTPException(status_code=502, detail=f"تعذر تجميع أجزاء الفيديو الشامل: {cat_err}")
+
+    video_url = f"/uploads/{owner_id}/motion/{motion_id}.mp4"
+    # مزامنة توقيت الأجزاء الناجحة في السيناريو وصفحة المعاينة التفاعلية
+    ok_indices = [r[0] for r in gen_results if r[1] is not None]
+    scenario_ok = dict(scenario)
+    scenario_ok["parts"] = [parts[i] for i in ok_indices]
+    scenario_ok["scenes"] = scenario_ok["parts"]
+    scenario_ok["total_duration"] = real_total_dur or scenario["total_duration"]
+
+    await asyncio.to_thread(
+        ovs.build_omni_preview_html,
+        proj_dir,
+        scenario_ok,
+        video_url,
+        part_durs,
+        aspect,
+    )
+    audit_report = {
+        "passed": len(failed_msgs) == 0,
+        "engine": "omni_all_in_one",
+        "omni_model": omni_model,
+        "parts_requested": len(parts),
+        "parts_succeeded": len(succeeded_clips),
+        "part_durations": part_durs,
+        "total_duration": scenario_ok["total_duration"],
+        "shared_seed": shared_seed,
+        "errors": failed_msgs,
+    }
+    (proj_dir / "audit_report.json").write_text(json.dumps(audit_report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
+    meta_path = motion_dir / f"{motion_id}.json"
+    meta_path.write_text(json.dumps({
+        "motion_id": motion_id,
+        "engine": "omni_all_in_one",
+        "omni_model": omni_model,
+        "project_dir": str(proj_dir),
+        "aspect": aspect,
+        "theme": theme,
+        "motion_style": "cinematic_video_bg",
+        "motion_style_ar": "فيديو شامل AI (صوت + كتابة + خلفية)",
+        "asset_mode": "ai_video_bg",
+        "ai_videos_count": len(succeeded_clips),
+        "parts_count": len(parts),
+        "parts_succeeded": len(succeeded_clips),
+        "html_url": html_url,
+        "video_url": video_url,
+        "video_path": str(final_mp4),
+        "audit_report": audit_report,
+        "script": scenario_ok,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "status": "ok",
+        "motion_id": motion_id,
+        "engine": "omni_all_in_one",
+        "coder_model": omni_model,
+        "omni_model": omni_model,
+        "title": scenario_ok["title"],
+        "discipline": scenario_ok["discipline"],
+        "aspect": aspect,
+        "theme": theme,
+        "motion_style": "cinematic_video_bg",
+        "motion_style_ar": "فيديو شامل AI (صوت + كتابة + خلفية)",
+        "asset_mode": "ai_video_bg",
+        "ai_images_count": 0,
+        "ai_videos_count": len(succeeded_clips),
+        "parts_count": len(parts),
+        "parts_succeeded": len(succeeded_clips),
+        "sfx_files_used": [],
+        "html_url": html_url,
+        "video_url": video_url,
+        "audio_url": "",
+        "total_duration": scenario_ok["total_duration"],
+        "scenes_count": len(succeeded_clips),
+        "audit_passed": len(failed_msgs) == 0,
+        "auto_fixed": False,
+        "has_artifacts": True,
+    }
+
+
 @app.post("/api/chat/motion-graphics")
 async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
-    """توليد عرض موشن جرافيك احترافي عبر خطوات العمل الخمس (ai_director) أو محرك الأنماط السريع (v1.16.22)."""
+    """توليد عرض موشن جرافيك احترافي عبر خطوات العمل الخمس (ai_director) أو الفيديو الشامل (omni_all_in_one) أو محرك الأنماط السريع."""
     import motion_graphics_engine as mge
     import hyperframes_studio as hfs
     import motion_sfx_assets as msa
@@ -11517,6 +11867,8 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
     raw_eng = str(req.engine or "").strip().lower()
     if raw_eng == "instant":
         engine = "instant"
+    elif raw_eng == "omni_all_in_one":
+        engine = "omni_all_in_one"
     elif raw_eng == "hyperframes_studio":
         engine = "hyperframes_studio"
     elif raw_eng == "motion_styles_studio":
@@ -11529,6 +11881,16 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
     user_sfx_dir = _user_motion_sfx_dir(owner_id)
     prefs = _load_motion_sfx_prefs(owner_id)
     custom_sfx_folder = str(req.sfx_folder_path if req.sfx_folder_path is not None else prefs.get("custom_folder") or "").strip()
+
+    if engine == "omni_all_in_one" and not req.demo_bukhari and not req.demo_sujud:
+        return await _run_omni_all_in_one_pipeline(
+            req=req,
+            owner_id=owner_id,
+            key=key,
+            aspect=aspect,
+            theme=theme,
+            style_meta=style_meta,
+        )
 
     if engine == "ai_director" and not req.demo_bukhari and not req.demo_sujud:
         return await _run_ai_director_motion_pipeline(
@@ -11908,6 +12270,15 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     meta = json.loads(meta_path.read_text(encoding="utf-8"))
     engine = str(meta.get("engine") or "instant")
     out_mp4 = motion_dir / f"{mid}.mp4"
+
+    if engine == "omni_all_in_one" and out_mp4.is_file() and out_mp4.stat().st_size > 4096:
+        return {
+            "status": "ok",
+            "motion_id": mid,
+            "video_url": f"/uploads/{owner_id}/motion/{mid}.mp4",
+            "size_kb": round(out_mp4.stat().st_size / 1024, 1),
+            "engine": "omni_all_in_one",
+        }
 
     if engine in ("ai_director", "motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
         try:

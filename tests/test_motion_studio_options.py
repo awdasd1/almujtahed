@@ -558,6 +558,100 @@ window.__timelines["root"] = tl;
         self.assertIn("mgVideoModelSel", chat_js)
         self.assertIn("ai_videos_count", chat_js)
 
+    def test_omni_all_in_one_video_studio_segmentation_back_view_and_ffmpeg_concat(self):
+        import shutil
+        import subprocess
+        import omni_video_studio as ovs
+
+        # 1) فحص دقة أقصى مدة للنماذج الشاملة
+        m_omni = ovs.resolve_omni_model_meta("google/gemini-omni-1.2-flash")
+        self.assertEqual(m_omni["max_clip_sec"], 15)
+        m_flux = ovs.resolve_omni_model_meta("black-forest-labs/flux-3-1-video")
+        self.assertEqual(m_flux["max_clip_sec"], 20)
+
+        # 2) فحص تقسيم السيناريو وبناء برومبت كل جزء + صمام الأمان الحتمي للتصوير من الخلف
+        raw_sc = {
+            "title": "حقيقة السحر وبطلانه",
+            "discipline": "العقيدة",
+            "parts": [
+                {
+                    "title_ar": "ظلمات السحر والعقد",
+                    "onscreen_text_ar": "أدخنة وحبال معقدة وصحراء قاحلة",
+                    "narration_ar": "السحر من أعظم الموبقات التي حذّر الشرع منها، فهو ظلمات وأوهام لا تفلح.",
+                    "visual_scene_en": "Thick dark smoke rising over knotted ropes in a barren arid desert dusk, front-facing traveler looking at the camera",
+                    "duration_sec": 25,  # يجب تقليصه تلقائيًا إلى 15 لـ gemini-omni-1.2-flash
+                },
+                {
+                    "title_ar": "التحصن بالقرآن والذكر",
+                    "onscreen_text_ar": "الأذكار الشرعية حصن المسلم",
+                    "narration_ar": "ويتحصن المسلم بالتوكل الصادق على الله والمواظبة على أذكار الصباح والمساء.",
+                    "visual_scene_en": "Warm golden dawn light breaking over calm desert horizon, solitary robed scholar walking away into the light",
+                    "duration_sec": 14,
+                },
+            ],
+        }
+        sc = ovs.validate_omni_scenario(raw_sc, max_clip_sec=15, aspect="16:9", omni_model="google/gemini-omni-1.2-flash")
+        self.assertEqual(len(sc["parts"]), 2)
+        self.assertEqual(sc["parts"][0]["duration_sec"], 15)
+        self.assertEqual(sc["parts"][1]["duration_sec"], 14)
+
+        p1 = ovs.build_omni_clip_prompt(sc["parts"][0], sc["style_bible"], aspect="16:9", total_parts=2)
+        body_part, rule_part = p1.lower().split("mandatory strict camera rule", 1)
+        self.assertNotIn("front-facing", body_part)
+        self.assertNotIn("looking at the camera", body_part)
+        self.assertIn("strictly from behind", rule_part)
+        self.assertIn("ظلمات السحر والعقد", p1)
+        self.assertIn("السحر من أعظم الموبقات", p1)
+
+        # 3) فحص تجميع مقاطع MP4 حقيقية عبر FFmpeg (مقطع بصوت + مقطع بلا صوت) وبناء مشغل الفصول
+        ffmpeg_exe = shutil.which("ffmpeg") or "/opt/homebrew/bin/ffmpeg"
+        if ffmpeg_exe and Path(ffmpeg_exe).is_file():
+            with tempfile.TemporaryDirectory() as td:
+                td_p = Path(td)
+                c1 = td_p / "part_01.mp4"
+                c2 = td_p / "part_02.mp4"
+                subprocess.run(
+                    [
+                        ffmpeg_exe, "-y",
+                        "-f", "lavfi", "-i", "testsrc2=size=320x180:duration=2:rate=30",
+                        "-f", "lavfi", "-i", "sine=frequency=440:duration=2",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-c:a", "aac", "-shortest", str(c1),
+                    ],
+                    check=True, capture_output=True, timeout=30,
+                )
+                subprocess.run(
+                    [
+                        ffmpeg_exe, "-y",
+                        "-f", "lavfi", "-i", "testsrc2=size=320x180:duration=2:rate=30",
+                        "-c:v", "libx264", "-pix_fmt", "yuv420p", "-an", str(c2),
+                    ],
+                    check=True, capture_output=True, timeout=30,
+                )
+                out_mp4 = td_p / "merged.mp4"
+                ok, total_dur, part_durs, err = ovs.concat_mp4_clips(
+                    [c1, c2], out_mp4, ffmpeg_exe, width=320, height=180
+                )
+                self.assertTrue(ok, msg=f"FFmpeg concat failed: {err}")
+                self.assertTrue(out_mp4.is_file())
+                self.assertGreater(total_dur, 3.5)
+                self.assertEqual(len(part_durs), 2)
+
+                prev = ovs.build_omni_preview_html(td_p, sc, "/uploads/test/merged.mp4", part_durs, aspect="16:9")
+                self.assertTrue(prev.is_file())
+                prev_txt = prev.read_text(encoding="utf-8")
+                self.assertIn("omniPlayer", prev_txt)
+                self.assertIn("ظلمات السحر والعقد", prev_txt)
+
+        # 4) التحقق من الربط في server.py و chat.js
+        server_py = (ROOT / "web_ui" / "server.py").read_text(encoding="utf-8")
+        chat_js = (ROOT / "web_ui" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+        self.assertIn("_run_omni_all_in_one_pipeline", server_py)
+        self.assertIn("google/gemini-omni-1.2-flash", server_py)
+        self.assertIn("omni_all_in_one", chat_js)
+        self.assertIn("google/gemini-omni-1.2-flash", chat_js)
+        self.assertIn("mgOmniPanel", chat_js)
+        self.assertIn("mgOmniModelSel", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()
