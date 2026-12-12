@@ -10782,22 +10782,21 @@ async def _run_ai_director_motion_pipeline(
         user_brief_notes=req.brief_notes or "",
         reference_names=[r["name"] for r in ref_entries],
     )
-    brief_raw_reply = ""
+    brief_json: Dict[str, Any] = {}
     brief_err: Optional[Exception] = None
     for pm in mdp.DEFAULT_DIRECTOR_PLANNER_MODELS:
         try:
             brief_raw_reply = await asyncio.to_thread(
                 _openrouter_chat_multimodal,
-                key, pm, brief_sys, brief_usr, ref_image_blocks if ref_image_blocks else None, 120, 2600, 0.3,
+                key, pm, brief_sys, brief_usr, ref_image_blocks if ref_image_blocks else None, 120, 3200, 0.3,
             )
             if brief_raw_reply and "{" in brief_raw_reply:
-                break
+                brief_json = mdp.extract_json_resilient(brief_raw_reply)
+                if brief_json:
+                    break
         except Exception as exc:
             brief_err = exc
-    try:
-        brief_json = mge.extract_json_object(brief_raw_reply) if brief_raw_reply else {}
-    except Exception:
-        brief_json = {}
+            print(f"⚠️ [Motion Director 1/5] تعذر {pm}: {exc}", flush=True)
     brief = mdp.validate_brief(
         brief_json,
         motion_style=motion_style,
@@ -10816,24 +10815,24 @@ async def _run_ai_director_motion_pipeline(
     avail_sfx_names = [f["name"] for f in (sfx_listing.get("files") or [])]
     sb_sys = mdp.build_storyboard_system_prompt(brief)
     sb_usr = mdp.build_storyboard_user_prompt(brief, source_bundle, avail_sfx_names)
-    sb_raw_reply = ""
+    sb_parsed: Optional[Dict[str, Any]] = None
     sb_err: Optional[Exception] = None
     for pm in mdp.DEFAULT_DIRECTOR_PLANNER_MODELS:
         try:
             sb_raw_reply = await asyncio.to_thread(
-                _openrouter_chat_text,
-                key, pm, sb_sys, sb_usr, 160, 5500,
+                _openrouter_chat_multimodal,
+                key, pm, sb_sys, sb_usr, None, 160, 8000, 0.3,
             )
             if sb_raw_reply and "{" in sb_raw_reply:
-                break
+                cand = mdp.extract_json_resilient(sb_raw_reply)
+                if isinstance(cand, dict) and isinstance(cand.get("scenes"), list) and cand["scenes"]:
+                    sb_parsed = cand
+                    break
         except Exception as exc:
             sb_err = exc
-    if not sb_raw_reply:
-        raise HTTPException(status_code=502, detail=f"تعذر إعداد مشاهد الموشن جرافيك: {sb_err or brief_err}")
-    try:
-        sb_parsed = mge.extract_json_object(sb_raw_reply)
-    except Exception as exc:
-        raise HTTPException(status_code=502, detail=f"تعذر قراءة سيناريو المشاهد (JSON): {exc}")
+            print(f"⚠️ [Motion Director 2/5] تعذر {pm}: {exc}", flush=True)
+    if not sb_parsed:
+        raise HTTPException(status_code=502, detail=f"تعذر إعداد سيناريو مشاهد الموشن جرافيك: {sb_err or brief_err}")
     storyboard = mdp.validate_storyboard(sb_parsed, brief)
 
     # ── المرحلة 2ب + 3 بالتوازي: توليد التعليق الصوتي + الخامات والصور والقصاصات ──

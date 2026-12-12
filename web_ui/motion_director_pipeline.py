@@ -35,7 +35,7 @@ BASE_DIR = Path(__file__).resolve().parent
 DEFAULT_DIRECTOR_PLANNER_MODELS: Tuple[str, ...] = (
     "anthropic/claude-sonnet-5.5",
     "google/gemini-3.8-flash",
-    "google/gemini-2.5-flash-lite",
+    "google/gemini-3.5-flash-lite",
 )
 
 DEFAULT_DIRECTOR_CODER_MODELS: Tuple[str, ...] = (
@@ -44,6 +44,123 @@ DEFAULT_DIRECTOR_CODER_MODELS: Tuple[str, ...] = (
     "google/gemini-4-carbon",
     "google/gemini-3.8-flash",
 )
+
+
+def _escape_unescaped_inner_quotes(s: str) -> str:
+    """إصلاح علامات التنصيص المزدوجة غير المهربة داخل القيم النصية في JSON (مثل "قبل السلام")."""
+    out: List[str] = []
+    in_str = False
+    esc = False
+    n = len(s)
+    i = 0
+    while i < n:
+        ch = s[i]
+        if esc:
+            out.append(ch)
+            esc = False
+            i += 1
+            continue
+        if ch == "\\":
+            out.append(ch)
+            if in_str:
+                esc = True
+            i += 1
+            continue
+        if ch == '"':
+            if not in_str:
+                in_str = True
+                out.append(ch)
+            else:
+                # هل هذه نهاية النص فعلاً؟ نفحص أول حرف غير فراغي بعدها
+                j = i + 1
+                while j < n and s[j] in " \t\r\n":
+                    j += 1
+                nxt = s[j] if j < n else ""
+                if nxt in (",", "}", "]", ":", ""):
+                    in_str = False
+                    out.append(ch)
+                else:
+                    out.append('\\"')
+            i += 1
+            continue
+        if in_str and ch in ("\n", "\r"):
+            out.append("\\n" if ch == "\n" else "")
+            i += 1
+            continue
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
+
+def extract_json_resilient(raw: str) -> Dict[str, Any]:
+    """استخراج JSON بمرونة عالية مع إصلاح الفواصل الزائدة وعلامات التنصيص العربية غير المهرَّبة."""
+    s = str(raw or "").strip()
+    m = re.search(r"```(?:json)?\s*(\{[\s\S]*\})\s*```", s, flags=re.I)
+    if m:
+        s = m.group(1).strip()
+    start, end = s.find("{"), s.rfind("}")
+    if start >= 0 and end > start:
+        s = s[start:end + 1]
+    elif start >= 0:
+        s = s[start:]
+
+    candidates = [s]
+    # إزالة الفواصل الزائدة قبل } أو ]
+    s_no_trail = re.sub(r",\s*([}\]])", r"\1", s)
+    candidates.append(s_no_trail)
+    # إصلاح التنصيصات الداخلية غير المهرّبة
+    s_fixed_q = re.sub(r",\s*([}\]])", r"\1", _escape_unescaped_inner_quotes(s))
+    candidates.append(s_fixed_q)
+
+    last_err: Optional[Exception] = None
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict):
+                return obj
+        except Exception as exc:
+            last_err = exc
+
+    # إن كان النص مقطوعًا قبل الإغلاق في مصفوفة scenes: إنقاذ المشاهد المكتملة
+    m_sc = re.search(r'"scenes"\s*:\s*\[', s_fixed_q)
+    if m_sc:
+        arr_part = s_fixed_q[m_sc.end():]
+        rescued: List[Dict[str, Any]] = []
+        depth = 0
+        obj_start = -1
+        in_str = False
+        esc = False
+        for idx, ch in enumerate(arr_part):
+            if esc:
+                esc = False
+                continue
+            if ch == "\\" and in_str:
+                esc = True
+                continue
+            if ch == '"':
+                in_str = not in_str
+                continue
+            if in_str:
+                continue
+            if ch == "{":
+                if depth == 0:
+                    obj_start = idx
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+                if depth == 0 and obj_start >= 0:
+                    chunk = arr_part[obj_start:idx + 1]
+                    try:
+                        parsed_sc = json.loads(re.sub(r",\s*([}\]])", r"\1", chunk))
+                        if isinstance(parsed_sc, dict):
+                            rescued.append(parsed_sc)
+                    except Exception:
+                        pass
+                    obj_start = -1
+        if rescued:
+            return {"scenes": rescued}
+
+    raise ValueError(f"JSON parse failed: {last_err}")
 
 SUPPORTED_REF_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 
@@ -312,7 +429,8 @@ def build_brief_system_prompt(motion_style: str, aspect: str, asset_mode: str) -
         "قواعد إلزامية:\n"
         "- اختر الخطوط حصريًا من هذه القائمة المتوفرة محليًا: Cairo, Amiri, Aref Ruqaa, Lalezar, Rubik, IBM Plex Sans Arabic, Lemonada, El Messiri.\n"
         "- في قائمة forbidden امنع بوضوح: تكرار تركيب بصري واحد في كل المشاهد، أو وضع أشرطة HUD/ترجمة ثابتة تقليدية، أو تكديس فقرات طويلة.\n"
-        "- اجعل الألوان ذات تباين عالٍ جدًا ومريح للقراءة بالعربية."
+        "- اجعل الألوان ذات تباين عالٍ جدًا ومريح للقراءة بالعربية.\n"
+        "- قاعدة JSON صارمة: ممنوع استخدام علامات التنصيص الإنجليزية المزدوجة (\") داخل النصوص العربية؛ استخدم الأقواس العربية «...» فقط."
     )
 
 
@@ -472,7 +590,8 @@ def build_storyboard_system_prompt(brief: Dict[str, Any]) -> str:
         "- يُمنع منعًا باتًا تكرار نفس `layout_archetype` أو نفس التكوين البصري في مشهدين!\n"
         "- نصوص الشاشة مكثفة وقابلة للقراءة فورًا (لا فقرات طويلة أبدًا) بينما الشرح التفصيلي يكون في التعليق الصوتي `narration`.\n"
         f"- {img_rule}\n"
-        "- إذا طلبت صورة AI في `prompt_en` فيجب أن تكون بالإنجليزية وبلا أي نصوص أو حروف داخل الصورة، وإذا كانت `cutout` فاطلب كائنًا معزولًا على خلفية بيضاء صافية لقصّه تلقائيًا."
+        "- إذا طلبت صورة AI في `prompt_en` فيجب أن تكون بالإنجليزية وبلا أي نصوص أو حروف داخل الصورة، وإذا كانت `cutout` فاطلب كائنًا معزولًا على خلفية بيضاء صافية لقصّه تلقائيًا.\n"
+        "- قاعدة JSON صارمة: ممنوع استخدام علامات التنصيص الإنجليزية المزدوجة (\") داخل أي نص عربي أو وصف إخراجي؛ استخدم الأقواس العربية «...» بدلًا منها دائمًا، وأبقِ وصف `visual_direction` مركزًا في 2–3 جمل واضحة."
     )
 
 

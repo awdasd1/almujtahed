@@ -381,6 +381,27 @@ window.__timelines["root"] = tl;
             self.assertIn("ai_director", server_py)
             self.assertIn("openMotionPipelineArtifacts", chat_js)
 
+    def test_resilient_json_parser_repairs_unescaped_arabic_quotes_and_truncation(self):
+        import motion_director_pipeline as mdp
+
+        broken_quotes = (
+            '```json\n'
+            '{\n'
+            '  "scenes": [\n'
+            '    {"scene_id": "scene_1", "headline": "حكم الزيادة", "visual_direction": "تظهر عبارة "قبل السلام" بخط واضح مع سهم أحمر",},\n'
+            '  ]\n'
+            '}\n'
+            '```'
+        )
+        parsed = mdp.extract_json_resilient(broken_quotes)
+        self.assertEqual(len(parsed["scenes"]), 1)
+        self.assertIn("قبل السلام", parsed["scenes"][0]["visual_direction"])
+
+        truncated = '{"scenes": [{"scene_id": "scene_1", "headline": "مشهد مكتمل"}, {"scene_id": "scene_2", "headline": "مشهد مقطو'
+        rescued = mdp.extract_json_resilient(truncated)
+        self.assertEqual(len(rescued["scenes"]), 1)
+        self.assertEqual(rescued["scenes"][0]["headline"], "مشهد مكتمل")
+
 
 if __name__ == "__main__":
     unittest.main()
