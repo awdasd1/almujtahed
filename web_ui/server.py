@@ -10561,7 +10561,8 @@ class MotionGraphicsRequest(BaseModel):
 
 
 MOTION_VIDEO_BG_MODELS = [
-    {"id": "google/veo-3.1-fast", "label": "Google Veo 3.1 Fast (سريع واحترافي — موصى به)"},
+    {"id": "black-forest-labs/flux-3-1-video", "label": "Flux 3.1 Video (فائق السرعة ~20 ثانية — موصى به)"},
+    {"id": "google/veo-3.1-fast", "label": "Google Veo 3.1 Fast (سريع واحترافي)"},
     {"id": "bytedance/seedance-2.5-flash", "label": "Seedance 2.5 Flash (سينمائي سريع)"},
     {"id": "google/veo-3.1-lite", "label": "Google Veo 3.1 Lite (اقتصادي وسريع)"},
     {"id": "bytedance/seedance-2.0-fast", "label": "Seedance 2.0 Fast (حركة ناعمة)"},
@@ -10682,11 +10683,11 @@ def _generate_bg_video_clip_sync(
         raise RuntimeError("قُبل طلب الفيديو بلا رابط متابعة")
 
     status = submitted
-    for _poll in range(45):
+    for _poll in range(65):
         state = str(status.get("status") or "").lower()
         if state in ("completed", "succeeded", "success", "failed", "error", "cancelled", "canceled"):
             break
-        time.sleep(5)
+        time.sleep(3)
         status = _openrouter_json(polling, key, None, 40)
 
     state = str(status.get("status") or "").lower()
@@ -13306,6 +13307,7 @@ def _design_motion_frame(path: Path) -> str:
 
 
 _MOTION_PREFERENCE = (
+    "black-forest-labs/flux-3-1-video",
     "google/veo-3.1-fast",
     "google/veo-3.1-lite",
     "alibaba/wan-2.7",
@@ -43130,6 +43132,17 @@ def _fetch_openrouter_models(key: str) -> dict:
                 continue
             by_id[model_id] = item
             order.append(model_id)
+    # ضمان توفر نموذج الفيديو السريع Flux 3.1 Video في قائمة نماذج الفيديو دائمًا
+    if "black-forest-labs/flux-3-1-video" not in by_id:
+        by_id["black-forest-labs/flux-3-1-video"] = {
+            "id": "black-forest-labs/flux-3-1-video",
+            "name": "Black Forest Labs: FLUX 3.1 Video",
+            "output_modalities": ["video"],
+            "input_modalities": ["text", "image"],
+            "context_length": 0,
+            "pricing": {"prompt": "0", "completion": "0"},
+        }
+        order.append("black-forest-labs/flux-3-1-video")
     parsed = [by_id[model_id] for model_id in order]
     return {
         "status": "ok",

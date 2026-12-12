@@ -551,8 +551,10 @@ window.__timelines["root"] = tl;
         chat_js = (ROOT / "web_ui" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
         self.assertIn("_generate_bg_video_clip_sync", server_py)
         self.assertIn("MOTION_VIDEO_BG_MODELS", server_py)
+        self.assertIn("black-forest-labs/flux-3-1-video", server_py)
         self.assertIn("enforce_video_bg_prompt_rules", server_py)
         self.assertIn("cinematic_video_bg", chat_js)
+        self.assertIn("black-forest-labs/flux-3-1-video", chat_js)
         self.assertIn("mgVideoModelSel", chat_js)
         self.assertIn("ai_videos_count", chat_js)
 

@@ -16187,7 +16187,8 @@ const _MG_FALLBACK_ASSET_MODES = [
   { id: 'ai_video_bg', name_ar: 'خلفيات فيديو متحركة بالذكاء الاصطناعي (MP4)', icon: '🎥', desc_ar: 'توليد مقاطع فيديو خلفية سينمائية تطابق سياق كل مشهد وتعمل تحت الشرح (جميع الكائنات الحية تُصوَّر من الخلف حتمًا دون استثناء).' },
 ];
 const _MG_FALLBACK_VIDEO_MODELS = [
-  { id: 'google/veo-3.1-fast', label: 'Google Veo 3.1 Fast (سريع واحترافي — موصى به)' },
+  { id: 'black-forest-labs/flux-3-1-video', label: 'Flux 3.1 Video (فائق السرعة ~20 ثانية — موصى به)' },
+  { id: 'google/veo-3.1-fast', label: 'Google Veo 3.1 Fast (سريع واحترافي)' },
   { id: 'bytedance/seedance-2.5-flash', label: 'Seedance 2.5 Flash (سينمائي سريع)' },
   { id: 'google/veo-3.1-lite', label: 'Google Veo 3.1 Lite (اقتصادي وسريع)' },
   { id: 'bytedance/seedance-2.0-fast', label: 'Seedance 2.0 Fast (حركة ناعمة)' },
@@ -16629,7 +16630,7 @@ async function openMotionGraphicsModal(idx, btn) {
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!sfxChk.checked;
     const imageModel = imgModelSel.value || 'gpt54';
-    const videoModel = videoModelSel ? (videoModelSel.value || 'google/veo-3.1-fast') : 'google/veo-3.1-fast';
+    const videoModel = videoModelSel ? (videoModelSel.value || 'black-forest-labs/flux-3-1-video') : 'black-forest-labs/flux-3-1-video';
     const sfxFolderPath = (sfxFolderInp.value || '').trim();
     const coderModel = coderModelSel ? (coderModelSel.value || 'anthropic/claude-opus-5.5') : 'anthropic/claude-opus-5.5';
     const briefNotes = briefNotesInp ? (briefNotesInp.value || '').trim() : '';
@@ -16688,7 +16689,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
         asset_mode: opts.assetMode || 'auto',
         sfx_folder_path: opts.sfxFolderPath || undefined,
         coder_model: opts.coderModel || 'anthropic/claude-opus-5.5',
-        video_model: opts.videoModel || 'google/veo-3.1-fast',
+        video_model: opts.videoModel || 'black-forest-labs/flux-3-1-video',
         brief_notes: opts.briefNotes || '',
         use_references: opts.useReferences !== false,
         with_audio: opts.withAudio !== false,
