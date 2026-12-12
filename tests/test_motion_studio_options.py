@@ -729,18 +729,45 @@ window.__timelines["root"] = tl;
                 self.assertGreater(len(font_files), 0, msg=f"No woff2 copied for {style_id}")
 
                 if style_id == "cinematic_video_bg":
-                    # انضباط واكتمال الكتابة فوق الفيديو الصامت
-                    self.assertIn("cvb-card-hero", idx_txt)
-                    self.assertIn("cvb-card-side", idx_txt)
+                    # كتابة حرة تمامًا فوق الفيديو الصامت بلا أي حاويات أو خلفيات بطاقات + مؤثرات حركية وصوتية + منع الفصل/المشهد
+                    self.assertIn("cvb-free-hero", idx_txt)
+                    self.assertIn("cvb-free-side", idx_txt)
+                    self.assertNotIn("cvb-card", idx_txt)
+                    self.assertNotIn("cvb-topbar", idx_txt)
                     self.assertIn("cvb-caption-pill", idx_txt)
                     self.assertIn("cvbProgFill", idx_txt)
                     self.assertNotIn("text-align: left", idx_txt)
+                    self.assertNotIn("المحور الأول", idx_txt)
+                    self.assertNotIn("المحور الثاني", idx_txt)
+                    self.assertNotIn("الفصل الأول", idx_txt)
+                    # التأكد من حضور المؤثرات الحركية للكتابة (سقوط/اهتزاز/تكبير/تظليل/خط/دائرة)
+                    self.assertIn("kfx-word", idx_txt)
+                    self.assertIn("bounce.out", idx_txt)
+                    self.assertIn("keyframes:", idx_txt)
+                    self.assertIn("kfx-ul-svg", idx_txt)
+                    self.assertIn("kfx-hl-sweep", idx_txt)
+                    self.assertIn("kfx-circ-svg", idx_txt)
                     # التأكد من عدم حذف أي نقطة من أي مشهد!
                     for sc in script["scenes"]:
                         for b in sc["bullets"]:
                             self.assertIn(b, idx_txt)
+                else:
+                    # التأكد من حضور مؤثرات الإبراز الحركية للكتابة في باقي الأنماط أيضًا
+                    self.assertTrue(
+                        ("kfx-emph-wrap" in idx_txt) or ("red-circle-svg" in idx_txt),
+                        msg=f"Missing kinetic text emphasis in {style_id}",
+                    )
 
-            # 2) فحص الترقية التلقائية لمشروع قديم يحتوي file:// قبل تصدير MP4
+            # 2) فحص صمام الأمان لمنع كتابة الفصل/المشهد/المحور/الجزء/الشريحة في جميع أنواع الموشن
+            self.assertEqual(msa.strip_meta_scene_labels("الفصل الأول"), "")
+            self.assertEqual(msa.strip_meta_scene_labels("المشهد ٢"), "")
+            self.assertEqual(msa.strip_meta_scene_labels("المحور الأول · حقيقة السحر"), "حقيقة السحر")
+            self.assertEqual(msa.strip_meta_scene_labels("١ / ٤ · الفصل الثاني: أركان البيع"), "أركان البيع")
+            self.assertEqual(msa.strip_meta_scene_labels("الجزء 3"), "")
+            self.assertEqual(msa.strip_meta_scene_labels("Scene 1: Introduction"), "Introduction")
+            self.assertEqual(msa.strip_meta_scene_labels("حقيقة السحر الشرعية"), "حقيقة السحر الشرعية")
+
+            # 3) فحص الترقية التلقائية لمشروع قديم يحتوي file:// قبل تصدير MP4
             legacy_dir = Path(td) / "legacy_proj"
             legacy_dir.mkdir()
             legacy_html = (

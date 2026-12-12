@@ -132,9 +132,9 @@ def build_omni_scenario_system_prompt(
         '  "parts": [\n'
         "    {\n"
         '      "part_index": 1,\n'
-        '      "kicker_ar": "ترويسة المحور (2-4 كلمات مثل: المحور الأول · التأسيس)",\n'
-        '      "title_ar": "عنوان عربي رصين ومكتمل المعنى يُركَّب على الشاشة (3-8 كلمات)",\n'
-        '      "onscreen_text_ar": "فكرة محورية مركّزة ومختلفة عن العنوان (6-14 كلمة بلا تكرار للعنوان)",\n'
+        '      "kicker_ar": "وسم موضوعي حي من صلب المحتوى (2-4 كلمات مثل: حقيقة السحر / الدليل الشرعي — يُمنع تمامًا كتابة «الفصل» أو «المشهد» أو «المحور» أو «الجزء»!)",\n'
+        '      "title_ar": "عنوان موضوعي رصين ومكتمل المعنى يُركَّب حرًا على الشاشة (3-8 كلمات — بلا كلمة الفصل/المشهد/الجزء)",\n'
+        '      "onscreen_text_ar": "فكرة محورية مركّزة ومختلفة عن العنوان لتُبرز بالتظليل أو الخط أو الدائرة (5-12 كلمة بلا تكرار للعنوان)",\n'
         '      "bullets_ar": ["نقطة علمية مكتملة 1 (5-12 كلمة)", "نقطة علمية مكتملة 2 (5-12 كلمة)", "نقطة علمية مكتملة 3 (5-12 كلمة)"],\n'
         '      "stat_value": "قيمة رقمية أو مفهوم مفتاحي اختياري قصير (مثل: 3 شروط أو 100%) وإلا فارغ",\n'
         '      "stat_label": "تفسير موجز للرقم إن وُجد (2-5 كلمات) وإلا فارغ",\n'
@@ -147,9 +147,10 @@ def build_omni_scenario_system_prompt(
         "شروط حتمية لا يُسمح بمخالفتها:\n"
         "1. توجيه حتمي لازم في جميع المقاطع دون استثناء: أي كائن حي (إنسان أو حيوان أو طائر أو مخلوق) يظهر في `visual_scene_en` يجب أن يُصوَّر من الخلف فقط (strictly from behind / rear back-view silhouette only)، ويُمنع تمامًا تصوير أي وجه أو كائن حي من الأمام!\n"
         "2. يجب أن يكون `visual_scene_en` وصفًا لمشهد بصري صامت فقط بلا أي نص أو حروف أو موسيقى أو صوت داخله؛ لأن الكتابة العربية والصوت يُركَّبان بدقة من حقول `title_ar` و`onscreen_text_ar` و`bullets_ar` و`narration_ar`.\n"
-        "3. اجعل الخلفيات الفيديوية في `visual_scene_en` مطابقةً لسياق كل جزء بدقة وعمق (مثل أدخنة وحبال معقدة وصحراء قاحلة وأماكن مظلمة عند الحديث عن السحر).\n"
-        "4. اجعل الأجزاء متصلة المعنى (افتتاح ← تفصيل وأدلة ← خلاصة حاسمة) ووحّد الهوية البصرية في `style_bible`.\n"
-        "5. قاعدة JSON صارمة: ممنوع استخدام علامات التنصيص الإنجليزية (\") داخل النصوص العربية؛ استخدم الأقواس العربية «...» بدلًا منها."
+        f"3. {msa.NO_META_SCENE_LABELS_PROMPT_RULE}\n"
+        "4. اجعل الخلفيات الفيديوية في `visual_scene_en` مطابقةً لسياق كل جزء بدقة وعمق (مثل أدخنة وحبال معقدة وصحراء قاحلة وأماكن مظلمة عند الحديث عن السحر).\n"
+        "5. اجعل الأجزاء متصلة المعنى (افتتاح ← تفصيل وأدلة ← خلاصة حاسمة) ووحّد الهوية البصرية في `style_bible`.\n"
+        "6. قاعدة JSON صارمة: ممنوع استخدام علامات التنصيص الإنجليزية (\") داخل النصوص العربية؛ استخدم الأقواس العربية «...» بدلًا منها."
     )
 
 
@@ -183,15 +184,19 @@ def validate_omni_scenario(
     for idx, p in enumerate(raw_parts[:6]):
         if not isinstance(p, dict):
             continue
-        kicker_ar = str(p.get("kicker_ar") or p.get("kicker") or f"المحور {idx + 1}").strip()[:56]
-        title_ar = str(p.get("title_ar") or p.get("headline") or f"الجزء {idx + 1}").strip()[:96]
-        onscreen_ar = str(p.get("onscreen_text_ar") or p.get("subline") or p.get("highlight_phrase") or "").strip()[:160]
+        kicker_ar = msa.strip_meta_scene_labels(str(p.get("kicker_ar") or p.get("kicker") or ""), fallback="")[:56]
+        title_ar = msa.strip_meta_scene_labels(str(p.get("title_ar") or p.get("headline") or ""), fallback=title)[:96] or title[:96]
+        onscreen_ar = msa.strip_meta_scene_labels(str(p.get("onscreen_text_ar") or p.get("subline") or p.get("highlight_phrase") or ""), fallback="")[:160]
         if onscreen_ar and re.sub(r"\s+", " ", onscreen_ar) == re.sub(r"\s+", " ", title_ar):
             onscreen_ar = ""
         raw_bullets = p.get("bullets_ar") if isinstance(p.get("bullets_ar"), list) else (p.get("bullets") if isinstance(p.get("bullets"), list) else [])
-        bullets_ar = [str(b).strip()[:120] for b in raw_bullets if str(b).strip()][:4]
+        bullets_ar = [
+            msa.strip_meta_scene_labels(str(b), fallback="")[:120]
+            for b in raw_bullets
+            if msa.strip_meta_scene_labels(str(b), fallback="")
+        ][:4]
         stat_value = str(p.get("stat_value") or "").strip()[:28]
-        stat_label = str(p.get("stat_label") or "").strip()[:56]
+        stat_label = msa.strip_meta_scene_labels(str(p.get("stat_label") or ""), fallback="")[:56]
         narration_ar = str(p.get("narration_ar") or p.get("narration") or f"{title_ar}. {onscreen_ar}").strip()[:480]
         visual_en = str(
             p.get("visual_scene_en")
@@ -235,7 +240,7 @@ def validate_omni_scenario(
         parts = [{
             "part_index": 1,
             "scene_id": "part_1",
-            "kicker": "المحور الأول",
+            "kicker": "",
             "title_ar": title,
             "headline": title,
             "heading": title,

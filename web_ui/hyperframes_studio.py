@@ -1425,10 +1425,10 @@ def build_hyperframes_project(
         sections_html.append(sh)
         scenes_js.append(sj)
         op = "" if idx == 0 else "opacity:0;"
-        short_hd = (sc.get("heading") or f"مشهد {idx + 1}")
-        if len(short_hd) > 26:
-            short_hd = short_hd[:26].rsplit(" ", 1)[0] + "…"
-        hud_chapters.append(f'<div class="hud-chapter" id="hc{idx + 1}" style="position:absolute;left:0;top:0;white-space:nowrap;{op}">{idx + 1} / {len(scenes)} · {_esc(short_hd)}</div>')
+        short_hd = msa.strip_meta_scene_labels(str(sc.get("heading") or sc.get("badge") or ""), fallback="")
+        if len(short_hd) > 30:
+            short_hd = short_hd[:30].rsplit(" ", 1)[0] + "…"
+        hud_chapters.append(f'<div class="hud-chapter" id="hc{idx + 1}" style="position:absolute;left:0;top:0;white-space:nowrap;{op}">{_esc(short_hd)}</div>')
         narr_txt = (sc.get("narration") or sc.get("heading") or "").strip()
         if len(narr_txt) > 185:
             narr_txt = narr_txt[:185].rsplit(" ", 1)[0].rstrip("،.؛:") + "…"

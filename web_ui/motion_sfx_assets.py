@@ -1376,3 +1376,70 @@ def build_motion_style_css(motion_style: str) -> str:
     box-shadow: 0 10px 0 rgba(0, 0, 0, 0.24), 0 18px 40px rgba(0,0,0,0.28) !important;
   }}
 """
+
+
+# =============================================================================
+# 6) صمام أمان موحّد: منع كتابة «الفصل / المشهد / المحور / الجزء / الشريحة» على الشاشة
+#    في جميع أنواع الموشن جرافيك + قاعدة المؤثرات الحركية والصوتية للكتابة
+# =============================================================================
+NO_META_SCENE_LABELS_PROMPT_RULE: str = (
+    "قاعدة حتمية في جميع أنواع الموشن دون استثناء: يُمنع منعًا باتًا كتابة أي تسميات تنظيمية على الشاشة مثل "
+    "«الفصل الأول/الثاني»، «المشهد الأول»، «المحور الأول»، «الجزء ١»، «الشريحة»، «القسم»، «المبحث»، «الفقرة»، "
+    "أو «Scene 1 / Chapter 1 / Part 1» في الترويسة (`kicker`) أو العنوان (`headline`) أو أي عنصر مرئي؛ "
+    "بل يجب أن تكون كل ترويسة وعنوان عبارة موضوعية حية من صلب المحتوى العلمي نفسه (مثل: حقيقة السحر، شروط المفتي، الدليل الشرعي)."
+)
+
+KINETIC_TYPOGRAPHY_CRAFT_RULE: str = (
+    "مؤثرات حركية وصوتية إلزامية للكتابة في جميع أنواع الموشن (متزامنة مع مؤثرات الصوت SFX):\n"
+    "- السقوط مع ارتداد (Gravity Drop & Slam Bounce مع boom/hit SFX)\n"
+    "- الاهتزاز الخفيف عند التأكيد (Impact Shake مع hit/pop SFX)\n"
+    "- سرعة الظهور المتتابع للكلمات والسطور (Snappy Word/Line Stagger مع tick/click/pop SFX)\n"
+    "- تكبير الخط المفاجئ للكلمة الجوهرية (Scale Punch / Emphasis Zoom مع chime/sparkle SFX)\n"
+    "- التظليل الحي بالماركر (Animated Highlighter Sweep scaleX: 0→1 مع marker/whoosh SFX)\n"
+    "- رسم خط حي تحت العبارة المهمة (Animated SVG Underline strokeDashoffset→0 مع pen/whoosh SFX)\n"
+    "- رسم دائرة حية حول الكلمة المحورية (Animated SVG Circle strokeDashoffset→0 مع marker/sparkle SFX)"
+)
+
+_META_NOUNS_AR = (
+    r"(?:ال)?(?:فصل|مشهد|محور|جزء|شريحة|قسم|فقرة|مبحث|وحدة|مقطع|لوحة|بطاقة)"
+)
+_META_ORDINAL_AR = (
+    r"(?:الأول|الاول|الأولى|الاولى|الثاني|الثانية|الثالث|الثالثة|الرابع|الرابعة|"
+    r"الخامس|الخامسة|السادس|السادسة|السابع|السابعة|الثامن|الثامنة|التاسع|التاسعة|"
+    r"العاشر|العاشرة|الافتتاحي|الافتتاحية|الختامي|الختامية|الرئيسي|الرئيس|الأخير|الأخيرة|"
+    r"[0-9٠-٩]+(?:\s*/\s*[0-9٠-٩]+)?)"
+)
+_RE_META_PREFIX = re.compile(
+    rf"^\s*(?:(?:[0-9٠-٩]+\s*/\s*[0-9٠-٩]+)\s*[·•:\-–—|]\s*)?"
+    rf"(?:{_META_NOUNS_AR}\s+{_META_ORDINAL_AR}|(?:scene|chapter|part|slide|section)\s+[0-9]+)"
+    rf"\s*(?:[·•:\-–—|/]+\s*)?",
+    flags=re.IGNORECASE,
+)
+_RE_META_STANDALONE = re.compile(
+    rf"^\s*(?:{_META_NOUNS_AR}(?:\s+{_META_ORDINAL_AR})?|(?:scene|chapter|part|slide|section)(?:\s+[0-9]+)?|[0-9٠-٩]+\s*/\s*[0-9٠-٩]+)\s*$",
+    flags=re.IGNORECASE,
+)
+
+
+def strip_meta_scene_labels(text: str, fallback: str = "") -> str:
+    """
+    تنظيف أي نص يُعرض على الشاشة من التسميات الميتا المحظورة («الفصل الأول»، «المشهد ٢»، «المحور الأول»، «الجزء 1»، «الشريحة»...).
+    - إذا كان في أول النص مثل «الفصل الأول · حقيقة السحر» ← يُبقي «حقيقة السحر» فقط.
+    - إذا كان النص كله مجرد تسمية ميتا مثل «المشهد 1» ← يُعيد `fallback` (أو سلسلة فارغة).
+    """
+    s = re.sub(r"\s+", " ", str(text or "")).strip()
+    if not s:
+        return str(fallback or "").strip()
+    # إزالة ترقيم «١ / ٤ · ...» أو «الفصل الأول: ...» المتكرر في البداية
+    for _ in range(3):
+        cleaned = _RE_META_PREFIX.sub("", s).strip(" ·•:-–—|")
+        if cleaned == s:
+            break
+        s = cleaned
+    if not s or _RE_META_STANDALONE.match(s):
+        fb = str(fallback or "").strip()
+        if fb and not _RE_META_STANDALONE.match(fb):
+            return fb
+        return ""
+    return s
+

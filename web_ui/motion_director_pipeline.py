@@ -401,10 +401,9 @@ STYLE_CRAFT_GUIDES: Dict[str, Dict[str, Any]] = {
             "  if discussing history/jurisprudence: warm sunlit stone arches, desert horizon at dusk, drifting ink/parchment dust, calm flowing water).\n"
             "- MANDATORY UNBREAKABLE VIDEO RULE: ALL living beings (humans, travelers, scholars, animals, birds) in EVERY video MUST be filmed "
             "  STRICTLY FROM BEHIND (rear back-view only, NEVER front-facing or showing faces) without exception.\n"
-            "- Overlay craft: Place a refined semi-transparent dark vignette/gradient scrim (`rgba(5,9,18,0.28)` → `rgba(5,9,18,0.84)`) over each video AND wrap Arabic copy inside sleek, disciplined frosted dark editorial glass cards (`background: rgba(7,11,20,0.72); backdrop-filter: blur(16px); border: 1.5px solid rgba(245,196,81,0.32); border-radius: 24px`) so Arabic typography is razor-sharp while keeping the moving AI video clearly visible around it.\n"
-            "- STRICT RTL DISCIPLINE (ZERO scattered text!): ALWAYS keep `direction: rtl; text-align: right` (or centered hero card for opening/closing). NEVER use `justify-content: space-between` on a full-height flex container (which scatters elements to opposite screen edges), NEVER use `text-align: left` for Arabic, and NEVER drop bullet points on any scene! Always preserve ALL bullets cleanly in numbered cards + include a synchronized bottom Arabic narration caption bar (`bottom: 20px`) with safe bottom padding so cards never collide with captions.\n"
-            "- Use 3 disciplined compositions across scenes: (1) centered architectural hero card for opening & conclusion, (2) right-anchored frosted documentary panel (`width: 56%`, leaving the left 40% open for the video), and (3) structured lower-third 2-column editorial dock above the subtitle bar.\n"
-            "- Motion signature: slow cinematic fades, silky `power3.out` card & text reveals, glowing gold/amber accent rules, progressive bullet stagger across the scene duration, and smooth crossfades between silent video scenes.\n"
+            "- Overlay craft — **100% FREE-FLOATING TYPOGRAPHY (ZERO BOXES OR CONTAINERS!)**: NEVER put Arabic text inside frosted cards, panels, bordered boxes, or opaque containers over the video! Let every headline, highlight, bullet, and bottom caption float **completely free** directly on top of the moving silent AI video, relying ONLY on a gentle natural cinema vignette gradient (`rgba(4,7,14,0.12)` → `rgba(4,7,14,0.74)`) and crisp multi-layered `text-shadow` so 100% of the moving video breathes visibly behind the letters.\n"
+            "- STRICT RTL & ZERO META-LABELS: ALWAYS keep `direction: rtl; text-align: right` (or centered hero). NEVER use `justify-content: space-between` on full-height containers, NEVER use `text-align: left`, NEVER drop bullets, and **NEVER write «الفصل الأول/المشهد/المحور/الجزء/الشريحة»** anywhere on screen!\n"
+            "- Kinetic Typography Motion & SFX Signature: Combine rapid word-by-word reveals (`stagger: 0.08`, `tick`/`pop` SFX), gravity drop & bounce (`bounce.out`, `boom` SFX), sharp impact shake (`keyframes`, `hit` SFX), focal keyword scale punch (`chime` SFX), live animated highlighter sweep (`scaleX: 0→1`, `marker` SFX), hand-drawn SVG underline (`strokeDashoffset → 0`, `pen` SFX), and hand-drawn SVG emphasis circle around key words (`marker`/`sparkle` SFX).\n"
             "- Typography: Regal editorial Arabic (`Amiri` / `El Messiri` display + `Cairo` / `IBM Plex Sans Arabic` clean body)."
         ),
         "recommended_fonts": ["Amiri", "Cairo", "El Messiri"],
@@ -632,6 +631,8 @@ def build_storyboard_system_prompt(brief: Dict[str, Any]) -> str:
         "}\n\n"
         "شروط صارمة:\n"
         "- اصنع 5 أو 6 مشاهد متماسكة دراميًا تغطي الفكرة كاملةً.\n"
+        f"- {msa.NO_META_SCENE_LABELS_PROMPT_RULE}\n"
+        f"- {msa.KINETIC_TYPOGRAPHY_CRAFT_RULE}\n"
         "- يُمنع منعًا باتًا تكرار نفس `layout_archetype` أو نفس التكوين البصري في مشهدين!\n"
         "- نصوص الشاشة مكثفة وقابلة للقراءة فورًا (لا فقرات طويلة أبدًا) بينما الشرح التفصيلي يكون في التعليق الصوتي `narration`.\n"
         f"- {img_rule}\n"
@@ -670,10 +671,14 @@ def validate_storyboard(raw: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str,
     for i, sc in enumerate(raw_scenes[:7]):
         if not isinstance(sc, dict):
             continue
-        headline = str(sc.get("headline") or f"المشهد {i + 1}").strip()[:110]
-        subline = str(sc.get("subline") or "").strip()[:140]
-        key_callout = str(sc.get("key_callout") or headline).strip()[:95]
-        bullets = [str(b).strip()[:90] for b in (sc.get("bullets") or []) if str(b).strip()][:4]
+        headline = msa.strip_meta_scene_labels(str(sc.get("headline") or ""), fallback=brief.get("project_title") or "")[:110] or str(brief.get("project_title") or "عرض معرفي")[:110]
+        subline = msa.strip_meta_scene_labels(str(sc.get("subline") or ""), fallback="")[:140]
+        key_callout = msa.strip_meta_scene_labels(str(sc.get("key_callout") or headline), fallback=headline)[:95]
+        bullets = [
+            msa.strip_meta_scene_labels(str(b), fallback="")[:90]
+            for b in (sc.get("bullets") or [])
+            if msa.strip_meta_scene_labels(str(b), fallback="")
+        ][:4]
         narration = str(sc.get("narration") or f"{headline}. {subline}").strip()[:420]
 
         # حساب مدة مريحة للقراءة بناءً على عدد الكلمات (الخطوة 2: وقت كافٍ للقراءة)
@@ -1108,8 +1113,7 @@ def synthesize_master_production_prompt(
             "- EVERY scene that has a `scene_videos` MP4 entry above MUST render it as a full-bleed background layer inside its `<section class=\"scene\">` using EXACTLY:\n"
             '  `<video class="bg-video" src="./assets/scene_X_bg.mp4" data-start="{start_sec}" data-duration="{duration}" muted playsinline loop preload="auto"></video>`\n'
             "- Style `.bg-video` with `position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; z-index: 0;`.\n"
-            "- ALWAYS place a subtle, cinematic dark gradient scrim (`z-index: 1`, e.g. radial/linear dark vignette `rgba(7,9,14,0.35)` → `rgba(7,9,14,0.78)`) directly over `.bg-video` so the live moving video remains rich and clearly visible while Arabic text (`z-index: 2`, crisp ivory/white/gold with subtle `text-shadow`) is 100% legible at a glance.\n"
-            "- DO NOT hide the video behind giant opaque boxes! Keep 55%–70% of the moving video footage breathing visibly around your typography.\n"
+            "- ALWAYS place ONLY a soft natural cinema vignette gradient (`z-index: 1`, `rgba(4,7,14,0.12)` → `rgba(4,7,14,0.74)`) directly over `.bg-video`, and float ALL Arabic text (`z-index: 2`) **COMPLETELY FREE WITHOUT ANY BOXES, CONTAINERS, CARDS, BORDERS, OR PANEL BACKGROUNDS** — rely on crisp multi-layered `text-shadow` so the silent AI video remains 100% open and alive behind the typography!\n"
         )
 
     ref_note = ""
@@ -1150,6 +1154,8 @@ Your mission is to build the **COMPLETE, FINAL, BROADCAST-GRADE** motion graphic
 **Strictly Forbidden:**
 {chr(10).join('- ' + x for x in brief.get('forbidden') or [])}
 - ZERO legacy HUD top bars (`hud-top`), ZERO fixed bottom subtitle bars (`sub-bar`), ZERO repetitive 3-card grids (`pillar-st-card`).
+- **STRICTLY ZERO META-LABELS ON SCREEN:** NEVER render «الفصل الأول/الثاني», «المشهد الأول», «المحور الأول», «الجزء 1», «الشريحة», «القسم», «1/5 · الفصل», or `Scene 1 / Chapter 1` anywhere in the HTML! Every heading or tag must be pure subject-matter Arabic content from the topic itself.
+- **MANDATORY KINETIC TYPOGRAPHY MOTION & SFX (ALL STYLES):** Animate Arabic text expressively across scenes using GSAP — combine **gravity drop & bounce** (`y: -85, ease: "bounce.out"`), **sharp impact shake** (`keyframes` x/rotation micro-tremor), **snappy rapid word-by-word reveal** (`stagger: 0.08`, `power4.out`), **scale punch** on key words (`scale: 1 → 1.18 → 1.04`), **live highlighter sweep** (`scaleX: 0→1` marker wash behind key phrase), **live hand-drawn SVG underline** (`strokeDashoffset → 0`), and **live hand-drawn SVG circle** around focal words — synchronized cleanly to the scene timestamps and SFX cues!
 - NEVER repeat the same scene layout twice — every single scene must feel freshly art-directed!
 {ref_note}
 ## 3. Exact Project Assets Manifest (Local Relative Paths Only)
