@@ -9957,6 +9957,45 @@ def _openrouter_chat_text(key: str, model: str, system: str, user: str, timeout:
     return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
 
 
+def _openrouter_chat_multimodal(
+    key: str,
+    model: str,
+    system: str,
+    user_text: str,
+    image_blocks: Optional[List[Dict[str, Any]]] = None,
+    timeout: int = 240,
+    max_tokens: int = 16000,
+    temperature: float = 0.35,
+) -> str:
+    """استدعاء OpenRouter للنص أو النص مع صور مرجعية (Reference) لتنفيذ كود الموشن الاحترافي."""
+    if image_blocks:
+        user_content: Any = [{"type": "text", "text": user_text}] + list(image_blocks)
+    else:
+        user_content = user_text
+    payload = {
+        "model": normalize_model_id(model),
+        "temperature": temperature,
+        "max_tokens": max_tokens,
+        "messages": [
+            {"role": "system", "content": system},
+            {"role": "user", "content": user_content},
+        ],
+    }
+    http_req = urllib.request.Request(
+        "https://openrouter.ai/api/v1/chat/completions",
+        headers={
+            "Authorization": f"Bearer {key}",
+            "Content-Type": "application/json",
+            "HTTP-Referer": "http://localhost:8085",
+            "X-Title": "Almoghni Motion Director Studio",
+        },
+        data=json.dumps(payload).encode("utf-8"),
+    )
+    with urllib.request.urlopen(http_req, timeout=timeout) as resp:
+        data = json.loads(resp.read().decode("utf-8"))
+    return str(((data.get("choices") or [{}])[0].get("message") or {}).get("content") or "").strip()
+
+
 def _pcm16_to_wav(pcm: bytes, sample_rate: int = 24000) -> bytes:
     import wave
     buf = _io.BytesIO()
@@ -10422,6 +10461,26 @@ def _save_motion_sfx_prefs(owner_id: str, custom_folder: str) -> Dict[str, Any]:
     return prefs
 
 
+def _user_motion_reference_dir(owner_id: str) -> Path:
+    d = (UPLOADS_BUCKET_DIR / owner_id / "motion_reference").resolve()
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _list_user_motion_references(owner_id: str) -> List[Dict[str, Any]]:
+    import motion_director_pipeline as mdp
+    d = _user_motion_reference_dir(owner_id)
+    out: List[Dict[str, Any]] = []
+    for p in sorted(d.iterdir(), key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True):
+        if p.is_file() and p.suffix.lower() in mdp.SUPPORTED_REF_IMAGE_EXTS:
+            out.append({
+                "name": p.name,
+                "url": f"/uploads/{owner_id}/motion_reference/{urllib.parse.quote(p.name)}",
+                "size": p.stat().st_size,
+            })
+    return out
+
+
 class MotionSfxFolderRequest(BaseModel):
     custom_folder: str = ""
 
@@ -10434,7 +10493,10 @@ class MotionGraphicsRequest(BaseModel):
     motion_style: str = "flat_kinetic_mix"
     asset_mode: str = "auto"
     sfx_folder_path: Optional[str] = None
-    engine: str = "motion_styles_studio"
+    engine: str = "ai_director"
+    coder_model: Optional[str] = None
+    brief_notes: Optional[str] = None
+    use_references: bool = True
     with_audio: bool = True
     with_sfx: bool = True
     with_ai_images: bool = False
@@ -10453,7 +10515,7 @@ class MotionGraphicsVideoRequest(BaseModel):
 
 @app.get("/api/chat/motion-graphics/options")
 async def chat_motion_graphics_options(request: Request):
-    """إرجاع أنماط الموشن الـ 10 (حسب ورشة خاطر أكاديمي) وأوضاع الصور/القصاصات ومحتويات مجلد الأصوات للحركة."""
+    """إرجاع أنماط الموشن الـ 10 وأوضاع الصور ومجلد الأصوات ومجلد المراجع البصرية (Reference) ونماذج التنفيذ."""
     import motion_sfx_assets as msa
 
     owner_id = current_owner_id(request)
@@ -10461,14 +10523,103 @@ async def chat_motion_graphics_options(request: Request):
     prefs = _load_motion_sfx_prefs(owner_id)
     custom_folder = prefs.get("custom_folder") or ""
     sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, custom_folder)
+    refs_listing = await asyncio.to_thread(_list_user_motion_references, owner_id)
     ordered_styles = [msa.MOTION_STYLES["flat_kinetic_mix"]] + [
         v for k, v in msa.MOTION_STYLES.items() if k != "flat_kinetic_mix"
+    ]
+    coder_models = [
+        {"id": "anthropic/claude-opus-5.5", "label": "Claude Opus 5.5 (الأعلى احترافية — موصى به)"},
+        {"id": "anthropic/claude-sonnet-5.5", "label": "Claude Sonnet 5.5 (متوازن وسريع)"},
+        {"id": "google/gemini-4-carbon", "label": "Gemini 4 Carbon"},
+        {"id": "google/gemini-3.8-flash", "label": "Gemini 3.8 Flash (فائق السرعة)"},
     ]
     return {
         "status": "ok",
         "styles": ordered_styles,
         "asset_modes": list(msa.VISUAL_ASSET_MODES.values()),
         "sfx": sfx_listing,
+        "references": refs_listing,
+        "coder_models": coder_models,
+    }
+
+
+@app.post("/api/chat/motion-graphics/reference/upload")
+async def chat_motion_graphics_reference_upload(request: Request, files: List[UploadFile] = File(...)):
+    """رفع صور مرجعية (Reference) لتوجيه الأسلوب البصري في الخطوة 3 و4 و5."""
+    import motion_director_pipeline as mdp
+
+    owner_id = current_owner_id(request)
+    ref_dir = _user_motion_reference_dir(owner_id)
+    saved: List[str] = []
+    for f in files[:6]:
+        orig = os.path.basename(str(f.filename or "ref.png")).strip()
+        ext = Path(orig).suffix.lower()
+        if ext not in mdp.SUPPORTED_REF_IMAGE_EXTS:
+            continue
+        stem = re.sub(r"[^\w\u0600-\u06FF.-]+", "_", Path(orig).stem).strip("._") or f"ref_{secrets.token_hex(3)}"
+        safe_name = f"{stem[:70]}{ext}"
+        data = await f.read()
+        if not data or len(data) > 10 * 1024 * 1024:
+            continue
+        (ref_dir / safe_name).write_bytes(data)
+        saved.append(safe_name)
+    if not saved:
+        raise HTTPException(status_code=400, detail="لم تُرفع أي صور مرجعية صالحة (PNG / JPG / WEBP)")
+    return {"status": "ok", "saved": saved, "references": _list_user_motion_references(owner_id)}
+
+
+@app.delete("/api/chat/motion-graphics/reference/{filename}")
+async def chat_motion_graphics_reference_delete(filename: str, request: Request):
+    """حذف صورة مرجعية من مجلد Reference."""
+    owner_id = current_owner_id(request)
+    ref_dir = _user_motion_reference_dir(owner_id)
+    safe_name = os.path.basename(urllib.parse.unquote(filename or "")).strip()
+    if not safe_name:
+        raise HTTPException(status_code=400, detail="اسم الملف غير صالح")
+    target = (ref_dir / safe_name).resolve()
+    if not str(target).startswith(str(ref_dir)) or not target.is_file():
+        raise HTTPException(status_code=404, detail="الصورة المرجعية غير موجودة")
+    target.unlink(missing_ok=True)
+    return {"status": "ok", "deleted": safe_name, "references": _list_user_motion_references(owner_id)}
+
+
+@app.get("/api/chat/motion-graphics/artifacts/{motion_id}")
+async def chat_motion_graphics_artifacts(motion_id: str, request: Request):
+    """قراءة وثائق مراحل الإخراج الاحترافي (البريف · السكربت والمشاهد · البرومبت الهندسي · تقرير المراجعة)."""
+    mid = re.sub(r"[^a-zA-Z0-9_-]", "", str(motion_id or "").strip())
+    if not mid:
+        raise HTTPException(status_code=400, detail="معرّف الموشن غير صالح")
+    owner_id = current_owner_id(request)
+    motion_dir = (UPLOADS_BUCKET_DIR / owner_id / "motion").resolve()
+    meta_path = (motion_dir / f"{mid}.json").resolve()
+    if not meta_path.is_file() or not str(meta_path).startswith(str(motion_dir)):
+        raise HTTPException(status_code=404, detail="المشروع غير موجود")
+    meta = json.loads(meta_path.read_text(encoding="utf-8"))
+    proj_dir = Path(str(meta.get("project_dir") or ""))
+
+    def _read_txt(name: str) -> str:
+        p = proj_dir / name
+        return p.read_text(encoding="utf-8") if proj_dir.is_dir() and p.is_file() else ""
+
+    def _read_json(name: str) -> Any:
+        txt = _read_txt(name)
+        try:
+            return json.loads(txt) if txt else None
+        except Exception:
+            return None
+
+    return {
+        "status": "ok",
+        "motion_id": mid,
+        "engine": meta.get("engine"),
+        "director_mode": meta.get("director_mode") or "",
+        "coder_model": meta.get("coder_model") or "",
+        "brief_md": _read_txt("brief.md"),
+        "brief": _read_json("brief.json"),
+        "storyboard": _read_json("storyboard.json") or meta.get("script"),
+        "production_prompt": _read_txt("production_prompt.md"),
+        "assets_manifest": _read_json("assets_manifest.json"),
+        "audit_report": _read_json("audit_report.json") or meta.get("audit_report"),
     }
 
 
@@ -10565,9 +10716,502 @@ async def chat_motion_graphics_sfx_preview(scope: str, filename: str, request: R
     return FileResponse(str(target))
 
 
+async def _run_ai_director_motion_pipeline(
+    *,
+    req: MotionGraphicsRequest,
+    owner_id: str,
+    key: str,
+    aspect: str,
+    theme: str,
+    style_meta: Dict[str, Any],
+    resolved_asset_mode: str,
+    user_sfx_dir: Path,
+    custom_sfx_folder: str,
+) -> Dict[str, Any]:
+    """
+    تنفيذ خطوات العمل الاحترافي الخمس لصناعة الموشن جرافيك بالذكاء الاصطناعي (دون عينة 20%):
+      1) التخطيط وبناء الفكرة (البريف: brief.json + brief.md)
+      2) تحويل الفكرة لمشاهد وتجهيز الفويس أوفر وتوقيتاته الحقيقية (storyboard.json + narration.mp3)
+      3) تجهيز الخامات والصور والقصاصات والمراجع والمؤثرات الصوتية (assets/ + reference/ + sfx.wav + assets_manifest.json)
+      4) صياغة البرومبت الهندسي الاحترافي الكامل (production_prompt.md)
+      5) التنفيذ الكامل على النموذج (Opus/Sonnet/Gemini) + المراجعة الآلية الشاملة والتعديل الآلي + التغليف لتصدير MP4 1080p.
+    """
+    import motion_graphics_engine as mge
+    import motion_sfx_assets as msa
+    import motion_styles_studio as mss
+    import motion_director_pipeline as mdp
+
+    raw_text = (req.text or "").strip()
+    if len(raw_text) < 60:
+        raise HTTPException(status_code=400, detail="نص الإجابة قصير جدًا لإنشاء موشن جرافيك احترافي")
+    if not key:
+        raise HTTPException(status_code=400, detail="مفتاح OpenRouter غير مضبوط في الخدمات")
+
+    motion_style = style_meta["id"]
+    width, height = (1080, 1920) if aspect == "9:16" else (1920, 1080)
+    parsed = _parse_almoghni_research(raw_text)
+    clean_src = parsed.get("body_text") or parsed.get("plain_text") or raw_text
+    fn_tail = (parsed.get("footnotes_text") or "")[:3000]
+    source_bundle = clean_src[:34000] + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
+
+    motion_dir = UPLOADS_BUCKET_DIR / owner_id / "motion"
+    motion_dir.mkdir(parents=True, exist_ok=True)
+    motion_id = f"mg_{int(time.time())}_{secrets.token_hex(3)}"
+    proj_dir = motion_dir / motion_id
+    proj_dir.mkdir(parents=True, exist_ok=True)
+
+    # جلب المراجع البصرية المرفوعة من المستخدم (إن وُجدت وفُعّل خيار استخدامها)
+    ref_entries: List[Dict[str, Any]] = []
+    ref_image_blocks: List[Dict[str, Any]] = []
+    if req.use_references:
+        ref_dir = _user_motion_reference_dir(owner_id)
+        ref_paths = [
+            p for p in sorted(ref_dir.iterdir(), key=lambda x: x.stat().st_mtime if x.exists() else 0, reverse=True)
+            if p.is_file() and p.suffix.lower() in mdp.SUPPORTED_REF_IMAGE_EXTS
+        ][:3]
+        if ref_paths:
+            ref_entries = await asyncio.to_thread(mdp.copy_reference_files, proj_dir, ref_paths)
+            ref_image_blocks = await asyncio.to_thread(mdp.encode_reference_images_for_openrouter, ref_entries)
+
+    # ── المرحلة 1: التخطيط وبناء الفكرة (البريف) ────────────────────────────
+    print(f"🎬 [Motion Director 1/5] بناء البريف الإبداعي ({motion_style} · {aspect})…", flush=True)
+    brief_sys = mdp.build_brief_system_prompt(motion_style, aspect, resolved_asset_mode)
+    brief_usr = mdp.build_brief_user_prompt(
+        source_bundle,
+        title=req.title or "",
+        user_brief_notes=req.brief_notes or "",
+        reference_names=[r["name"] for r in ref_entries],
+    )
+    brief_raw_reply = ""
+    brief_err: Optional[Exception] = None
+    for pm in mdp.DEFAULT_DIRECTOR_PLANNER_MODELS:
+        try:
+            brief_raw_reply = await asyncio.to_thread(
+                _openrouter_chat_multimodal,
+                key, pm, brief_sys, brief_usr, ref_image_blocks if ref_image_blocks else None, 120, 2600, 0.3,
+            )
+            if brief_raw_reply and "{" in brief_raw_reply:
+                break
+        except Exception as exc:
+            brief_err = exc
+    try:
+        brief_json = mge.extract_json_object(brief_raw_reply) if brief_raw_reply else {}
+    except Exception:
+        brief_json = {}
+    brief = mdp.validate_brief(
+        brief_json,
+        motion_style=motion_style,
+        aspect=aspect,
+        asset_mode=resolved_asset_mode,
+        fallback_title=req.title or style_meta["name_ar"],
+        user_brief_notes=req.brief_notes or "",
+    )
+    brief_md = mdp.render_brief_markdown(brief)
+    (proj_dir / "brief.json").write_text(json.dumps(brief, ensure_ascii=False, indent=2), encoding="utf-8")
+    (proj_dir / "brief.md").write_text(brief_md, encoding="utf-8")
+
+    # ── المرحلة 2: تحويل الفكرة لمشاهد + السكربت ────────────────────────────
+    print(f"🎬 [Motion Director 2/5] تحويل الفكرة إلى مشاهد مترابطة ({brief['project_title']})…", flush=True)
+    sfx_listing = await asyncio.to_thread(msa.list_sfx_folder, user_sfx_dir, custom_sfx_folder)
+    avail_sfx_names = [f["name"] for f in (sfx_listing.get("files") or [])]
+    sb_sys = mdp.build_storyboard_system_prompt(brief)
+    sb_usr = mdp.build_storyboard_user_prompt(brief, source_bundle, avail_sfx_names)
+    sb_raw_reply = ""
+    sb_err: Optional[Exception] = None
+    for pm in mdp.DEFAULT_DIRECTOR_PLANNER_MODELS:
+        try:
+            sb_raw_reply = await asyncio.to_thread(
+                _openrouter_chat_text,
+                key, pm, sb_sys, sb_usr, 160, 5500,
+            )
+            if sb_raw_reply and "{" in sb_raw_reply:
+                break
+        except Exception as exc:
+            sb_err = exc
+    if not sb_raw_reply:
+        raise HTTPException(status_code=502, detail=f"تعذر إعداد مشاهد الموشن جرافيك: {sb_err or brief_err}")
+    try:
+        sb_parsed = mge.extract_json_object(sb_raw_reply)
+    except Exception as exc:
+        raise HTTPException(status_code=502, detail=f"تعذر قراءة سيناريو المشاهد (JSON): {exc}")
+    storyboard = mdp.validate_storyboard(sb_parsed, brief)
+
+    # ── المرحلة 2ب + 3 بالتوازي: توليد التعليق الصوتي + الخامات والصور والقصاصات ──
+    print(f"🎬 [Motion Director 3/5] تجهيز الخامات والصور والقصاصات والتعليق الصوتي…", flush=True)
+    tts_model = (req.tts_model or "").strip() or AUDIO_TTS_MODEL
+
+    async def _build_voiceover_task() -> Tuple[str, str, str, List[float]]:
+        if not req.with_audio:
+            return "", "", "", []
+        scenes = storyboard.get("scenes") or []
+        tmp_dir = motion_dir / f"_tmp_{motion_id}"
+        tmp_dir.mkdir(parents=True, exist_ok=True)
+
+        async def _synth_one(idx: int, sc: Dict[str, Any]) -> str:
+            narr = str(sc.get("narration") or sc.get("headline") or "").strip()
+            if not narr:
+                return ""
+            for with_inst in (True, False):
+                try:
+                    raw_bytes = await asyncio.to_thread(_openrouter_tts, key, narr, with_inst, None, None, tts_model)
+                    if not raw_bytes:
+                        continue
+                    is_mp3 = raw_bytes[:3] == b"ID3" or raw_bytes[:2] in (b"\xff\xfb", b"\xff\xf3", b"\xff\xf2")
+                    if is_mp3:
+                        p = tmp_dir / f"s{idx:02d}.mp3"
+                        p.write_bytes(raw_bytes)
+                        return str(p)
+                    pcm = raw_bytes[44:] if raw_bytes[:4] == b"RIFF" else raw_bytes
+                    mp3 = _pcm16_to_mp3(pcm)
+                    if mp3:
+                        p = tmp_dir / f"s{idx:02d}.mp3"
+                        p.write_bytes(mp3)
+                        return str(p)
+                    p = tmp_dir / f"s{idx:02d}.wav"
+                    p.write_bytes(_pcm16_to_wav(pcm))
+                    return str(p)
+                except Exception:
+                    continue
+            return ""
+
+        try:
+            scene_audio_paths = await asyncio.gather(*[_synth_one(i, sc) for i, sc in enumerate(scenes)])
+            if scene_audio_paths and all(scene_audio_paths):
+                out_mp3 = motion_dir / f"{motion_id}.mp3"
+                ok_cat, exact_durs = await asyncio.to_thread(mge.concat_scene_audios, list(scene_audio_paths), str(out_mp3), 0.35)
+                if ok_cat and len(exact_durs) == len(scenes):
+                    shutil.copy2(out_mp3, proj_dir / "narration.mp3")
+                    return (
+                        f"/uploads/{owner_id}/motion/{motion_id}.mp3",
+                        str(out_mp3),
+                        "narration.mp3",
+                        list(exact_durs),
+                    )
+        finally:
+            shutil.rmtree(tmp_dir, ignore_errors=True)
+        return "", "", "", []
+
+    async def _build_visual_assets_task() -> Tuple[List[Dict[str, Any]], List[Dict[str, Any]]]:
+        textures = await asyncio.to_thread(mdp.prepare_style_textures, proj_dir, motion_style, width, height)
+        should_gen_images = bool(
+            resolved_asset_mode in ("ai_cutout", "ai_realistic")
+            or (req.with_ai_images and resolved_asset_mode not in ("vector_svg", "icons_cards"))
+        )
+        gen_entries: List[Dict[str, Any]] = []
+        if should_gen_images:
+            img_model_id = _design_image_model_id(req.image_model)
+            img_jobs = mdp.collect_director_image_jobs(storyboard, brief, resolved_asset_mode, aspect)
+
+            async def _gen_one(job: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+                cand_models: List[str] = []
+                for m_c in (img_model_id, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
+                    if m_c and m_c not in cand_models:
+                        cand_models.append(m_c)
+                sizes_to_try = [job["size"]] if job["size"] == "1024x1024" else [job["size"], "1024x1024"]
+                for m_try in cand_models:
+                    for sz_try in sizes_to_try:
+                        try:
+                            raw_img = await asyncio.to_thread(_openrouter_image_bytes, key, job["prompt"], m_try, sz_try)
+                            if raw_img and len(raw_img) > 1024:
+                                final_bytes = raw_img
+                                if job.get("cutout"):
+                                    final_bytes = await asyncio.to_thread(
+                                        msa.cutout_image_to_rgba_png,
+                                        raw_img,
+                                        sticker_border=bool(job.get("sticker_border")),
+                                    )
+                                out_file = proj_dir / job["filename"]
+                                out_file.parent.mkdir(parents=True, exist_ok=True)
+                                out_file.write_bytes(final_bytes)
+                                print(
+                                    f"🎬 [Director Asset] {job['filename']} ({m_try} · cutout={bool(job.get('cutout'))} · {len(final_bytes)//1024} KB)",
+                                    flush=True,
+                                )
+                                return {
+                                    "scene_id": job["scene_id"],
+                                    "path": f"./{job['filename']}",
+                                    "kind": job["kind"],
+                                    "cutout": bool(job.get("cutout")),
+                                    "description": job["description"],
+                                }
+                        except Exception as exc:
+                            print(f"⚠️ [Director Asset] فشل {job['filename']} عبر {m_try}: {exc}", flush=True)
+                            continue
+                return None
+
+            if img_jobs:
+                res_list = await asyncio.gather(*[_gen_one(j) for j in img_jobs])
+                gen_entries = [x for x in res_list if x]
+        return textures, gen_entries
+
+    (audio_url, audio_file_path, narr_filename, exact_durs), (texture_entries, gen_img_entries) = await asyncio.gather(
+        _build_voiceover_task(),
+        _build_visual_assets_task(),
+    )
+    if exact_durs:
+        mdp.apply_exact_audio_durations(storyboard, exact_durs)
+
+    (proj_dir / "storyboard.json").write_text(json.dumps(storyboard, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    # خلط المؤثرات الصوتية من مجلد الأصوات وفق التوقيتات الفعلية للمشاهد
+    has_sfx = False
+    sfx_info: Dict[str, Any] = {}
+    if req.with_sfx:
+        has_sfx, sfx_info = await asyncio.to_thread(
+            mdp.mix_director_sfx,
+            storyboard,
+            proj_dir,
+            motion_style,
+            user_sfx_dir,
+            custom_sfx_folder,
+        )
+    sfx_files_used = list((sfx_info or {}).get("used_files") or [])
+
+    assets_manifest = await asyncio.to_thread(
+        mdp.build_assets_manifest,
+        proj_dir,
+        texture_entries,
+        gen_img_entries,
+        ref_entries,
+        bool(audio_file_path),
+        narr_filename,
+        has_sfx,
+        sfx_info,
+    )
+
+    # ── المرحلة 4: صياغة البرومبت الهندسي الاحترافي الكامل ──────────────────
+    print("🎬 [Motion Director 4/5] صياغة البرومبت الهندسي الكامل (production_prompt.md)…", flush=True)
+    master_prompt = mdp.synthesize_master_production_prompt(brief, storyboard, assets_manifest, width, height)
+    (proj_dir / "production_prompt.md").write_text(master_prompt, encoding="utf-8")
+
+    # ── المرحلة 5: التنفيذ الكامل على النموذج (بدون عينة 20%) + المراجعة والتعديل الآلي ──
+    coder_candidates: List[str] = []
+    req_coder = str(req.coder_model or "").strip()
+    if req_coder:
+        coder_candidates.append(normalize_model_id(req_coder))
+    for cm in mdp.DEFAULT_DIRECTOR_CODER_MODELS:
+        nm = normalize_model_id(cm)
+        if nm not in coder_candidates:
+            coder_candidates.append(nm)
+
+    coder_system = (
+        "You are an elite Arabic Motion Graphics Creative Director and GSAP 3 specialist. "
+        "Deliver COMPLETE, production-ready, zero-error HTML/CSS/SVG/GSAP code for ALL scenes in one shot "
+        "(NO 20% sample stop, NO placeholders, NO omitted scenes). "
+        "Output ONLY the ```html ... ``` fenced code block."
+    )
+
+    used_coder_model = ""
+    raw_code_reply = ""
+    for cm in coder_candidates:
+        try:
+            print(f"🎬 [Motion Director 5/5] التنفيذ الكامل عبر {cm} (بلا عينة 20%)…", flush=True)
+            raw_code_reply = await asyncio.to_thread(
+                _openrouter_chat_multimodal,
+                key,
+                cm,
+                coder_system,
+                master_prompt,
+                ref_image_blocks if ref_image_blocks else None,
+                240,
+                16000,
+                0.35,
+            )
+            if raw_code_reply and ("<section" in raw_code_reply.lower() or "gsap" in raw_code_reply.lower()):
+                used_coder_model = cm
+                break
+        except Exception as exc:
+            print(f"⚠️ [Motion Director 5/5] تعذر {cm}: {exc}", flush=True)
+            continue
+
+    director_mode = "ai_director"
+    audit_report: Dict[str, Any] = {"passed": False, "issues": [], "auto_fixed": False}
+
+    if raw_code_reply:
+        parts = mdp.extract_generated_html_parts(raw_code_reply)
+        await asyncio.to_thread(
+            mdp.assemble_director_project,
+            parts=parts,
+            project_dir=proj_dir,
+            brief=brief,
+            storyboard=storyboard,
+            width=width,
+            height=height,
+            has_narration=bool(audio_file_path),
+            narr_filename=narr_filename,
+            has_sfx=has_sfx,
+        )
+        audit_report = await asyncio.to_thread(
+            mdp.audit_director_project,
+            parts=parts,
+            project_dir=proj_dir,
+            storyboard=storyboard,
+            width=width,
+            height=height,
+            run_browser_check=True,
+        )
+        audit_report["auto_fixed"] = False
+
+        # جولة تعديل آلية واحدة إذا اكتشفت المراجعة أي خلل (راجع النسخة الكاملة وعدّلها)
+        if not audit_report.get("passed") and used_coder_model:
+            print(
+                f"🔧 [Motion Director QA] اكتشفت المراجعة {len(audit_report.get('issues') or [])} ملاحظات — جارٍ التعديل الآلي…",
+                flush=True,
+            )
+            fix_prompt = mdp.build_autofix_prompt(
+                parts.get("raw_html") or raw_code_reply,
+                audit_report,
+                brief,
+                storyboard,
+                assets_manifest,
+                width,
+                height,
+            )
+            try:
+                fixed_reply = await asyncio.to_thread(
+                    _openrouter_chat_multimodal,
+                    key,
+                    used_coder_model,
+                    coder_system,
+                    fix_prompt,
+                    None,
+                    220,
+                    16000,
+                    0.2,
+                )
+                if fixed_reply and "gsap" in fixed_reply.lower():
+                    fixed_parts = mdp.extract_generated_html_parts(fixed_reply)
+                    await asyncio.to_thread(
+                        mdp.assemble_director_project,
+                        parts=fixed_parts,
+                        project_dir=proj_dir,
+                        brief=brief,
+                        storyboard=storyboard,
+                        width=width,
+                        height=height,
+                        has_narration=bool(audio_file_path),
+                        narr_filename=narr_filename,
+                        has_sfx=has_sfx,
+                    )
+                    audit_report = await asyncio.to_thread(
+                        mdp.audit_director_project,
+                        parts=fixed_parts,
+                        project_dir=proj_dir,
+                        storyboard=storyboard,
+                        width=width,
+                        height=height,
+                        run_browser_check=True,
+                    )
+                    audit_report["auto_fixed"] = True
+            except Exception as fix_exc:
+                print(f"⚠️ [Motion Director QA] تعذر التعديل الآلي: {fix_exc}", flush=True)
+
+    # ملاذ آمن فقط إذا فشل توليد الكود الحر فشلاً حرجًا حتى لا يرى المستخدم شاشة فارغة
+    if not raw_code_reply or int(audit_report.get("critical_count") or 0) > 0:
+        print("⚠️ [Motion Director] التراجع الآمن إلى محرك الأنماط المستقل مع حفظ جميع ملفات البريف والبرومبت…", flush=True)
+        director_mode = "ai_director_fallback"
+        fb_scenes = []
+        fb_assets_map: Dict[str, str] = {}
+        for idx, sc in enumerate(storyboard.get("scenes") or []):
+            fb_scenes.append({
+                "kicker": sc.get("role") or f"مشهد {idx + 1}",
+                "headline": sc.get("headline") or "",
+                "highlight_phrase": sc.get("key_callout") or sc.get("headline") or "",
+                "annotation": sc.get("subline") or sc.get("key_callout") or "",
+                "caption": sc.get("subline") or sc.get("headline") or "",
+                "stat_value": f"0{idx + 1}",
+                "stat_label": sc.get("role") or "محور",
+                "bullets": sc.get("bullets") or [],
+                "icon": "book",
+                "narration": sc.get("narration") or "",
+                "duration": sc.get("duration") or 6.0,
+            })
+        for im in gen_img_entries:
+            sid = str(im.get("scene_id") or "")
+            m_i = re.search(r"(\d+)$", sid)
+            if m_i:
+                i0 = max(0, int(m_i.group(1)) - 1)
+                rel_p = str(im["path"]).lstrip("./")
+                key_k = f"scene_cutout_{i0}" if im.get("cutout") else f"scene_photo_{i0}"
+                fb_assets_map[key_k] = rel_p
+        fb_script = mss.validate_styles_script(
+            {"title": brief["project_title"], "discipline": brief["discipline"], "scenes": fb_scenes},
+            fallback_title=brief["project_title"],
+            motion_style=motion_style,
+        )
+        await asyncio.to_thread(
+            mss.build_styles_motion_project,
+            fb_script,
+            proj_dir,
+            motion_style=motion_style,
+            aspect=aspect,
+            asset_mode=resolved_asset_mode,
+            narration_audio_path=audio_file_path,
+            with_sfx=bool(req.with_sfx),
+            assets_map=fb_assets_map,
+            user_sfx_dir=user_sfx_dir,
+            custom_sfx_folder=custom_sfx_folder,
+        )
+
+    audit_report["director_mode"] = director_mode
+    audit_report["coder_model"] = used_coder_model
+    (proj_dir / "audit_report.json").write_text(json.dumps(audit_report, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
+    meta_path = motion_dir / f"{motion_id}.json"
+    meta_path.write_text(json.dumps({
+        "motion_id": motion_id,
+        "engine": "ai_director",
+        "director_mode": director_mode,
+        "coder_model": used_coder_model,
+        "project_dir": str(proj_dir),
+        "aspect": aspect,
+        "theme": theme,
+        "motion_style": motion_style,
+        "motion_style_ar": style_meta["name_ar"],
+        "asset_mode": resolved_asset_mode,
+        "custom_sfx_folder": custom_sfx_folder,
+        "sfx_files_used": sfx_files_used,
+        "with_sfx": bool(req.with_sfx),
+        "with_ai_images": bool(gen_img_entries),
+        "ai_images_count": len(gen_img_entries),
+        "references_count": len(ref_entries),
+        "audio_path": audio_file_path,
+        "audio_url": audio_url,
+        "html_url": html_url,
+        "audit_report": audit_report,
+        "script": storyboard,
+    }, ensure_ascii=False, indent=2), encoding="utf-8")
+
+    return {
+        "status": "ok",
+        "motion_id": motion_id,
+        "engine": "ai_director",
+        "director_mode": director_mode,
+        "coder_model": used_coder_model,
+        "title": storyboard.get("title") or brief["project_title"],
+        "discipline": storyboard.get("discipline") or brief["discipline"],
+        "aspect": aspect,
+        "theme": theme,
+        "motion_style": motion_style,
+        "motion_style_ar": style_meta["name_ar"],
+        "asset_mode": resolved_asset_mode,
+        "ai_images_count": len(gen_img_entries),
+        "references_count": len(ref_entries),
+        "sfx_files_used": sfx_files_used,
+        "html_url": html_url,
+        "audio_url": audio_url,
+        "total_duration": storyboard.get("total_duration") or 0,
+        "scenes_count": len(storyboard.get("scenes") or []),
+        "audit_passed": bool(audit_report.get("passed")),
+        "auto_fixed": bool(audit_report.get("auto_fixed")),
+        "has_artifacts": True,
+    }
+
+
 @app.post("/api/chat/motion-graphics")
 async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
-    """توليد عرض موشن جرافيك مستقل تمامًا بـ 10 أنماط موشن ومقاس طولي/عرضي ومجلد أصوات وتقطيع/توليد الصور (v1.16.21)."""
+    """توليد عرض موشن جرافيك احترافي عبر خطوات العمل الخمس (ai_director) أو محرك الأنماط السريع (v1.16.22)."""
     import motion_graphics_engine as mge
     import hyperframes_studio as hfs
     import motion_sfx_assets as msa
@@ -10583,14 +11227,29 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         engine = "instant"
     elif raw_eng == "hyperframes_studio":
         engine = "hyperframes_studio"
-    else:
+    elif raw_eng == "motion_styles_studio":
         engine = "motion_styles_studio"
+    else:
+        engine = "ai_director"
     key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
 
     owner_id = current_owner_id(request)
     user_sfx_dir = _user_motion_sfx_dir(owner_id)
     prefs = _load_motion_sfx_prefs(owner_id)
     custom_sfx_folder = str(req.sfx_folder_path if req.sfx_folder_path is not None else prefs.get("custom_folder") or "").strip()
+
+    if engine == "ai_director" and not req.demo_bukhari and not req.demo_sujud:
+        return await _run_ai_director_motion_pipeline(
+            req=req,
+            owner_id=owner_id,
+            key=key,
+            aspect=aspect,
+            theme=theme,
+            style_meta=style_meta,
+            resolved_asset_mode=resolved_asset_mode,
+            user_sfx_dir=user_sfx_dir,
+            custom_sfx_folder=custom_sfx_folder,
+        )
 
     if req.demo_bukhari:
         script = hfs.build_bukhari_journey_script()
@@ -10899,7 +11558,7 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     engine = str(meta.get("engine") or "instant")
     out_mp4 = motion_dir / f"{mid}.mp4"
 
-    if engine in ("motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
+    if engine in ("ai_director", "motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
         try:
             info = await asyncio.to_thread(
                 hfs.render_hyperframes_project_to_mp4,

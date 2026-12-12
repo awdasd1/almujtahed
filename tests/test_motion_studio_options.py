@@ -243,6 +243,144 @@ class MotionStudioOptionsTests(unittest.TestCase):
         self.assertTrue(any(j["key"] == "scene_photo_0" and not j["cutout"] for j in jobs))
         self.assertTrue(any(j["key"] == "scene_cutout_0" and j["cutout"] and j["sticker_border"] for j in jobs))
 
+    def test_five_stage_ai_director_pipeline_no_20pct_stop(self):
+        import motion_director_pipeline as mdp
+
+        # المرحلة 1: البريف
+        brief = mdp.validate_brief(
+            {
+                "project_title": "قواعد الاستنباط في أصول الفقه",
+                "discipline": "أصول الفقه",
+                "target_audience": "طلبة العلم والباحثون",
+                "core_message": "الأصول ميزان الفهم السليم للنصوص الشرعية",
+                "goal": "تبسيط قواعد الاستنباط بصريًا",
+                "tone": "تحريري مشوّق ووقور",
+                "target_duration_sec": 40,
+            },
+            motion_style="collage_cutout",
+            aspect="16:9",
+            asset_mode="ai_cutout",
+            user_brief_notes="تنوع كامل بين المشاهد دون تكرار طابع بريدي أو بولارويد موحد",
+        )
+        brief_md = mdp.render_brief_markdown(brief)
+        self.assertIn("قواعد الاستنباط", brief_md)
+        self.assertIn("المسموح والمطلوب", brief_md)
+        self.assertIn("الممنوع", brief_md)
+
+        # المرحلة 2: المشاهد وتزامن الفويس أوفر
+        sb = mdp.validate_storyboard(
+            {
+                "scenes": [
+                    {
+                        "role": "hook",
+                        "layout_archetype": "torn_editorial_banner",
+                        "headline": "كيف يستنبط الفقيه الحكم؟",
+                        "subline": "من النص إلى القاعدة الكلية",
+                        "key_callout": "ميزان الاستنباط",
+                        "narration": "كيف ينتقل الفقيه من النص الشرعي إلى الحكم العملي بدقة منهجية راسخة؟",
+                        "sfx_cues": [{"offset_ratio": 0.1, "cue_type": "paper"}],
+                        "image_asset": {"needed": True, "kind": "cutout", "prompt_en": "Antique brass balance scale on clean white studio backdrop"},
+                    },
+                    {
+                        "role": "concept",
+                        "layout_archetype": "split_magazine_clipping",
+                        "headline": "مراتب الأدلة الأربعة",
+                        "subline": "القرآن والسنة والإجماع والقياس",
+                        "key_callout": "ترتيب محكم",
+                        "bullets": ["الكتاب العزيز", "السنة النبوية", "الإجماع والقياس"],
+                        "narration": "تقوم أصول الفقه على مراتب محكمة تبدأ بالكتاب ثم السنة فالإجماع ثم القياس.",
+                        "sfx_cues": [{"offset_ratio": 0.12, "cue_type": "marker"}],
+                        "image_asset": {"needed": False},
+                    },
+                ]
+            },
+            brief,
+        )
+        self.assertEqual(len(sb["scenes"]), 2)
+        self.assertNotEqual(sb["scenes"][0]["layout_archetype"], sb["scenes"][1]["layout_archetype"])
+        mdp.apply_exact_audio_durations(sb, [6.5, 7.5])
+        self.assertAlmostEqual(sb["total_duration"], 14.0, places=2)
+        self.assertAlmostEqual(sb["scenes"][1]["start_sec"], 6.5, places=2)
+
+        # المرحلة 3 و4 و5: الخامات + البرومبت الهندسي + تجميع الكود والمراجعة
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "dir_proj"
+            proj.mkdir()
+            textures = mdp.prepare_style_textures(proj, "collage_cutout", 1920, 1080)
+            self.assertTrue(any("paper_kraft.jpg" in t["path"] for t in textures))
+            self.assertTrue((proj / "assets" / "paper_kraft.jpg").is_file())
+
+            img_jobs = mdp.collect_director_image_jobs(sb, brief, "ai_cutout", "16:9")
+            self.assertEqual(len(img_jobs), 1)
+            self.assertTrue(img_jobs[0]["cutout"])
+
+            has_sfx, sfx_info = mdp.mix_director_sfx(sb, proj, "collage_cutout")
+            self.assertTrue(has_sfx)
+            self.assertTrue((proj / "sfx.wav").is_file())
+
+            manifest = mdp.build_assets_manifest(proj, textures, [], [], False, "", has_sfx, sfx_info)
+            prompt = mdp.synthesize_master_production_prompt(brief, sb, manifest, 1920, 1080)
+            self.assertIn("NO 20% SAMPLE", prompt)
+            self.assertIn("Do NOT force a Polaroid photo frame", prompt)
+            self.assertIn("./assets/paper_kraft.jpg", prompt)
+            self.assertIn("كيف يستنبط الفقيه الحكم؟", prompt)
+            self.assertIn("مراتب الأدلة الأربعة", prompt)
+
+            sample_llm_html = """```html
+<!DOCTYPE html><html lang="ar" dir="rtl"><head><style>
+#root { background: url("./assets/paper_kraft.jpg") center/cover no-repeat; font-family: "Cairo", sans-serif; }
+.scene { position: absolute; inset: 0; opacity: 0; display: flex; align-items: center; justify-content: center; }
+</style></head><body>
+<div id="root" data-composition-id="root" data-width="1920" data-height="1080" data-fps="30" data-start="0" data-duration="14.00">
+  <section class="scene" id="scene_1"><div class="wrap"><h1>كيف يستنبط الفقيه الحكم؟</h1><p>ميزان الاستنباط</p><svg width="120" height="20"><line x1="0" y1="10" x2="120" y2="10" stroke="#b91c1c" stroke-width="5"/></svg></div></section>
+  <section class="scene" id="scene_2"><div class="wrap"><h1>مراتب الأدلة الأربعة</h1><p>ترتيب محكم</p><ul><li>الكتاب العزيز</li><li>السنة النبوية</li></ul></div></section>
+</div>
+<script>
+const tl = gsap.timeline({ paused: true });
+tl.set("#scene_1", { opacity: 1 }, 0);
+tl.to("#scene_1", { opacity: 0, duration: 0.3 }, 6.2);
+tl.set("#scene_2", { opacity: 1 }, 6.5);
+tl.to({}, { duration: 0.01 }, 14.0);
+window.__timelines = window.__timelines || {};
+window.__timelines["root"] = tl;
+</script></body></html>
+```"""
+            parts = mdp.extract_generated_html_parts(sample_llm_html)
+            mdp.assemble_director_project(
+                parts=parts,
+                project_dir=proj,
+                brief=brief,
+                storyboard=sb,
+                width=1920,
+                height=1080,
+                has_narration=False,
+                narr_filename="",
+                has_sfx=has_sfx,
+            )
+            self.assertTrue((proj / "index.html").is_file())
+            self.assertTrue((proj / "preview.html").is_file())
+            audit = mdp.audit_director_project(
+                parts=parts,
+                project_dir=proj,
+                storyboard=sb,
+                width=1920,
+                height=1080,
+                run_browser_check=False,
+            )
+            self.assertTrue(audit["passed"], msg=f"Audit issues: {audit['issues']}")
+
+            # التحقق من ربط الخادم والواجهة بمسار الإخراج الاحترافي الـ 5 والمراجع والوثائق
+            server_py = (ROOT / "web_ui" / "server.py").read_text(encoding="utf-8")
+            chat_js = (ROOT / "web_ui" / "static" / "js" / "chat.js").read_text(encoding="utf-8")
+            for ep in (
+                "/api/chat/motion-graphics/reference/upload",
+                "/api/chat/motion-graphics/reference/{filename}",
+                "/api/chat/motion-graphics/artifacts/{motion_id}",
+            ):
+                self.assertIn(ep, server_py)
+            self.assertIn("ai_director", server_py)
+            self.assertIn("openMotionPipelineArtifacts", chat_js)
+
 
 if __name__ == "__main__":
     unittest.main()

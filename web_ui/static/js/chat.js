@@ -2617,8 +2617,8 @@ function renderSessionMessages(sessionId, options) {
     const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
       <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
         <div class="chat-audio-summary-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
-          <span>${(msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك'}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
-          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات من المجلد` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
+          <span>${msg.motion_graphics.engine === 'ai_director' ? '🎬 استوديو الإخراج الاحترافي' : ((msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك')}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.coder_model ? ` · 🤖 ${escapeHtml(String(msg.motion_graphics.coder_model).split('/').pop())}` : ''}${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
         </div>
         <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
           <iframe src="${escapeHtml(msg.motion_graphics.html_url)}" title="موشن جرافيك تعليمي" style="width:100%;height:${msg.motion_graphics.aspect === '9:16' ? '600px' : '480px'};border:0;display:block;" allowfullscreen></iframe>
@@ -2626,7 +2626,8 @@ function renderSessionMessages(sessionId, options) {
         <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>
-          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${(msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
+          ${(msg.motion_graphics.has_artifacts || msg.motion_graphics.engine === 'ai_director') ? `<button type="button" class="btn-msg-export" onclick="openMotionPipelineArtifacts(${idx})" title="عرض البريف والسكربت والبرومبت الهندسي وتقرير المراجعة الآلية">📋 البريف والبرومبت والتقرير</button>` : ''}
+          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${(msg.motion_graphics.engine === 'ai_director' || msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
           ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="موشن-جرافيك-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
         </div>
       </div>
@@ -16283,7 +16284,42 @@ async function openMotionGraphicsModal(idx, btn) {
           </div>
         </div>
 
-        <!-- 5. الهوية + المحرك + التعليق الصوتي -->
+        <!-- 5. خطوات العمل الاحترافي (البريف · المراجع البصرية Reference · نموذج التنفيذ) -->
+        <div id="mgDirectorPanel" style="padding:12px;border-radius:12px;border:1.5px solid rgba(15,118,110,0.38);background:rgba(15,118,110,0.05);display:flex;flex-direction:column;gap:10px;">
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
+            <strong>🎯 خطوات الإخراج الاحترافي الـ 5 (تُنفَّذ كاملةً دون عينة 20%):</strong>
+            <span style="font-size:11px;color:#0f766e;font-weight:700;">1 بريف ← 2 مشاهد ← 3 خامات ← 4 برومبت ← 5 تنفيذ ومراجعة</span>
+          </div>
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span style="font-size:12.5px;font-weight:700;">🤖 نموذج التنفيذ والمراجعة الآلية (الخطوة 5):</span>
+            <select id="mgCoderModelSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-weight:600;">
+              <option value="anthropic/claude-opus-5.5">Claude Opus 5.5 (الأعلى احترافية — موصى به)</option>
+              <option value="anthropic/claude-sonnet-5.5">Claude Sonnet 5.5 (متوازن وسريع)</option>
+              <option value="google/gemini-4-carbon">Gemini 4 Carbon</option>
+              <option value="google/gemini-3.8-flash">Gemini 3.8 Flash (فائق السرعة)</option>
+            </select>
+          </label>
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span style="font-size:12.5px;font-weight:700;">📝 توجيهات البريف الإبداعي (الخطوة 1 — اختياري):</span>
+            <textarea id="mgBriefNotesInp" rows="2" placeholder="اختياري: حدد الجمهور أو النبرة أو ما تمنعه/تريده... مثلاً: كولاج تحريري متنوع المشاهد بلا تكرار طابع بريدي أو بولارويد موحد" style="width:100%;padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-card,#fff);color:inherit;font-size:12.5px;resize:vertical;font-family:inherit;"></textarea>
+          </label>
+          <div style="display:flex;flex-direction:column;gap:6px;">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12.5px;font-weight:700;">
+                <input type="checkbox" id="mgUseRefsChk" checked />
+                <span>🖼️ مجلد المرجع البصري — Reference (الخطوة 3 — اختياري)</span>
+              </label>
+              <label class="btn-msg-export" style="cursor:pointer;margin:0;font-size:11.5px;">
+                📤 رفع صور مرجعية (.png/.jpg/.webp)
+                <input type="file" id="mgRefUploadInp" accept=".png,.jpg,.jpeg,.webp,image/*" multiple style="display:none;" />
+              </label>
+            </div>
+            <div id="mgRefList" style="display:flex;flex-wrap:wrap;gap:6px;font-size:11.5px;"></div>
+            <span id="mgRefStatus" style="font-size:11px;color:var(--text-muted,#64748b);"></span>
+          </div>
+        </div>
+
+        <!-- 6. الهوية + المحرك + التعليق الصوتي -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <label style="display:flex;flex-direction:column;gap:5px;">
             <strong>الهوية اللونية:</strong>
@@ -16296,9 +16332,10 @@ async function openMotionGraphicsModal(idx, btn) {
           <label style="display:flex;flex-direction:column;gap:5px;">
             <strong>محرك الإخراج:</strong>
             <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;">
-              <option value="motion_styles_studio">✨ استوديو الأنماط المستقل (10 أنماط حقيقية · 1080p)</option>
+              <option value="ai_director">🎬 الإخراج الاحترافي بـ 5 مراحل (بريف ← برومبت ← كود ومراجعة · 1080p)</option>
+              <option value="motion_styles_studio">✨ استوديو الأنماط السريع (10 أنماط مستقلة · 1080p)</option>
               <option value="hyperframes_studio">📊 القالب الإنفوجرافي الكلاسيكي (النظام القديم)</option>
-              <option value="instant">⚡ الوضع السريع (720p)</option>
+              <option value="instant">⚡ الوضع الفوري (720p)</option>
             </select>
           </label>
         </div>
@@ -16356,6 +16393,66 @@ async function openMotionGraphicsModal(idx, btn) {
   const sfxUploadStatus = overlay.querySelector('#mgSfxUploadStatus');
   const sfxFolderInp = overlay.querySelector('#mgSfxCustomFolderInp');
   const sfxSaveFolderBtn = overlay.querySelector('#mgSfxSaveFolderBtn');
+  const engineSel = overlay.querySelector('#mgEngineSel');
+  const directorPanel = overlay.querySelector('#mgDirectorPanel');
+  const coderModelSel = overlay.querySelector('#mgCoderModelSel');
+  const briefNotesInp = overlay.querySelector('#mgBriefNotesInp');
+  const useRefsChk = overlay.querySelector('#mgUseRefsChk');
+  const refUploadInp = overlay.querySelector('#mgRefUploadInp');
+  const refListEl = overlay.querySelector('#mgRefList');
+  const refStatusEl = overlay.querySelector('#mgRefStatus');
+
+  const syncDirectorPanelVis = () => {
+    if (directorPanel) directorPanel.style.display = (engineSel && engineSel.value === 'ai_director') ? 'flex' : 'none';
+  };
+  if (engineSel) engineSel.onchange = syncDirectorPanelVis;
+  syncDirectorPanelVis();
+
+  const renderRefList = (refs) => {
+    const arr = Array.isArray(refs) ? refs : [];
+    if (!arr.length) {
+      refListEl.innerHTML = '<span style="opacity:0.72;">لا توجد صور مرجعية مرفوعة بعد (اختياري — يُكتفى بتوجيهات النمط والبريف).</span>';
+      return;
+    }
+    refListEl.innerHTML = arr.map(r => `
+      <span style="display:inline-flex;align-items:center;gap:6px;padding:3px 8px;border-radius:8px;background:var(--bg-card,#fff);border:1px solid var(--border-subtle,#cbd5e1);">
+        <img src="${escapeHtml(r.url)}" alt="" style="width:28px;height:28px;object-fit:cover;border-radius:4px;" />
+        <span style="max-width:130px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(r.name)}</span>
+        <button type="button" class="mg-ref-del" data-name="${escapeHtml(r.name)}" style="border:0;background:transparent;cursor:pointer;color:#dc2626;font-weight:800;padding:0 2px;" title="حذف المرجع">×</button>
+      </span>
+    `).join('');
+    refListEl.querySelectorAll('.mg-ref-del').forEach(db => {
+      db.onclick = async () => {
+        try {
+          const r = await fetch(`/api/chat/motion-graphics/reference/${encodeURIComponent(db.dataset.name)}`, { method: 'DELETE' });
+          const d = await r.json().catch(() => ({}));
+          if (r.ok && d.references) renderRefList(d.references);
+        } catch (e) {}
+      };
+    });
+  };
+  renderRefList([]);
+
+  if (refUploadInp) {
+    refUploadInp.onchange = async () => {
+      const fl = Array.from(refUploadInp.files || []);
+      if (!fl.length) return;
+      refStatusEl.textContent = '⏳ جارٍ رفع الصور المرجعية...';
+      const fd = new FormData();
+      fl.forEach(f => fd.append('files', f));
+      try {
+        const r = await fetch('/api/chat/motion-graphics/reference/upload', { method: 'POST', body: fd });
+        const d = await r.json().catch(() => ({}));
+        if (!r.ok || d.status !== 'ok') throw new Error(d.detail || 'فشل الرفع');
+        refStatusEl.textContent = `✅ رُفع ${(d.saved || []).length} ملف إلى مجلد Reference`;
+        if (d.references) renderRefList(d.references);
+      } catch (err) {
+        refStatusEl.textContent = `❌ ${err.message}`;
+      } finally {
+        refUploadInp.value = '';
+      }
+    };
+  }
 
   const fillImageModels = () => {
     const models = _mgCollectImageModels();
@@ -16428,13 +16525,17 @@ async function openMotionGraphicsModal(idx, btn) {
     });
   };
 
-  // تحميل خيارات السيرفر + محتويات مجلد الأصوات
+  // تحميل خيارات السيرفر + محتويات مجلد الأصوات + المراجع البصرية ونماذج التنفيذ
   fetch('/api/chat/motion-graphics/options').then(r => r.json()).then(d => {
     if (d && d.status === 'ok') {
       if (Array.isArray(d.styles) && d.styles.length) stylesList = d.styles;
       if (Array.isArray(d.asset_modes) && d.asset_modes.length) assetModesList = d.asset_modes;
       populateSelects();
       if (d.sfx) renderSfxList(d.sfx);
+      if (Array.isArray(d.references)) renderRefList(d.references);
+      if (Array.isArray(d.coder_models) && d.coder_models.length && coderModelSel) {
+        coderModelSel.innerHTML = d.coder_models.map(m => `<option value="${escapeHtml(m.id)}">${escapeHtml(m.label)}</option>`).join('');
+      }
     }
   }).catch(() => { sfxBadge.textContent = 'المجلد المُدمج جاهز'; });
 
@@ -16491,12 +16592,15 @@ async function openMotionGraphicsModal(idx, btn) {
   overlay.querySelector('#mgStartBtn').onclick = () => {
     const motionStyle = styleSel.value || 'flat_kinetic_mix';
     const assetMode = assetSel.value || 'auto';
-    const engine = overlay.querySelector('#mgEngineSel').value || 'motion_styles_studio';
+    const engine = overlay.querySelector('#mgEngineSel').value || 'ai_director';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!sfxChk.checked;
     const imageModel = imgModelSel.value || 'gpt54';
     const sfxFolderPath = (sfxFolderInp.value || '').trim();
+    const coderModel = coderModelSel ? (coderModelSel.value || 'anthropic/claude-opus-5.5') : 'anthropic/claude-opus-5.5';
+    const briefNotes = briefNotesInp ? (briefNotesInp.value || '').trim() : '';
+    const useReferences = useRefsChk ? !!useRefsChk.checked : true;
     const stObj = stylesList.find(x => x.id === motionStyle);
     const effectiveMode = assetMode === 'auto' ? (stObj && stObj.default_asset_mode || 'vector_svg') : assetMode;
     const withAiImages = effectiveMode === 'ai_cutout' || effectiveMode === 'ai_realistic';
@@ -16508,6 +16612,9 @@ async function openMotionGraphicsModal(idx, btn) {
       motionStyle,
       assetMode,
       sfxFolderPath,
+      coderModel,
+      briefNotes,
+      useReferences,
       withAudio,
       withSfx,
       withAiImages,
@@ -16524,7 +16631,13 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
     return;
   }
   const origLabel = btn ? btn.innerHTML : '';
-  if (btn) { btn.disabled = true; btn.innerHTML = '⏳ جارٍ إخراج الموشن...'; }
+  const chosenEngine = opts.engine || 'ai_director';
+  if (btn) {
+    btn.disabled = true;
+    btn.innerHTML = chosenEngine === 'ai_director'
+      ? '⏳ جارٍ الإخراج (1 بريف ← 2 مشاهد ← 3 خامات ← 4 برومبت ← 5 كود ومراجعة)...'
+      : '⏳ جارٍ إخراج الموشن...';
+  }
   try {
     let apiKey = '';
     try { apiKey = (typeof readProviderKeys === 'function' ? readProviderKeys().openrouter : '') || ''; } catch (e) {}
@@ -16534,12 +16647,15 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       body: JSON.stringify({
         text: msg.content,
         title: session.title || '',
-        engine: opts.engine || 'motion_styles_studio',
+        engine: chosenEngine,
         aspect: opts.aspect || '16:9',
         theme: opts.theme || 'emerald_gold',
         motion_style: opts.motionStyle || 'flat_kinetic_mix',
         asset_mode: opts.assetMode || 'auto',
         sfx_folder_path: opts.sfxFolderPath || undefined,
+        coder_model: opts.coderModel || 'anthropic/claude-opus-5.5',
+        brief_notes: opts.briefNotes || '',
+        use_references: opts.useReferences !== false,
         with_audio: opts.withAudio !== false,
         with_sfx: opts.withSfx !== false,
         with_ai_images: !!opts.withAiImages,
@@ -16553,7 +16669,12 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
     }
     msg.motion_graphics = {
       motion_id: data.motion_id,
-      engine: data.engine || opts.engine || 'hyperframes_studio',
+      engine: data.engine || chosenEngine,
+      director_mode: data.director_mode || '',
+      coder_model: data.coder_model || '',
+      has_artifacts: !!data.has_artifacts,
+      audit_passed: data.audit_passed,
+      auto_fixed: !!data.auto_fixed,
       title: data.title,
       discipline: data.discipline,
       aspect: data.aspect,
@@ -16579,6 +16700,77 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
   }
 }
 
+async function openMotionPipelineArtifacts(idx) {
+  const session = (typeof chatSessions !== 'undefined' ? chatSessions : []).find(s => s.id === activeSessionId);
+  const msg = session && session.messages ? session.messages[idx] : null;
+  const mg = msg && msg.motion_graphics;
+  if (!mg || !mg.motion_id) return;
+  try {
+    const res = await fetch(`/api/chat/motion-graphics/artifacts/${encodeURIComponent(mg.motion_id)}`);
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || data.status !== 'ok') throw new Error(data.detail || 'تعذر قراءة وثائق المشروع');
+
+    const prev = document.getElementById('mgArtifactsModal');
+    if (prev) prev.remove();
+    const overlay = document.createElement('div');
+    overlay.id = 'mgArtifactsModal';
+    overlay.style.cssText = 'position:fixed;inset:0;z-index:10060;background:rgba(2,10,8,0.72);display:flex;align-items:center;justify-content:center;padding:16px;backdrop-filter:blur(4px);';
+
+    const sbText = data.storyboard ? JSON.stringify(data.storyboard, null, 2) : '—';
+    const auditText = data.audit_report ? JSON.stringify(data.audit_report, null, 2) : '—';
+    const tabs = [
+      { id: 'brief', label: '1️⃣ البريف', content: data.brief_md || '—', dir: 'rtl' },
+      { id: 'storyboard', label: '2️⃣ المشاهد والسكربت', content: sbText, dir: 'rtl' },
+      { id: 'prompt', label: '4️⃣ البرومبت الهندسي', content: data.production_prompt || '—', dir: 'ltr' },
+      { id: 'audit', label: '5️⃣ تقرير المراجعة الآلية', content: auditText, dir: 'ltr' },
+    ];
+    let activeTab = 'brief';
+
+    overlay.innerHTML = `
+      <div style="width:min(860px,96vw);max-height:88vh;display:flex;flex-direction:column;background:var(--bg-card,#fff);color:var(--text-primary,#1e293b);border:1px solid var(--border-subtle,#e2e8f0);border-radius:16px;padding:18px;direction:rtl;box-shadow:0 24px 64px rgba(0,0,0,0.4);">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding-bottom:10px;border-bottom:1px solid var(--border-subtle,#e2e8f0);">
+          <div>
+            <h3 style="margin:0;font-size:16px;">📋 وثائق الإخراج الاحترافي الـ 5</h3>
+            <div style="font-size:11.5px;opacity:0.75;margin-top:2px;">النموذج: ${escapeHtml(data.coder_model || '—')} · الوضع: ${escapeHtml(data.director_mode || data.engine || '—')}</div>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;">
+            <button type="button" id="mgArtCopyBtn" class="btn-msg-export">📋 نسخ التبويب الحالي</button>
+            <button type="button" id="mgArtCloseBtn" style="border:0;background:transparent;font-size:22px;cursor:pointer;color:inherit;">×</button>
+          </div>
+        </div>
+        <div id="mgArtTabs" style="display:flex;gap:6px;flex-wrap:wrap;margin:12px 0 10px;"></div>
+        <pre id="mgArtPre" style="flex:1;overflow:auto;margin:0;padding:14px;border-radius:10px;background:var(--bg-surface,#0f172a);color:var(--text-primary,#e2e8f0);font-size:12.5px;line-height:1.65;white-space:pre-wrap;word-break:break-word;font-family:ui-monospace,SFMono-Regular,Menlo,monospace;"></pre>
+      </div>
+    `;
+    document.body.appendChild(overlay);
+    const tabsEl = overlay.querySelector('#mgArtTabs');
+    const preEl = overlay.querySelector('#mgArtPre');
+    const renderTab = () => {
+      const cur = tabs.find(t => t.id === activeTab) || tabs[0];
+      tabsEl.innerHTML = tabs.map(t => `
+        <button type="button" class="btn-msg-export" data-tid="${t.id}" style="${t.id === activeTab ? 'background:#0f766e;color:#fff;border-color:#0f766e;font-weight:700;' : ''}">${t.label}</button>
+      `).join('');
+      tabsEl.querySelectorAll('button').forEach(b => {
+        b.onclick = () => { activeTab = b.dataset.tid; renderTab(); };
+      });
+      preEl.style.direction = cur.dir;
+      preEl.style.textAlign = cur.dir === 'ltr' ? 'left' : 'right';
+      preEl.textContent = cur.content;
+    };
+    renderTab();
+    overlay.querySelector('#mgArtCloseBtn').onclick = () => overlay.remove();
+    overlay.addEventListener('click', (e) => { if (e.target === overlay) overlay.remove(); });
+    overlay.querySelector('#mgArtCopyBtn').onclick = async () => {
+      try {
+        await navigator.clipboard.writeText(preEl.textContent || '');
+        if (typeof showToast === 'function') showToast('📋 تم نسخ المحتوى إلى الحافظة');
+      } catch (e) {}
+    };
+  } catch (err) {
+    if (typeof showToast === 'function') showToast(`تعذر عرض الوثائق: ${err.message}`, true);
+  }
+}
+
 async function exportMotionGraphicsVideo(idx, btn) {
   const session = (typeof chatSessions !== 'undefined' ? chatSessions : []).find(s => s.id === activeSessionId);
   const msg = session && session.messages ? session.messages[idx] : null;
@@ -16590,7 +16782,7 @@ async function exportMotionGraphicsVideo(idx, btn) {
     const res = await fetch('/api/chat/motion-graphics/video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ motion_id: mg.motion_id, fps: (mg.engine === 'hyperframes_studio' || mg.engine === 'motion_styles_studio') ? 30 : 24 }),
+      body: JSON.stringify({ motion_id: mg.motion_id, fps: (mg.engine === 'ai_director' || mg.engine === 'hyperframes_studio' || mg.engine === 'motion_styles_studio') ? 30 : 24 }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.status !== 'ok' || !data.video_url) {
@@ -16609,4 +16801,5 @@ async function exportMotionGraphicsVideo(idx, btn) {
 
 window.openMotionGraphicsModal = openMotionGraphicsModal;
 window.runGenerateMotionGraphics = runGenerateMotionGraphics;
+window.openMotionPipelineArtifacts = openMotionPipelineArtifacts;
 window.exportMotionGraphicsVideo = exportMotionGraphicsVideo;
