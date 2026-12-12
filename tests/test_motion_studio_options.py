@@ -178,6 +178,70 @@ class MotionStudioOptionsTests(unittest.TestCase):
             "/api/chat/motion-graphics/sfx/preview/{scope}/{filename}",
         ):
             self.assertIn(route, server_py)
+        self.assertIn("motion_styles_studio", chat_js)
+        self.assertIn("motion_styles_studio", server_py)
+
+    def test_independent_motion_styles_studio_all_ten_styles_zero_legacy_chrome(self):
+        import motion_styles_studio as mss
+
+        raw_script = {
+            "title": "حكاية حكم الزيادة في الصلاة",
+            "discipline": "الفقه الإسلامي",
+            "scenes": [
+                {
+                    "kicker": "الجريدة العلمية",
+                    "headline": "سجود السهو بعد السلام",
+                    "highlight_phrase": "السجود بعد السلام دائمًا",
+                    "annotation": "حكم فاصل!",
+                    "caption": "وثيقة فقهية محرّرة",
+                    "stat_value": "سجدتان",
+                    "stat_label": "بعد السلام",
+                    "bullets": ["تذكر أثناء الزيادة", "تذكر في التشهد", "تذكر بعد التسليم"],
+                    "icon": "mosque",
+                    "image_prompt": "Vintage archival courtyard mosque in Cairo, warm sepia",
+                    "narration": "السجود للزيادة يكون بعد السلام دائمًا",
+                    "duration": 8.0,
+                }
+            ],
+        }
+        for style_id in msa.MOTION_STYLES.keys():
+            script = mss.validate_styles_script(raw_script, motion_style=style_id)
+            with tempfile.TemporaryDirectory() as td:
+                proj = Path(td) / style_id
+                aspect = "9:16" if style_id in ("collage_cutout", "kinetic_typography") else "16:9"
+                info = mss.build_styles_motion_project(
+                    script, proj, motion_style=style_id, aspect=aspect, asset_mode="vector_svg", with_sfx=True
+                )
+                self.assertEqual(info["engine"], "motion_styles_studio")
+                self.assertTrue(info["has_sfx"])
+                self.assertTrue((proj / "sfx.wav").is_file())
+                html = (proj / "preview.html").read_text(encoding="utf-8")
+                # ضمان الاستقلال التام عن القالب القديم (بلا hud-top ولا sub-bar ولا pillar-st-card)
+                self.assertNotIn("hud-top", html)
+                self.assertNotIn("sub-bar", html)
+                self.assertNotIn("pillar-st-card", html)
+                self.assertIn(f'data-motion-style="{style_id}"', html)
+                if style_id == "collage_cutout":
+                    self.assertTrue((proj / "kraft_bg.jpg").is_file())
+                    self.assertIn("cl-photo-frame", html)
+                    self.assertIn("cl-paper-clipping", html)
+                    self.assertIn("cl-stamp-wrap", html)
+                    self.assertIn("red-circle-svg", html)
+                    self.assertIn("Aref Ruqaa", html)
+                elif style_id == "ui_saas":
+                    self.assertIn("ui-window", html)
+                    self.assertIn("ui-cursor", html)
+                elif style_id == "whiteboard":
+                    self.assertIn("wb-sketch-box", html)
+                    self.assertIn("wb-hl-bar", html)
+                elif style_id == "kinetic_typography":
+                    self.assertIn("kt-word", html)
+
+        # اختبار استخراج مهام الصور والقصاصات للنمط المستقل
+        collage_script = mss.validate_styles_script(raw_script, motion_style="collage_cutout")
+        jobs = mss.collect_style_image_jobs(collage_script, motion_style="collage_cutout", asset_mode="ai_cutout", aspect="16:9")
+        self.assertTrue(any(j["key"] == "scene_photo_0" and not j["cutout"] for j in jobs))
+        self.assertTrue(any(j["key"] == "scene_cutout_0" and j["cutout"] and j["sticker_border"] for j in jobs))
 
 
 if __name__ == "__main__":

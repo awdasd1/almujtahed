@@ -2617,7 +2617,7 @@ function renderSessionMessages(sessionId, options) {
     const motionGraphicsHtml = (!isUser && msg.motion_graphics && msg.motion_graphics.html_url) ? `
       <div class="chat-audio-summary chat-motion-graphics" style="border:1.5px solid rgba(212,175,55,0.52);border-radius:14px;padding:12px;margin-top:12px;background:rgba(6,36,30,0.06);">
         <div class="chat-audio-summary-head" style="margin-bottom:8px;flex-wrap:wrap;gap:6px;">
-          <span>${msg.motion_graphics.engine === 'hyperframes_studio' ? '✨ استوديو الموشن' : '🎬 موشن جرافيك'}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
+          <span>${(msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '✨ استوديو الموشن' : '🎬 موشن جرافيك'}${msg.motion_graphics.motion_style_ar ? ` · ${escapeHtml(msg.motion_graphics.motion_style_ar)}` : ''}${msg.motion_graphics.title ? ` — ${escapeHtml(msg.motion_graphics.title)}` : ''}</span>
           <span class="chat-audio-voice">${msg.motion_graphics.aspect === '9:16' ? '📱 طولي 9:16' : '📺 عرضي 16:9'} · ${msg.motion_graphics.scenes_count || 0} مشاهد · ${Math.round(msg.motion_graphics.total_duration || 0)} ث${msg.motion_graphics.asset_mode && _mgAssetLabels[msg.motion_graphics.asset_mode] ? ` · ${_mgAssetLabels[msg.motion_graphics.asset_mode]}` : ''}${msg.motion_graphics.ai_images_count ? ` (${msg.motion_graphics.ai_images_count} صور)` : ''}${(msg.motion_graphics.sfx_files_used && msg.motion_graphics.sfx_files_used.length) ? ` · 🔊 ${msg.motion_graphics.sfx_files_used.length} مؤثرات من المجلد` : ''}${msg.motion_graphics.audio_url ? ' · تعليق عربي' : ''}</span>
         </div>
         <div style="border-radius:6px;overflow:hidden;border:1px solid var(--border-subtle);background:#020a08;">
@@ -2626,7 +2626,7 @@ function renderSessionMessages(sessionId, options) {
         <div class="chat-audio-summary-actions" style="margin-top:10px;display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" target="_blank" rel="noopener" title="فتح الموشن جرافيك بملء الشاشة">🔍 ملء الشاشة</a>
           <a class="btn-msg-export" href="${escapeHtml(msg.motion_graphics.html_url)}" download="موشن-جرافيك-المغني.html" title="حفظ العرض التفاعلي HTML">⬇️ حفظ HTML</a>
-          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${msg.motion_graphics.engine === 'hyperframes_studio' ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
+          <button type="button" class="btn-msg-export" onclick="exportMotionGraphicsVideo(${idx}, this)" title="تصدير الموشن جرافيك إلى فيديو MP4 جاهز للنشر">${(msg.motion_graphics.engine === 'motion_styles_studio' || msg.motion_graphics.engine === 'hyperframes_studio') ? '🎥 تصدير MP4 (1080p GPU)' : '🎥 تصدير فيديو MP4'}</button>
           ${msg.motion_graphics.video_url ? `<a class="btn-msg-export" style="background:rgba(16,185,129,0.16);border-color:#10b981;color:#065f46;font-weight:700;" href="${escapeHtml(msg.motion_graphics.video_url)}" download="موشن-جرافيك-المغني.mp4">✅ تحميل MP4 الجاهز</a>` : ''}
         </div>
       </div>
@@ -16295,8 +16295,9 @@ async function openMotionGraphicsModal(idx, btn) {
           </label>
           <label style="display:flex;flex-direction:column;gap:5px;">
             <strong>محرك الإخراج:</strong>
-            <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1px solid var(--border-subtle,#cbd5e1);background:var(--bg-surface,#f8fafc);color:inherit;">
-              <option value="hyperframes_studio">✨ استوديو 1080p (HyperFrames+GSAP)</option>
+            <select id="mgEngineSel" style="padding:8px 10px;border-radius:8px;border:1.5px solid #0f766e;background:var(--bg-surface,#f8fafc);color:inherit;font-weight:700;">
+              <option value="motion_styles_studio">✨ استوديو الأنماط المستقل (10 أنماط حقيقية · 1080p)</option>
+              <option value="hyperframes_studio">📊 القالب الإنفوجرافي الكلاسيكي (النظام القديم)</option>
               <option value="instant">⚡ الوضع السريع (720p)</option>
             </select>
           </label>
@@ -16490,7 +16491,7 @@ async function openMotionGraphicsModal(idx, btn) {
   overlay.querySelector('#mgStartBtn').onclick = () => {
     const motionStyle = styleSel.value || 'flat_kinetic_mix';
     const assetMode = assetSel.value || 'auto';
-    const engine = overlay.querySelector('#mgEngineSel').value || 'hyperframes_studio';
+    const engine = overlay.querySelector('#mgEngineSel').value || 'motion_styles_studio';
     const theme = overlay.querySelector('#mgThemeSel').value || 'emerald_gold';
     const withAudio = !!overlay.querySelector('#mgAudioChk').checked;
     const withSfx = !!sfxChk.checked;
@@ -16533,7 +16534,7 @@ async function runGenerateMotionGraphics(idx, btn, opts = {}) {
       body: JSON.stringify({
         text: msg.content,
         title: session.title || '',
-        engine: opts.engine || 'hyperframes_studio',
+        engine: opts.engine || 'motion_styles_studio',
         aspect: opts.aspect || '16:9',
         theme: opts.theme || 'emerald_gold',
         motion_style: opts.motionStyle || 'flat_kinetic_mix',
@@ -16589,7 +16590,7 @@ async function exportMotionGraphicsVideo(idx, btn) {
     const res = await fetch('/api/chat/motion-graphics/video', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ motion_id: mg.motion_id, fps: mg.engine === 'hyperframes_studio' ? 30 : 24 }),
+      body: JSON.stringify({ motion_id: mg.motion_id, fps: (mg.engine === 'hyperframes_studio' || mg.engine === 'motion_styles_studio') ? 30 : 24 }),
     });
     const data = await res.json().catch(() => ({}));
     if (!res.ok || data.status !== 'ok' || !data.video_url) {

@@ -1,0 +1,1543 @@
+#!/usr/bin/env python3
+"""
+استوديو أنماط الموشن جرافيك المستقل (v1.16.21) — 10 محركات إخراج مستقلة تمامًا عن النظام القديم:
+كل نمط يبني مسرحه وهيكله HTML وطبقاته وحركته GSAP ومؤثراته الصوتية من الصفر دون قوالب بطاقات جامدة أو أشرطة HUD قديمة.
+
+الأنماط العشرة:
+  1. collage_cutout       — الكولاج والقصاصات (ورق كرافت مطوي، صور بولارويد بشريط لاصق، قصاصة جريدة ممزقة، طابع بريد، دائرة قلم أحمر تُرسم حيًا، وخط رقعة يدوي)
+  2. whiteboard           — السبورة البيضاء (رسم حي بالقلم clip-path/stroke-dashoffset، تظليل فسفوري، أسهم مرسومة باليد)
+  3. kinetic_typography   — التايبوجرافي الحركي (شاشة كاملة للكلمات الضخمة المتزامنة وتبديل ألوان البوستر دون بطاقات)
+  4. flat_2d              — فلات ديزاين 2D (أشكال هندسية مسطّحة جريئة بلا تدرجات وحركة فيكتور مرنة)
+  5. flat_kinetic_mix     — مزيج فلات + حركي (تقسيم شاشة عصري بين الكتلة الحركية والفيكتور المسطح)
+  6. minimal              — المينيمال الهادئ (فراغ بصري واسع 70% وخطوط شعرية رفيعة وحركة ناعمة)
+  7. animated_infographics— الإنفوجرافيك المتحرك (رسوم بيانية وأشرطة وحلقات نسب مئوية وعدادات أرقام متحركة)
+  8. character_based      — أنيميشن الشخصيات (شخصية مقصوصة PNG أو مرسومة SVG في مقدمة المشهد مع فقاعة حوار ومشهد قصصي)
+  9. motion_3d            — موشن ثلاثي الأبعاد (مسرح إضاءة حجمية ومنظور 3D حقيقي rotateX/Y/Z وألواح زجاجية وصور 3D)
+ 10. ui_saas              — واجهات وتطبيقات (نوافذ تطبيقات macOS/SaaS + مؤشر فأرة حقيقي يتحرك وينقر على الأزرار + إشعارات منبثقة)
+"""
+
+from __future__ import annotations
+
+import html as _html
+import json
+import math
+import os
+import random
+import re
+import shutil
+from pathlib import Path
+from typing import Any, Dict, List, Optional, Tuple
+
+import hyperframes_studio as hfs
+import motion_graphics_engine as mge
+import motion_sfx_assets as msa
+
+
+def _esc(val: Any) -> str:
+    return _html.escape(str(val or ""), quote=True)
+
+
+# =============================================================================
+# 1) موجه الإخراج الذكي المستقل لكل نمط (خارج قيود القالب القديم بالكامل)
+# =============================================================================
+def build_planner_prompt(motion_style: str, aspect: str = "16:9", asset_mode: str = "auto") -> str:
+    st = msa.resolve_motion_style(motion_style)
+    sid = st["id"]
+    is_v = str(aspect or "16:9").strip() == "9:16"
+    aspect_note = "طولي عمودي 9:16 (ريلز/شورتس)" if is_v else "عرضي أفقي 16:9 (يوتيوب/شاشة عريضة)"
+
+    style_rules = {
+        "collage_cutout": (
+            "أنت مخرج أفلام كولاج وقصاصات وثائقية (Collage & Cutout Documentary). "
+            "كل مشهد يُبنى على طاولة ورق كرافت: صورة فوتوغرافية تاريخية/تعبيرية مثبتة بشريط لاصق + قصاصة جريدة ورقية ممزقة الحواف بعنوان صحفي وتاريخ أو وسم + طابع بريد + دائرة حبر أحمر تُرسم حول العبارة المفتاحية + تعليق يدوي قصير بجانبها. "
+            "اجعل `kicker` يشبه ترويسة جريدة أو وثيقة (مثل: «الجريدة العلمية» أو «وثيقة أرشيفية» أو «القاعدة الذهبية»)، "
+            "و`highlight_phrase` جملة قصيرة محورية جدًا (2 إلى 5 كلمات) ستُحاط بدائرة قلم أحمر حيّة، "
+            "و`annotation` ملاحظة يدوية خاطفة (2 إلى 3 كلمات مثل: «نقطة فاصلة!» أو «انتبه للدليل!»)، "
+            "و`caption` تعليقًا قصيرًا تحت الصورة (3 إلى 5 كلمات)، "
+            "و`image_prompt` وصفًا بالإنجليزية لصورة فوتوغرافية قديمة/وثائقية سينمائية بدرجات سيبيا أو أرشيفية بلا أي نص."
+        ),
+        "whiteboard": (
+            "أنت مخرج شروحات سبورة بيضاء (Whiteboard Sketch Explainer). "
+            "اجعل كل مشهد فكرة واضحة تُرسم بالقلم الأسود على سبورة بيضاء مع عبارة محورية تُظلّل بالهايلايتر الأصفر وملاحظة جانبية قصيرة وخطوات أو نقاط شديدة الإيجاز."
+        ),
+        "kinetic_typography": (
+            "أنت مخرج تايبوجرافي حركي (Kinetic Typography). "
+            "النص نفسه هو الصورة؛ اجعل `headline` قصيرًا جدًا وصادمًا (2 إلى 4 كلمات كحد أقصى)، "
+            "و`highlight_phrase` كلمة أو كلمتين مفصليتين، و`bullets` عبارات خاطفة (2 إلى 4 كلمات لكل عبارة) ليُعرض كل سطر بملء الشاشة بإيقاع سريع."
+        ),
+        "ui_saas": (
+            "أنت مخرج فيديو تعريفي بتقنية واجهات التطبيقات (UI / SaaS Product Showcase). "
+            "صُغ كل مشهد وكأنه شاشة تطبيق تفاعلي: عنوان نافذة، زر إجرائي قصير في `annotation` سيضغطه مؤشر الفأرة الحي، وإشعار/نتيجة في `highlight_phrase`، وقيم رقمية في `stat_value` و`stat_label`."
+        ),
+        "animated_infographics": (
+            "أنت مخرج إنفوجرافيك بيانات متحرك (Animated Data Story). "
+            "أعطِ لكل مشهد رقمًا أو نسبة أو تاريخًا مميزًا في `stat_value` (مثل: 3 شروط، 100%، 85%، ٢٥٦ هـ) ووصفه في `stat_label` مع نقاط مقارنة واضحة في `bullets`."
+        ),
+        "character_based": (
+            "أنت مخرج قصة تعليمية بالشخصيات (Character-Based Animation). "
+            "اجعل `headline` جملة حوارية أو محطة قصصية، و`highlight_phrase` العبرة المركزية، و`image_prompt` وصفًا بالإنجليزية لشخصية تعليمية محتشمة مرسومة بأسلوب 2D Editorial معزولة تمامًا على خلفية بيضاء صافية بلا أي نص."
+        ),
+        "motion_3d": (
+            "أنت مخرج موشن ثلاثي الأبعاد سينمائي (3D Motion Graphics). "
+            "اجعل العناوين فخمة مركّزة و`image_prompt` وصفًا بالإنجليزية لمجسم 3D احترافي مضاء سينمائيًا بأسلوب Blender/Octane Render بلا أي نص."
+        ),
+        "minimal": (
+            "أنت مخرج مينيمال فني رفيع (Swiss / Apple Minimal Motion). "
+            "فكرة واحدة صافية في كل مشهد، كلمات قليلة جدًا متزنة بلا حشو."
+        ),
+        "flat_2d": (
+            "أنت مخرج فلات ديزاين ثنائي الأبعاد (Flat 2D Vector Motion). "
+            "مشاهد مرحة واضحة بأفكار متسلسلة وجمل قصيرة حيوية وأيقونات معبّرة."
+        ),
+        "flat_kinetic_mix": (
+            "أنت مخرج موشن عصري يجمع بين الفلات 2D والتايبوجرافي الحركي (أسلوب ورشة الموشن الاحترافي). "
+            "عناوين جريئة مختصرة جدًا + نقاط بصرية واضحة وإيقاع بصري سريع ومشوّق."
+        ),
+    }
+
+    return f"""{style_rules.get(sid, style_rules["flat_kinetic_mix"])}
+
+المهمة: حوّل النص العلمي/المعرفي المُعطى إلى سيناريو موشن جرافيك سينمائي عربي مترابط من 5 إلى 6 مشاهد متتابعة لمقاس {aspect_note}.
+أخرج **كائن JSON فقط** بدون أي نص خارجه أو علامات markdown، بهذه البنية الدقيقة:
+{{
+  "title": "عنوان رئيسي جذاب (3 إلى 6 كلمات)",
+  "discipline": "المجال العلمي (كلمتان)",
+  "scenes": [
+    {{
+      "kicker": "وسم أو ترويسة قصيرة (2-4 كلمات، مثل: الجريدة العلمية / المشهد الأول)",
+      "headline": "عنوان المشهد البارز (3 إلى 6 كلمات فقط — يُمنع الإطالة)",
+      "highlight_phrase": "العبارة المفتاحية التي ستُحاط بدائرة أو تُبرز بقوة (2 إلى 5 كلمات)",
+      "annotation": "ملاحظة هامشية خاطفة أو نص زر/ختم (2 إلى 3 كلمات، مثل: نقطة مفصلية!)",
+      "caption": "تعليق قصير للصورة أو الشكل البصري (3 إلى 6 كلمات)",
+      "stat_value": "قيمة رقمية أو تاريخية أو ختم قصير (مثل: 90% أو القاعدة ١ أو ٢٥٦ هـ)",
+      "stat_label": "تسمية القيمة (2-3 كلمات)",
+      "bullets": ["نقطة موجزة أولى (حتى 7 كلمات)", "نقطة موجزة ثانية (حتى 7 كلمات)", "نقطة موجزة ثالثة (حتى 7 كلمات)"],
+      "icon": "book|scale|compass|star|lightbulb|shield|clock|scroll|mosque|check",
+      "image_prompt": "Vivid English art prompt tailored to the scene and {st['name_en']} style, strictly NO text, NO letters, NO Arabic writing, NO watermarks",
+      "narration": "التعليق الصوتي العربي الفصيح السلس لهذا المشهد (جملتان واضحتان من 18 إلى 32 كلمة تشرح المشهد بروح شيّقة)",
+      "duration": 9.0
+    }}
+  ]
+}}
+
+قواعد ذهبية إلزامية:
+1. لا تضع فقرات طويلة على الشاشة أبدًا؛ الشاشة للبصر والحركة، والشرح المفصّل يكون في حقل `narration`.
+2. التزم بدقة المعلومات الواردة في النص دون اختلاق مصادر أو أحكام.
+3. نوّع `image_prompt` و`stat_value` و`highlight_phrase` في كل مشهد حتى لا تتكرر المشاهد بصريًا.
+4. يجب أن يكون عدد المشاهد بين 5 و6 مشاهد متكاملة (افتتاح ← تفصيل/أدلة/أمثلة ← خلاصة حافظة).
+"""
+
+
+def validate_styles_script(raw: Dict[str, Any], fallback_title: str = "موشن جرافيك", motion_style: str = "flat_kinetic_mix") -> Dict[str, Any]:
+    title = str(raw.get("title") or fallback_title or "موشن جرافيك").strip()[:90]
+    discipline = str(raw.get("discipline") or "عرض معرفي").strip()[:45]
+    raw_scenes = raw.get("scenes") if isinstance(raw.get("scenes"), list) else []
+    scenes: List[Dict[str, Any]] = []
+    cursor = 0.0
+
+    for i, sc in enumerate(raw_scenes[:8]):
+        if not isinstance(sc, dict):
+            continue
+        headline = str(sc.get("headline") or sc.get("heading") or f"المحور {i + 1}").strip()[:80]
+        kicker = str(sc.get("kicker") or sc.get("badge") or f"المشهد {i + 1}").strip()[:48]
+        highlight = str(sc.get("highlight_phrase") or sc.get("subtitle") or headline).strip()[:64]
+        annotation = str(sc.get("annotation") or sc.get("tag") or "نقطة مهمة!").strip()[:36]
+        caption = str(sc.get("caption") or headline).strip()[:64]
+        stat_value = str(sc.get("stat_value") or f"0{i + 1}").strip()[:22]
+        stat_label = str(sc.get("stat_label") or kicker).strip()[:32]
+        narration = str(sc.get("narration") or f"{headline}. {highlight}.").strip()
+        raw_bullets = sc.get("bullets")
+        bullets: List[str] = []
+        if isinstance(raw_bullets, list):
+            for b in raw_bullets[:4]:
+                if isinstance(b, dict):
+                    bt = f"{b.get('title') or ''} {b.get('desc') or ''}".strip()
+                else:
+                    bt = str(b or "").strip()
+                if bt:
+                    bullets.append(bt[:95])
+        if not bullets:
+            bullets = [highlight, caption]
+        img_p = str(sc.get("image_prompt") or sc.get("hero_image_prompt") or sc.get("visual_prompt") or "").strip()[:500]
+        icon = str(sc.get("icon") or "star").strip().lower()
+        try:
+            dur = max(5.5, min(22.0, float(sc.get("duration") or 8.5)))
+        except Exception:
+            dur = 8.5
+        start_sec = round(cursor, 2)
+        cursor += dur
+        scenes.append({
+            "index": i,
+            "kicker": kicker,
+            "headline": headline,
+            "heading": headline,  # توافق مع مسارات المعاينة والصوت
+            "highlight_phrase": highlight,
+            "annotation": annotation,
+            "caption": caption,
+            "stat_value": stat_value,
+            "stat_label": stat_label,
+            "bullets": bullets,
+            "icon": icon,
+            "image_prompt": img_p,
+            "narration": narration,
+            "duration": round(dur, 2),
+            "start_sec": start_sec,
+            "end_sec": round(cursor, 2),
+        })
+
+    if not scenes:
+        scenes = [{
+            "index": 0,
+            "kicker": "الجريدة العلمية",
+            "headline": title,
+            "heading": title,
+            "highlight_phrase": title,
+            "annotation": "خلاصة مركزة!",
+            "caption": title,
+            "stat_value": "01",
+            "stat_label": discipline,
+            "bullets": [title],
+            "icon": "book",
+            "image_prompt": "Editorial archival illustration of Islamic heritage books and architecture, warm light, no text",
+            "narration": title,
+            "duration": 8.0,
+            "start_sec": 0.0,
+            "end_sec": 8.0,
+        }]
+        cursor = 8.0
+
+    return {
+        "title": title,
+        "discipline": discipline,
+        "motion_style": msa.resolve_motion_style(motion_style)["id"],
+        "total_duration": round(cursor, 2),
+        "scenes": scenes,
+    }
+
+
+# =============================================================================
+# 2) استخراج مهام الصور والقصاصات حسب النمط ونوع الأصول
+# =============================================================================
+def collect_style_image_jobs(
+    script: Dict[str, Any],
+    motion_style: str = "collage_cutout",
+    asset_mode: str = "auto",
+    aspect: str = "16:9",
+) -> List[Dict[str, Any]]:
+    resolved_mode = msa.resolve_asset_mode(asset_mode, motion_style)
+    if resolved_mode in ("vector_svg", "icons_cards"):
+        return []
+
+    st_info = msa.resolve_motion_style(motion_style)
+    sid = st_info["id"]
+    style_art = st_info.get("image_style_prompt") or "Editorial illustration"
+    is_v = str(aspect or "16:9").strip() == "9:16"
+    photo_size = "1024x1024" if sid == "collage_cutout" else ("1024x1536" if is_v else "1536x1024")
+    no_text = "Strictly NO text, NO letters, NO Arabic writing, NO numbers, NO watermarks, NO labels."
+    cutout_suffix = (
+        "Single isolated centered subject with generous white margin on a 100% pure uniform solid #FFFFFF white background, "
+        "crisp clean silhouette edges, no background scenery, ready for alpha PNG cutout. " + no_text
+    )
+
+    jobs: List[Dict[str, Any]] = []
+    scenes = script.get("scenes") or []
+
+    for idx, sc in enumerate(scenes[:6]):
+        base_prompt = str(sc.get("image_prompt") or f"Editorial symbolic visual representing {sc.get('headline') or script.get('title')}").strip()
+        if sid == "collage_cutout":
+            # الكولاج الاحترافي يحتاج صورًا فوتوغرافية أرشيفية لإطار البولارويد + قصاصات مقصوصة PNG!
+            if resolved_mode == "ai_cutout":
+                # المشاهد الزوجية: صورة بولارويد أرشيفية + المشاهد الفردية (أو كل مشهدين): قصاصة مقصوصة بإطار ورقي أبيض!
+                jobs.append({
+                    "key": f"scene_photo_{idx}",
+                    "filename": f"scene_photo_{idx}.png",
+                    "size": "1024x1024",
+                    "cutout": False,
+                    "sticker_border": False,
+                    "prompt": f"{base_prompt}. Authentic vintage archival editorial sepia/warm film photograph with natural soft lighting, classic documentary feel. {no_text}",
+                })
+                if idx < 3:
+                    jobs.append({
+                        "key": f"scene_cutout_{idx}",
+                        "filename": f"scene_cutout_{idx}.png",
+                        "size": "1024x1024",
+                        "cutout": True,
+                        "sticker_border": True,
+                        "prompt": f"Iconic isolated symbolic prop or historical object for: {base_prompt}. Vintage editorial collage art. {cutout_suffix}",
+                    })
+            else:
+                jobs.append({
+                    "key": f"scene_photo_{idx}",
+                    "filename": f"scene_photo_{idx}.png",
+                    "size": "1024x1024",
+                    "cutout": False,
+                    "sticker_border": False,
+                    "prompt": f"{base_prompt}. Authentic vintage archival editorial photograph, warm sepia tone, rich historical detail. {no_text}",
+                })
+        elif resolved_mode == "ai_cutout":
+            jobs.append({
+                "key": f"scene_cutout_{idx}",
+                "filename": f"scene_cutout_{idx}.png",
+                "size": "1024x1024",
+                "cutout": True,
+                "sticker_border": (sid == "collage_cutout"),
+                "prompt": f"{base_prompt}. Art style: {style_art}. {cutout_suffix}",
+            })
+        else:  # ai_realistic
+            jobs.append({
+                "key": f"scene_photo_{idx}",
+                "filename": f"scene_photo_{idx}.png",
+                "size": photo_size,
+                "cutout": False,
+                "sticker_border": False,
+                "prompt": f"{base_prompt}. Art style: {style_art}. High-craft cinematic visual. {no_text}",
+            })
+
+    return jobs[:8]
+
+
+# =============================================================================
+# 3) توليد خامة ورق الكرافت المطوي الواقعية (مثل الفيديو المرجعي تمامًا!)
+# =============================================================================
+def generate_kraft_paper_texture(out_path: Path, width: int = 1280, height: int = 720) -> bool:
+    """توليد نسيج ورق كرافت طبيعي مطوي (ألياف عضوية + طيّة قطرية ناعمة + إضاءة دافئة) عبر Pillow."""
+    try:
+        from PIL import Image, ImageDraw, ImageFilter
+
+        w = max(320, min(1440, int(width)))
+        h = max(320, min(1440, int(height)))
+        rng = random.Random(42)
+
+        # بناء طبقة حبيبات ورقية طبيعية بسرعة عالية على دقة متوسطة ثم تكبير ناعم
+        bw, bh = w // 2, h // 2
+        base = Image.new("RGB", (bw, bh), (213, 189, 148))
+        px = base.load()
+        for y in range(bh):
+            # إضاءة خفيفة غير منتظمة تشبه الورق الحقيقي
+            fy = y / float(max(1, bh - 1))
+            for x in range(bw):
+                fx = x / float(max(1, bw - 1))
+                # موجة طيّة قطرية واقعية مثل frame_01 في الفيديو المرجعي
+                crease_y = 0.56 - 0.24 * fx + 0.015 * math.sin(fx * 9.0)
+                dist = fy - crease_y
+                crease_shade = 0.0
+                if -0.055 < dist < 0.0:
+                    crease_shade = -18.0 * (1.0 - abs(dist) / 0.055) ** 1.6
+                elif 0.0 <= dist < 0.065:
+                    crease_shade = +14.0 * (1.0 - dist / 0.065) ** 1.6
+                # تدرج إضاءة طبيعي دافئ من اليمين السفلي لليسار العلوي
+                warm = (fx - 0.5) * 18.0 + (fy - 0.5) * 14.0
+                # إظلام حواف ناعم جدًا (vignette)
+                vx = (fx - 0.5) * 2.0
+                vy = (fy - 0.5) * 2.0
+                vig = -16.0 * min(1.0, (vx * vx + vy * vy) * 0.45)
+                grain = rng.randint(-7, 7)
+                delta = crease_shade + warm + vig + grain
+                r = max(0, min(255, int(214 + delta)))
+                g = max(0, min(255, int(190 + delta * 0.94)))
+                b = max(0, min(255, int(149 + delta * 0.85)))
+                px[x, y] = (r, g, b)
+
+        im = base.resize((w, h), Image.Resampling.BICUBIC)
+        draw = ImageDraw.Draw(im)
+        # ألياف ونقاط ورق كرافت طبيعية دقيقة وناعمة (مطابقة لورق الكرافت الأرشيفي)
+        for _ in range(int(w * h * 0.0011)):
+            sx = rng.randint(0, w - 1)
+            sy = rng.randint(0, h - 1)
+            if rng.random() < 0.72:
+                col = (rng.randint(148, 174), rng.randint(125, 150), rng.randint(92, 118))
+            else:
+                col = (rng.randint(224, 240), rng.randint(208, 226), rng.randint(178, 198))
+            rad = 1 if rng.random() < 0.88 else 2
+            draw.ellipse((sx, sy, sx + rad, sy + rad), fill=col)
+        # ألياف خطية شديدة الدقة
+        for _ in range(180):
+            x0 = rng.randint(0, w - 1)
+            y0 = rng.randint(0, h - 1)
+            ang = rng.uniform(0, math.pi * 2)
+            ln = rng.randint(4, 16)
+            x1 = int(x0 + math.cos(ang) * ln)
+            y1 = int(y0 + math.sin(ang) * ln)
+            draw.line((x0, y0, x1, y1), fill=(176, 150, 112), width=1)
+
+        im = im.filter(ImageFilter.GaussianBlur(radius=0.35))
+        im.save(str(out_path), format="JPEG", quality=88)
+        return True
+    except Exception:
+        return False
+
+
+# =============================================================================
+# 4) أشكال SVG فنية احتياطية عندما لا تُولّد صور AI (لكي يظل المشهد غنيًا بصريًا!)
+# =============================================================================
+def _vintage_archival_svg(seed: int = 0) -> str:
+    """رسم أرشيفي سيبيا كلاسيكي (قبة وأقواس ومخطوطات) يظهر داخل إطار البولارويد عند غياب صورة AI."""
+    palettes = [
+        ("#e8dcc4", "#8c7250", "#4b3822", "#c8b08a"),
+        ("#e6dac0", "#7c6848", "#3d2e1b", "#bca37d"),
+        ("#ece1cb", "#917756", "#463420", "#cfb892"),
+    ]
+    sky, mid, dark, sand = palettes[seed % len(palettes)]
+    return f"""<svg viewBox="0 0 640 440" xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="xMidYMid slice">
+      <defs>
+        <linearGradient id="sepSky{seed}" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="{sky}"/>
+          <stop offset="100%" stop-color="{sand}"/>
+        </linearGradient>
+      </defs>
+      <rect width="640" height="440" fill="url(#sepSky{seed})"/>
+      <circle cx="490" cy="105" r="46" fill="#fff8e8" opacity="0.58"/>
+      <path d="M0 320 Q160 295 320 315 T640 300 L640 440 L0 440 Z" fill="{mid}" opacity="0.45"/>
+      <g fill="{dark}" opacity="0.82">
+        <rect x="65" y="170" width="165" height="175" rx="3"/>
+        <path d="M148 112 Q212 135 218 172 L78 172 Q84 135 148 112 Z"/>
+        <rect x="255" y="130" width="175" height="215" rx="3"/>
+        <path d="M342 74 Q412 104 420 132 L264 132 Q272 104 342 74 Z"/>
+        <rect x="460" y="190" width="120" height="155" rx="3"/>
+        <rect x="488" y="88" width="22" height="106"/>
+        <polygon points="499,56 485,90 513,90"/>
+      </g>
+      <g fill="{sky}" opacity="0.65">
+        <path d="M100 345 L100 245 Q122 215 144 245 L144 345 Z"/>
+        <path d="M162 345 L162 245 Q184 215 206 245 L206 345 Z"/>
+        <path d="M292 345 L292 225 Q342 182 392 225 L392 345 Z"/>
+        <rect x="288" y="160" width="26" height="34" rx="13"/>
+        <rect x="330" y="160" width="26" height="34" rx="13"/>
+        <rect x="372" y="160" width="26" height="34" rx="13"/>
+      </g>
+      <rect y="340" width="640" height="100" fill="{dark}" opacity="0.30"/>
+      <line x1="0" y1="342" x2="640" y2="342" stroke="{dark}" stroke-width="2" opacity="0.4"/>
+    </svg>"""
+
+
+def _postage_stamp_svg(label_top: str, label_bottom: str, variant: int = 0) -> str:
+    """طابع بريد مسنّن الحواف مع ختم بريد متموّج (مطابق لطابع الفيديو المرجعي)."""
+    colors = [
+        ("#1d6f5f", "#c9a55c", "#0f3d34"),
+        ("#8b2f2f", "#d4b06a", "#4a1717"),
+        ("#224f78", "#cfa85b", "#132d45"),
+    ]
+    c_top, c_bot, c_ink = colors[variant % len(colors)]
+    return f"""<svg class="stamp-svg" viewBox="0 0 210 250" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <mask id="stampPerf{variant}">
+          <rect width="210" height="250" fill="white"/>
+          {"".join(f'<circle cx="{x}" cy="0" r="6.5" fill="black"/><circle cx="{x}" cy="250" r="6.5" fill="black"/>' for x in range(10, 205, 19))}
+          {"".join(f'<circle cx="0" cy="{y}" r="6.5" fill="black"/><circle cx="210" cy="{y}" r="6.5" fill="black"/>' for y in range(14, 244, 19))}
+        </mask>
+      </defs>
+      <g mask="url(#stampPerf{variant})">
+        <rect width="210" height="250" fill="#faf5e8"/>
+        <rect x="16" y="16" width="178" height="148" fill="{c_top}"/>
+        <rect x="16" y="164" width="178" height="70" fill="{c_bot}"/>
+        <circle cx="152" cy="54" r="14" fill="#f7dc88"/>
+        <polygon points="44,164 98,92 152,164" fill="#edd392"/>
+        <polygon points="108,164 148,112 186,164" fill="#d9b66b"/>
+        <text x="105" y="48" text-anchor="middle" fill="#faf5e8" font-family="Cairo, sans-serif" font-size="22" font-weight="800">{_esc(label_top[:14])}</text>
+        <text x="105" y="210" text-anchor="middle" fill="#231a10" font-family="Cairo, sans-serif" font-size="22" font-weight="900">{_esc(label_bottom[:14])}</text>
+      </g>
+      <g stroke="{c_ink}" stroke-width="2.6" fill="none" opacity="0.65">
+        <circle cx="96" cy="116" r="42"/>
+        <path d="M132 96 Q155 86 176 96 T210 96"/>
+        <path d="M135 110 Q158 100 179 110 T210 110"/>
+        <path d="M132 124 Q155 114 176 124 T210 124"/>
+      </g>
+    </svg>"""
+
+
+def _red_marker_circle_svg(cid: str) -> str:
+    """دائرة قلم حبر أحمر مرسومة باليد تُرسم حيًا عبر stroke-dashoffset حول العبارة المفتاحية."""
+    return f"""<svg class="red-circle-svg" viewBox="0 0 380 110" preserveAspectRatio="none" xmlns="http://www.w3.org/2000/svg">
+      <path id="{cid}_rc" d="M352 46 C348 16, 260 10, 178 13 C82 16, 16 28, 16 58 C16 88, 92 98, 194 96 C296 94, 366 78, 364 46 C362 24, 310 16, 255 16"
+            fill="none" stroke="#b91c1c" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"
+            stroke-dasharray="980" stroke-dashoffset="980"/>
+    </svg>"""
+
+
+def _character_illustrator_svg(seed: int = 0) -> str:
+    """شخصية توضيحية مرسومة بأسلوب Editorial 2D تظهر عند غياب صورة شخصية AI."""
+    robes = [("#0f766e", "#f59e0b"), ("#1d4ed8", "#fbbf24"), ("#9a3412", "#facc15")]
+    c1, c2 = robes[seed % len(robes)]
+    return f"""<svg viewBox="0 0 320 380" xmlns="http://www.w3.org/2000/svg">
+      <ellipse cx="160" cy="356" rx="108" ry="18" fill="rgba(15,23,42,0.14)"/>
+      <path d="M74 345 C74 240, 108 198, 160 198 C212 198, 246 240, 246 345 Z" fill="{c1}"/>
+      <path d="M132 204 L160 256 L188 204 Z" fill="#fef3c7"/>
+      <circle cx="160" cy="128" r="56" fill="#f1c79c"/>
+      <path d="M104 112 C108 66, 212 66, 216 112 C196 96, 124 96, 104 112 Z" fill="#fafaf9" stroke="{c2}" stroke-width="5"/>
+      <circle cx="140" cy="128" r="5.5" fill="#1e293b"/>
+      <circle cx="180" cy="128" r="5.5" fill="#1e293b"/>
+      <path d="M144 152 Q160 166 176 152" fill="none" stroke="#1e293b" stroke-width="4.5" stroke-linecap="round"/>
+      <rect x="208" y="232" width="76" height="58" rx="10" fill="{c2}" stroke="#1e293b" stroke-width="4" transform="rotate(-10 246 261)"/>
+      <line x1="224" y1="250" x2="268" y2="244" stroke="#1e293b" stroke-width="3.5" stroke-linecap="round"/>
+      <line x1="226" y1="264" x2="262" y2="260" stroke="#1e293b" stroke-width="3.5" stroke-linecap="round"/>
+    </svg>"""
+
+
+# =============================================================================
+# 5) المحركات العشرة المستقلة بالكامل (HTML + CSS + GSAP + SFX Cues)
+# =============================================================================
+def _render_collage_cutout(
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets: Dict[str, str],
+    has_kraft: bool,
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """النمط 1: الكولاج والقصاصات الاحترافي — مطابق لبنية وجودة الفيديو المرجعي تمامًا."""
+    bg_rule = 'background: url("./kraft_bg.jpg") center/cover no-repeat;' if has_kraft else (
+        'background: radial-gradient(120% 100% at 50% 30%, #dfd0b1 0%, #c7b086 100%);'
+    )
+    css = f"""
+  #root {{
+    {bg_rule}
+    font-family: "Cairo", "Amiri", sans-serif;
+    color: #211912;
+  }}
+  .cl-scene {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+  }}
+  .cl-photo-frame {{
+    position: absolute;
+    background: #fcfaf4;
+    padding: {"16px 16px 26px" if is_v else "20px 20px 28px"};
+    box-shadow: 0 26px 56px rgba(34, 21, 9, 0.34), 0 4px 12px rgba(34, 21, 9, 0.18);
+    transform-origin: center center;
+  }}
+  .cl-photo-inner {{
+    width: 100%; height: 100%; overflow: hidden; background: #dfd3ba; position: relative;
+  }}
+  .cl-photo-inner img, .cl-photo-inner svg {{
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    filter: sepia(0.28) contrast(1.04);
+  }}
+  .cl-tape {{
+    position: absolute; width: 130px; height: 34px;
+    background: rgba(244, 236, 210, 0.72);
+    box-shadow: 0 2px 6px rgba(40, 26, 10, 0.16);
+    backdrop-filter: blur(1px);
+    z-index: 6;
+  }}
+  .cl-tape-tl {{ top: -12px; left: -24px; transform: rotate(-36deg); }}
+  .cl-tape-br {{ bottom: -12px; right: -24px; transform: rotate(-34deg); }}
+  .cl-hand-caption {{
+    position: absolute;
+    font-family: "Aref Ruqaa", "Amiri", serif;
+    font-size: {"42px" if is_v else "46px"};
+    color: #231910;
+    line-height: 1.3;
+    white-space: nowrap;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.35);
+    z-index: 8;
+  }}
+  .cl-paper-clipping {{
+    position: absolute;
+    background: #f5f0e2;
+    padding: {"36px 34px 44px" if is_v else "42px 46px 52px"};
+    filter: drop-shadow(0 24px 36px rgba(34, 21, 9, 0.30));
+    clip-path: polygon(
+      1% 2%, 9% 0%, 18% 2%, 28% 0.5%, 39% 2%, 51% 0.5%, 64% 2%, 75% 0%, 87% 1.8%, 99% 0.5%,
+      99.5% 14%, 98.2% 28%, 99.6% 44%, 98.5% 60%, 99.5% 78%, 98.8% 98%,
+      91% 99.5%, 80% 97.6%, 69% 99.4%, 56% 97.5%, 44% 99.6%, 32% 97.8%, 19% 99.5%, 8% 97.4%, 1% 99%,
+      0.5% 84%, 1.8% 68%, 0.4% 52%, 1.6% 35%, 0.5% 18%
+    );
+    z-index: 12;
+  }}
+  .cl-masthead {{
+    font-family: "Amiri", "Cairo", serif;
+    font-size: {"24px" if is_v else "26px"};
+    font-weight: 700;
+    color: #594b3b;
+    padding-bottom: 10px;
+    border-bottom: 2.5px solid #3c3024;
+    margin-bottom: 18px;
+    display: flex; justify-content: space-between; align-items: center;
+  }}
+  .cl-headline {{
+    font-family: "Cairo", "Amiri", sans-serif;
+    font-size: {"46px" if is_v else "56px"};
+    font-weight: 900;
+    line-height: 1.24;
+    color: #1c150e;
+    margin-bottom: 16px;
+  }}
+  .cl-highlight-wrap {{
+    position: relative;
+    display: inline-block;
+    padding: 12px 28px;
+    margin: 6px 0 22px;
+  }}
+  .cl-highlight-text {{
+    position: relative; z-index: 2;
+    font-family: "Amiri", "Cairo", serif;
+    font-size: {"30px" if is_v else "34px"};
+    font-weight: 700;
+    color: #2e2318;
+  }}
+  .red-circle-svg {{
+    position: absolute; inset: -14px -22px; width: calc(100% + 44px); height: calc(100% + 28px);
+    overflow: visible; pointer-events: none; z-index: 4;
+  }}
+  .cl-news-cols {{
+    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 12px;
+  }}
+  .cl-news-line {{
+    height: 9px; border-radius: 2px; background: #8f8472; margin-bottom: 10px; opacity: 0.72;
+  }}
+  .cl-bullets {{
+    margin-top: 14px; display: flex; flex-direction: column; gap: 10px;
+  }}
+  .cl-bullet {{
+    font-size: {"24px" if is_v else "25px"}; font-weight: 700; color: #362a1d;
+    padding-right: 18px; position: relative; line-height: 1.45;
+  }}
+  .cl-bullet::before {{
+    content: "▪"; position: absolute; right: 0; color: #991b1b;
+  }}
+  .cl-red-note {{
+    position: absolute;
+    font-family: "Aref Ruqaa", "Amiri", serif;
+    font-size: {"40px" if is_v else "48px"};
+    font-weight: 700;
+    color: #b91c1c;
+    line-height: 1.25;
+    z-index: 20;
+    text-shadow: 0 2px 0 rgba(255,255,255,0.28);
+  }}
+  .cl-stamp-wrap {{
+    position: absolute;
+    width: {"190px" if is_v else "230px"};
+    height: {"228px" if is_v else "274px"};
+    filter: drop-shadow(0 16px 24px rgba(34, 21, 9, 0.30));
+    z-index: 16;
+  }}
+  .stamp-svg {{ width: 100%; height: 100%; display: block; }}
+  .cl-sticker-wrap {{
+    position: absolute;
+    width: {"260px" if is_v else "310px"};
+    height: {"260px" if is_v else "310px"};
+    z-index: 18;
+    pointer-events: none;
+  }}
+  .cl-sticker-wrap img {{
+    width: 100%; height: 100%; object-fit: contain;
+    filter: drop-shadow(0 18px 24px rgba(34, 21, 9, 0.32));
+  }}
+"""
+    html_parts: List[str] = []
+    js_parts: List[str] = []
+    cues: List[Tuple[float, str]] = []
+
+    for idx, sc in enumerate(scenes):
+        cid = f"cl{idx}"
+        st = float(sc["start_sec"])
+        dur = float(sc["duration"])
+        is_last = idx == len(scenes) - 1
+        exit_t = round(st + max(0.9, dur - 0.45), 2)
+        flip = (idx % 2 == 1)
+
+        photo_fn = assets.get(f"scene_photo_{idx}")
+        cutout_fn = assets.get(f"scene_cutout_{idx}")
+        photo_inner = f'<img src="./{_esc(photo_fn)}" alt=""/>' if photo_fn else _vintage_archival_svg(idx)
+
+        if is_v:
+            # تخطيط طولي 1080×1920 متوازن تمامًا للريلز والشورتس دون فراغ سفلي
+            photo_pos = "left:62px;top:92px;width:860px;height:620px;transform:rotate(-2.2deg);" if not flip else "right:62px;top:92px;width:860px;height:620px;transform:rotate(2.1deg);"
+            cap_pos = "left:88px;top:738px;transform:rotate(-1.4deg);" if not flip else "right:88px;top:738px;transform:rotate(1.4deg);"
+            clip_pos = "right:52px;top:835px;width:960px;transform:rotate(1.8deg);" if not flip else "left:52px;top:835px;width:960px;transform:rotate(-1.8deg);"
+            stamp_pos = "left:76px;bottom:185px;transform:rotate(-7deg);" if not flip else "right:76px;bottom:185px;transform:rotate(6deg);"
+            note_pos = "right:82px;bottom:250px;transform:rotate(-4deg);" if not flip else "left:82px;bottom:250px;transform:rotate(4deg);"
+            sticker_pos = "right:38px;top:540px;transform:rotate(7deg);" if not flip else "left:38px;top:540px;transform:rotate(-7deg);"
+        else:
+            # تخطيط عرضي 1920×1080 مطابق لتكوين الفيديو المرجعي تمامًا (صورة يسار + قصاصة جريدة يمين + طابع أسفل يمين + ملاحظة حمراء)!
+            if not flip:
+                photo_pos = "left:95px;top:185px;width:1090px;height:710px;transform:rotate(-2.2deg);"
+                cap_pos = "left:155px;top:925px;transform:rotate(-1.4deg);"
+                clip_pos = "right:235px;top:85px;width:725px;transform:rotate(4.2deg);"
+                stamp_pos = "right:78px;bottom:76px;transform:rotate(-6deg);"
+                note_pos = "right:34px;top:375px;transform:rotate(-5deg);"
+                sticker_pos = "left:60px;top:55px;transform:rotate(-8deg);"
+            else:
+                photo_pos = "right:95px;top:185px;width:1090px;height:710px;transform:rotate(2.2deg);"
+                cap_pos = "right:155px;top:925px;transform:rotate(1.4deg);"
+                clip_pos = "left:235px;top:85px;width:725px;transform:rotate(-3.8deg);"
+                stamp_pos = "left:78px;bottom:76px;transform:rotate(6deg);"
+                note_pos = "left:36px;top:375px;transform:rotate(4deg);"
+                sticker_pos = "right:60px;top:55px;transform:rotate(8deg);"
+
+        # أعمدة الجريدة الواقعية + النقاط الموجزة
+        if idx == 0:
+            body_html = """<div class="cl-news-cols">
+              <div><div class="cl-news-line" style="width:94%"></div><div class="cl-news-line" style="width:82%"></div><div class="cl-news-line" style="width:90%"></div><div class="cl-news-line" style="width:70%"></div></div>
+              <div><div class="cl-news-line" style="width:88%"></div><div class="cl-news-line" style="width:96%"></div><div class="cl-news-line" style="width:78%"></div><div class="cl-news-line" style="width:85%"></div></div>
+              <div><div class="cl-news-line" style="width:92%"></div><div class="cl-news-line" style="width:80%"></div><div class="cl-news-line" style="width:95%"></div><div class="cl-news-line" style="width:74%"></div></div>
+            </div>"""
+        else:
+            b_items = "".join(f'<div class="cl-bullet">{_esc(b)}</div>' for b in (sc.get("bullets") or [])[:3])
+            body_html = f'<div class="cl-bullets">{b_items}</div>'
+
+        sticker_html = f'<div class="cl-sticker-wrap" id="{cid}_stk" style="{sticker_pos}"><img src="./{_esc(cutout_fn)}" alt=""/></div>' if cutout_fn else ""
+
+        html_parts.append(f"""
+  <section class="cl-scene" id="{cid}">
+    <div class="cl-photo-frame" id="{cid}_ph" style="{photo_pos}">
+      <div class="cl-tape cl-tape-tl"></div>
+      <div class="cl-tape cl-tape-br"></div>
+      <div class="cl-photo-inner">{photo_inner}</div>
+    </div>
+    <div class="cl-hand-caption" id="{cid}_cap" style="{cap_pos}">{_esc(sc["caption"])}</div>
+    <div class="cl-paper-clipping" id="{cid}_clip" style="{clip_pos}">
+      <div class="cl-masthead"><span>{_esc(sc["kicker"])}</span><span>العدد ٠{idx + 1}</span></div>
+      <div class="cl-headline">{_esc(sc["headline"])}</div>
+      <div class="cl-highlight-wrap">
+        <span class="cl-highlight-text">{_esc(sc["highlight_phrase"])}</span>
+        {_red_marker_circle_svg(cid)}
+      </div>
+      {body_html}
+    </div>
+    <div class="cl-stamp-wrap" id="{cid}_stmp" style="{stamp_pos}">
+      {_postage_stamp_svg(sc["stat_label"], sc["stat_value"], idx)}
+    </div>
+    <div class="cl-red-note" id="{cid}_note" style="{note_pos}">{_esc(sc["annotation"])}</div>
+    {sticker_html}
+  </section>""")
+
+        # خط زمني متسلسل طبقة-بطبقة (تمامًا مثل الفيديو المرجعي!)
+        t_ph = st + 0.25
+        t_cap = st + min(1.35, dur * 0.18)
+        t_clip = st + min(2.35, dur * 0.32)
+        t_stmp = st + min(3.45, dur * 0.48)
+        t_circ = st + min(4.30, dur * 0.60)
+        t_note = st + min(4.95, dur * 0.70)
+
+        js_parts.extend([
+            f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+            f'tl.from("#{cid}_ph", {{ y: -90, scale: 1.09, rotation: {(-9 if not flip else 9)}, opacity: 0, duration: 0.78, ease: "power3.out" }}, {t_ph:.2f});',
+            f'tl.from("#{cid}_cap", {{ clipPath: "inset(0 0 0 100%)", opacity: 0, duration: 0.72, ease: "power2.out" }}, {t_cap:.2f});',
+            f'tl.from("#{cid}_clip", {{ x: {(140 if not flip else -140)}, y: -60, rotation: {(12 if not flip else -12)}, opacity: 0, duration: 0.75, ease: "back.out(1.35)" }}, {t_clip:.2f});',
+            f'tl.from("#{cid}_stmp", {{ scale: 1.85, rotation: {(-24 if not flip else 24)}, opacity: 0, duration: 0.42, ease: "back.out(1.9)" }}, {t_stmp:.2f});',
+            f'tl.to("#{cid}_rc", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.92, ease: "power2.inOut" }}, {t_circ:.2f});',
+            f'tl.from("#{cid}_note", {{ scale: 0.65, y: 18, opacity: 0, duration: 0.45, ease: "back.out(1.8)" }}, {t_note:.2f});',
+        ])
+        if cutout_fn:
+            js_parts.append(f'tl.from("#{cid}_stk", {{ scale: 0.35, rotation: -18, opacity: 0, duration: 0.62, ease: "back.out(2.0)" }}, {t_clip + 0.35:.2f});')
+        if not is_last:
+            js_parts.append(f'tl.to("#{cid}", {{ x: {(-180 if not flip else 180)}, opacity: 0, duration: 0.42, ease: "power2.in" }}, {exit_t:.2f});')
+
+        cues.extend([
+            (t_ph, "paper"),
+            (t_cap, "pen"),
+            (t_clip, "paper"),
+            (t_stmp, "stamp"),
+            (t_circ, "pen"),
+        ])
+
+    return css, "\n".join(html_parts), "\n".join(js_parts), cues
+
+
+def _render_whiteboard(
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets: Dict[str, str],
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """النمط 2: السبورة البيضاء — رسم حي بالقلم الأسود وتظليل فسفوري أصفر وأسهم مرسومة باليد."""
+    css = f"""
+  #root {{
+    background:
+      radial-gradient(#cbd5e1 1.4px, transparent 1.4px) 0 0 / 32px 32px,
+      radial-gradient(110% 100% at 50% 45%, #ffffff 0%, #f1f5f9 100%);
+    font-family: "Cairo", "Aref Ruqaa", sans-serif;
+    color: #0f172a;
+  }}
+  .wb-scene {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none;
+    padding: {"110px 64px" if is_v else "86px 110px"};
+    display: flex; flex-direction: column; justify-content: center; gap: 36px;
+  }}
+  .wb-top-row {{ display: flex; align-items: center; justify-content: space-between; gap: 24px; }}
+  .wb-kicker {{
+    font-family: "Aref Ruqaa", serif; font-size: {"34px" if is_v else "38px"};
+    color: #0f766e; border-bottom: 3px solid #0f766e; padding-bottom: 4px;
+  }}
+  .wb-num-badge {{
+    font-family: "Aref Ruqaa", serif; font-size: {"44px" if is_v else "52px"};
+    color: #dc2626; transform: rotate(-6deg);
+  }}
+  .wb-headline-wrap {{ position: relative; display: inline-block; align-self: flex-start; }}
+  .wb-hl-bar {{
+    position: absolute; left: -12px; right: -12px; bottom: 6px; height: 42%;
+    background: rgba(250, 204, 21, 0.58); border-radius: 6px; transform-origin: right center; z-index: 0;
+  }}
+  .wb-headline {{
+    position: relative; z-index: 2;
+    font-size: {"56px" if is_v else "72px"}; font-weight: 900; line-height: 1.22; color: #0f172a;
+  }}
+  .wb-body {{
+    display: grid; grid-template-columns: {"1fr" if is_v else "1.25fr 0.75fr"};
+    gap: 44px; align-items: center;
+  }}
+  .wb-sketch-box {{
+    position: relative; background: #ffffff;
+    border: 4px solid #0f172a; border-radius: 26px 18px 28px 16px;
+    padding: {"36px 34px" if is_v else "42px 44px"};
+    box-shadow: 10px 10px 0 rgba(15, 23, 42, 0.14);
+  }}
+  .wb-key {{
+    font-family: "Aref Ruqaa", serif; font-size: {"38px" if is_v else "44px"};
+    color: #b91c1c; margin-bottom: 22px; display: inline-block;
+  }}
+  .wb-bullets {{ display: flex; flex-direction: column; gap: 20px; }}
+  .wb-bullet {{
+    display: flex; align-items: flex-start; gap: 16px;
+    font-size: {"30px" if is_v else "34px"}; font-weight: 700; line-height: 1.48; color: #1e293b;
+  }}
+  .wb-check {{
+    flex: 0 0 42px; height: 42px; border-radius: 50%; border: 3.5px solid #0f766e;
+    color: #0f766e; font-weight: 900; display: flex; align-items: center; justify-content: center; font-size: 24px;
+  }}
+  .wb-art-col {{
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 18px;
+  }}
+  .wb-art-frame {{
+    width: {"480px" if is_v else "520px"}; height: {"360px" if is_v else "420px"};
+    border: 4px dashed #334155; border-radius: 24px; background: #ffffff;
+    display: flex; align-items: center; justify-content: center; overflow: hidden; padding: 18px;
+  }}
+  .wb-art-frame img {{ width: 100%; height: 100%; object-fit: contain; }}
+  .wb-art-frame svg {{ width: 78%; height: 78%; }}
+  .wb-note {{
+    font-family: "Aref Ruqaa", serif; font-size: {"36px" if is_v else "40px"};
+    color: #0f766e; transform: rotate(-3deg);
+  }}
+"""
+    html_parts, js_parts, cues = [], [], []
+    for idx, sc in enumerate(scenes):
+        cid = f"wb{idx}"
+        st, dur = float(sc["start_sec"]), float(sc["duration"])
+        is_last = idx == len(scenes) - 1
+        exit_t = round(st + max(0.9, dur - 0.4), 2)
+        img_fn = assets.get(f"scene_cutout_{idx}") or assets.get(f"scene_photo_{idx}")
+        art_inner = f'<img src="./{_esc(img_fn)}" alt=""/>' if img_fn else hfs.pick_studio_icon(sc["headline"], sc["icon"])
+        b_html = "".join(
+            f'<div class="wb-bullet" id="{cid}_b{bi}"><span class="wb-check">✓</span><span>{_esc(b)}</span></div>'
+            for bi, b in enumerate((sc.get("bullets") or [])[:3])
+        )
+        html_parts.append(f"""
+  <section class="wb-scene" id="{cid}">
+    <div class="wb-top-row">
+      <div class="wb-kicker" id="{cid}_k">{_esc(sc["kicker"])}</div>
+      <div class="wb-num-badge" id="{cid}_n">#{_esc(sc["stat_value"])}</div>
+    </div>
+    <div class="wb-headline-wrap">
+      <div class="wb-hl-bar" id="{cid}_hl"></div>
+      <h1 class="wb-headline" id="{cid}_h">{_esc(sc["headline"])}</h1>
+    </div>
+    <div class="wb-body">
+      <div class="wb-sketch-box" id="{cid}_box">
+        <div class="wb-key" id="{cid}_key">✎ {_esc(sc["highlight_phrase"])}</div>
+        <div class="wb-bullets">{b_html}</div>
+      </div>
+      <div class="wb-art-col" id="{cid}_art">
+        <div class="wb-art-frame">{art_inner}</div>
+        <div class="wb-note">← {_esc(sc["annotation"])}</div>
+      </div>
+    </div>
+  </section>""")
+        js_parts.extend([
+            f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+            f'tl.from("#{cid}_h", {{ clipPath: "inset(0 0 0 100%)", duration: 0.78, ease: "power2.inOut" }}, {st + 0.15:.2f});',
+            f'tl.from("#{cid}_hl", {{ scaleX: 0, duration: 0.55, ease: "power2.out" }}, {st + 0.65:.2f});',
+            f'tl.from("#{cid}_box", {{ clipPath: "inset(0 0 100% 0)", duration: 0.68, ease: "power2.out" }}, {st + 1.05:.2f});',
+            f'tl.from("#{cid} .wb-bullet", {{ clipPath: "inset(0 0 0 100%)", duration: 0.58, stagger: 0.55, ease: "power2.out" }}, {st + 1.55:.2f});',
+            f'tl.from("#{cid}_art", {{ scale: 0.75, opacity: 0, rotation: -5, duration: 0.65, ease: "back.out(1.6)" }}, {st + 1.35:.2f});',
+        ])
+        if not is_last:
+            js_parts.append(f'tl.to("#{cid}", {{ opacity: 0, y: -24, duration: 0.36 }}, {exit_t:.2f});')
+        cues.extend([(st + 0.15, "pen"), (st + 1.05, "paper"), (st + 1.55, "pen"), (st + 2.15, "pen")])
+    return css, "\n".join(html_parts), "\n".join(js_parts), cues
+
+
+def _render_kinetic_typography(
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets: Dict[str, str],
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """النمط 3: التايبوجرافي الحركي — شاشة كاملة للكلمات الضخمة وتبديل جريء لألوان البوستر بلا بطاقات."""
+    palettes = [
+        ("#09090b", "#facc15", "#ffffff", "#27272a"),
+        ("#facc15", "#09090b", "#18181b", "#eab308"),
+        ("#be123c", "#fef08a", "#ffffff", "#9f1239"),
+        ("#0f172a", "#38bdf8", "#f8fafc", "#1e293b"),
+        ("#fafaf9", "#09090b", "#18181b", "#e7e5e4"),
+    ]
+    css = f"""
+  #root {{ background: #09090b; font-family: "Lalezar", "Cairo", sans-serif; }}
+  .kt-scene {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+    display: flex; flex-direction: column; justify-content: center; align-items: center;
+    padding: {"120px 64px" if is_v else "90px 120px"}; text-align: center;
+  }}
+  .kt-bg-num {{
+    position: absolute; font-family: "Cairo", sans-serif; font-weight: 900;
+    font-size: {"420px" if is_v else "560px"}; line-height: 1; opacity: 0.08;
+    right: -20px; bottom: -60px; pointer-events: none;
+  }}
+  .kt-kicker {{
+    font-family: "Cairo", sans-serif; font-size: {"28px" if is_v else "32px"};
+    font-weight: 900; padding: 10px 30px; border-radius: 6px; margin-bottom: 28px;
+    letter-spacing: 0.03em;
+  }}
+  .kt-words {{
+    display: flex; flex-wrap: wrap; justify-content: center; gap: 18px 26px;
+    max-width: {"940px" if is_v else "1620px"};
+  }}
+  .kt-word {{
+    font-size: {"96px" if is_v else "134px"}; line-height: 1.08; font-weight: 900;
+    display: inline-block;
+  }}
+  .kt-slash-bar {{
+    width: {"780px" if is_v else "1120px"}; height: 10px; margin: 38px 0 32px;
+    transform-origin: center center;
+  }}
+  .kt-highlight {{
+    font-family: "Cairo", sans-serif; font-size: {"48px" if is_v else "62px"};
+    font-weight: 900; padding: 14px 40px; transform: skewX(-6deg);
+  }}
+  .kt-strip {{
+    margin-top: 38px; display: flex; flex-wrap: wrap; justify-content: center; gap: 18px;
+  }}
+  .kt-chip {{
+    font-family: "Cairo", sans-serif; font-size: {"28px" if is_v else "32px"};
+    font-weight: 800; padding: 10px 24px; border: 3px solid currentColor;
+  }}
+"""
+    html_parts, js_parts, cues = [], [], []
+    for idx, sc in enumerate(scenes):
+        cid = f"kt{idx}"
+        st, dur = float(sc["start_sec"]), float(sc["duration"])
+        is_last = idx == len(scenes) - 1
+        exit_t = round(st + max(0.9, dur - 0.36), 2)
+        bg, accent, fg, sub = palettes[idx % len(palettes)]
+        words = [w for w in sc["headline"].split() if w][:7]
+        words_html = "".join(f'<span class="kt-word" style="color:{accent if wi % 3 == 0 else fg};">{_esc(w)}</span>' for wi, w in enumerate(words))
+        chips = "".join(f'<span class="kt-chip" style="color:{fg};">{_esc(b)}</span>' for b in (sc.get("bullets") or [])[:3])
+        html_parts.append(f"""
+  <section class="kt-scene" id="{cid}" style="background:{bg};color:{fg};">
+    <div class="kt-bg-num" style="color:{fg};">0{idx + 1}</div>
+    <div class="kt-kicker" id="{cid}_k" style="background:{accent};color:{bg};">{_esc(sc["kicker"])}</div>
+    <div class="kt-words" id="{cid}_w">{words_html}</div>
+    <div class="kt-slash-bar" id="{cid}_bar" style="background:{accent};"></div>
+    <div class="kt-highlight" id="{cid}_hl" style="background:{accent};color:{bg};">{_esc(sc["highlight_phrase"])}</div>
+    <div class="kt-strip" id="{cid}_st">{chips}</div>
+  </section>""")
+        js_parts.extend([
+            f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+            f'tl.from("#{cid}", {{ clipPath: "inset(0 100% 0 0)", duration: 0.42, ease: "expo.out" }}, {st:.2f});',
+            f'tl.from("#{cid}_k", {{ y: -40, opacity: 0, duration: 0.32, ease: "expo.out" }}, {st + 0.16:.2f});',
+            f'tl.from("#{cid}_w .kt-word", {{ y: 95, scale: 1.38, skewX: -10, opacity: 0, duration: 0.38, stagger: 0.13, ease: "expo.out" }}, {st + 0.32:.2f});',
+            f'tl.from("#{cid}_bar", {{ scaleX: 0, duration: 0.38, ease: "expo.out" }}, {st + 1.15:.2f});',
+            f'tl.from("#{cid}_hl", {{ scale: 1.5, opacity: 0, duration: 0.40, ease: "expo.out" }}, {st + 1.45:.2f});',
+            f'tl.from("#{cid}_st .kt-chip", {{ x: 70, opacity: 0, duration: 0.34, stagger: 0.18, ease: "power3.out" }}, {st + 2.05:.2f});',
+        ])
+        if not is_last:
+            js_parts.append(f'tl.to("#{cid}", {{ clipPath: "inset(0 0 0 100%)", duration: 0.34, ease: "expo.in" }}, {exit_t:.2f});')
+        cues.extend([(st, "whoosh"), (st + 0.32, "hit"), (st + 1.45, "hit")])
+    return css, "\n".join(html_parts), "\n".join(js_parts), cues
+
+
+def _render_ui_saas(
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets: Dict[str, str],
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """النمط 10: واجهات وتطبيقات UI/SaaS — نوافذ تطبيق حديثة ومؤشر فأرة يتحرك وينقر على الزر حيًا مع إشعار منبثق."""
+    css = f"""
+  #root {{
+    background: radial-gradient(120% 90% at 20% 10%, #e0e7ff 0%, #f1f5f9 55%, #dbeafe 100%);
+    font-family: "IBM Plex Sans Arabic", "Cairo", sans-serif;
+    color: #0f172a;
+  }}
+  .ui-scene {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none;
+    display: flex; flex-direction: column; align-items: center; justify-content: center;
+    padding: {"88px 44px" if is_v else "64px 96px"};
+  }}
+  .ui-window {{
+    width: {"980px" if is_v else "1580px"};
+    background: #ffffff; border-radius: 26px;
+    border: 1.5px solid rgba(148, 163, 184, 0.35);
+    box-shadow: 0 40px 90px rgba(15, 23, 42, 0.18), 0 8px 24px rgba(15, 23, 42, 0.08);
+    overflow: hidden; position: relative;
+  }}
+  .ui-titlebar {{
+    height: 62px; background: #f8fafc; border-bottom: 1.5px solid #e2e8f0;
+    padding: 0 28px; display: flex; align-items: center; justify-content: space-between;
+  }}
+  .ui-dots {{ display: flex; gap: 10px; }}
+  .ui-dot {{ width: 15px; height: 15px; border-radius: 50%; }}
+  .ui-url {{
+    background: #ffffff; border: 1px solid #cbd5e1; border-radius: 999px;
+    padding: 6px 26px; font-size: 20px; font-weight: 700; color: #475569;
+  }}
+  .ui-body {{
+    padding: {"36px 32px" if is_v else "46px 52px"};
+    display: grid; grid-template-columns: {"1fr" if is_v else "1.35fr 0.65fr"}; gap: 36px; align-items: center;
+  }}
+  .ui-badge {{
+    display: inline-flex; align-items: center; gap: 8px; padding: 8px 20px;
+    border-radius: 999px; background: #eff6ff; color: #1d4ed8; font-size: 22px; font-weight: 800; margin-bottom: 18px;
+  }}
+  .ui-h1 {{ font-size: {"46px" if is_v else "56px"}; font-weight: 900; line-height: 1.2; color: #0f172a; margin-bottom: 22px; }}
+  .ui-list {{ display: flex; flex-direction: column; gap: 14px; margin-bottom: 28px; }}
+  .ui-row {{
+    display: flex; align-items: center; gap: 14px; padding: 16px 22px;
+    border-radius: 16px; background: #f8fafc; border: 1.5px solid #e2e8f0;
+    font-size: {"25px" if is_v else "27px"}; font-weight: 700; color: #1e293b;
+  }}
+  .ui-row-dot {{ width: 14px; height: 14px; border-radius: 50%; background: #2563eb; flex-shrink: 0; }}
+  .ui-cta-wrap {{ position: relative; display: inline-flex; align-items: center; gap: 18px; }}
+  .ui-cta {{
+    padding: 18px 38px; border-radius: 16px; background: linear-gradient(135deg, #2563eb, #4f46e5);
+    color: #ffffff; font-size: 26px; font-weight: 800; box-shadow: 0 14px 30px rgba(37, 99, 235, 0.34);
+  }}
+  .ui-ripple {{
+    position: absolute; left: 50%; top: 50%; width: 30px; height: 30px; margin: -15px 0 0 -15px;
+    border-radius: 50%; border: 4px solid #60a5fa; opacity: 0; pointer-events: none;
+  }}
+  .ui-side {{
+    background: #0f172a; color: #f8fafc; border-radius: 22px; padding: 30px;
+    display: flex; flex-direction: column; gap: 18px;
+  }}
+  .ui-metric-val {{ font-size: {"56px" if is_v else "68px"}; font-weight: 900; color: #38bdf8; line-height: 1.1; }}
+  .ui-metric-lbl {{ font-size: 22px; color: #cbd5e1; font-weight: 700; }}
+  .ui-toast {{
+    position: absolute; bottom: 26px; left: 26px;
+    background: #064e3b; color: #ecfdf5; border: 1.5px solid #10b981;
+    padding: 16px 26px; border-radius: 16px; font-size: 24px; font-weight: 800;
+    box-shadow: 0 16px 40px rgba(6, 78, 59, 0.35); z-index: 25;
+  }}
+  .ui-cursor {{
+    position: absolute; width: 42px; height: 42px; z-index: 30; pointer-events: none;
+    filter: drop-shadow(0 6px 10px rgba(0,0,0,0.32));
+  }}
+"""
+    html_parts, js_parts, cues = [], [], []
+    for idx, sc in enumerate(scenes):
+        cid = f"ui{idx}"
+        st, dur = float(sc["start_sec"]), float(sc["duration"])
+        is_last = idx == len(scenes) - 1
+        exit_t = round(st + max(0.9, dur - 0.4), 2)
+        rows = "".join(f'<div class="ui-row"><span class="ui-row-dot"></span><span>{_esc(b)}</span></div>' for b in (sc.get("bullets") or [])[:3])
+        img_fn = assets.get(f"scene_photo_{idx}") or assets.get(f"scene_cutout_{idx}")
+        side_media = f'<img src="./{_esc(img_fn)}" style="width:100%;height:200px;object-fit:cover;border-radius:14px;" alt=""/>' if img_fn else ""
+        html_parts.append(f"""
+  <section class="ui-scene" id="{cid}">
+    <div class="ui-window" id="{cid}_win">
+      <div class="ui-titlebar">
+        <div class="ui-dots"><span class="ui-dot" style="background:#ef4444"></span><span class="ui-dot" style="background:#f59e0b"></span><span class="ui-dot" style="background:#10b981"></span></div>
+        <div class="ui-url">app.almoghni.ai / {_esc(sc["kicker"])}</div>
+        <div style="font-size:20px;font-weight:800;color:#94a3b8;">0{idx + 1}</div>
+      </div>
+      <div class="ui-body">
+        <div>
+          <div class="ui-badge">✦ {_esc(sc["kicker"])}</div>
+          <h1 class="ui-h1">{_esc(sc["headline"])}</h1>
+          <div class="ui-list">{rows}</div>
+          <div class="ui-cta-wrap">
+            <div class="ui-cta" id="{cid}_btn">{_esc(sc["annotation"])} ↗</div>
+            <div class="ui-ripple" id="{cid}_rip"></div>
+          </div>
+        </div>
+        <div class="ui-side" id="{cid}_side">
+          {side_media}
+          <div class="ui-metric-val">{_esc(sc["stat_value"])}</div>
+          <div class="ui-metric-lbl">{_esc(sc["stat_label"])}</div>
+          <div style="font-size:22px;color:#94a3b8;line-height:1.5;">{_esc(sc["caption"])}</div>
+        </div>
+      </div>
+      <div class="ui-toast" id="{cid}_toast">✓ {_esc(sc["highlight_phrase"])}</div>
+      <svg class="ui-cursor" id="{cid}_cur" style="right:140px;bottom:80px;" viewBox="0 0 36 36">
+        <path d="M5 3 L30 16 L18 19 L14 31 Z" fill="#0f172a" stroke="#ffffff" stroke-width="2.5" stroke-linejoin="round"/>
+      </svg>
+    </div>
+  </section>""")
+        t_click = st + min(2.35, dur * 0.40)
+        js_parts.extend([
+            f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+            f'tl.from("#{cid}_win", {{ y: 70, scale: 0.92, opacity: 0, duration: 0.62, ease: "power4.out" }}, {st + 0.08:.2f});',
+            f'tl.from("#{cid} .ui-row", {{ x: 40, opacity: 0, duration: 0.42, stagger: 0.28, ease: "power3.out" }}, {st + 0.55:.2f});',
+            f'tl.from("#{cid}_side", {{ scale: 0.9, opacity: 0, duration: 0.52, ease: "power3.out" }}, {st + 0.85:.2f});',
+            f'tl.fromTo("#{cid}_cur", {{ x: -240, y: 120, opacity: 0 }}, {{ x: 10, y: -42, opacity: 1, duration: 0.85, ease: "power2.inOut" }}, {t_click - 0.85:.2f});',
+            f'tl.to("#{cid}_btn", {{ scale: 0.94, duration: 0.12 }}, {t_click:.2f});',
+            f'tl.to("#{cid}_btn", {{ scale: 1, duration: 0.18, ease: "back.out(2)" }}, {t_click + 0.12:.2f});',
+            f'tl.fromTo("#{cid}_rip", {{ scale: 0.5, opacity: 0.95 }}, {{ scale: 4.5, opacity: 0, duration: 0.55, ease: "power2.out" }}, {t_click + 0.05:.2f});',
+            f'tl.from("#{cid}_toast", {{ y: 40, opacity: 0, scale: 0.9, duration: 0.45, ease: "back.out(1.7)" }}, {t_click + 0.28:.2f});',
+        ])
+        if not is_last:
+            js_parts.append(f'tl.to("#{cid}_win", {{ y: -40, scale: 0.95, opacity: 0, duration: 0.36 }}, {exit_t:.2f});')
+        cues.extend([(st + 0.1, "whoosh"), (t_click, "click"), (t_click + 0.28, "notify")])
+    return css, "\n".join(html_parts), "\n".join(js_parts), cues
+
+
+def _render_generic_bespoke_style(
+    motion_style: str,
+    scenes: List[Dict[str, Any]],
+    is_v: bool,
+    assets: Dict[str, str],
+) -> Tuple[str, str, str, List[Tuple[float, str]]]:
+    """
+    محركات مخصّصة متباينة للأنماط الستة الباقية:
+      flat_2d | flat_kinetic_mix | minimal | animated_infographics | character_based | motion_3d
+    بلا أي أشرطة HUD قديمة أو قوالب بطاقات مكررة!
+    """
+    st = str(motion_style or "flat_kinetic_mix").strip().lower()
+    is_minimal = st == "minimal"
+    is_3d = st == "motion_3d"
+    is_char = st == "character_based"
+    is_info = st == "animated_infographics"
+    is_flat = st == "flat_2d"
+
+    if is_minimal:
+        bg_css = "background: #f8f8f5; color: #111111; font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;"
+        accent, card_bg, fg, muted = "#111111", "#ffffff", "#111111", "#52525b"
+    elif is_3d:
+        bg_css = "background: radial-gradient(110% 90% at 75% 15%, #312e81 0%, #090d1f 58%, #020617 100%); color: #f8fafc; font-family: 'El Messiri', 'Cairo', sans-serif; perspective: 1400px;"
+        accent, card_bg, fg, muted = "#f59e0b", "linear-gradient(145deg, rgba(255,255,255,0.14), rgba(15,23,42,0.72))", "#f8fafc", "#cbd5e1"
+    elif is_char:
+        bg_css = "background: linear-gradient(180deg, #fff7ed 0%, #ffedd5 68%, #fed7aa 100%); color: #292524; font-family: 'Lemonada', 'Cairo', sans-serif;"
+        accent, card_bg, fg, muted = "#ea580c", "#ffffff", "#292524", "#57534e"
+    elif is_info:
+        bg_css = "background: radial-gradient(120% 90% at 50% 10%, #0c2d48 0%, #061826 78%); color: #f0f9ff; font-family: 'IBM Plex Sans Arabic', 'Cairo', sans-serif;"
+        accent, card_bg, fg, muted = "#00d4ff", "rgba(12, 45, 72, 0.88)", "#f0f9ff", "#93c5fd"
+    elif is_flat:
+        bg_css = "background: #1d4ed8; color: #ffffff; font-family: 'Rubik', 'Cairo', sans-serif;"
+        accent, card_bg, fg, muted = "#facc15", "#ffffff", "#0f172a", "#334155"
+    else:  # flat_kinetic_mix
+        bg_css = "background: #0f172a; color: #f8fafc; font-family: 'Rubik', 'Cairo', sans-serif;"
+        accent, card_bg, fg, muted = "#10b981", "#1e293b", "#f8fafc", "#cbd5e1"
+
+    css = f"""
+  #root {{ {bg_css} }}
+  .bs-scene {{
+    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+    display: grid;
+    grid-template-columns: {"1fr" if is_v else ("1.15fr 0.85fr" if not is_minimal else "1fr")};
+    align-items: center; gap: {"40px" if is_v else "64px"};
+    padding: {"110px 64px" if is_v else ("100px 140px" if is_minimal else "80px 110px")};
+  }}
+  .bs-copy {{ display: flex; flex-direction: column; gap: 22px; z-index: 5; {"max-width: 1180px; margin: 0 auto; text-align: center; align-items: center;" if is_minimal else ""} }}
+  .bs-kicker {{
+    display: inline-block; align-self: {"center" if is_minimal else "flex-start"};
+    font-size: {"24px" if is_v else "26px"}; font-weight: 800;
+    padding: {"6px 0" if is_minimal else "8px 24px"};
+    border-radius: {"0" if is_minimal else ("999px" if is_char else "10px")};
+    background: {"transparent" if is_minimal else accent};
+    color: {accent if is_minimal else ("#09090b" if accent in ("#facc15", "#00d4ff", "#f59e0b", "#10b981") else "#ffffff")};
+    {"border-bottom: 2px solid #111111;" if is_minimal else ""}
+  }}
+  .bs-h1 {{
+    font-size: {"58px" if is_v else ("76px" if is_minimal else "68px")};
+    font-weight: 900; line-height: 1.18;
+    color: {"#fef08a" if is_flat else ("#ffffff" if st in ("motion_3d", "animated_infographics", "flat_kinetic_mix") else fg)};
+    {"text-shadow: 6px 6px 0 #0f172a;" if is_flat else ""}
+  }}
+  .bs-hairline {{
+    width: {"320px" if is_minimal else "180px"}; height: {"2px" if is_minimal else "6px"};
+    background: {accent}; transform-origin: right center;
+  }}
+  .bs-hl {{
+    font-size: {"32px" if is_v else "38px"}; font-weight: 800; line-height: 1.4;
+    padding: {"16px 0" if is_minimal else "18px 28px"};
+    border-radius: {"0" if is_minimal else ("28px" if is_char else "16px")};
+    background: {"transparent" if is_minimal else card_bg};
+    color: {fg};
+    {"border: 4px solid #0f172a; box-shadow: 10px 10px 0 #0f172a;" if is_flat else ""}
+    {"border: 3px solid #ea580c; box-shadow: 0 10px 0 rgba(234,88,12,0.2);" if is_char else ""}
+    {"border: 1.5px solid rgba(255,255,255,0.22); box-shadow: 0 30px 70px rgba(0,0,0,0.55); transform-style: preserve-3d;" if is_3d else ""}
+    {"border-right: 6px solid #00d4ff;" if is_info else ""}
+  }}
+  .bs-bullets {{ display: flex; flex-direction: column; gap: 14px; width: 100%; }}
+  .bs-b {{
+    font-size: {"26px" if is_v else "28px"}; font-weight: 700; line-height: 1.45;
+    padding: {"12px 0" if is_minimal else "16px 24px"};
+    border-radius: {"0" if is_minimal else ("22px" if is_char else "14px")};
+    background: {"transparent" if is_minimal else card_bg};
+    color: {fg};
+    {"border-bottom: 1px solid #d4d4d8;" if is_minimal else ""}
+    {"border: 3px solid #0f172a; box-shadow: 7px 7px 0 #0f172a;" if is_flat else ""}
+    {"border: 2.5px solid #fdba74;" if is_char else ""}
+    {"border: 1px solid rgba(255,255,255,0.16);" if is_3d else ""}
+    {"border: 1px solid rgba(0,212,255,0.32);" if is_info else ""}
+  }}
+  .bs-visual {{
+    display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 20px; position: relative;
+  }}
+  .bs-media-stage {{
+    width: {"620px" if is_v else "660px"}; height: {"460px" if is_v else "560px"};
+    border-radius: {"36px" if is_char else ("28px" if is_3d else "22px")};
+    display: flex; align-items: center; justify-content: center; overflow: hidden; position: relative;
+    {"background: #ffffff; border: 4px solid #0f172a; box-shadow: 14px 14px 0 #0f172a;" if is_flat else ""}
+    {"background: rgba(255,255,255,0.08); border: 1.5px solid rgba(255,255,255,0.25); box-shadow: 0 36px 80px rgba(0,0,0,0.62); transform-style: preserve-3d;" if is_3d else ""}
+    {"background: rgba(0,212,255,0.08); border: 2px solid rgba(0,212,255,0.35);" if is_info else ""}
+  }}
+  .bs-media-stage img {{ width: 100%; height: 100%; object-fit: {"contain" if is_char else "cover"}; }}
+  .bs-stat-ring {{ width: 320px; height: 320px; }}
+  .bs-stat-big {{ font-size: 68px; font-weight: 900; color: {accent}; }}
+"""
+    html_parts, js_parts, cues = [], [], []
+    for idx, sc in enumerate(scenes):
+        cid = f"bs{idx}"
+        st_t, dur = float(sc["start_sec"]), float(sc["duration"])
+        is_last = idx == len(scenes) - 1
+        exit_t = round(st_t + max(0.9, dur - 0.38), 2)
+        img_fn = assets.get(f"scene_cutout_{idx}") or assets.get(f"scene_photo_{idx}")
+
+        if img_fn:
+            visual_inner = f'<img src="./{_esc(img_fn)}" alt=""/>'
+        elif is_char:
+            visual_inner = _character_illustrator_svg(idx)
+        elif is_info:
+            pct = 62 + ((idx * 11) % 34)
+            dash = round(565 * (1 - pct / 100.0), 1)
+            visual_inner = f"""<div style="display:flex;flex-direction:column;align-items:center;gap:14px;">
+              <svg class="bs-stat-ring" viewBox="0 0 220 220">
+                <circle cx="110" cy="110" r="90" fill="none" stroke="rgba(255,255,255,0.12)" stroke-width="18"/>
+                <circle id="{cid}_rg" cx="110" cy="110" r="90" fill="none" stroke="{accent}" stroke-width="18" stroke-linecap="round"
+                        transform="rotate(-90 110 110)" stroke-dasharray="565" stroke-dashoffset="565" data-target="{dash}"/>
+                <text x="110" y="118" text-anchor="middle" fill="#ffffff" font-size="38" font-weight="900">{_esc(sc["stat_value"])}</text>
+              </svg>
+              <div style="font-size:28px;font-weight:800;color:{accent};">{_esc(sc["stat_label"])}</div>
+            </div>"""
+        else:
+            visual_inner = f'<div style="width:240px;height:240px;">{hfs.pick_studio_icon(sc["headline"], sc["icon"])}</div>'
+
+        bullets_html = "".join(f'<div class="bs-b">{_esc(b)}</div>' for b in (sc.get("bullets") or [])[:3])
+        visual_block = "" if is_minimal and not img_fn else f"""
+    <div class="bs-visual" id="{cid}_vis">
+      <div class="bs-media-stage">{visual_inner}</div>
+      <div style="font-size:24px;font-weight:800;opacity:0.85;">{_esc(sc["caption"])}</div>
+    </div>"""
+
+        html_parts.append(f"""
+  <section class="bs-scene" id="{cid}">
+    <div class="bs-copy">
+      <div class="bs-kicker" id="{cid}_k">{_esc(sc["kicker"])}</div>
+      <h1 class="bs-h1" id="{cid}_h">{_esc(sc["headline"])}</h1>
+      <div class="bs-hairline" id="{cid}_ln"></div>
+      <div class="bs-hl" id="{cid}_hl">{_esc(sc["highlight_phrase"])}</div>
+      <div class="bs-bullets" id="{cid}_bl">{bullets_html}</div>
+    </div>
+    {visual_block}
+  </section>""")
+
+        anim = msa.get_style_gsap_profile(st)
+        js_parts.extend([
+            f'tl.set("#{cid}", {{ opacity: 1 }}, {st_t:.2f});',
+            f'tl.from("#{cid}_h", {anim["title_from"]}, {st_t + 0.12:.2f});',
+            f'tl.from("#{cid}_ln", {{ scaleX: 0, duration: 0.55, ease: "power2.out" }}, {st_t + 0.45:.2f});',
+            f'tl.from("#{cid}_hl", {anim["card_from"]}, {st_t + 0.65:.2f});',
+            f'tl.from("#{cid}_bl .bs-b", {{ y: 34, opacity: 0, duration: 0.46, stagger: 0.28, ease: "power3.out" }}, {st_t + 1.15:.2f});',
+        ])
+        if visual_block:
+            if is_3d:
+                js_parts.append(f'tl.from("#{cid}_vis", {{ rotationY: -26, rotationX: 16, z: -180, opacity: 0, transformPerspective: 1200, duration: 0.85, ease: "power3.out" }}, {st_t + 0.40:.2f});')
+            elif is_char:
+                js_parts.append(f'tl.from("#{cid}_vis", {{ y: 90, scale: 0.72, opacity: 0, duration: 0.72, ease: "back.out(2.0)" }}, {st_t + 0.35:.2f});')
+                js_parts.append(f'tl.to("#{cid}_vis", {{ y: -14, duration: {max(1.2, dur - 1.2):.2f}, ease: "sine.inOut" }}, {st_t + 1.05:.2f});')
+            else:
+                js_parts.append(f'tl.from("#{cid}_vis", {{ scale: 0.82, opacity: 0, duration: 0.65, ease: "back.out(1.6)" }}, {st_t + 0.40:.2f});')
+            if is_info and not img_fn:
+                pct = 62 + ((idx * 11) % 34)
+                dash = round(565 * (1 - pct / 100.0), 1)
+                js_parts.append(f'tl.to("#{cid}_rg", {{ attr: {{ "stroke-dashoffset": {dash} }}, duration: 1.1, ease: "power2.out" }}, {st_t + 0.75:.2f});')
+        if not is_last:
+            js_parts.append(f'tl.to("#{cid}", {anim["exit_to"]}, {exit_t:.2f});')
+        cues.extend([(st_t + 0.10, "whoosh"), (st_t + 0.65, "pop"), (st_t + 1.15, "sparkle")])
+
+    return css, "\n".join(html_parts), "\n".join(js_parts), cues
+
+
+# =============================================================================
+# 6) بناء المشروع الكامل (index.html + preview.html + sfx.wav + gsap.min.js)
+# =============================================================================
+def _build_local_fonts_inline_css() -> str:
+    """تضمين الخطوط المحلية المستخدمة في الأنماط (Cairo, Amiri, Aref Ruqaa, Lalezar, Rubik, IBM Plex Sans Arabic, Lemonada, El Messiri) لتصدير HyperFrames 1080p."""
+    fonts_dir = Path(__file__).resolve().parent / "static" / "fonts" / "google"
+    css_path = Path(__file__).resolve().parent / "static" / "css" / "local_fonts.css"
+    if not css_path.exists():
+        return ""
+    try:
+        raw = css_path.read_text(encoding="utf-8")
+        wanted = ("Cairo", "Amiri", "Aref Ruqaa", "Lalezar", "Rubik", "IBM Plex Sans Arabic", "Lemonada", "El Messiri")
+        pat = r"/\*\s*(?:" + "|".join(re.escape(w) for w in wanted) + r")[^*]*\*/\s*@font-face\s*\{[^}]+\}"
+        blocks = re.findall(pat, raw, flags=re.I)
+        if blocks:
+            return "\n".join(blocks).replace("/static/fonts/google/", fonts_dir.as_uri() + "/")
+    except Exception:
+        pass
+    return ""
+
+
+def build_styles_motion_project(
+    script: Dict[str, Any],
+    project_dir: Path,
+    *,
+    motion_style: str = "collage_cutout",
+    aspect: str = "16:9",
+    asset_mode: str = "auto",
+    narration_audio_path: str = "",
+    with_sfx: bool = True,
+    assets_map: Optional[Dict[str, str]] = None,
+    user_sfx_dir: Optional[Path] = None,
+    custom_sfx_folder: str = "",
+) -> Dict[str, Any]:
+    """بناء مشروع موشن مستقل تمامًا عن النظام القديم بنمط من الأنماط العشرة + مجلد الأصوات + تصدير MP4."""
+    assets_map = assets_map or {}
+    project_dir.mkdir(parents=True, exist_ok=True)
+    st_meta = msa.resolve_motion_style(motion_style)
+    resolved_style = st_meta["id"]
+    resolved_asset_mode = msa.resolve_asset_mode(asset_mode, resolved_style)
+    is_v = str(aspect or "16:9").strip() == "9:16"
+    w, h = (1080, 1920) if is_v else (1920, 1080)
+    scenes = script.get("scenes") or []
+    total_dur = max(4.0, float(script.get("total_duration") or 20.0))
+
+    # 1) نسخ GSAP المحلي
+    gsap_src = hfs.find_gsap_js()
+    if gsap_src:
+        shutil.copy2(gsap_src, project_dir / "gsap.min.js")
+
+    # 2) خامة ورق الكرافت الواقعية لنمط الكولاج
+    has_kraft = False
+    if resolved_style == "collage_cutout":
+        has_kraft = generate_kraft_paper_texture(project_dir / "kraft_bg.jpg", w // 2, h // 2)
+
+    # 3) استدعاء محرك النمط المستقل المختار
+    if resolved_style == "collage_cutout":
+        style_css, sections_html, scenes_js, sfx_cues = _render_collage_cutout(scenes, is_v, assets_map, has_kraft)
+    elif resolved_style == "whiteboard":
+        style_css, sections_html, scenes_js, sfx_cues = _render_whiteboard(scenes, is_v, assets_map)
+    elif resolved_style == "kinetic_typography":
+        style_css, sections_html, scenes_js, sfx_cues = _render_kinetic_typography(scenes, is_v, assets_map)
+    elif resolved_style == "ui_saas":
+        style_css, sections_html, scenes_js, sfx_cues = _render_ui_saas(scenes, is_v, assets_map)
+    else:
+        style_css, sections_html, scenes_js, sfx_cues = _render_generic_bespoke_style(resolved_style, scenes, is_v, assets_map)
+
+    # 4) مزج الأصوات الفعلية من مجلد الأصوات المخصّص للحركة
+    has_sfx = False
+    sfx_info: Dict[str, Any] = {"ok": False, "used_files": [], "folder_files_count": 0}
+    if with_sfx:
+        sfx_info = msa.mix_sfx_from_folder(
+            sfx_cues,
+            total_dur,
+            str(project_dir / "sfx.wav"),
+            user_sfx_dir=user_sfx_dir,
+            custom_folder=custom_sfx_folder,
+            motion_style=resolved_style,
+        )
+        has_sfx = bool(sfx_info.get("ok"))
+        if not has_sfx:
+            has_sfx = mge.synthesize_sfx_wav(sfx_cues, total_dur, str(project_dir / "sfx.wav"))
+
+    # 5) نسخ التعليق الصوتي إن وُجد
+    has_narration = False
+    narr_filename = ""
+    if narration_audio_path and os.path.exists(narration_audio_path):
+        ext = Path(narration_audio_path).suffix.lower() or ".mp3"
+        narr_filename = f"narration{ext}"
+        shutil.copy2(narration_audio_path, project_dir / narr_filename)
+        has_narration = True
+
+    audio_tags: List[str] = []
+    if has_narration:
+        audio_tags.append(f'<audio id="narrAudio" src="./{narr_filename}" data-start="0" data-duration="{total_dur:.2f}" preload="auto"></audio>')
+    if has_sfx:
+        audio_tags.append(f'<audio id="sfxAudio" src="./sfx.wav" data-start="0" data-duration="{total_dur:.2f}" preload="auto"></audio>')
+
+    title_esc = _esc(script.get("title") or st_meta["name_ar"])
+    gsap_tag = '<script src="./gsap.min.js"></script>' if (project_dir / "gsap.min.js").exists() else ""
+
+    base_css = f"""
+  * {{ box-sizing: border-box; margin: 0; padding: 0; }}
+  html, body {{ width: {w}px; height: {h}px; overflow: hidden; }}
+  #root {{ position: relative; width: {w}px; height: {h}px; overflow: hidden; }}
+  {style_css}
+"""
+
+    composition_body = f"""
+<div id="root" class="ms-style-{_esc(resolved_style)}" data-composition-id="root" data-engine="motion_styles_studio" data-motion-style="{_esc(resolved_style)}" data-asset-mode="{_esc(resolved_asset_mode)}" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
+  {"".join(audio_tags)}
+  {sections_html}
+</div>
+<script>
+const tl = gsap.timeline({{ paused: true }});
+{scenes_js}
+window.__timelines = window.__timelines || {{}};
+window.__timelines["root"] = tl;
+</script>"""
+
+    inline_fonts = _build_local_fonts_inline_css()
+    index_html = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title_esc}</title>
+{f"<style>{inline_fonts}</style>" if inline_fonts else ""}
+{gsap_tag}
+<style>{base_css}</style>
+</head>
+<body>
+{composition_body}
+</body>
+</html>"""
+
+    scene_starts_json = json.dumps([{"t": sc["start_sec"], "h": sc.get("headline", "")} for sc in scenes], ensure_ascii=False)
+    preview_html = f"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0" />
+<title>{title_esc}</title>
+<link href="/static/css/local_fonts.css" rel="stylesheet" />
+{gsap_tag}
+<style>
+{base_css}
+  html, body {{
+    width: 100%; height: 100%; margin: 0; padding: 6px;
+    background: #0c0c0e; display: flex; flex-direction: column; gap: 6px; overflow: hidden;
+  }}
+  #stageWrap {{
+    position: relative; flex: 1 1 auto; min-height: 0; width: 100%;
+    display: flex; align-items: center; justify-content: center;
+    overflow: hidden; border-radius: 8px; background: #141418;
+  }}
+  #root {{ transform-origin: center center; box-shadow: 0 20px 56px rgba(0,0,0,0.55); flex-shrink: 0; }}
+  #playerBar {{
+    flex: 0 0 auto; width: 100%; z-index: 99;
+    display: flex; flex-direction: row; flex-wrap: nowrap; align-items: center; gap: 6px;
+    background: rgba(18, 18, 22, 0.96); border: 1px solid rgba(255,255,255,0.14);
+    border-radius: 8px; padding: 6px 10px; overflow-x: auto; scrollbar-width: none;
+  }}
+  #playerBar::-webkit-scrollbar {{ display: none; }}
+  .pb-group {{ display: inline-flex; align-items: center; gap: 5px; flex: 0 0 auto; }}
+  #playerBar button {{
+    flex: 0 0 auto; white-space: nowrap;
+    border: 1px solid rgba(255,255,255,0.16); background: rgba(255,255,255,0.08);
+    color: #f8fafc; border-radius: 6px; padding: 5px 12px; font-size: 12.5px; font-weight: 700;
+    cursor: pointer; font-family: "Cairo", sans-serif;
+  }}
+  #playerBar button:hover {{ background: rgba(255,255,255,0.18); }}
+  #playerBar button.on {{ background: #f59e0b; color: #09090b; border-color: #f59e0b; }}
+  #pScrub {{ flex: 1 1 auto; min-width: 90px; accent-color: #f59e0b; cursor: pointer; height: 5px; }}
+  #pTime {{ flex: 0 0 auto; white-space: nowrap; font-size: 12px; color: #cbd5e1; min-width: 72px; text-align: center; font-variant-numeric: tabular-nums; font-family: "Cairo", sans-serif; }}
+</style>
+</head>
+<body>
+<div id="stageWrap">
+{composition_body}
+</div>
+<div id="playerBar">
+  <button id="pPlay" type="button">⏸ إيقاف</button>
+  <button id="pReplay" type="button">↺ إعادة</button>
+  <input id="pScrub" type="range" min="0" max="{total_dur:.2f}" step="0.02" value="0" />
+  <span id="pTime">0:00 / {int(total_dur)//60}:{int(total_dur)%60:02d}</span>
+  <div class="pb-group" id="pJumps"></div>
+  <button id="pSfx" type="button" class="on">🔔 مؤثرات</button>
+</div>
+<script>
+const W = {w}, H = {h}, TOTAL = {total_dur:.2f}, JUMPS = {scene_starts_json};
+const rootEl = document.getElementById("root");
+const stageWrapEl = document.getElementById("stageWrap");
+const narrEl = document.getElementById("narrAudio");
+const sfxEl = document.getElementById("sfxAudio");
+const pPlay = document.getElementById("pPlay");
+const pReplay = document.getElementById("pReplay");
+const pSfx = document.getElementById("pSfx");
+const pScrub = document.getElementById("pScrub");
+const pTime = document.getElementById("pTime");
+const pJumps = document.getElementById("pJumps");
+
+function fit() {{
+  const cw = Math.max(100, (stageWrapEl ? stageWrapEl.clientWidth : window.innerWidth) - 4);
+  const ch = Math.max(80, (stageWrapEl ? stageWrapEl.clientHeight : window.innerHeight - 54) - 4);
+  const s = Math.min(cw / W, ch / H);
+  rootEl.style.transform = `scale(${{s}})`;
+}}
+window.addEventListener("resize", fit); fit(); setTimeout(fit, 60);
+
+let sfxOn = true;
+if (sfxEl) sfxEl.volume = narrEl ? 0.68 : 0.94;
+function fmt(s) {{ s = Math.max(0, Math.floor(s)); return `${{Math.floor(s/60)}}:${{(s%60)<10?'0':''}}${{s%60}}`; }}
+JUMPS.forEach((j, i) => {{
+  const b = document.createElement("button");
+  b.type = "button"; b.textContent = String(i + 1); b.title = j.h;
+  b.onclick = () => seek(j.t + 0.02);
+  pJumps.appendChild(b);
+}});
+let playing = true, curT = 0, lastTs = null;
+function syncMedia(playNow) {{
+  if (narrEl) {{
+    try {{ narrEl.currentTime = Math.min(curT, narrEl.duration || curT); }} catch (e) {{}}
+    if (playNow) narrEl.play().catch(() => {{}}); else narrEl.pause();
+  }}
+  if (sfxEl) {{
+    sfxEl.muted = !sfxOn;
+    try {{ sfxEl.currentTime = Math.min(curT, sfxEl.duration || curT); }} catch (e) {{}}
+    if (playNow && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause();
+  }}
+}}
+function seek(t) {{
+  curT = Math.max(0, Math.min(TOTAL, t));
+  tl.time(curT);
+  syncMedia(playing);
+  pScrub.value = String(curT);
+  pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
+}}
+pPlay.onclick = () => {{
+  playing = !playing;
+  if (playing && curT >= TOTAL - 0.05) curT = 0;
+  pPlay.textContent = playing ? "⏸ إيقاف" : "▶ تشغيل";
+  syncMedia(playing);
+}};
+pReplay.onclick = () => {{ playing = true; pPlay.textContent = "⏸ إيقاف"; seek(0); }};
+pSfx.onclick = () => {{
+  sfxOn = !sfxOn; pSfx.classList.toggle("on", sfxOn);
+  if (sfxEl) {{ sfxEl.muted = !sfxOn; if (playing && sfxOn) sfxEl.play().catch(() => {{}}); else sfxEl.pause(); }}
+}};
+pScrub.oninput = () => seek(parseFloat(pScrub.value || "0"));
+function tick(ts) {{
+  if (playing) {{
+    if (narrEl && !narrEl.paused && !narrEl.ended && narrEl.currentTime > 0) curT = narrEl.currentTime;
+    else if (lastTs !== null) curT += (ts - lastTs) / 1000;
+    lastTs = ts;
+    if (curT >= TOTAL) {{ curT = TOTAL; playing = false; pPlay.textContent = "▶ إعادة"; syncMedia(false); }}
+    tl.time(curT);
+    if (document.activeElement !== pScrub) pScrub.value = String(curT);
+    pTime.textContent = `${{fmt(curT)}} / ${{fmt(TOTAL)}}`;
+  }} else {{ lastTs = null; }}
+  requestAnimationFrame(tick);
+}}
+tl.time(0);
+syncMedia(true);
+requestAnimationFrame(tick);
+</script>
+</body>
+</html>"""
+
+    (project_dir / "index.html").write_text(index_html, encoding="utf-8")
+    (project_dir / "preview.html").write_text(preview_html, encoding="utf-8")
+
+    return {
+        "project_dir": str(project_dir),
+        "index_html": str(project_dir / "index.html"),
+        "preview_html": str(project_dir / "preview.html"),
+        "width": w,
+        "height": h,
+        "duration": total_dur,
+        "has_sfx": has_sfx,
+        "has_narration": has_narration,
+        "motion_style": resolved_style,
+        "asset_mode": resolved_asset_mode,
+        "sfx_info": sfx_info,
+        "engine": "motion_styles_studio",
+    }

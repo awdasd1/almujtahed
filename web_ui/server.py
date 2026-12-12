@@ -10434,7 +10434,7 @@ class MotionGraphicsRequest(BaseModel):
     motion_style: str = "flat_kinetic_mix"
     asset_mode: str = "auto"
     sfx_folder_path: Optional[str] = None
-    engine: str = "hyperframes_studio"
+    engine: str = "motion_styles_studio"
     with_audio: bool = True
     with_sfx: bool = True
     with_ai_images: bool = False
@@ -10567,17 +10567,24 @@ async def chat_motion_graphics_sfx_preview(scope: str, filename: str, request: R
 
 @app.post("/api/chat/motion-graphics")
 async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
-    """توليد عرض موشن جرافيك تعليمي تفاعلي بالعربية بـ 10 أنماط موشن ومقاس طولي/عرضي ومجلد أصوات وتقطيع/توليد الصور (v1.16.19)."""
+    """توليد عرض موشن جرافيك مستقل تمامًا بـ 10 أنماط موشن ومقاس طولي/عرضي ومجلد أصوات وتقطيع/توليد الصور (v1.16.21)."""
     import motion_graphics_engine as mge
     import hyperframes_studio as hfs
     import motion_sfx_assets as msa
+    import motion_styles_studio as mss
 
     aspect = "9:16" if str(req.aspect or "").strip() == "9:16" else "16:9"
     theme = req.theme if req.theme in mge.THEMES else "emerald_gold"
     style_meta = msa.resolve_motion_style(req.motion_style)
     motion_style = style_meta["id"]
     resolved_asset_mode = msa.resolve_asset_mode(req.asset_mode, motion_style)
-    engine = "instant" if str(req.engine or "").strip().lower() == "instant" else "hyperframes_studio"
+    raw_eng = str(req.engine or "").strip().lower()
+    if raw_eng == "instant":
+        engine = "instant"
+    elif raw_eng == "hyperframes_studio":
+        engine = "hyperframes_studio"
+    else:
+        engine = "motion_styles_studio"
     key = owner_openrouter_key(request, req.api_key) or OPENROUTER_DEFAULT_KEY
 
     owner_id = current_owner_id(request)
@@ -10587,8 +10594,11 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
 
     if req.demo_bukhari:
         script = hfs.build_bukhari_journey_script()
+        engine = "hyperframes_studio"
     elif req.demo_sujud:
-        script = hfs.build_sujud_studio_script() if engine == "hyperframes_studio" else mge.build_sujud_alsahw_demo_script()
+        script = hfs.build_sujud_studio_script() if engine != "instant" else mge.build_sujud_alsahw_demo_script()
+        if engine == "motion_styles_studio":
+            engine = "hyperframes_studio"
     else:
         raw_text = (req.text or "").strip()
         if len(raw_text) < 60:
@@ -10603,18 +10613,19 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         planner_input = (
             f"نمط الموشن المختار: {style_meta['name_ar']} ({style_meta['name_en']})\n"
             f"مقاس الشاشة: {aspect_hint}\n"
-            f"توجيه الإخراج الفني: {style_meta['prompt_directive']}\n\n"
             + clean_src[:38000]
             + (f"\n\nأهم المراجع الواردة في الحواشي:\n{fn_tail}" if fn_tail else "")
         )
-        base_prompt = hfs.STUDIO_MOTION_PROMPT if engine == "hyperframes_studio" else mge.MOTION_SCRIPT_SYSTEM_PROMPT
-        sys_prompt = (
-            base_prompt
-            + "\n\nتوجيه إلزامي لنمط الموشن المختار:\n"
-            + f"- Style: {style_meta['name_en']} ({style_meta['name_ar']})\n"
-            + f"- {style_meta['prompt_directive']}\n"
-            + "- لكل مشهد محوري أضف حقلًا اختياريًا بالإنجليزية باسم \"visual_prompt\" يصف العنصر البصري المناسب للنمط (بلا أي نص أو حروف داخل الصورة)."
-        )
+        if engine == "motion_styles_studio":
+            sys_prompt = mss.build_planner_prompt(motion_style, aspect, resolved_asset_mode)
+        else:
+            base_prompt = hfs.STUDIO_MOTION_PROMPT if engine == "hyperframes_studio" else mge.MOTION_SCRIPT_SYSTEM_PROMPT
+            sys_prompt = (
+                base_prompt
+                + "\n\nتوجيه إلزامي لنمط الموشن المختار:\n"
+                + f"- Style: {style_meta['name_en']} ({style_meta['name_ar']})\n"
+                + f"- {style_meta['prompt_directive']}"
+            )
 
         raw_reply = ""
         last_err: Optional[Exception] = None
@@ -10634,7 +10645,9 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             parsed_json = mge.extract_json_object(raw_reply)
         except Exception as exc:
             raise HTTPException(status_code=502, detail=f"تعذر قراءة سيناريو الموشن جرافيك (JSON): {exc}")
-        if engine == "hyperframes_studio":
+        if engine == "motion_styles_studio":
+            script = mss.validate_styles_script(parsed_json, fallback_title=req.title or style_meta["name_ar"], motion_style=motion_style)
+        elif engine == "hyperframes_studio":
             script = hfs.validate_studio_script(parsed_json, fallback_title=req.title or "شرح تعليمي استوديوي")
         else:
             script = mge.validate_motion_script(parsed_json, fallback_title=req.title or "شرح تعليمي مرئي")
@@ -10703,7 +10716,7 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
     sfx_files_used: List[str] = []
     ai_images_count = 0
 
-    if engine == "hyperframes_studio":
+    if engine in ("motion_styles_studio", "hyperframes_studio"):
         proj_dir = motion_dir / motion_id
         proj_dir.mkdir(parents=True, exist_ok=True)
         assets_map: Dict[str, str] = {}
@@ -10715,12 +10728,20 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
         )
         if should_gen_images:
             img_model_id = _design_image_model_id(req.image_model)
-            img_jobs = hfs.collect_image_jobs(
-                script,
-                motion_style=motion_style,
-                asset_mode=resolved_asset_mode,
-                aspect=aspect,
-            )
+            if engine == "motion_styles_studio":
+                img_jobs = mss.collect_style_image_jobs(
+                    script,
+                    motion_style=motion_style,
+                    asset_mode=resolved_asset_mode,
+                    aspect=aspect,
+                )
+            else:
+                img_jobs = hfs.collect_image_jobs(
+                    script,
+                    motion_style=motion_style,
+                    asset_mode=resolved_asset_mode,
+                    aspect=aspect,
+                )
 
             async def _gen_one_img(job: Dict[str, Any]) -> Tuple[str, str]:
                 cand_models: List[str] = []
@@ -10758,26 +10779,41 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                         assets_map[k] = fn
 
         ai_images_count = len(assets_map)
-        proj_info = await asyncio.to_thread(
-            hfs.build_hyperframes_project,
-            script,
-            proj_dir,
-            aspect,
-            theme,
-            audio_file_path,
-            bool(req.with_sfx),
-            assets_map,
-            motion_style,
-            resolved_asset_mode,
-            user_sfx_dir,
-            custom_sfx_folder,
-        )
+        if engine == "motion_styles_studio":
+            proj_info = await asyncio.to_thread(
+                mss.build_styles_motion_project,
+                script,
+                proj_dir,
+                motion_style=motion_style,
+                aspect=aspect,
+                asset_mode=resolved_asset_mode,
+                narration_audio_path=audio_file_path,
+                with_sfx=bool(req.with_sfx),
+                assets_map=assets_map,
+                user_sfx_dir=user_sfx_dir,
+                custom_sfx_folder=custom_sfx_folder,
+            )
+        else:
+            proj_info = await asyncio.to_thread(
+                hfs.build_hyperframes_project,
+                script,
+                proj_dir,
+                aspect,
+                theme,
+                audio_file_path,
+                bool(req.with_sfx),
+                assets_map,
+                motion_style,
+                resolved_asset_mode,
+                user_sfx_dir,
+                custom_sfx_folder,
+            )
         sfx_info = proj_info.get("sfx_info") or {}
         sfx_files_used = list(sfx_info.get("used_files") or [])
         html_url = f"/uploads/{owner_id}/motion/{motion_id}/preview.html"
         meta_path.write_text(json.dumps({
             "motion_id": motion_id,
-            "engine": "hyperframes_studio",
+            "engine": engine,
             "project_dir": proj_info["project_dir"],
             "aspect": aspect,
             "theme": theme,
@@ -10863,7 +10899,7 @@ async def chat_motion_graphics_video(req: MotionGraphicsVideoRequest, request: R
     engine = str(meta.get("engine") or "instant")
     out_mp4 = motion_dir / f"{mid}.mp4"
 
-    if engine == "hyperframes_studio" and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
+    if engine in ("motion_styles_studio", "hyperframes_studio") and meta.get("project_dir") and os.path.isdir(meta["project_dir"]):
         try:
             info = await asyncio.to_thread(
                 hfs.render_hyperframes_project_to_mp4,
