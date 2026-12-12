@@ -69,6 +69,9 @@ class MotionStudioOptionsTests(unittest.TestCase):
         out_sticker = Image.open(io.BytesIO(cut_sticker)).convert("RGBA")
         self.assertEqual(out_sticker.getpixel((0, 0))[3], 0)
         self.assertGreater(out_sticker.size[0], out_plain.size[0])
+        # التأكد من قبول المعامل الموضعي كذلك حتى لا يتعطل الاستدعاء عبر asyncio.to_thread
+        cut_pos = msa.cutout_image_to_rgba_png(raw, True)
+        self.assertGreater(len(cut_pos), 100)
 
     def test_sfx_folder_discovery_priority_and_wav_mixing(self):
         builtin_dir = msa.ensure_builtin_sfx_folder()
@@ -142,8 +145,16 @@ class MotionStudioOptionsTests(unittest.TestCase):
             self.assertTrue((proj_dir / "sfx.wav").is_file())
             html = (proj_dir / "preview.html").read_text(encoding="utf-8")
             self.assertIn('data-motion-style="collage_cutout"', html)
-            self.assertIn("scene-cutout-wrap", html)
+            self.assertIn("scene-hero-media", html)
             self.assertIn("scene_cutout_0.png", html)
+            self.assertIn(".pillar-st-card", html)
+            self.assertIn("الكولاج والقصاصات", html)
+            self.assertNotIn("· HyperFrames Studio", html)
+            # التحقق من اختلاف ملف حركة GSAP بين الأنماط (مثلاً السبورة البيضاء تستخدم clipPath)
+            wb_profile = msa.get_style_gsap_profile("whiteboard")
+            self.assertIn("clipPath", wb_profile["card_from"])
+            m3d_profile = msa.get_style_gsap_profile("motion_3d")
+            self.assertIn("rotationX", m3d_profile["card_from"])
 
     def test_frontend_and_server_routes_wired(self):
         chat_js = (WEB_UI / "static" / "js" / "chat.js").read_text(encoding="utf-8")

@@ -927,9 +927,11 @@ def _render_scene_html_and_gsap(
     total_scenes: int,
     is_vertical: bool,
     assets_map: Optional[Dict[str, str]] = None,
+    motion_style: str = "flat_kinetic_mix",
 ) -> Tuple[str, str]:
-    """توليد HTML وخط GSAP حتمي كامل لكل فصل داخل تركيبة HyperFrames مع الأيقونات والخرائط والصور."""
+    """توليد HTML وخط GSAP حتمي كامل لكل فصل داخل تركيبة HyperFrames مع الأيقونات والخرائط والصور وحركة النمط المختار."""
     assets_map = assets_map or {}
+    anim = msa.get_style_gsap_profile(motion_style)
     cid = f"ch{idx + 1}"
     st = float(sc.get("start_sec") or 0.0)
     dur = float(sc.get("duration") or 5.0)
@@ -1317,31 +1319,43 @@ def _render_scene_html_and_gsap(
             f'tl.from("#{cid}_sr .src-chip", {{ scale: 0.75, opacity: 0, duration: 0.38, stagger: 0.16, ease: "back.out(1.7)" }}, {st + 1.25:.2f});',
         ])
 
-    # إدراج طبقة الصورة المقصوصة الشفافة (Cutout PNG) أو الصورة الواقعية/3D الخاصة بالمشهد إن وُجدت
+    # إدراج الصورة المقصوصة الشفافة (Cutout PNG) أو الصورة الواقعية/3D بوضوح داخل التدفق البصري للمشهد
     cutout_fn = assets_map.get(f"scene_cutout_{idx}") or ""
     art_fn = assets_map.get(f"scene_art_{idx}") or ""
-    if cutout_fn and "</section>" in html:
-        pos_style = (
-            "bottom:145px;left:50%;transform:translateX(-50%);width:320px;height:320px;"
-            if is_vertical
-            else ("bottom:112px;left:72px;width:300px;height:300px;" if idx % 2 == 0 else "bottom:112px;right:72px;width:300px;height:300px;")
-        )
-        cut_block = f'  <div class="scene-cutout-wrap" id="{cid}_cut" style="{pos_style}"><img class="scene-cutout-img" src="./{_esc(cutout_fn)}" alt="" /></div>\n</section>'
-        html = html.replace("</section>", cut_block, 1)
-        js.append(f'tl.from("#{cid}_cut", {{ scale: 0.45, y: 45, rotation: {(-7 if idx % 2 == 0 else 7)}, opacity: 0, duration: 0.65, ease: "back.out(1.7)" }}, {st + 0.35:.2f});')
-        js.append(f'tl.to("#{cid}_cut", {{ y: -12, rotation: {(2 if idx % 2 == 0 else -2)}, duration: {max(1.2, dur - 0.9):.2f}, ease: "sine.inOut" }}, {st + 0.85:.2f});')
-    elif art_fn and "</section>" in html:
-        pos_style = (
-            "bottom:146px;left:50%;transform:translateX(-50%);width:420px;height:230px;right:auto;top:auto;"
-            if is_vertical
-            else ("bottom:118px;left:64px;right:auto;top:auto;width:340px;height:215px;" if idx % 2 == 0 else "bottom:118px;right:64px;left:auto;top:auto;width:340px;height:215px;")
-        )
-        art_block = f'  <div class="scene-realistic-frame" id="{cid}_art" style="{pos_style}"><img src="./{_esc(art_fn)}" alt="" /></div>\n</section>'
-        html = html.replace("</section>", art_block, 1)
-        js.append(f'tl.from("#{cid}_art", {{ scale: 0.82, y: 30, opacity: 0, duration: 0.6, ease: "power3.out" }}, {st + 0.32:.2f});')
+    if cutout_fn:
+        img_cls = "scene-cutout-hero" if sc_type == "title" else "scene-cutout-badge"
+        cut_block = f'\n    <div class="scene-hero-media" id="{cid}_cut"><img class="{img_cls}" src="./{_esc(cutout_fn)}" alt="" /></div>'
+        if sc_type == "title" and '<div class="c1-pills"' in html:
+            html = html.replace('<div class="c1-pills"', cut_block + '\n      <div class="c1-pills"', 1)
+        elif '</div>' in html and f'id="{cid}_hd"' in html:
+            marker = f'id="{cid}_hd">'
+            pos_hd = html.find(marker)
+            pos_end = html.find('</div>', pos_hd)
+            if pos_end > 0:
+                html = html[:pos_end + 6] + cut_block + html[pos_end + 6:]
+        elif "</section>" in html:
+            html = html.replace("</section>", cut_block + "\n  </section>", 1)
+        js.append(f'tl.from("#{cid}_cut", {{ scale: 0.45, y: 45, rotation: {(-9 if idx % 2 == 0 else 9)}, opacity: 0, duration: 0.68, ease: "back.out(1.9)" }}, {st + 0.30:.2f});')
+        js.append(f'tl.to("#{cid}_cut", {{ y: -10, rotation: {(2.2 if idx % 2 == 0 else -2.2)}, duration: {max(1.2, dur - 0.9):.2f}, ease: "sine.inOut" }}, {st + 0.85:.2f});')
+    elif art_fn:
+        art_block = f'\n    <div class="scene-hero-media" id="{cid}_art"><div class="scene-realistic-banner"><img src="./{_esc(art_fn)}" alt="" /></div></div>'
+        if '</div>' in html and f'id="{cid}_hd"' in html:
+            marker = f'id="{cid}_hd">'
+            pos_hd = html.find(marker)
+            pos_end = html.find('</div>', pos_hd)
+            if pos_end > 0:
+                html = html[:pos_end + 6] + art_block + html[pos_end + 6:]
+        elif "</section>" in html:
+            html = html.replace("</section>", art_block + "\n  </section>", 1)
+        js.append(f'tl.from("#{cid}_art", {{ scale: 0.84, y: 32, opacity: 0, duration: 0.62, ease: "power3.out" }}, {st + 0.28:.2f});')
+
+    # تطبيق ملف حركة GSAP الخاص بنمط الموشن المختار على البطاقات والعنوان
+    if motion_style and motion_style != "flat_kinetic_mix":
+        js.append(f'if (document.querySelector("#{cid} .sec-hd h2, #{cid} .c1-title")) tl.from("#{cid} .sec-hd h2, #{cid} .c1-title", {anim["title_from"]}, {st + 0.10:.2f});')
+        js.append(f'if (document.querySelector("#{cid} .pillar-st-card, #{cid} .cause-card, #{cid} .dt-panel, #{cid} .outro-card")) tl.from("#{cid} .pillar-st-card, #{cid} .cause-card, #{cid} .dt-panel, #{cid} .outro-card", {anim["card_from"]}, {st + 0.26:.2f});')
 
     if not is_last:
-        js.append(f'tl.to("#{cid}", {{ scale: 1.06, opacity: 0, duration: 0.36, ease: "power2.in" }}, {exit_t:.2f});')
+        js.append(f'tl.to("#{cid}", {anim["exit_to"]}, {exit_t:.2f});')
 
     return html, "\n".join(js)
 
@@ -1407,7 +1421,7 @@ def build_hyperframes_project(
     hud_chapters: List[str] = []
     sub_pills: List[str] = []
     for idx, sc in enumerate(scenes):
-        sh, sj = _render_scene_html_and_gsap(idx, sc, len(scenes), is_vertical, assets_map)
+        sh, sj = _render_scene_html_and_gsap(idx, sc, len(scenes), is_vertical, assets_map, motion_style=resolved_style)
         sections_html.append(sh)
         scenes_js.append(sj)
         op = "" if idx == 0 else "opacity:0;"
@@ -1507,7 +1521,7 @@ def build_hyperframes_project(
   .c1-kicker {{ padding: 8px 26px; border-radius: 999px; background: var(--card); border: 2px solid var(--gold); color: var(--gold); font-size: 22px; font-weight: 800; }}
   .mask-line {{ overflow: hidden; padding: 4px 10px; }}
   .c1-title {{ font-size: {"60px" if is_vertical else "72px"}; font-weight: 900; line-height: 1.16; max-width: 1520px; text-shadow: 0 8px 26px rgba(0,0,0,0.45); }}
-  .c1-sub {{ font-size: {"32px" if is_vertical else "38px"}; font-weight: 800; color: #eef7f4; max-width: 1360px; line-height: 1.52; text-shadow: 0 4px 18px rgba(0,0,0,0.45); }}
+  .c1-sub {{ font-size: {"32px" if is_vertical else "38px"}; font-weight: 800; color: var(--text); max-width: 1360px; line-height: 1.52; text-shadow: 0 4px 18px rgba(0,0,0,0.22); }}
   .c1-pills {{ display: flex; gap: 18px; flex-wrap: wrap; justify-content: center; margin-top: 6px; }}
   .c1-pill {{ padding: 12px 28px; border-radius: 999px; font-size: 24px; font-weight: 800; background: var(--card-dark); border: 2px solid var(--emerald); color: var(--emerald); }}
   .c1-pill.sky {{ border-color: var(--sky); color: var(--sky); }}
@@ -1528,7 +1542,7 @@ def build_hyperframes_project(
   .cause-card h3 {{ font-size: 30px; font-weight: 900; color: var(--gold); margin-bottom: 6px; }}
   .c-coral h3 {{ color: var(--coral); }}
   .c-emerald h3 {{ color: var(--emerald); }}
-  .cause-card p {{ font-size: 25px; line-height: 1.5; font-weight: 700; color: #f1f7f5; }}
+  .cause-card p {{ font-size: 25px; line-height: 1.5; font-weight: 700; color: var(--text); }}
   .balance-wrap {{ width: {"980px" if is_vertical else "1740px"}; display: flex; flex-direction: column; align-items: center; }}
   .balance-svg {{ width: 100%; height: {"150px" if is_vertical else "195px"}; overflow: visible; display: block; }}
   .dt-grid {{ display: grid; grid-template-columns: {"1fr" if is_vertical else "1fr 1fr"}; gap: {"22px" if is_vertical else "36px"}; width: 100%; }}
@@ -1556,33 +1570,33 @@ def build_hyperframes_project(
   .quiz-stamp.st-n {{ background: var(--card-dark); color: var(--gold); border: 2.5px solid var(--gold); }}
   .studio-wave-svg {{ width: {"980px" if is_vertical else "1660px"}; height: 64px; overflow: visible; margin-bottom: 12px; display: {"none" if is_vertical else "block"}; }}
   .pillar-st-grid {{ display: grid; gap: 28px; width: {"980px" if is_vertical else "1720px"}; margin-top: 8px; }}
-  .pillar-st-card {{ background: rgba(7, 36, 30, 0.86); border: 2px solid var(--gold-dim); border-radius: 30px; padding: 36px 32px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px; backdrop-filter: blur(10px); box-shadow: 0 18px 46px rgba(0,0,0,0.34); }}
+  .pillar-st-card {{ background: var(--card); border: 2px solid var(--gold-dim); border-radius: 30px; padding: 36px 32px; text-align: center; display: flex; flex-direction: column; align-items: center; gap: 18px; backdrop-filter: blur(10px); box-shadow: 0 18px 46px rgba(0,0,0,0.24); }}
   .pillar-st-num {{ width: 72px; height: 72px; border-radius: 50%; background: linear-gradient(135deg, var(--gold), var(--emerald)); color: #031512; font-size: 34px; font-weight: 900; display: flex; align-items: center; justify-content: center; }}
-  .pillar-st-ico {{ width: 92px; height: 92px; border-radius: 24px; background: var(--card-dark); border: 2px solid var(--gold); padding: 13px; display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 30px rgba(0,0,0,0.38); }}
+  .pillar-st-ico {{ width: 92px; height: 92px; border-radius: 24px; background: var(--card-dark); border: 2px solid var(--gold); padding: 13px; display: flex; align-items: center; justify-content: center; box-shadow: 0 12px 30px rgba(0,0,0,0.26); }}
   .pillar-st-ico svg, .seal-core svg {{ width: 100%; height: 100%; display: block; }}
   .pillar-st-card h3 {{ font-size: 32px; font-weight: 900; color: var(--gold); }}
-  .pillar-st-card p {{ font-size: 27px; line-height: 1.56; font-weight: 700; color: #f3faf7; }}
-  .map-stage {{ width: {"990px" if is_vertical else "1760px"}; border-radius: 26px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.52); }}
+  .pillar-st-card p {{ font-size: 27px; line-height: 1.56; font-weight: 700; color: var(--text); }}
+  .map-stage {{ width: {"990px" if is_vertical else "1760px"}; border-radius: 26px; overflow: hidden; box-shadow: 0 24px 64px rgba(0,0,0,0.42); }}
   .map-svg {{ width: 100%; height: {"420px" if is_vertical else "472px"}; display: block; }}
   .lm-strip {{ display: grid; gap: 12px; width: {"990px" if is_vertical else "1760px"}; margin-top: 12px; }}
-  .lm-card {{ background: rgba(7, 36, 30, 0.88); border: 1.8px solid var(--gold-dim); border-radius: 16px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.38); backdrop-filter: blur(8px); }}
+  .lm-card {{ background: var(--card); border: 1.8px solid var(--gold-dim); border-radius: 16px; padding: 10px 12px; display: flex; align-items: center; gap: 10px; box-shadow: 0 14px 30px rgba(0,0,0,0.28); backdrop-filter: blur(8px); }}
   .lm-photo {{ flex: 0 0 64px; width: 64px; height: 64px; border-radius: 14px; object-fit: cover; border: 2px solid var(--gold); }}
   .lm-ico {{ flex: 0 0 56px; width: 56px; height: 56px; border-radius: 14px; background: var(--card-dark); border: 1.8px solid var(--gold); padding: 6px; display: flex; align-items: center; justify-content: center; }}
   .lm-ico svg {{ width: 100%; height: 100%; display: block; }}
   .lm-body {{ min-width: 0; flex: 1; text-align: right; }}
   .lm-top {{ display: flex; align-items: center; justify-content: space-between; gap: 6px; font-size: 20px; font-weight: 900; color: var(--gold); }}
   .lm-yr {{ font-size: 14px; font-weight: 800; padding: 2px 8px; border-radius: 999px; background: var(--emerald-soft); color: var(--emerald); white-space: nowrap; }}
-  .lm-role {{ font-size: 16.5px; font-weight: 700; color: #f1f7f5; line-height: 1.32; margin-top: 3px; }}
+  .lm-role {{ font-size: 16.5px; font-weight: 700; color: var(--text); line-height: 1.32; margin-top: 3px; }}
   .map-stats-bar {{ display: flex; gap: 12px; flex-wrap: wrap; justify-content: center; margin-top: 10px; }}
   .map-stat {{ padding: 5px 18px; border-radius: 999px; background: var(--card-dark); border: 1.5px solid var(--gold); color: var(--gold); font-size: 18px; font-weight: 800; }}
-  .outro-card {{ width: {"980px" if is_vertical else "1640px"}; border-radius: 38px; padding: 42px 58px; margin-top: 22px; background: rgba(7, 36, 30, 0.88); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24px; backdrop-filter: blur(10px); }}
+  .outro-card {{ width: {"980px" if is_vertical else "1640px"}; border-radius: 38px; padding: 42px 58px; margin-top: 22px; background: var(--card); border: 3px solid var(--gold); text-align: center; display: flex; flex-direction: column; align-items: center; gap: 24px; backdrop-filter: blur(10px); }}
   .outro-pill {{ padding: 9px 32px; border-radius: 999px; background: linear-gradient(90deg, var(--gold), var(--emerald)); color: #031512; font-size: 25px; font-weight: 900; }}
   .outro-rules {{ display: flex; flex-direction: column; gap: 16px; width: 100%; }}
-  .rule-line {{ padding: 20px 32px; border-radius: 22px; font-size: {"32px" if is_vertical else "40px"}; font-weight: 900; }}
+  .rule-line {{ padding: 20px 32px; border-radius: 22px; font-size: {"32px" if is_vertical else "40px"}; font-weight: 900; color: var(--text); }}
   .rule-line.r-a {{ background: var(--emerald-soft); border: 2px solid var(--emerald); }}
   .rule-line.r-b {{ background: var(--sky-soft); border: 2px solid var(--sky); }}
   .outro-quote {{ font-size: 38px; font-weight: 900; color: var(--gold); line-height: 1.5; }}
-  .outro-sum {{ font-size: 29px; color: #eef7f4; font-weight: 700; max-width: 1320px; line-height: 1.5; }}
+  .outro-sum {{ font-size: 29px; color: var(--text); font-weight: 700; max-width: 1320px; line-height: 1.5; }}
   .outro-srcs {{ display: flex; gap: 14px; flex-wrap: wrap; justify-content: center; }}
   .src-chip {{ padding: 9px 22px; border-radius: 999px; font-size: 22px; font-weight: 800; background: var(--card-dark); border: 1.5px solid var(--gold-dim); color: var(--muted); }}
   .sub-bar {{ position: absolute; bottom: 16px; left: 48px; right: 48px; z-index: 45; height: 96px; text-align: center; pointer-events: none; }}
@@ -1591,12 +1605,14 @@ def build_hyperframes_project(
 {style_extra_css}
 """
 
+    style_meta_obj = msa.resolve_motion_style(resolved_style)
+    style_hud_badge = _esc(f"{style_meta_obj.get('icon', '')} {style_meta_obj.get('name_ar', '')}".strip())
     composition_body = f"""
-<div id="root" data-composition-id="root" data-motion-style="{_esc(resolved_style)}" data-asset-mode="{_esc(resolved_asset_mode)}" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
+<div id="root" class="style-{_esc(resolved_style)}" data-composition-id="root" data-motion-style="{_esc(resolved_style)}" data-asset-mode="{_esc(resolved_asset_mode)}" data-width="{w}" data-height="{h}" data-fps="30" data-start="0" data-duration="{total_dur:.2f}">
   {"".join(audio_tags)}
   {global_bg_html}
   <div class="bg-layer bg-grid"></div>
-  <svg class="bg-layer" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid slice">
+  <svg class="bg-layer bg-star-pat" viewBox="0 0 {w} {h}" preserveAspectRatio="xMidYMid slice">
     <defs>
       <pattern id="starPat" width="160" height="160" patternUnits="userSpaceOnUse">
         <path d="M80 12 L98 62 L148 80 L98 98 L80 148 L62 98 L12 80 L62 62 Z" fill="none" stroke="rgba(240,201,105,0.06)" stroke-width="1.5"/>
@@ -1615,7 +1631,7 @@ def build_hyperframes_project(
   <div id="wipeRing"></div>
   <div class="progress-rail"><div class="progress-fill" id="progFill"></div></div>
   <div class="hud-top">
-    <div class="hud-brand"><span class="hud-dot"></span> {disc_esc} · HyperFrames Studio</div>
+    <div class="hud-brand"><span class="hud-dot"></span> {style_hud_badge} · {disc_esc}</div>
     <div style="position:relative;min-width:300px;height:44px;">{"".join(hud_chapters)}</div>
   </div>
   {"".join(sections_html)}
@@ -1754,7 +1770,7 @@ function fit() {{
 window.addEventListener("resize", fit); fit(); setTimeout(fit, 60);
 
 let sfxOn = true;
-if (sfxEl) sfxEl.volume = narrEl ? 0.28 : 0.86;
+if (sfxEl) sfxEl.volume = narrEl ? 0.62 : 0.92;
 function fmt(s) {{ s = Math.max(0, Math.floor(s)); return `${{Math.floor(s/60)}}:${{(s%60)<10?'0':''}}${{s%60}}`; }}
 
 JUMPS.forEach((j, i) => {{

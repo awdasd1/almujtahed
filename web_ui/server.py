@@ -10723,21 +10723,32 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
             )
 
             async def _gen_one_img(job: Dict[str, Any]) -> Tuple[str, str]:
-                for m_try in (img_model_id, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
-                    try:
-                        raw_img = await asyncio.to_thread(_openrouter_image_bytes, key, job["prompt"], m_try, job["size"])
-                        if raw_img and len(raw_img) > 1024:
-                            final_bytes = raw_img
-                            if job.get("cutout"):
-                                final_bytes = await asyncio.to_thread(
-                                    msa.cutout_image_to_rgba_png,
-                                    raw_img,
-                                    bool(job.get("sticker_border")),
+                cand_models: List[str] = []
+                for m_c in (img_model_id, DESIGN_IMAGE_MODEL, "google/gemini-3-pro-image-preview"):
+                    if m_c and m_c not in cand_models:
+                        cand_models.append(m_c)
+                sizes_to_try = [job["size"]] if job["size"] == "1024x1024" else [job["size"], "1024x1024"]
+                for m_try in cand_models:
+                    for sz_try in sizes_to_try:
+                        try:
+                            raw_img = await asyncio.to_thread(_openrouter_image_bytes, key, job["prompt"], m_try, sz_try)
+                            if raw_img and len(raw_img) > 1024:
+                                final_bytes = raw_img
+                                if job.get("cutout"):
+                                    final_bytes = await asyncio.to_thread(
+                                        msa.cutout_image_to_rgba_png,
+                                        raw_img,
+                                        sticker_border=bool(job.get("sticker_border")),
+                                    )
+                                (proj_dir / job["filename"]).write_bytes(final_bytes)
+                                print(
+                                    f"🎬 [Motion AI Image] {job['key']} بنموذج {m_try} ({sz_try} · cutout={bool(job.get('cutout'))} · {len(final_bytes)//1024} KB)",
+                                    flush=True,
                                 )
-                            (proj_dir / job["filename"]).write_bytes(final_bytes)
-                            return job["key"], job["filename"]
-                    except Exception:
-                        continue
+                                return job["key"], job["filename"]
+                        except Exception as img_exc:
+                            print(f"⚠️ [Motion AI Image] فشل {job['key']} عبر {m_try} ({sz_try}): {img_exc}", flush=True)
+                            continue
                 return job["key"], ""
 
             if img_jobs:
@@ -11489,28 +11500,83 @@ def _structure_presentation(key: str, text: str, slide_count: int, design_mode: 
 
 
 def _openrouter_image_bytes(key: str, prompt: str, model: str, size: str = "1536x1024") -> bytes:
-    payload = {"model": model, "prompt": prompt, "size": size, "response_format": "b64_json"}
-    http_req = urllib.request.Request(
-        "https://openrouter.ai/api/v1/images",
-        headers={
-            "Authorization": f"Bearer {key}",
-            "Content-Type": "application/json",
-            "HTTP-Referer": "http://localhost:8085",
-            "X-Title": "Almoghni Presentation",
-        },
-        data=json.dumps(payload).encode("utf-8"),
-    )
-    with urllib.request.urlopen(http_req, timeout=300) as resp:
-        data = json.loads(resp.read().decode("utf-8"))
-    for item in data.get("data") or []:
-        if not isinstance(item, dict):
-            continue
-        if item.get("b64_json"):
-            return base64.b64decode(item["b64_json"])
-        if item.get("url"):
-            with urllib.request.urlopen(item["url"], timeout=120) as img_resp:
+    headers = {
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+        "HTTP-Referer": "http://localhost:8085",
+        "X-Title": "Almoghni Presentation",
+    }
+
+    def _decode_data_url_or_fetch(u: str) -> bytes:
+        u = str(u or "").strip()
+        if u.startswith("data:") and ";base64," in u:
+            return base64.b64decode(u.split(";base64,", 1)[1])
+        if u.startswith("http"):
+            with urllib.request.urlopen(u, timeout=120) as img_resp:
                 return img_resp.read()
-    raise RuntimeError("لم يُعد نموذج الصورة صورة قابلة للحفظ")
+        return b""
+
+    last_err: Optional[Exception] = None
+    for payload in (
+        {"model": model, "prompt": prompt, "size": size, "response_format": "b64_json"},
+        {"model": model, "prompt": prompt},
+    ):
+        try:
+            http_req = urllib.request.Request(
+                "https://openrouter.ai/api/v1/images",
+                headers=headers,
+                data=json.dumps(payload).encode("utf-8"),
+            )
+            with urllib.request.urlopen(http_req, timeout=300) as resp:
+                data = json.loads(resp.read().decode("utf-8"))
+            for item in data.get("data") or []:
+                if not isinstance(item, dict):
+                    continue
+                if item.get("b64_json"):
+                    return base64.b64decode(item["b64_json"])
+                if item.get("url"):
+                    got = _decode_data_url_or_fetch(item["url"])
+                    if got:
+                        return got
+        except Exception as exc:
+            last_err = exc
+
+    # بديل لنماذج الصور متعددة الوسائط في OpenRouter التي تُرجع الصورة عبر /chat/completions
+    try:
+        chat_payload = {
+            "model": model,
+            "modalities": ["image", "text"],
+            "messages": [{"role": "user", "content": prompt}],
+        }
+        chat_req = urllib.request.Request(
+            "https://openrouter.ai/api/v1/chat/completions",
+            headers=headers,
+            data=json.dumps(chat_payload).encode("utf-8"),
+        )
+        with urllib.request.urlopen(chat_req, timeout=300) as resp:
+            cdata = json.loads(resp.read().decode("utf-8"))
+        for ch in cdata.get("choices") or []:
+            msg = ch.get("message") if isinstance(ch, dict) else {}
+            if not isinstance(msg, dict):
+                continue
+            for img in msg.get("images") or []:
+                if isinstance(img, dict):
+                    u = (img.get("image_url") or {}).get("url") if isinstance(img.get("image_url"), dict) else img.get("url")
+                    got = _decode_data_url_or_fetch(u)
+                    if got:
+                        return got
+            content = msg.get("content")
+            if isinstance(content, list):
+                for part in content:
+                    if isinstance(part, dict):
+                        u = (part.get("image_url") or {}).get("url") if isinstance(part.get("image_url"), dict) else part.get("url")
+                        got = _decode_data_url_or_fetch(u)
+                        if got:
+                            return got
+    except Exception as exc:
+        last_err = exc
+
+    raise RuntimeError(f"لم يُعد نموذج الصورة صورة قابلة للحفظ ({last_err})")
 
 
 def _slide_image_prompt(image_prompt: str, options: Optional[dict] = None) -> str:

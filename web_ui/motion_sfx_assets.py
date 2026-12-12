@@ -256,7 +256,6 @@ def resolve_asset_mode(asset_mode: Optional[str], style_id: Optional[str] = None
 # =============================================================================
 def cutout_image_to_rgba_png(
     raw_image_bytes: bytes,
-    *,
     sticker_border: bool = False,
     tolerance: int = 44,
     max_dim: int = 960,
@@ -733,9 +732,9 @@ def mix_sfx_from_folder(
         if by_cue_user.get(cue):
             lst = by_cue_user[cue]
             return lst[idx % len(lst)]
-        if all_user_paths and cue in ("whoosh", "pop", "stamp"):
-            # إذا أضاف المستخدم أصواتًا بأسماء غير إنجليزية نستخدمها كذلك بالتناوب
-            pass
+        if all_user_paths:
+            # إذا أضاف المستخدم أصواتًا بأسماء مخصّصة نستخدمها بالتناوب مباشرةً بأولوية على المدمج
+            return all_user_paths[idx % len(all_user_paths)]
         if by_cue_builtin.get(c):
             lst = by_cue_builtin[c]
             return lst[idx % len(lst)]
@@ -778,189 +777,550 @@ def mix_sfx_from_folder(
 # =============================================================================
 # 4) أنماط CSS وحركات GSAP المخصّصة لكل نوع من أنماط الموشن الـ 10
 # =============================================================================
-def build_motion_style_css(motion_style: str) -> str:
-    """توليد طبقة CSS فنية مخصّصة لكل نوع من أنواع الموشن جرافيك العشرة."""
+def get_style_gsap_profile(motion_style: str) -> Dict[str, Any]:
+    """ملف حركة GSAP مخصّص لكل نمط موشن حتى تختلف الحركة الفعلية بين الأنماط العشرة."""
     st = str(motion_style or "flat_kinetic_mix").strip().lower()
+    profiles: Dict[str, Dict[str, Any]] = {
+        "collage_cutout": {
+            "card_from": "{ y: -70, scale: 0.72, rotation: -8, opacity: 0, duration: 0.62, ease: 'back.out(2.0)' }",
+            "title_from": "{ y: -55, rotation: -4, scale: 0.85, opacity: 0, duration: 0.68, ease: 'back.out(1.8)' }",
+            "exit_to": "{ y: 40, rotation: 3, opacity: 0, duration: 0.36, ease: 'power2.in' }",
+        },
+        "whiteboard": {
+            "card_from": "{ clipPath: 'inset(0 0 0 100%)', opacity: 0.15, duration: 0.72, ease: 'power2.inOut' }",
+            "title_from": "{ clipPath: 'inset(0 0 0 100%)', opacity: 0.2, duration: 0.78, ease: 'power2.inOut' }",
+            "exit_to": "{ opacity: 0, y: -14, duration: 0.32, ease: 'power2.in' }",
+        },
+        "kinetic_typography": {
+            "card_from": "{ x: 110, skewX: -8, scale: 0.88, opacity: 0, duration: 0.44, ease: 'expo.out' }",
+            "title_from": "{ scale: 1.42, skewX: -6, opacity: 0, duration: 0.52, ease: 'expo.out' }",
+            "exit_to": "{ x: -120, skewX: 6, opacity: 0, duration: 0.30, ease: 'expo.in' }",
+        },
+        "motion_3d": {
+            "card_from": "{ rotationX: 28, rotationY: -16, z: -120, y: 40, opacity: 0, transformPerspective: 1200, duration: 0.72, ease: 'power3.out' }",
+            "title_from": "{ rotationX: -24, z: -160, scale: 0.88, opacity: 0, transformPerspective: 1200, duration: 0.78, ease: 'power3.out' }",
+            "exit_to": "{ rotationY: 16, z: -100, opacity: 0, transformPerspective: 1200, duration: 0.38, ease: 'power2.in' }",
+        },
+        "ui_saas": {
+            "card_from": "{ y: 36, scale: 0.93, opacity: 0, duration: 0.54, ease: 'power4.out' }",
+            "title_from": "{ y: 28, scale: 0.96, opacity: 0, duration: 0.56, ease: 'power4.out' }",
+            "exit_to": "{ y: -24, scale: 0.97, opacity: 0, duration: 0.32, ease: 'power3.in' }",
+        },
+        "minimal": {
+            "card_from": "{ y: 16, opacity: 0, duration: 0.78, ease: 'power2.out' }",
+            "title_from": "{ y: 18, opacity: 0, duration: 0.82, ease: 'power2.out' }",
+            "exit_to": "{ opacity: 0, duration: 0.40, ease: 'power1.inOut' }",
+        },
+        "flat_2d": {
+            "card_from": "{ y: 48, scale: 0.82, opacity: 0, duration: 0.52, ease: 'back.out(1.9)' }",
+            "title_from": "{ y: 60, scale: 0.86, opacity: 0, duration: 0.56, ease: 'back.out(1.7)' }",
+            "exit_to": "{ scale: 0.92, opacity: 0, duration: 0.32, ease: 'power2.in' }",
+        },
+        "character_based": {
+            "card_from": "{ y: 52, scale: 0.78, rotation: 3, opacity: 0, duration: 0.62, ease: 'back.out(2.1)' }",
+            "title_from": "{ scale: 0.75, y: 35, opacity: 0, duration: 0.64, ease: 'back.out(2.0)' }",
+            "exit_to": "{ scale: 0.88, opacity: 0, duration: 0.34, ease: 'power2.in' }",
+        },
+        "animated_infographics": {
+            "card_from": "{ x: 64, opacity: 0, duration: 0.52, ease: 'power3.out' }",
+            "title_from": "{ y: 32, opacity: 0, duration: 0.56, ease: 'power3.out' }",
+            "exit_to": "{ x: -48, opacity: 0, duration: 0.32, ease: 'power2.in' }",
+        },
+        "flat_kinetic_mix": {
+            "card_from": "{ y: 38, scale: 0.90, opacity: 0, duration: 0.50, ease: 'back.out(1.5)' }",
+            "title_from": "{ y: 44, scale: 0.94, opacity: 0, duration: 0.56, ease: 'expo.out' }",
+            "exit_to": "{ scale: 1.05, opacity: 0, duration: 0.34, ease: 'power2.in' }",
+        },
+    }
+    return profiles.get(st) or profiles["flat_kinetic_mix"]
+
+
+def build_motion_style_css(motion_style: str) -> str:
+    """توليد طبقة CSS فنية شاملة ومميّزة لكل نمط من أنماط الموشن الـ 10 وتطابق جميع محددات HyperFrames و Instant."""
+    st = str(motion_style or "flat_kinetic_mix").strip().lower()
+    all_cards = (
+        ".pillar-st-card, .cause-card, .prayer-stage, .dt-panel, .quiz-bubble, "
+        ".lm-card, .outro-card, .pillar-card, .tl-card, .branch-card, .step-card, .case-card, .quote-box"
+    )
     common_cutout_css = """
-  .scene-cutout-wrap {
-    position: absolute;
-    pointer-events: none;
-    z-index: 6;
+  .scene-hero-media {
     display: flex;
     align-items: center;
     justify-content: center;
+    margin: 8px auto 14px;
+    max-width: 92%;
+    z-index: 12;
+    position: relative;
+  }
+  .scene-cutout-hero {
+    height: 260px;
+    max-width: 440px;
+    object-fit: contain;
+    filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.30));
+  }
+  .scene-cutout-badge {
+    height: 195px;
+    max-width: 320px;
+    object-fit: contain;
+    filter: drop-shadow(0 14px 22px rgba(0, 0, 0, 0.28));
+  }
+  .scene-realistic-banner {
+    width: 560px;
+    max-width: 90%;
+    height: 230px;
+    border-radius: 22px;
+    overflow: hidden;
+    border: 2.5px solid var(--gold);
+    box-shadow: 0 22px 54px rgba(0,0,0,0.40);
+  }
+  .scene-realistic-banner img {
+    width: 100%;
+    height: 100%;
+    object-fit: cover;
+    display: block;
+  }
+  .scene-cutout-wrap {
+    position: relative;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    margin: 6px auto 10px;
+    z-index: 12;
   }
   .scene-cutout-img {
     max-width: 100%;
     max-height: 100%;
     object-fit: contain;
-    filter: drop-shadow(0 18px 28px rgba(0, 0, 0, 0.36));
-  }
-  .scene-realistic-frame {
-    position: absolute;
-    right: 64px;
-    top: 128px;
-    width: 390px;
-    height: 250px;
-    border-radius: 22px;
-    overflow: hidden;
-    border: 2px solid var(--gold-dim);
-    box-shadow: 0 24px 56px rgba(0,0,0,0.42);
-    z-index: 5;
-  }
-  .scene-realistic-frame img {
-    width: 100%;
-    height: 100%;
-    object-fit: cover;
+    filter: drop-shadow(0 16px 24px rgba(0, 0, 0, 0.30));
   }
 """
     if st == "whiteboard":
-        return common_cutout_css + """
-  #root {
-    background:
-      radial-gradient(#cbd5e1 1.25px, transparent 1.25px) 0 0 / 28px 28px,
-      linear-gradient(180deg, #ffffff 0%, #f8fafc 100%) !important;
-    color: #0f172a !important;
-  }
-  :root {
+        return common_cutout_css + f"""
+  :root {{
     --bg-deep: #ffffff;
     --bg-mid: #f8fafc;
     --card: #ffffff;
     --card-dark: #f1f5f9;
     --gold: #0f766e;
-    --gold-dim: rgba(15, 23, 42, 0.22);
+    --gold-dim: rgba(15, 23, 42, 0.26);
+    --emerald: #0d9488;
+    --emerald-soft: rgba(13, 148, 136, 0.12);
+    --sky: #1d4ed8;
+    --sky-soft: rgba(29, 78, 216, 0.10);
     --text: #0f172a;
-    --muted: #475569;
-  }
-  .title-card, .pillar-card, .tl-card, .branch-card, .step-card, .case-card, .quote-box, .outro-card {
-    background: #ffffff !important;
-    border: 2.5px solid #1e293b !important;
-    border-radius: 16px 22px 18px 20px !important;
-    box-shadow: 6px 6px 0 rgba(15, 23, 42, 0.14) !important;
+    --muted: #334155;
+  }}
+  html, body, #root {{
+    background:
+      radial-gradient(#cbd5e1 1.35px, transparent 1.35px) 0 0 / 26px 26px,
+      linear-gradient(180deg, #ffffff 0%, #f8fafc 100%) !important;
     color: #0f172a !important;
-  }
-  .global-ai-bg-wrap { opacity: 0.16 !important; filter: grayscale(1) contrast(1.3); }
+  }}
+  .bg-star-pat, .orb, .bg-grid, .global-ai-vignette {{ display: none !important; }}
+  .hud-brand, .hud-chapter {{
+    background: #ffffff !important;
+    border: 2.5px solid #0f172a !important;
+    color: #0f172a !important;
+    box-shadow: 4px 4px 0 #0f172a !important;
+  }}
+  .c1-title, .sec-hd h2 {{
+    color: #0f172a !important;
+    text-shadow: none !important;
+    background: linear-gradient(180deg, transparent 58%, rgba(250, 204, 21, 0.55) 58%, rgba(250, 204, 21, 0.55) 92%, transparent 92%);
+    padding: 0 14px;
+    display: inline-block;
+  }}
+  .c1-sub, .sec-hd p, .pillar-st-card p, .cause-card p, .outro-sum, .lm-role, .dt-item, .quiz-text {{
+    color: #1e293b !important;
+    text-shadow: none !important;
+  }}
+  {all_cards} {{
+    background: #ffffff !important;
+    border: 3px solid #0f172a !important;
+    border-radius: 18px 24px 16px 22px !important;
+    box-shadow: 7px 7px 0 rgba(15, 23, 42, 0.16) !important;
+    color: #0f172a !important;
+    backdrop-filter: none !important;
+  }}
+  .dt-item {{ background: #f8fafc !important; border: 2px dashed #475569 !important; }}
+  .pillar-st-card h3, .cause-card h3, .lm-top, .outro-quote {{ color: #0f766e !important; }}
+  .c1-kicker, .c1-pill, .src-chip, .map-stat {{
+    background: #fef9c3 !important;
+    border: 2.5px solid #0f172a !important;
+    color: #0f172a !important;
+  }}
+  .sub-pill {{
+    background: #ffffff !important;
+    border: 2.5px solid #0f172a !important;
+    color: #0f172a !important;
+    box-shadow: 5px 5px 0 rgba(15, 23, 42, 0.18) !important;
+  }}
 """
     if st == "collage_cutout":
-        return common_cutout_css + """
-  #root {
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #ead9bc;
+    --bg-mid: #f5ead4;
+    --card: #fffdf7;
+    --card-dark: #f3e6cc;
+    --gold: #9a3412;
+    --gold-dim: rgba(120, 53, 15, 0.34);
+    --emerald: #115e59;
+    --emerald-soft: rgba(17, 94, 89, 0.13);
+    --sky: #9f1239;
+    --sky-soft: rgba(159, 18, 57, 0.11);
+    --text: #1f1710;
+    --muted: #574330;
+  }}
+  html, body, #root {{
     background:
-      repeating-linear-gradient(45deg, rgba(139, 92, 42, 0.04) 0 2px, transparent 2px 18px),
-      radial-gradient(110% 100% at 50% 20%, #f4ead5 0%, #e5d4b3 100%) !important;
-    color: #1f1912 !important;
-  }
-  :root {
-    --bg-deep: #ede0c8;
-    --bg-mid: #f5ebd6;
-    --card: #fcf8ef;
-    --card-dark: #f2e6cf;
-    --gold: #b45309;
-    --gold-dim: rgba(120, 53, 15, 0.28);
-    --text: #1f1912;
-    --muted: #5c4b37;
-  }
-  .pillar-card, .tl-card, .branch-card, .step-card, .case-card, .quote-box {
-    background: #fffdf8 !important;
-    border: 2px dashed rgba(120, 53, 15, 0.36) !important;
-    box-shadow: 8px 10px 0 rgba(67, 36, 12, 0.16) !important;
-    transform-origin: center center;
-  }
-  .pillar-card:nth-child(odd), .step-card:nth-child(odd) { transform: rotate(-1.4deg); }
-  .pillar-card:nth-child(even), .step-card:nth-child(even) { transform: rotate(1.3deg); }
-  .pillar-card::before, .quote-box::before {
+      repeating-linear-gradient(45deg, rgba(120, 53, 15, 0.045) 0 2px, transparent 2px 16px),
+      radial-gradient(120% 100% at 50% 18%, #f6ebd6 0%, #e4cfa8 100%) !important;
+    color: #1f1710 !important;
+  }}
+  .bg-star-pat, .orb, .global-ai-vignette {{ display: none !important; }}
+  .bg-grid {{
+    opacity: 0.32 !important;
+    background-image: linear-gradient(rgba(120, 53, 15, 0.10) 1px, transparent 1px), linear-gradient(90deg, rgba(120, 53, 15, 0.10) 1px, transparent 1px) !important;
+    background-size: 44px 44px !important;
+  }}
+  .hud-brand, .hud-chapter {{
+    background: #fffdf7 !important;
+    border: 2px dashed #9a3412 !important;
+    color: #7c2d12 !important;
+    box-shadow: 4px 5px 0 rgba(67, 36, 12, 0.18) !important;
+    transform: rotate(-1deg);
+  }}
+  .c1-title, .sec-hd h2 {{
+    color: #1f1710 !important;
+    text-shadow: 3px 3px 0 rgba(255, 253, 247, 0.9) !important;
+  }}
+  .c1-sub, .sec-hd p, .pillar-st-card p, .cause-card p, .outro-sum, .lm-role, .dt-item, .quiz-text {{
+    color: #291d14 !important;
+    text-shadow: none !important;
+  }}
+  {all_cards} {{
+    position: relative !important;
+    background: #fffdf7 !important;
+    border: 2.5px dashed rgba(120, 53, 15, 0.48) !important;
+    border-radius: 10px !important;
+    box-shadow: 10px 12px 0 rgba(67, 36, 12, 0.18) !important;
+    color: #1f1710 !important;
+    backdrop-filter: none !important;
+  }}
+  .pillar-st-card:nth-child(odd), .cause-card:nth-child(odd), .quiz-bubble:nth-child(odd) {{ transform: rotate(-1.5deg); }}
+  .pillar-st-card:nth-child(even), .cause-card:nth-child(even), .quiz-bubble:nth-child(even) {{ transform: rotate(1.4deg); }}
+  .pillar-st-card::before, .outro-card::before, .dt-panel::before, .cause-card::before {{
     content: "";
     position: absolute;
-    top: -10px;
+    top: -12px;
     left: 50%;
     transform: translateX(-50%) rotate(-3deg);
-    width: 78px;
-    height: 18px;
-    background: rgba(251, 191, 36, 0.58);
-    border: 1px solid rgba(180, 83, 9, 0.25);
-  }
+    width: 96px;
+    height: 22px;
+    background: rgba(245, 158, 11, 0.56);
+    border: 1px solid rgba(146, 64, 14, 0.28);
+    box-shadow: 0 2px 6px rgba(0,0,0,0.12);
+    z-index: 4;
+  }}
+  .dt-item {{ background: #faf0dc !important; border: 1.5px dashed rgba(120, 53, 15, 0.35) !important; }}
+  .pillar-st-card h3, .cause-card h3, .lm-top, .outro-quote {{ color: #9a3412 !important; }}
+  .c1-kicker, .c1-pill, .src-chip {{
+    background: #fef3c7 !important;
+    border: 2px solid #9a3412 !important;
+    color: #7c2d12 !important;
+    box-shadow: 4px 5px 0 rgba(67, 36, 12, 0.15) !important;
+  }}
+  .sub-pill {{
+    background: #fffdf7 !important;
+    border: 2px solid #9a3412 !important;
+    color: #1f1710 !important;
+    box-shadow: 6px 6px 0 rgba(67, 36, 12, 0.22) !important;
+  }}
 """
     if st == "minimal":
-        return common_cutout_css + """
-  #root {
-    background: linear-gradient(180deg, #0b0e11 0%, #11161c 100%) !important;
-  }
-  .pillar-card, .tl-card, .branch-card, .step-card, .case-card {
-    background: rgba(255, 255, 255, 0.03) !important;
-    border: 1px solid rgba(255, 255, 255, 0.12) !important;
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #fafafa;
+    --bg-mid: #f4f4f5;
+    --card: #ffffff;
+    --card-dark: #f4f4f5;
+    --gold: #18181b;
+    --gold-dim: rgba(24, 24, 27, 0.16);
+    --emerald: #0f766e;
+    --emerald-soft: rgba(15, 118, 110, 0.08);
+    --sky: #18181b;
+    --sky-soft: rgba(24, 24, 27, 0.06);
+    --text: #09090b;
+    --muted: #52525b;
+  }}
+  html, body, #root {{
+    background: #fafafa !important;
+    color: #09090b !important;
+  }}
+  .bg-star-pat, .orb, .bg-grid, .global-ai-vignette {{ display: none !important; }}
+  .hud-brand, .hud-chapter {{
+    background: transparent !important;
+    border: 1px solid #d4d4d8 !important;
+    color: #18181b !important;
     box-shadow: none !important;
+  }}
+  .c1-title, .sec-hd h2 {{
+    color: #09090b !important;
+    text-shadow: none !important;
+    font-weight: 900 !important;
+  }}
+  .c1-sub, .sec-hd p, .pillar-st-card p, .cause-card p, .outro-sum, .lm-role, .dt-item, .quiz-text {{
+    color: #27272a !important;
+    text-shadow: none !important;
+  }}
+  {all_cards} {{
+    background: #ffffff !important;
+    border: 1px solid #e4e4e7 !important;
+    border-radius: 14px !important;
+    box-shadow: 0 2px 10px rgba(0,0,0,0.03) !important;
+    color: #09090b !important;
     backdrop-filter: none !important;
-  }
-  .global-ai-bg-wrap { opacity: 0.14 !important; }
+  }}
+  .dt-item {{ background: #f4f4f5 !important; border: 1px solid #e4e4e7 !important; }}
+  .pillar-st-card h3, .cause-card h3, .lm-top, .outro-quote {{ color: #09090b !important; }}
+  .sub-pill {{
+    background: #09090b !important;
+    border: 1px solid #27272a !important;
+    color: #fafafa !important;
+    box-shadow: none !important;
+  }}
 """
     if st == "kinetic_typography":
-        return common_cutout_css + """
-  .scene-head h2, .title-h1 {
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #09090b;
+    --bg-mid: #18181b;
+    --card: rgba(24, 24, 27, 0.88);
+    --card-dark: #09090b;
+    --gold: #facc15;
+    --gold-dim: rgba(250, 204, 21, 0.55);
+    --emerald: #22d3ee;
+    --emerald-soft: rgba(34, 211, 238, 0.14);
+    --sky: #f43f5e;
+    --sky-soft: rgba(244, 63, 94, 0.14);
+    --text: #ffffff;
+    --muted: #d4d4d8;
+  }}
+  html, body, #root {{
+    background: radial-gradient(100% 80% at 50% 10%, #1c1917 0%, #09090b 75%) !important;
+    color: #ffffff !important;
+  }}
+  .bg-star-pat {{ display: none !important; }}
+  .c1-title {{
+    font-size: 92px !important;
     font-weight: 900 !important;
-    letter-spacing: -0.015em !important;
-    text-transform: none;
-    text-shadow: 0 12px 36px rgba(0, 0, 0, 0.45);
-  }
-  .title-h1 { font-size: 82px !important; line-height: 1.15 !important; }
-  .pillar-card h3, .step-card h3, .tl-card h4 {
-    font-size: 27px !important;
+    line-height: 1.08 !important;
+    color: #facc15 !important;
+    text-shadow: 0 10px 40px rgba(250, 204, 21, 0.25) !important;
+  }}
+  .sec-hd h2 {{
+    font-size: 56px !important;
     font-weight: 900 !important;
-  }
-  .pillar-card, .step-card, .tl-card {
-    border-width: 2.5px !important;
-    border-color: var(--gold) !important;
-  }
+    color: #facc15 !important;
+    letter-spacing: -0.5px !important;
+  }}
+  {all_cards} {{
+    background: rgba(9, 9, 11, 0.84) !important;
+    border: 3px solid #facc15 !important;
+    border-radius: 6px !important;
+    box-shadow: 10px 10px 0 #facc15 !important;
+    color: #ffffff !important;
+  }}
+  .pillar-st-card h3, .cause-card h3 {{ font-size: 38px !important; color: #facc15 !important; }}
+  .pillar-st-card p, .cause-card p, .outro-sum {{ color: #f4f4f5 !important; }}
+  .dt-item {{ background: rgba(250, 204, 21, 0.10) !important; border-right: 6px solid #facc15 !important; border-radius: 4px !important; color: #ffffff !important; }}
 """
     if st == "ui_saas":
-        return common_cutout_css + """
-  .scene-inner::before {
-    content: "•  •  •    المغني — واجهة النظام التفاعلية";
-    position: absolute;
-    top: 66px;
-    left: 50%;
-    transform: translateX(-50%);
-    padding: 5px 18px;
-    border-radius: 999px;
-    background: rgba(15, 23, 42, 0.72);
-    border: 1px solid rgba(148, 163, 184, 0.28);
-    color: #cbd5e1;
-    font-size: 13px;
-    font-weight: 700;
-    letter-spacing: 0.04em;
-    pointer-events: none;
-  }
-  .pillar-card, .tl-card, .branch-card, .step-card, .case-card {
-    background: rgba(15, 23, 42, 0.78) !important;
-    border: 1px solid rgba(56, 189, 248, 0.32) !important;
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #0f172a;
+    --bg-mid: #1e293b;
+    --card: rgba(30, 41, 59, 0.92);
+    --card-dark: rgba(15, 23, 42, 0.94);
+    --gold: #38bdf8;
+    --gold-dim: rgba(56, 189, 248, 0.34);
+    --emerald: #34d399;
+    --emerald-soft: rgba(52, 211, 153, 0.14);
+    --sky: #818cf8;
+    --sky-soft: rgba(129, 140, 248, 0.14);
+    --text: #f8fafc;
+    --muted: #cbd5e1;
+  }}
+  html, body, #root {{
+    background: radial-gradient(120% 90% at 20% 10%, #1e1b4b 0%, #0f172a 60%, #020617 100%) !important;
+    color: #f8fafc !important;
+  }}
+  .bg-star-pat {{ display: none !important; }}
+  .hud-brand, .hud-chapter {{
+    background: rgba(15, 23, 42, 0.88) !important;
+    border: 1px solid rgba(148, 163, 184, 0.28) !important;
+    color: #38bdf8 !important;
+    border-radius: 12px !important;
+  }}
+  {all_cards} {{
+    position: relative !important;
+    padding-top: 52px !important;
+    background: rgba(15, 23, 42, 0.88) !important;
+    border: 1.5px solid rgba(56, 189, 248, 0.35) !important;
     border-radius: 18px !important;
-    box-shadow: 0 18px 42px rgba(2, 6, 23, 0.45), inset 0 1px 0 rgba(255,255,255,0.08) !important;
-  }
+    box-shadow: 0 24px 60px rgba(2, 6, 23, 0.55), inset 0 1px 0 rgba(255,255,255,0.10) !important;
+    color: #f8fafc !important;
+  }}
+  .pillar-st-card::before, .outro-card::before, .dt-panel::before, .prayer-stage::before {{
+    content: "●  ●  ●";
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+    height: 36px;
+    padding: 0 18px;
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    letter-spacing: 3px;
+    font-size: 13px;
+    color: #64748b;
+    background: rgba(255, 255, 255, 0.04);
+    border-bottom: 1px solid rgba(148, 163, 184, 0.16);
+    border-radius: 18px 18px 0 0;
+  }}
+  .dt-item {{ background: rgba(30, 41, 59, 0.85) !important; border: 1px solid rgba(148, 163, 184, 0.2) !important; color: #f8fafc !important; }}
 """
     if st == "motion_3d":
-        return common_cutout_css + """
-  #root { perspective: 1500px; }
-  .pillar-card, .tl-card, .branch-card, .step-card, .case-card, .quote-box {
+        return common_cutout_css + f"""
+  #root {{
+    perspective: 1500px;
+    background: radial-gradient(110% 95% at 75% 15%, #1e1b4b 0%, #090d1f 62%, #030712 100%) !important;
+  }}
+  .bg-star-pat {{ display: none !important; }}
+  {all_cards} {{
     transform-style: preserve-3d;
-    background: linear-gradient(145deg, rgba(255,255,255,0.10), rgba(15,23,42,0.72)) !important;
-    border: 1.5px solid rgba(240, 201, 105, 0.44) !important;
-    box-shadow: 0 28px 65px rgba(0,0,0,0.52), inset 0 1px 0 rgba(255,255,255,0.22) !important;
-  }
+    background: linear-gradient(145deg, rgba(255,255,255,0.14), rgba(15,23,42,0.78)) !important;
+    border: 1.5px solid rgba(240, 201, 105, 0.48) !important;
+    border-radius: 28px !important;
+    box-shadow: 0 32px 72px rgba(0,0,0,0.62), inset 0 1.5px 0 rgba(255,255,255,0.28) !important;
+    color: #f8fafc !important;
+  }}
+  .pillar-st-card p, .cause-card p, .outro-sum, .dt-item {{ color: #f1f5f9 !important; }}
+"""
+    if st == "flat_2d":
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #1e293b;
+    --bg-mid: #1e293b;
+    --card: #f8fafc;
+    --card-dark: #e2e8f0;
+    --gold: #f59e0b;
+    --gold-dim: #0f172a;
+    --emerald: #10b981;
+    --emerald-soft: #d1fae5;
+    --sky: #3b82f6;
+    --sky-soft: #dbeafe;
+    --text: #0f172a;
+    --muted: #334155;
+  }}
+  html, body, #root {{
+    background: #1d4ed8 !important;
+    color: #ffffff !important;
+  }}
+  .bg-star-pat, .orb, .global-ai-vignette {{ display: none !important; }}
+  .c1-title, .sec-hd h2 {{ color: #fef08a !important; text-shadow: 5px 5px 0 #0f172a !important; }}
+  .c1-sub, .sec-hd p {{ color: #e0f2fe !important; text-shadow: none !important; }}
+  {all_cards} {{
+    background: #ffffff !important;
+    border: 4px solid #0f172a !important;
+    border-radius: 20px !important;
+    box-shadow: 10px 10px 0 #0f172a !important;
+    color: #0f172a !important;
+    backdrop-filter: none !important;
+  }}
+  .pillar-st-card h3, .cause-card h3, .lm-top, .outro-quote {{ color: #1d4ed8 !important; }}
+  .pillar-st-card p, .cause-card p, .outro-sum, .lm-role, .dt-item, .quiz-text {{ color: #0f172a !important; }}
+  .dt-item {{ background: #eff6ff !important; border: 2px solid #0f172a !important; }}
+  .hud-brand, .hud-chapter {{ background: #fef08a !important; border: 3px solid #0f172a !important; color: #0f172a !important; box-shadow: 4px 4px 0 #0f172a !important; }}
+  .sub-pill {{ background: #0f172a !important; border: 3px solid #fef08a !important; color: #ffffff !important; box-shadow: 6px 6px 0 rgba(0,0,0,0.35) !important; }}
 """
     if st == "character_based":
-        return common_cutout_css + """
-  .pillar-card, .step-card, .case-card, .quote-box {
-    border-radius: 26px !important;
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #fff7ed;
+    --bg-mid: #ffedd5;
+    --card: #ffffff;
+    --card-dark: #fed7aa;
+    --gold: #ea580c;
+    --gold-dim: rgba(234, 88, 12, 0.35);
+    --emerald: #0d9488;
+    --emerald-soft: rgba(13, 148, 136, 0.14);
+    --sky: #7c3aed;
+    --sky-soft: rgba(124, 58, 237, 0.12);
+    --text: #292524;
+    --muted: #57534e;
+  }}
+  html, body, #root {{
+    background: linear-gradient(160deg, #fff7ed 0%, #ffedd5 55%, #fef3c7 100%) !important;
+    color: #292524 !important;
+  }}
+  .bg-star-pat, .orb, .global-ai-vignette {{ display: none !important; }}
+  .c1-title, .sec-hd h2 {{ color: #9a3412 !important; text-shadow: none !important; }}
+  .c1-sub, .sec-hd p, .pillar-st-card p, .cause-card p, .outro-sum, .dt-item, .quiz-text {{ color: #292524 !important; text-shadow: none !important; }}
+  {all_cards} {{
+    background: #ffffff !important;
+    border: 3.5px solid #ea580c !important;
+    border-radius: 34px !important;
+    box-shadow: 0 12px 0 rgba(234, 88, 12, 0.22) !important;
+    color: #292524 !important;
+    backdrop-filter: none !important;
+  }}
+  .dt-item {{ background: #fff7ed !important; border: 2px solid #fdba74 !important; border-radius: 22px !important; }}
+  .hud-brand, .hud-chapter {{ background: #ffffff !important; border: 2.5px solid #ea580c !important; color: #9a3412 !important; }}
+  .sub-pill {{ background: #ffffff !important; border: 3px solid #ea580c !important; color: #292524 !important; border-radius: 28px !important; }}
+"""
+    if st == "animated_infographics":
+        return common_cutout_css + f"""
+  :root {{
+    --bg-deep: #061826;
+    --bg-mid: #0a2540;
+    --card: rgba(10, 37, 64, 0.90);
+    --card-dark: rgba(6, 24, 38, 0.95);
+    --gold: #00d4ff;
+    --gold-dim: rgba(0, 212, 255, 0.35);
+    --emerald: #00e5a0;
+    --emerald-soft: rgba(0, 229, 160, 0.14);
+    --sky: #f59e0b;
+    --sky-soft: rgba(245, 158, 11, 0.15);
+    --text: #f0f9ff;
+    --muted: #93c5fd;
+  }}
+  html, body, #root {{
+    background: radial-gradient(110% 100% at 50% 10%, #0d3154 0%, #061826 78%) !important;
+    color: #f0f9ff !important;
+  }}
+  .bg-grid {{
+    opacity: 0.42 !important;
+    background-image: linear-gradient(rgba(0, 212, 255, 0.14) 1px, transparent 1px), linear-gradient(90deg, rgba(0, 212, 255, 0.14) 1px, transparent 1px) !important;
+    background-size: 48px 48px !important;
+  }}
+  {all_cards} {{
+    background: rgba(10, 37, 64, 0.90) !important;
+    border: 1.5px solid rgba(0, 212, 255, 0.42) !important;
+    border-right: 6px solid #00d4ff !important;
+    border-radius: 16px !important;
+    box-shadow: 0 18px 44px rgba(0, 0, 0, 0.42) !important;
+    color: #f0f9ff !important;
+  }}
+  .pillar-st-card p, .cause-card p, .outro-sum, .dt-item {{ color: #e0f2fe !important; }}
+"""
+    # flat_kinetic_mix (المزيج العصري)
+    return common_cutout_css + f"""
+  .c1-title {{ font-weight: 900 !important; letter-spacing: -0.02em !important; }}
+  {all_cards} {{
     border-width: 2.5px !important;
-  }
-  .sub-pill {
-    border-radius: 24px !important;
-    border: 2px solid var(--gold) !important;
-  }
+    box-shadow: 0 10px 0 rgba(0, 0, 0, 0.24), 0 18px 40px rgba(0,0,0,0.28) !important;
+  }}
 """
-    if st == "flat_2d" or st == "flat_kinetic_mix":
-        return common_cutout_css + """
-  .pillar-card, .tl-card, .branch-card, .step-card, .case-card {
-    box-shadow: 0 8px 0 rgba(0, 0, 0, 0.22) !important;
-    border-width: 2px !important;
-  }
-"""
-    return common_cutout_css

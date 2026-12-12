@@ -16374,8 +16374,12 @@ async function openMotionGraphicsModal(idx, btn) {
   };
 
   const populateSelects = () => {
+    const prevStyle = styleSel.value;
+    const prevAsset = assetSel.value;
     styleSel.innerHTML = stylesList.map(s => `<option value="${escapeHtml(s.id)}">${escapeHtml(s.icon || '')} ${escapeHtml(s.name_ar)} — ${escapeHtml(s.name_en || '')}</option>`).join('');
     assetSel.innerHTML = assetModesList.map(a => `<option value="${escapeHtml(a.id)}">${escapeHtml(a.icon || '')} ${escapeHtml(a.name_ar)}</option>`).join('');
+    if (prevStyle && stylesList.some(s => s.id === prevStyle)) styleSel.value = prevStyle;
+    if (prevAsset && assetModesList.some(a => a.id === prevAsset)) assetSel.value = prevAsset;
     updateStyleAndAssetUi();
   };
   populateSelects();
