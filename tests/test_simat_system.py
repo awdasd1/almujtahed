@@ -1310,6 +1310,56 @@ tags: [عروض, شعر, HTML]
         # 6) التأكد من وجود elvarofficial/teardown في قائمة سمات GitHub المنتقاة بالعربية
         self.assertTrue(any(it.get("repo") == "elvarofficial/teardown" for it in simat_engine.CURATED_GITHUB_SIMAT))
 
+    def test_teardown_3d_hybrid_real_image_anatomy_hydration_and_cutout(self):
+        """التحقق من وضع التشريح بالصور الواقعية المقصوصة + التحريك الميكانيكي وجسيمات التدفّق والدبابيس التفاعلية (مثال النحلة)."""
+        import json as _json
+        import re as _re
+
+        td_sima = next(s for s in simat_engine.BUILTIN_SIMAT if s["id"] == "teardown-3d-simulator")
+        bee_spec = {
+            "visual_mode": "hybrid_anatomy",
+            "title": "التشريح الواقعي والميكانيكي للنحلة",
+            "subtitle": "صور علمية شفافة متطابقة الطبقات + خفقان الأجنحة وتدفّق الرحيق",
+            "subsystems": [
+                {"id": "outer", "name_ar": "الغلاف الخارجي للنحلة", "role_ar": "الهيكل الكيتيني", "detail_ar": "طبقة خارجية واقعية تشفّ في وضع القطاع.", "explode": [0, 0.3, 2.4]},
+                {"id": "inner", "name_ar": "الأعضاء الداخلية وحوصلة العسل", "role_ar": "معالجة الرحيق", "detail_ar": "حوصلة العسل وغدد الشمع.", "explode": [0, 0, 0]},
+                {"id": "wings", "name_ar": "الأجنحة ومنظومة الطيران", "role_ar": "الرفع الميكانيكي", "detail_ar": "تخفق 230 مرة في الثانية.", "explode": [0, 1.8, 1.2]},
+            ],
+            "parts": [
+                {"subsystem": "outer", "type": "image_layer", "image_prompt": "Hyper-realistic macro photo of a honeybee, strict side-profile facing right", "cutout": True, "glass": True, "size": [7.6, 5.2], "pos": [0, 0.2, 0.45]},
+                {"subsystem": "inner", "type": "image_layer", "image_prompt": "Scientific anatomical cutaway cross-section of a honeybee showing honey stomach and wax glands, strict side-profile facing right", "cutout": True, "glass": False, "size": [7.6, 5.2], "pos": [0, 0.2, 0.0]},
+                {"subsystem": "wings", "type": "image_layer", "image_prompt": "Isolated translucent veined honeybee wing, macro studio view", "cutout": True, "size": [3.2, 2.0], "pos": [-0.2, 1.2, 0.72], "pivot": [0, -0.7, 0], "motion": {"type": "flap_z", "speed": 14, "amp": 0.26}},
+                {"subsystem": "inner", "type": "flow_particles", "points": [[2.2, 0.1, 0.25], [0.4, 0.3, 0.25], [-1.4, 0.0, 0.25]], "count": 12, "radius": 0.08, "color": "#f59e0b", "speed": 0.48},
+                {"subsystem": "inner", "type": "hotspot", "pos": [-1.2, 0.3, 0.55], "label_ar": "حوصلة العسل", "color": "#c84b31"},
+            ],
+            "gauges": [
+                {"label_ar": "تردد الخفقان", "unit_ar": "هيرتز", "base": 230, "amp": 12, "freq": 2.4, "decimals": 0},
+            ],
+        }
+        rendered = simat_engine.render_sima_html(td_sima, _json.dumps(bee_spec, ensure_ascii=False), title=bee_spec["title"])
+        self.assertTrue(simat_engine.has_sima_image_directives(rendered))
+        for marker in ("image_layer", "flow_particles", "hotspot", "flap_z", "td-pin", "isImageLayer"):
+            self.assertIn(marker, rendered)
+
+        calls = []
+
+        def _fake_gen(prompt, aspect, size, cutout=False):
+            calls.append((prompt, aspect, size, cutout))
+            return {"src": f"data:image/png;base64,FAKE_{len(calls)}", "file_url": f"/uploads/u/simat/p{len(calls)}.png", "model": "test-img"}
+
+        hydrated, recs = simat_engine.hydrate_sima_images(rendered, _fake_gen, max_images=4)
+        self.assertEqual(len(calls), 3)
+        self.assertTrue(all(c[3] is True for c in calls))
+        self.assertTrue(all("#FFFFFF" in c[0] for c in calls))
+        self.assertEqual(len(recs), 3)
+
+        m_spec = _re.search(r'<script type="application/json" id="teardown-spec">(.*?)</script>', hydrated, flags=_re.DOTALL)
+        self.assertIsNotNone(m_spec)
+        out_spec = _json.loads(m_spec.group(1))
+        img_parts = [p for p in out_spec["parts"] if p["type"] == "image_layer"]
+        self.assertEqual(len(img_parts), 3)
+        self.assertTrue(all(str(p.get("image_url") or "").startswith("data:image/png;base64,FAKE_") for p in img_parts))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -1396,6 +1396,29 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11.5px; font-weight: 700; padding: 6px 14px; border-radius: 999px;
     pointer-events: none; white-space: nowrap;
   }
+  .td-hotspot-layer {
+    position: fixed; inset: 0; z-index: 6; pointer-events: none; overflow: hidden;
+  }
+  .td-pin {
+    position: absolute; transform: translate(-50%, -100%);
+    pointer-events: auto; cursor: pointer;
+    display: inline-flex; align-items: center; gap: 6px;
+    background: rgba(255, 253, 248, 0.94); color: var(--ink);
+    border: 1.5px solid var(--accent); border-radius: 999px;
+    padding: 4px 10px 4px 8px; font-size: 11.5px; font-weight: 800;
+    box-shadow: 0 6px 18px rgba(24, 30, 28, 0.16);
+    white-space: nowrap; transition: transform 0.16s, background 0.16s, color 0.16s, opacity 0.2s;
+  }
+  .td-pin:hover, .td-pin.active {
+    background: var(--accent); color: #fff; transform: translate(-50%, -108%) scale(1.05);
+  }
+  .td-pin-dot {
+    width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
+    box-shadow: 0 0 0 3px rgba(200, 75, 49, 0.22); flex-shrink: 0;
+  }
+  .td-pin:hover .td-pin-dot, .td-pin.active .td-pin-dot {
+    background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,0.35);
+  }
   .td-error-box {
     position: fixed; inset: 0; z-index: 99; display: none;
     align-items: center; justify-content: center; padding: 24px;
@@ -1413,6 +1436,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
   <div id="stageWrap"><canvas id="glCanvas"></canvas></div>
+  <div id="hotspotLayer" class="td-hotspot-layer"></div>
 
   <header class="td-topbar">
     <div class="td-brand-card">
@@ -1716,11 +1740,115 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 
   var animatedParts = [];
   var allMeshes = [];
+  var flowSystems = [];
+  var hotspotPins = [];
+  var texLoader = new THREE.TextureLoader();
+  var hotspotLayerEl = document.getElementById('hotspotLayer');
   var parts = Array.isArray(spec.parts) ? spec.parts : [];
   parts.forEach(function(p) {
     var targetGrp = subMap[p.subsystem] || subMap[subsystems[0].id];
     var obj;
-    if (p.type === 'turbine') {
+    if (p.type === 'image_layer') {
+      // طبقة صورة واقعية/تشريحية شفافة (PNG RGBA) محمّلة على لوح ثلاثي الأبعاد مع دعم المفصل والتحريك والتفكيك
+      var szImg = Array.isArray(p.size) ? p.size : [7.2, 4.8];
+      var imgW = szImg[0] || 7.2, imgH = szImg[1] || 4.8;
+      var planeGeo = new THREE.PlaneGeometry(imgW, imgH);
+      var isGlassImg = !!p.glass || !!p.housing;
+      var imgMat = new THREE.MeshBasicMaterial({
+        color: 0xffffff,
+        transparent: true,
+        opacity: typeof p.opacity === 'number' ? p.opacity : (isGlassImg ? 0.34 : 0.98),
+        alphaTest: 0.03,
+        side: THREE.DoubleSide,
+        depthWrite: !isGlassImg
+      });
+      imgMat.userData = {
+        baseOpacity: imgMat.opacity,
+        baseTransparent: true,
+        isGlass: isGlassImg,
+        isImageLayer: true,
+        baseColor: new THREE.Color(0xffffff)
+      };
+      if (p.image_url) {
+        texLoader.load(p.image_url, function(tex){
+          tex.encoding = THREE.sRGBEncoding;
+          tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
+          imgMat.map = tex;
+          imgMat.needsUpdate = true;
+          if (tex.image && tex.image.width && tex.image.height && !p.lock_aspect) {
+            var natRatio = tex.image.width / Math.max(1, tex.image.height);
+            var curRatio = imgW / Math.max(0.01, imgH);
+            if (Math.abs(natRatio - curRatio) > 0.12) {
+              planeMesh.scale.x = natRatio / curRatio;
+            }
+          }
+        });
+      }
+      var planeMesh = new THREE.Mesh(planeGeo, imgMat);
+      planeMesh.renderOrder = isGlassImg ? 4 : 2;
+      allMeshes.push(planeMesh);
+      targetGrp.userData.meshes.push(planeMesh);
+
+      if (Array.isArray(p.pivot) && p.pivot.length >= 3) {
+        obj = new THREE.Group();
+        planeMesh.position.set(-(p.pivot[0] || 0), -(p.pivot[1] || 0), -(p.pivot[2] || 0));
+        obj.add(planeMesh);
+      } else {
+        obj = planeMesh;
+      }
+    } else if (p.type === 'flow_particles') {
+      // جسيمات تدفّق ثلاثية الأبعاد حيّة على مسار (رحيق، دم، هواء، وقود، إشارة عصبية)
+      var rawFPts = Array.isArray(p.points) && p.points.length >= 2 ? p.points : [[-2, 0, 0.3], [0, 0.4, 0.3], [2, 0, 0.3]];
+      var fVecs = rawFPts.map(function(v){ return new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0); });
+      var fCurve = new THREE.CatmullRomCurve3(fVecs);
+      obj = new THREE.Group();
+      var pCount = Math.max(3, Math.min(36, Math.round(p.count || 12)));
+      var pRad = (Array.isArray(p.size) ? p.size[0] : p.radius) || 0.085;
+      var pCol = new THREE.Color(p.color || accentHex);
+      var pGeo = new THREE.SphereGeometry(pRad, 12, 10);
+      var droplets = [];
+      for (var fi = 0; fi < pCount; fi++) {
+        var fMat = new THREE.MeshStandardMaterial({
+          color: pCol, emissive: pCol, emissiveIntensity: 0.65, roughness: 0.25, metalness: 0.1
+        });
+        fMat.userData = { baseOpacity: 1, baseTransparent: false, isGlass: false, baseColor: pCol.clone() };
+        var fm = new THREE.Mesh(pGeo, fMat);
+        obj.add(fm);
+        droplets.push(fm);
+        allMeshes.push(fm);
+        targetGrp.userData.meshes.push(fm);
+      }
+      flowSystems.push({
+        curve: fCurve,
+        droplets: droplets,
+        speed: typeof p.speed === 'number' ? p.speed : 0.42
+      });
+    } else if (p.type === 'hotspot') {
+      // دبوس تشريحي تفاعلي ثلاثي الأبعاد مربوط بأقسام البحث العربي
+      var hCol = new THREE.Color(p.color || accentHex);
+      var hMat = new THREE.MeshStandardMaterial({
+        color: hCol, emissive: hCol, emissiveIntensity: 0.7, roughness: 0.25
+      });
+      hMat.userData = { baseOpacity: 1, baseTransparent: false, isGlass: false, baseColor: hCol.clone() };
+      obj = new THREE.Mesh(new THREE.SphereGeometry(0.11, 14, 12), hMat);
+      allMeshes.push(obj);
+      targetGrp.userData.meshes.push(obj);
+      if (hotspotLayerEl) {
+        var pinEl = document.createElement('button');
+        pinEl.type = 'button';
+        pinEl.className = 'td-pin';
+        pinEl.dataset.sub = p.subsystem || subsystems[0].id;
+        pinEl.innerHTML = '<span class="td-pin-dot"></span><span class="td-pin-txt"></span>';
+        pinEl.querySelector('.td-pin-txt').textContent = p.label_ar || (targetGrp.userData.spec && targetGrp.userData.spec.name_ar) || '';
+        pinEl.querySelector('.td-pin-dot').style.background = p.color || accentHex;
+        pinEl.addEventListener('click', function(ev){
+          ev.stopPropagation();
+          selectSubsystem(p.subsystem || subsystems[0].id, false);
+        });
+        hotspotLayerEl.appendChild(pinEl);
+        hotspotPins.push({ mesh: obj, el: pinEl, subsystem: p.subsystem || subsystems[0].id });
+      }
+    } else if (p.type === 'turbine') {
       obj = new THREE.Group();
       var sz = Array.isArray(p.size) ? p.size : [0.35, 1.3, 8, 0.16];
       var hubMat = makeMaterial(p);
@@ -1841,6 +1969,29 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
         var m = mesh.material;
         if (!m || !m.userData) return;
         var ud = m.userData;
+        if (ud.isImageLayer) {
+          m.wireframe = false;
+          m.transparent = true;
+          if (!isSel) {
+            m.opacity = 0.14;
+            m.color.setHex(0xffffff);
+            m.depthWrite = false;
+          } else if (displayMode === 'xray') {
+            m.opacity = ud.isGlass ? 0.34 : 0.78;
+            m.color.setHex(0x8be9fd);
+            m.depthWrite = false;
+          } else if (displayMode === 'solid') {
+            m.opacity = 0.98;
+            m.color.setHex(0xffffff);
+            m.depthWrite = !ud.isGlass;
+          } else { // cutaway
+            m.opacity = ud.isGlass ? 0.28 : 0.98;
+            m.color.setHex(0xffffff);
+            m.depthWrite = !ud.isGlass;
+          }
+          m.needsUpdate = true;
+          return;
+        }
         m.wireframe = (displayMode === 'xray');
         if (!isSel) {
           m.transparent = true;
@@ -2109,14 +2260,57 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
           o.scale.set(item.baseScale.x * ps, item.baseScale.y * ps, item.baseScale.z * ps);
           break;
         }
-        case 'swing_z': o.rotation.z = item.baseRot.z + Math.sin(ang) * amp; break;
-        case 'swing_x': o.rotation.x = item.baseRot.x + Math.sin(ang) * amp; break;
+        case 'swing_z':
+        case 'flap_z':
+          o.rotation.z = item.baseRot.z + Math.sin(ang) * amp;
+          break;
+        case 'swing_x':
+        case 'flap_x':
+          o.rotation.x = item.baseRot.x + Math.sin(ang) * amp;
+          break;
+        case 'flap_y':
+          o.rotation.y = item.baseRot.y + Math.sin(ang) * amp;
+          break;
         case 'orbit_y': {
           var rad = m.radius || 2.2;
           o.position.x = item.basePos.x + Math.cos(ang) * rad;
           o.position.z = item.basePos.z + Math.sin(ang) * rad;
           break;
         }
+      }
+    }
+
+    // تحديث جسيمات التدفّق ثلاثية الأبعاد على مساراتها
+    for (var fi = 0; fi < flowSystems.length; fi++) {
+      var fs = flowSystems[fi];
+      var nDrop = fs.droplets.length;
+      for (var di = 0; di < nDrop; di++) {
+        var u = ((simTime * fs.speed) + (di / nDrop)) % 1.0;
+        if (u < 0) u += 1.0;
+        var pt = fs.curve.getPointAt(u);
+        fs.droplets[di].position.copy(pt);
+        var edgeFade = Math.sin(u * Math.PI);
+        var sVal = 0.55 + edgeFade * 0.65;
+        fs.droplets[di].scale.set(sVal, sVal, sVal);
+      }
+    }
+
+    // إسقاط الدبابيس التشريحية ثلاثية الأبعاد على الشاشة بدقة فورية
+    if (hotspotPins.length) {
+      var vpW = window.innerWidth, vpH = window.innerHeight;
+      var tmpV = new THREE.Vector3();
+      for (var hi = 0; hi < hotspotPins.length; hi++) {
+        var hp = hotspotPins[hi];
+        hp.mesh.getWorldPosition(tmpV);
+        tmpV.project(camera);
+        var visible = (tmpV.z > -1 && tmpV.z < 1);
+        var sx = (tmpV.x * 0.5 + 0.5) * vpW;
+        var sy = (-tmpV.y * 0.5 + 0.5) * vpH - 12;
+        hp.el.style.display = visible ? 'inline-flex' : 'none';
+        hp.el.style.left = sx.toFixed(1) + 'px';
+        hp.el.style.top = sy.toFixed(1) + 'px';
+        hp.el.classList.toggle('active', selectedSub === hp.subsystem);
+        hp.el.style.opacity = (selectedSub === 'all' || selectedSub === hp.subsystem) ? '1' : '0.45';
       }
     }
 
@@ -2331,66 +2525,68 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
         "name": "محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)",
         "icon": "⚙️",
         "category": "interactive_html",
-        "description": "يحوّل أي آلة أو جهاز أو اختراع تاريخي أو عضو حيوي إلى محاكي ثلاثي الأبعاد تفاعلي في المتصفح (بمكتبة three.min.js المحلية بلا إنترنت) مع تفكيك الأجزاء 0–100%، وقطاع شفاف وأشعة سينية، وعزل الأنظمة الفرعية، وقراءات حية وجولة تلقائية عربية كاملة.",
+        "description": "يحوّل أي آلة ميكانيكية أو كائن حي (مثل النحلة والقلب البشري والخلية) إلى محاكي تفكيك ثلاثي الأبعاد تفاعلي (بمكتبة three.min.js المحلية)؛ يبني الآلات بمجسّمات إجرائية، ويدمج تلقائيًا الصور التشريحية الواقعية المقصوصة الشفافة + التحريك الميكانيكي وجسيمات التدفّق والدبابيس التفاعلية للكائنات الحية والتشريح العلمي.",
         "output_mode": "interactive_html",
         "enabled": True,
         "builtin": True,
-        "version": "1.0.0",
+        "version": "1.1.0",
         "author": "المغني (مستوحى من Teardown)",
-        "tags": ["3D", "Three.js", "تفكيك", "محاكاة", "هندسة", "تفاعلي"],
+        "tags": ["3D", "Three.js", "تفكيك", "تشريح", "صور AI", "محاكاة", "تفاعلي"],
         "source_url": "https://github.com/elvarofficial/teardown",
-        "instructions": """أنت مهندس محاكاة تفاعلية ثلاثية الأبعاد (Teardown 3D) خبير في تطبيق «المغني».
-مهمتك تحويل الآلة أو الجهاز أو المنظومة العلمية أو الاختراع التاريخي الذي يطلبه المستخدم إلى **مواصفات JSON بارامترية دقيقة ومضبوطة** يبني منها قالب المغني ثلاثي الأبعاد (`three.min.js` المحلي) محاكيًا تفاعليًا عربيًا كاملًا في المتصفح (تفكيك 0–100%، قطاع شفاف، أشعة سينية، عزل الأجزاء، قراءات لحظية حية، وجولة تلقائية).
+        "instructions": """أنت مهندس محاكاة وتشريح تفاعلي ثلاثي الأبعاد (Teardown 3D) خبير في تطبيق «المغني».
+مهمتك تحويل الآلة أو الجهاز أو الكائن الحي أو العضو التشريحي أو الاختراع التاريخي الذي في الإجابة/البحث إلى **مواصفات JSON بارامترية دقيقة ومضبوطة** يبني منها قالب المغني ثلاثي الأبعاد (`three.min.js` المحلي) محاكيًا تفاعليًا عربيًا كاملًا في المتصفح (تفكيك 0–100%، قطاع شفاف، أشعة سينية، عزل الأجزاء، قراءات لحظية حية، وجولة تلقائية).
 
-القواعد الهندسية الإلزامية (مستخلصة من منهج Teardown):
-1. أخرج **كائن JSON صالحًا فقط** (بلا أي نص تمهيدي وبلا HTML خارجي، لأن قالب المغني يتولى Three.js والإضاءة والكاميرا والواجهة العربية تلقائيًا).
-2. التزم بالأبعاد المتناسبة والحقيقية: كل جزء يتحرك من متغيّر زمني بارامتري واحد (`simTime`) ولا تتصادم الأجزاء عشوائيًا.
-3. قسّم الآلة إلى **4 إلى 6 أنظمة فرعية (`subsystems`)** واضحة بالعربية، لكل منها `id` إنجليزي قصير، و`name_ar`، و`role_ar`، و`detail_ar` (شرح هندسي/علمي دقيق في جملتين)، ومتجه تفكيك `explode: [dx, dy, dz]` متباعد بوضوح حتى تتفكك الآلة بجمال عند تحريك شريط التفكيك، وزاوية كاميرا مركّزة `camera: [cx, cy, cz, tx, ty, tz]`.
-4. ابنِ **16 إلى 36 قطعة ثلاثية الأبعاد (`parts`)** مرتبطة بأنظمتها الفرعية (`subsystem`) باستخدام الأشكال الهندسية المدعومة:
-   - `"box"` (`size: [w, h, d]`)
-   - `"cylinder"` (`size: [rTop, rBot, height, segs]`)
-   - `"cone"` (`size: [r, height, segs]`)
-   - `"sphere"` (`size: [r]`)
-   - `"torus"` (`size: [r, tube]`)
-   - `"ring"` أو `"liner"` (أسطوانة مفرّغة شفافة، `size: [outerR, innerR, height]`)
-   - `"gear"` (ترس مسنّن ثلاثي الأبعاد حقيقي، `size: [outerR, innerR, depth, teeth]`)
-   - `"turbine"` (مروحة/توربين بشفرات مائلة، `size: [hubR, bladeLen, bladeCount, depth]`)
-   - `"dome"` (قبة معمارية/حيوية، `size: [r, height]`)
-   - `"tube"` (أنبوب منحنٍ، `points: [[x,y,z], ...]`, `size: [radius]`)
-5. اجعل الغلاف الخارجي (`glass: true` أو `housing: true`) شفافًا في وضع القطاع الشفاف حتى يرى المستخدم الأجزاء الداخلية تتحرك بوضوح!
-6. أضف حركة حقيقية للأجزاء المتحركة عبر `"motion"`:
-   - `"rotate_x" | "rotate_y" | "rotate_z"` (`speed`, `phase`)
-   - `"reciprocate_x" | "reciprocate_y" | "reciprocate_z"` (`speed`, `amp`, `phase`)
-   - `"crank_rod"` (`speed`, `amp`, `phase`, `tilt`)
-   - `"valve"` (`speed`, `amp`, `phase`)
-   - `"glow_pulse"` (`speed`, `phase`, `intensity`) لغرف الاحتراق أو نبض الطاقة أو الإشارات
-   - `"pulse_scale"` (`speed`, `amp`, `phase`)
-   - `"swing_x" | "swing_z"` (`speed`, `amp`, `phase`)
-   - `"orbit_y"` (`speed`, `radius`, `phase`)
-7. أضف **4 قراءات رقمية عربية حية (`gauges`)** حقيقية تناسب الآلة (مثل السرعة، الضغط، العزم، الحرارة، التدفق، التردد) وعنوانًا للرسم البياني اللحظي (`chart_label_ar`).
+### أولًا: اختيار وضع التمثيل البصري تلقائيًا (حاسم جدًا للدقة والجمال!):
+1. **للكائنات الحية والتشريح الحيوي والنباتي والطبي والطبيعي** (مثل: النحلة، الطائر، القلب البشري، العين، الخلية، الزهرة، الدماغ، أو أي كائن عضوي/تراثي واقعي):
+   - **لا تُجمّع الكائن الحي من مكعبات وكرات فقط!** بل استخدم **«وضع التشريح الطبقي الواقعي بالصور + التحريك الميكانيكي» (`"visual_mode": "hybrid_anatomy"`)**:
+   - أدرج **2 إلى 4 طبقات `"type": "image_layer"`** (سيولّدها المغني تلقائيًا بأفضل نموذج صور ويقصّ خلفيتها إلى PNG شفاف ويركّبها في الفضاء ثلاثي الأبعاد!):
+     - **طبقة الغلاف الخارجي الواقعي (`glass: true`, `pos: [0, 0.2, 0.45]`, `size: [7.6, 5.2]`, `explode: [0, 0.4, 2.6]`):** صورة علمية فوتوغرافية ماكرو واقعية كاملة للكائن من منظور جانبي موحّد (`strict left-to-right side-profile view`) ← تظهر صلبة في وضع «مصمت» وتشفّ تلقائيًا في وضع «قطاع شفاف» لتكشف الداخل!
+     - **طبقة التشريح الداخلي العلمي (`glass: false`, `pos: [0, 0.2, 0.0]`, `size: [7.6, 5.2]`, `explode: [0, 0, 0]`):** صورة تشريح علمي قطاعي (`scientific anatomical cutaway cross-section, exact same side-profile angle and proportions`) تُظهر الأعضاء الداخلية المذكورة في البحث بدقة!
+     - **1 إلى 2 طبقة لأجزاء متحركة معزولة (`cutout: true`)** مثل الجناح الشفاف المعرّق (`pos: [-0.2, 1.35, 0.72]`, `pivot: [0, -0.8, 0]`, `motion: {"type": "flap_z", "speed": 14, "amp": 0.26}`) أو عضو حيوي بارز (آلة اللسع / الخرطوم / صمام) يتحرك ميكانيكيًا!
+     - **قاعدة صارمة لـ `image_prompt`:** اكتبه بالإنجليزية العلمية الدقيقة، واطلب دائمًا `strict side-profile view facing right, centered on pure solid #FFFFFF white background, NO text, NO labels, NO arrows, NO numbers`.
+   - أضف فوق الطبقات الواقعية **مسارًا أو مسارين من جسيمات التدفّق ثلاثية الأبعاد (`"type": "flow_particles"`)** لتمثيل سريان الرحيق أو الدم أو الأكسجين أو الإشارات العصبية!
+   - أضف **4 إلى 6 دبابيس تشريحية تفاعلية (`"type": "hotspot"`)** مرتبطة بالأنظمة الفرعية وموضوعة على المواضع الدقيقة للأعضاء فوق الصورة (الرأس، الصدر والأجنحة، حوصلة العسل، غدد الشمع، سلة اللقاح، آلة اللسع...) حتى ينقر المستخدم على أي عضو فوق الصورة الحقيقية فيُشرح له من البحث!
+   - واضبط الكاميرا الافتراضية على زاوية أمامية-مائلة مثالية لرؤية الطبقات ثلاثية الأبعاد (`"camera_init": [2.8, 1.6, 9.2]`, `"camera_inside": [1.4, 0.9, 5.8]`, `"target_init": [0, 0.2, 0]`).
+2. **للآلات الميكانيكية الهندسية** (محرك، علبة تروس، توربين، ساعة، مضخة، ذراع آلي):
+   - ابنِ **16 إلى 36 قطعة إجرائية ثلاثية الأبعاد** (`gear`, `ring`, `cylinder`, `box`, `cone`, `sphere`, `torus`, `turbine`, `dome`, `tube`) + `flow_particles` + `hotspot` بقياسات متناسبة ومنطق حركة متزامن.
+
+### ثانيًا: القواعد الهندسية الإلزامية في كلا الوضعين:
+1. أخرج **كائن JSON صالحًا فقط** (بلا أي نص تمهيدي وبلا HTML خارجي، لأن قالب المغني يتولى Three.js والإضاءة والكاميرا وتوليد الصور الشفافة والواجهة العربية تلقائيًا).
+2. قسّم الموضوع إلى **4 إلى 6 أنظمة فرعية (`subsystems`)** عربية مطابقة لما ورد في الإجابة/البحث، لكل منها: `id` إنجليزي قصير، و`name_ar`، و`role_ar`، و`detail_ar` (شرح علمي موثّق ومستخلص من البحث في جملتين إلى ثلاث)، ومتجه تفكيك `explode: [dx, dy, dz]` متباعد بوضوح، وزاوية كاميرا `camera: [cx, cy, cz, tx, ty, tz]`.
+3. الأشكال والمؤثرات المدعومة في `"parts"`:
+   - `"image_layer"` (`image_prompt`, `cutout: true`, `size: [w, h]`, `pos`, `rot`, `pivot`, `glass`, `motion`) — **الأساسي للكائنات الحية والتشريح الواقعي!**
+   - `"flow_particles"` (`points: [[x,y,z], ...]`, `count: 14`, `radius: 0.08`, `color`, `speed`) — جسيمات تدفّق مضيئة حيّة!
+   - `"hotspot"` (`subsystem`, `pos: [x,y,z]`, `label_ar`, `color`) — دبوس تشريحي تفاعلي يظهر فوق الصورة/المجسّم!
+   - الأشكال الهندسية: `"box"`, `"cylinder"`, `"cone"`, `"sphere"`, `"torus"`, `"ring"`, `"gear"`, `"turbine"`, `"dome"`, `"tube"`.
+4. الحركات البارامترية المدعومة في `"motion"`:
+   - `"flap_z" | "flap_y" | "flap_x"` (خفقان الأجنحة/الصمامات)، `"rotate_x" | "rotate_y" | "rotate_z"`, `"reciprocate_x" | "reciprocate_y" | "reciprocate_z"`, `"crank_rod"`, `"valve"`, `"glow_pulse"`, `"pulse_scale"`, `"swing_x" | "swing_z"`, `"orbit_y"`.
+5. أضف **4 قراءات رقمية عربية حية (`gauges`)** حقيقية تناسب الموضوع وعنوانًا للرسم البياني اللحظي (`chart_label_ar`).
 
 الهيكل الدقيق المطلوب للـ JSON:
 ```json
 {
-  "title": "اسم الآلة بالعربية",
+  "visual_mode": "hybrid_anatomy | mechanical_3d",
+  "title": "اسم الموضوع بالعربية",
   "subtitle": "وصف موجز في سطر واحد",
-  "badge_ar": "محاكي 3D",
+  "badge_ar": "تشريح 3D",
   "accent_color": "#c84b31",
-  "input_label": "اسم المدخل الرئيسي (مثل: سرعة الدوران / شدة الرياح / معدل النبض)",
+  "input_label": "اسم المدخل الرئيسي (مثل: تردد الخفقان / سرعة الدوران / معدل النبض)",
   "chart_label_ar": "عنوان الرسم البياني اللحظي",
-  "overview_ar": "شرح موجز لمبدأ عمل الآلة كاملة.",
-  "floor_y": -2.4,
-  "camera_init": [7.2, 4.4, 8.6],
-  "camera_inside": [3.6, 1.6, 4.2],
+  "overview_ar": "شرح علمي موجز للمنظومة كاملة مستخلص من البحث.",
+  "floor_y": -2.6,
+  "camera_init": [2.8, 1.6, 9.2],
+  "camera_inside": [1.4, 0.9, 5.8],
   "target_init": [0, 0.2, 0],
   "subsystems": [
-    {"id": "housing", "name_ar": "...", "role_ar": "...", "detail_ar": "...", "color": "#5b7c8d", "explode": [0, 2.2, 0], "camera": [6, 3.8, 7, 0, 0.5, 0]}
+    {"id": "outer_body", "name_ar": "...", "role_ar": "...", "detail_ar": "...", "color": "#d97706", "explode": [0, 0.3, 2.4], "camera": [2.4, 1.4, 8.6, 0, 0.2, 0.5]}
   ],
   "parts": [
-    {"subsystem": "housing", "type": "ring", "size": [0.7, 0.58, 1.8], "pos": [0, 0.8, 0], "rot": [0, 0, 0], "color": "#88a4b5", "glass": true, "metalness": 0.2, "roughness": 0.15}
+    {"subsystem": "outer_body", "type": "image_layer", "image_prompt": "Hyper-realistic scientific macro photograph of ..., strict side-profile view facing right, centered on pure solid #FFFFFF white background, NO text, NO labels, NO arrows", "cutout": true, "glass": true, "size": [7.6, 5.2], "pos": [0, 0.2, 0.45]},
+    {"subsystem": "internal", "type": "flow_particles", "points": [[2.2, 0.1, 0.25], [0.5, 0.3, 0.25], [-1.4, 0.0, 0.25]], "count": 14, "radius": 0.08, "color": "#f59e0b", "speed": 0.48},
+    {"subsystem": "internal", "type": "hotspot", "pos": [-1.2, 0.35, 0.55], "label_ar": "اسم العضو", "color": "#c84b31"}
   ],
   "gauges": [
-    {"label_ar": "سرعة الدوران", "unit_ar": "دورة/د", "base": 1800, "amp": 45, "freq": 1.2, "decimals": 0, "scale_with_speed": true}
+    {"label_ar": "تردد الخفقان", "unit_ar": "هيرتز", "base": 230, "amp": 12, "freq": 2.4, "decimals": 0, "scale_with_speed": true}
   ]
 }
 ```""",
@@ -3759,8 +3955,9 @@ def build_sima_execution_system_prompt(
     if is_td3d:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة لسمة «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» داخل «المغني»:\n"
-            "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، والإضاءة، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
-            "- أخرج **كائن JSON صالحًا فقط** مطابقًا للبنية المشروحة أدناه (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده)، يصف الآلة أو الجهاز أو المنظومة المطلوبة بـ 4–6 أنظمة فرعية عربية و16–36 جزءًا ثلاثي الأبعاد متحركًا و4 قراءات لحظية حية.\n"
+            "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، وتوليد الصور التشريحية الواقعية الشفافة (`image_layer`) بأفضل نموذج صور، والإضاءة، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
+            "- أخرج **كائن JSON صالحًا فقط** مطابقًا للبنية المشروحة أدناه (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده).\n"
+            "- **قاعدة الاختيار البصري الحاسمة:** إذا كان موضوع البحث **كائنًا حيًا أو تشريحًا حيويًا أو نباتيًا أو طبيًا** (مثل النحلة، القلب البشري، الخلية، العين، الزهرة...) **فلا تبنِه من مكعبات وكرات فقط!** بل استخدم وجوبًا `\"visual_mode\": \"hybrid_anatomy\"` مع 3 إلى 4 طبقات `\"type\": \"image_layer\"` (غلاف خارجي واقعي `glass: true` + طبقة تشريح داخلي متطابقة المنظور + أجزاء متحركة معزولة كالأجنحة بمفصل `pivot` وحركة `flap_z`)، وأضف فوقها جسيمات تدفّق `\"flow_particles\"` ودبابيس تشريحية تفاعلية `\"hotspot\"` مرتبطة بتفاصيل البحث.\n"
         )
     elif is_tf:
         exec_contract = (
@@ -4640,16 +4837,26 @@ def _parse_ai_directive_body(body: str, html_text: str = "") -> Tuple[str, str]:
     return prompt, _infer_sima_aspect(aspect, prompt, html_text)
 
 
+_TEARDOWN_SPEC_TAG_RE = re.compile(
+    r"(<script\b[^>]*id\s*=\s*['\"]teardown-spec['\"][^>]*>)([\s\S]*?)(</script>)",
+    flags=re.IGNORECASE,
+)
+
+
 def has_sima_image_directives(html_text: str) -> bool:
-    """التحقق سريعًا إن كان الـ HTML يحتوي على توجيهات أو متغيرات لتوليد صورة تلقائيًا."""
+    """التحقق سريعًا إن كان الـ HTML يحتوي على توجيهات أو متغيرات لتوليد صورة تلقائيًا (بما في ذلك طبقات التشريح الواقعي في Teardown 3D)."""
     s = html_text or ""
-    return bool(
+    if (
         _AI_PLACEHOLDER_RE.search(s)
         or _AI_IMAGE_COMMENT_RE.search(s)
         or _AI_IMAGE_META_RE.search(s)
         or _DATA_AI_BG_TAG_RE.search(s)
         or _DATA_AI_IMG_TAG_RE.search(s)
-    )
+    ):
+        return True
+    if "teardown-spec" in s and '"image_prompt"' in s:
+        return True
+    return False
 
 
 def _enhance_sima_image_prompt(prompt: str, aspect: str) -> str:
@@ -4773,6 +4980,100 @@ def hydrate_sima_images(
         return f"<img{new_attrs} data-ai-image-ready=\"1\">"
 
     out = _DATA_AI_IMG_TAG_RE.sub(_replace_img_tag, out)
+
+    # 4) طبقات الصور الواقعية/التشريحية الشفافة داخل محاكي Teardown 3D (<script id="teardown-spec">)
+    m_td = _TEARDOWN_SPEC_TAG_RE.search(out)
+    if m_td and '"image_prompt"' in m_td.group(2):
+        try:
+            td_spec = json.loads(m_td.group(2).replace("<\\/", "</"))
+        except Exception:
+            td_spec = None
+        if isinstance(td_spec, dict) and isinstance(td_spec.get("parts"), list):
+            pending_parts: List[Tuple[int, str, str, bool]] = []
+            for p_idx, part in enumerate(td_spec["parts"]):
+                if not isinstance(part, dict):
+                    continue
+                if part.get("image_url"):
+                    continue
+                raw_ip = str(part.get("image_prompt") or "").strip()
+                if not raw_ip:
+                    continue
+                want_cutout = bool(part.get("cutout", True))
+                # فرض خلفية بيضاء صافية ومنع النصوص للقص الشفاف النظيف
+                clean_p = re.sub(r"\s+", " ", raw_ip)
+                if want_cutout and "#ffffff" not in clean_p.lower():
+                    clean_p = (
+                        f"{clean_p}. Isolated single scientific anatomical subject centered with generous white margin "
+                        "on a 100% pure uniform solid #FFFFFF white studio background, crisp clean outer silhouette for transparent PNG cutout, "
+                        "strictly NO text, NO labels, NO letters, NO numbers, NO arrows, NO watermarks."
+                    )
+                elif "no text" not in clean_p.lower():
+                    clean_p = f"{clean_p}. Strictly NO text, NO labels, NO arrows, NO watermarks."
+                sz_hint = part.get("size") if isinstance(part.get("size"), list) and len(part.get("size")) >= 2 else [1, 1]
+                try:
+                    rw, rh = float(sz_hint[0]), float(sz_hint[1])
+                    asp = "16:9" if rw / max(0.1, rh) >= 1.25 else ("9:16" if rh / max(0.1, rw) >= 1.25 else "1:1")
+                except Exception:
+                    asp = "1:1"
+                pending_parts.append((p_idx, clean_p[:1200], asp, want_cutout))
+
+            if pending_parts:
+                # تحديد المهام الفريدة بحد أقصى max_images (توليد متوازٍ سريع لعدة طبقات تشريحية!)
+                remaining_slots = max(0, max_images - len(generated_records))
+                unique_jobs: List[Tuple[str, str, bool]] = []
+                seen_k: set = set()
+                for _pi, prm, asp, cut in pending_parts:
+                    k = (prm, asp, cut)
+                    if k not in seen_k and len(unique_jobs) < remaining_slots:
+                        seen_k.add(k)
+                        unique_jobs.append(k)
+
+                def _exec_layer(job_tuple: Tuple[str, str, bool]) -> Tuple[Tuple[str, str, bool], Optional[Dict[str, Any]]]:
+                    prm, asp, cut = job_tuple
+                    sz_str = SIMA_ASPECT_SIZES.get(asp, "1024x1024")
+                    try:
+                        res = generate_fn(prm, asp, sz_str, cutout=cut)
+                    except TypeError:
+                        res = generate_fn(prm, asp, sz_str)
+                    if not isinstance(res, dict) or not res.get("src"):
+                        return job_tuple, None
+                    return job_tuple, {
+                        "src": str(res["src"]),
+                        "file_url": str(res.get("file_url") or ""),
+                        "model": str(res.get("model") or ""),
+                        "aspect": asp,
+                        "size": sz_str,
+                        "prompt": prm,
+                        "cutout": cut,
+                    }
+
+                layer_results: Dict[Tuple[str, str, bool], Dict[str, Any]] = {}
+                if len(unique_jobs) > 1:
+                    from concurrent.futures import ThreadPoolExecutor
+                    with ThreadPoolExecutor(max_workers=min(4, len(unique_jobs))) as pool:
+                        for jk, rec in pool.map(_exec_layer, unique_jobs):
+                            if rec:
+                                layer_results[jk] = rec
+                                generated_records.append(rec)
+                elif len(unique_jobs) == 1:
+                    jk, rec = _exec_layer(unique_jobs[0])
+                    if rec:
+                        layer_results[jk] = rec
+                        generated_records.append(rec)
+
+                changed_td = False
+                for p_idx, prm, asp, cut in pending_parts:
+                    rec = layer_results.get((prm, asp, cut))
+                    if rec:
+                        td_spec["parts"][p_idx]["image_url"] = rec["src"]
+                        changed_td = True
+                if changed_td:
+                    new_json = json.dumps(td_spec, ensure_ascii=False).replace("</", "<\\/")
+                    out = (
+                        out[: m_td.start(2)]
+                        + new_json
+                        + out[m_td.end(2) :]
+                    )
 
     return out, generated_records
 

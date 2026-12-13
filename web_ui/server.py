@@ -45854,10 +45854,11 @@ def _hydrate_sima_html_images_sync(
     owner_id: str,
     api_key: str,
     image_model: Optional[str] = None,
-    max_images: int = 3,
+    max_images: int = 4,
 ) -> Tuple[str, List[Dict[str, Any]]]:
-    """استدعاء نموذج رسم الصور المختار في إعدادات المغني تلقائيًا لحقن الصور داخل مخرج أي سمة."""
+    """استدعاء نموذج رسم الصور المختار في إعدادات المغني تلقائيًا لحقن الصور (مع دعم القص الشفاف RGBA لطبقات Teardown 3D)."""
     import simat_engine
+    import motion_sfx_assets as _msa
     if not rendered_html or not simat_engine.has_sima_image_directives(rendered_html):
         return rendered_html, []
     key = (api_key or "").strip() or OPENROUTER_DEFAULT_KEY
@@ -45874,19 +45875,31 @@ def _hydrate_sima_html_images_sync(
     out_dir.mkdir(parents=True, exist_ok=True)
     counter = [0]
 
-    def _gen_one(prompt: str, aspect: str, size: str) -> Optional[Dict[str, Any]]:
+    def _gen_one(prompt: str, aspect: str, size: str, cutout: bool = False) -> Optional[Dict[str, Any]]:
         for m_try in candidate_models:
             sizes_to_try = [size] if size == "1024x1024" else [size, "1024x1024"]
             for sz in sizes_to_try:
                 try:
                     raw_img = _openrouter_image_bytes(key, prompt, m_try, sz)
                     if raw_img and len(raw_img) > 512:
+                        final_img = raw_img
+                        mime = "image/jpeg" if raw_img[:3] == b"\xff\xd8\xff" else ("image/webp" if raw_img[:4] == b"RIFF" else "image/png")
+                        if cutout:
+                            try:
+                                final_img = _msa.cutout_image_to_rgba_png(
+                                    raw_img,
+                                    sticker_border=False,
+                                    tolerance=42,
+                                    max_dim=1024,
+                                )
+                                mime = "image/png"
+                            except Exception as cut_exc:
+                                print(f"⚠️ [Simat Cutout] تعذر قص الخلفية الشفافة: {cut_exc}", flush=True)
                         counter[0] += 1
                         fname = f"sima_img_{int(time.time())}_{counter[0]}.png"
-                        (out_dir / fname).write_bytes(raw_img)
-                        mime = "image/jpeg" if raw_img[:3] == b"\xff\xd8\xff" else ("image/webp" if raw_img[:4] == b"RIFF" else "image/png")
-                        b64 = base64.b64encode(raw_img).decode("ascii")
-                        print(f"🎨 [Simat AI Image] وُلّدت صورة ({aspect}/{sz}) بنموذج {m_try} ({len(raw_img)//1024} KB)", flush=True)
+                        (out_dir / fname).write_bytes(final_img)
+                        b64 = base64.b64encode(final_img).decode("ascii")
+                        print(f"🎨 [Simat AI Image] وُلّدت صورة ({aspect}/{sz} · cutout={cutout}) بنموذج {m_try} ({len(final_img)//1024} KB)", flush=True)
                         return {
                             "src": f"data:{mime};base64,{b64}",
                             "file_url": f"/uploads/{owner_id}/simat/{fname}",
