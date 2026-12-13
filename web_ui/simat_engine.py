@@ -25,6 +25,18 @@ import urllib.request
 from datetime import datetime
 from typing import Any, Dict, List, Optional, Tuple
 
+try:
+    import seecode_scholarly as _seecode_mod
+except ImportError:
+    from web_ui import seecode_scholarly as _seecode_mod
+
+SEECODE_SCHOLARLY_TEMPLATE = _seecode_mod.SEECODE_SCHOLARLY_TEMPLATE
+is_seecode_sima = _seecode_mod.is_seecode_sima
+is_seecode_isnad_sima = _seecode_mod.is_seecode_isnad_sima
+is_seecode_fiqh_sima = _seecode_mod.is_seecode_fiqh_sima
+extract_seecode_spec_json = _seecode_mod.extract_seecode_spec_json
+render_seecode_html = _seecode_mod.render_seecode_html
+
 
 # =============================================================================
 # 1) قوالب HTML التفاعلية المستقلة (RTL — تعمل بلا إنترنت 100%)
@@ -3835,6 +3847,118 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
   };
 };""",
     },
+    {
+        "id": "seecode-isnad-tree",
+        "slug": "seecode-isnad-tree",
+        "name": "مشجّر الأسانيد ومدار الحديث (SeeCode)",
+        "icon": "🌿",
+        "category": "interactive_html",
+        "description": "يحوّل تخريج الحديث وأسانيده إلى مشجّر تفاعلي حي (SeeCode · RTL) يكشف مدار الإسناد وتلاقي الطرق والمتابعات ومواضع العلل والانقطاع مع تتبّع المسار عند التمرير، وبطاقة الجرح والتعديل عند النقر، وتشغيل تدريجي للطرق، وتصدير مباشر إلى SVG وPNG للرسائل العلمية.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني · مستوحى من Aryanutkarsh/SeeCode (MIT)",
+        "tags": ["حديث", "أسانيد", "مدار", "علل", "SeeCode", "تشجير", "SVG"],
+        "source_url": "https://github.com/Aryanutkarsh/SeeCode",
+        "instructions": """أنت محقّق حديثي وخبير علل وأسانيد في تطبيق «المغني». مهمتك تحويل الحديث وطرق روايته وأقوال النقاد في البحث المرفق إلى **كائن JSON صافي فقط** متوافق مع محرك «مشجّر الأسانيد ومدار الحديث (SeeCode)» ليرسمه المحرك تلقائيًا بصورة شبكية طبقية نظيفة خالية من التقاطع.
+
+### القواعد الحديثية والبرمجية الصارمة:
+1. **أخرج JSON صافيًا فقط** (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده).
+2. **ضبط الطبقات والمدار (`layer`, `role`, `focal`):**
+   - `layer: 0` للنبي ﷺ (`role: "prophet"`).
+   - `layer: 1` للصحابي (`role: "sahabi"`).
+   - تتدرج الطبقات بعده (`2, 3, 4...`) حسب الترتيب الزمني والتلقي، والمصنّفون/المخرّجون في آخر طبقة (`role: "source"`).
+   - حدّد **مدار الإسناد** (الراوي الذي تلتقي عنده الطرق وتتفرع منه) بـ `role: "madar"` و`focal: true`، ووحّد عقدة كل راوٍ تكرر في أكثر من طريق بنفس `id` حتى تلتقي الأسهم عنده فعليًا ويظهر المدار بصريًا!
+   - رتب الرواة بدقة: `prophet`, `sahabi`, `madar`, `thiqa`, `saduq`, `weak` (للضعيف/المجهول/المدلّس المعنعن/موضع الشذوذ)، `source` (للمخرّج كالبخاري ومسلم وأحمد).
+3. **ضبط صيغ الأداء والاتصال في `edges`:**
+   - كل صلة: `{"from": "معرّف_الشيخ", "to": "معرّف_التلميذ", "label": "سمعت/حدثنا/أخبرنا/عن/إرسال", "kind": "connected" | "mutabaa" | "defect"}`.
+   - استخدم `kind: "defect"` لأي انقطاع أو إرسال أو عنعنة مدلّس أو مخالفة شاذة ليظهر خطًا أحمر متقطعًا ينبّه الباحث للعلّة، و`kind: "mutabaa"` للمتابعات والشواهد.
+4. **بطاقة التحقيق (`detail_ar`, `grade`, `death`, `sources`) والمسارات (`routes`):**
+   - املأ لكل راوٍ `death` (سنة الوفاة إن عُرفت)، `grade` (خلاصة الجرح والتعديل)، `detail_ar` (بيان حاله وموضعه من العلة أو المتابعة)، و`sources` (مراجع التخريج والتراجم).
+   - أضف في `routes` مسارين إلى أربعة مسارات مسمّاة (`id`, `label`, `desc`, `nodes: [...]`) مثل: طريق الصحيح، المتابعة التامة، الطريق المعلول.
+
+### الهيكل المطلوب (JSON):
+```json
+{
+  "mode": "isnad",
+  "dir": "TB",
+  "title": "عنوان المشجّر",
+  "subtitle": "وصف مختصر للمدار والحكم",
+  "hadith_text": "متن الحديث مختصرًا",
+  "verdict_ar": "خلاصة الحكم الحديثي على الإسناد والمدار",
+  "nodes": [
+    {"id": "n1", "label": "اسم الراوي", "sub": "الطبقة · الوفاة", "role": "prophet|sahabi|madar|thiqa|saduq|weak|source", "focal": false, "layer": 0, "death": "23 هـ", "grade": "ثقة ثبت", "detail_ar": "تحقيق علمي موجز...", "sources": ["المصدر"]}
+  ],
+  "edges": [
+    {"from": "n1", "to": "n2", "label": "حدثنا", "kind": "connected|mutabaa|defect"}
+  ],
+  "routes": [
+    {"id": "r1", "label": "طريق البخاري", "desc": "وصف المسار", "nodes": ["n1", "n2"]}
+  ]
+}
+```""",
+        "template_html": SEECODE_SCHOLARLY_TEMPLATE,
+        "demo_title": "مشجّر إسناد حديث «إنما الأعمال بالنيات» ومداره (SeeCode)",
+        "demo_subtitle": "تفرّد الطبقات الثلاث الأولى ثم استفاضته عن المدار يحيى بن سعيد الأنصاري — مع تتبّع المسار وتصدير SVG/PNG",
+        "demo_sample": _seecode_mod.ISNAD_DEMO_SAMPLE,
+    },
+    {
+        "id": "seecode-fiqh-dispute",
+        "slug": "seecode-fiqh-dispute",
+        "name": "تشجير الخلاف الفقهي وتحرير النزاع (SeeCode)",
+        "icon": "⚖️",
+        "category": "interactive_html",
+        "description": "يشجّر المسألة الفقهية في مخطط تفاعلي تحريري (SeeCode · RTL): أصل المسألة ← محل الاتفاق ومحل النزاع ← منشأ الخلاف الأصولي ← الأقوال والمذاهب ← الأدلة ووجه الدلالة ← المناقشة والراجح وثمرة الخلاف، مع تتبّع مسار الراجح وعدسات الفلترة والتصدير الأكاديمي إلى SVG وPNG.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني · مستوحى من Aryanutkarsh/SeeCode (MIT)",
+        "tags": ["فقه", "خلاف فقهي", "أصول", "تشجير", "تحرير النزاع", "SeeCode", "SVG"],
+        "source_url": "https://github.com/Aryanutkarsh/SeeCode",
+        "instructions": """أنت فقيه مقارِن وأصولي محرِّر في تطبيق «المغني». مهمتك تحويل المسألة الفقهية ومذاهبها وأدلتها في البحث المرفق إلى **كائن JSON صافي فقط** متوافق مع محرك «تشجير الخلاف الفقهي وتحرير النزاع (SeeCode)» ليصوّر الخريطة الكاملة للخلاف ومنشئه والراجح فيه بوضوح فائق.
+
+### القواعد الفقهية والبرمجية الصارمة:
+1. **أخرج JSON صافيًا فقط** (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده).
+2. **التدرج الفقهي الطبقي المنضبط (`layer`, `role`):**
+   - `layer: 0`: أصل المسألة وصورتها (`role: "issue"`).
+   - `layer: 1`: **محل الاتفاق** (`role: "consensus"`) و**محل النزاع ومنشأ الخلاف** (`role: "cause"`, `focal: true`).
+   - `layer: 2`: **الأقوال والمذاهب** (`role: "madhhab"` للأقوال المرجوحة، و`role: "rajih"`, `focal: true` للقول الراجح).
+   - `layer: 3`: **الأدلة ووجه الدلالة** لكل قول (`role: "evidence"`).
+   - `layer: 4`: **المناقشة والجواب والترجيح** (`role: "discussion"`).
+   - `layer: 5`: **ثمرة الخلاف والتطبيق المعاصر** (`role: "rajih"`).
+3. **الصلات الدلالية في `edges`:**
+   - كل صلة: `{"from": "...", "to": "...", "label": "وصف العلاقة الفقهية", "kind": "rajih" | "consensus" | "connected" | "defect"}`.
+   - استخدم `kind: "rajih"` لمسار القول الراجح، و`kind: "consensus"` لمحل الاتفاق، و`kind: "defect"` للاعتراض والمناقشة والقول المرجوح.
+4. **بطاقة التحقيق (`detail_ar`, `grade`, `sources`) والمسارات (`routes`):**
+   - وثّق في `detail_ar` نصوص المذاهب والأدلة ووجه الدلالة والجواب عنها بأمانة علمية كاملة مع `sources` من كتب المذاهب المعتمدة في البحث.
+   - أضف في `routes` مسار القول الراجح ومسار القول المقابل ليتمكن الباحث من تشغيلهما خطوةً بخطوة.
+
+### الهيكل المطلوب (JSON):
+```json
+{
+  "mode": "fiqh",
+  "dir": "TB",
+  "title": "تشجير الخلاف في مسألة ...",
+  "subtitle": "تحرير محل النزاع · منشأ الخلاف · المذاهب · الراجح",
+  "verdict_ar": "خلاصة تحرير النزاع والقول الراجح وثمرة الخلاف",
+  "nodes": [
+    {"id": "issue", "label": "عنوان المسألة", "sub": "الباب الفقهي", "role": "issue|consensus|cause|madhhab|rajih|evidence|discussion", "focal": false, "layer": 0, "grade": "أصل المسألة", "detail_ar": "تحرير علمي...", "sources": ["المغني", "المجموع"]}
+  ],
+  "edges": [
+    {"from": "issue", "to": "cause", "label": "موضع النزاع", "kind": "rajih|consensus|connected|defect"}
+  ],
+  "routes": [
+    {"id": "r1", "label": "مسار القول الراجح", "desc": "تتبّع دليل الراجح ومآله", "nodes": ["issue", "cause"]}
+  ]
+}
+```""",
+        "template_html": SEECODE_SCHOLARLY_TEMPLATE,
+        "demo_title": "تشجير الخلاف الفقهي في مسألة «زكاة الحلي المباح للنساء» (SeeCode)",
+        "demo_subtitle": "محل الاتفاق والنزاع · منشأ الخلاف · المذاهب الأربعة · الأدلة والمناقشة والترجيح — مع تصدير SVG/PNG",
+        "demo_sample": _seecode_mod.FIQH_DEMO_SAMPLE,
+    },
 ]
 
 
@@ -5056,6 +5180,7 @@ def build_sima_execution_system_prompt(
     is_scholarly_builtin = str(primary_sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
     is_tf = is_theme_factory_sima(primary_sima)
     is_td3d = is_teardown_3d_sima(primary_sima)
+    is_sc = is_seecode_sima(primary_sima)
     bg = normalize_sima_background(primary_sima)
 
     role_line = (
@@ -5078,7 +5203,15 @@ def build_sima_execution_system_prompt(
             f"  واستخدم `{{{{AI_IMAGE_URL}}}}` للخلفية مع طبقة لونية متدرجة تضمن وضوح النص العربي."
         )
 
-    if is_td3d:
+    if is_seecode_sima(primary_sima):
+        sc_mode_ar = "تشجير الخلاف الفقهي وتحرير النزاع" if is_seecode_fiqh_sima(primary_sima) else "مشجّر الأسانيد ومدار الحديث"
+        exec_contract = (
+            f"\n\n### ضوابط التنفيذ الحاسمة لسمة «{sc_mode_ar} (SeeCode)» داخل «المغني»:\n"
+            "- يتولّى محرك SeeCode الشرعي في المغني تلقائيًا التخطيط الشبكي الطبقي (Layered DAG)، ومنع تقاطع الأسهم، وتتبع المسار عند التمرير (Hover Trace)، وبطاقة التحقيق الجانبية (Focus Panel)، وعدسات الفلترة، والتشغيل التدريجي، وتصدير SVG وPNG.\n"
+            "- **أخرج كائن JSON صافيًا فقط** يحتوي على `mode`, `dir`, `title`, `subtitle`, `verdict_ar`, `nodes`, `edges`, `routes` (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده).\n"
+            "- وحّد معرّف `id` لأي راوٍ أو أصلٍ تتلاقى عنده الطرق حتى يظهر **المدار / منشأ الخلاف** بدقة بصرية وعلمية تامة.\n"
+        )
+    elif is_td3d:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة لسمة «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» داخل «المغني»:\n"
             "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، وإضاءة الاستوديو HDR عبر `PMREMGenerator` + 4 لوحات Softboxes، والعدسة التليفوتوغرافية 28°، ومشرط القطع المقطعي ثلاثي الأبعاد (`localClippingEnabled`)، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
@@ -5563,6 +5696,9 @@ def render_sima_html(
     safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
     safe_theme = html.escape(str(initial_theme or "ocean-depths").strip())
     today = datetime.now().strftime("%Y-%m-%d")
+
+    if is_seecode_sima(sima):
+        return render_seecode_html(sima, content, title=title or sima.get("name", ""), subtitle=subtitle)
 
     if is_teardown_3d_sima(sima):
         tpl = str(sima.get("template_html") or "").strip() or TEARDOWN_3D_TEMPLATE

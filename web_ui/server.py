@@ -38309,6 +38309,10 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                     )
                     if not (_has_td_js or _has_td_json):
                         _html_sima = None
+                elif _html_sima and _simat_eng.is_seecode_sima(_html_sima):
+                    _has_sc_json = bool(re.search(r'"nodes"\s*:\s*\[', res["reply"]))
+                    if not _has_sc_json:
+                        _html_sima = None
                 if _html_sima:
                     _title_m = re.search(r"^(?:#{1,3}\s+|<h[12][^>]*>)(.+?)(?:</h[12]>|$)", res["reply"].strip(), flags=re.MULTILINE | re.I)
                     _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")

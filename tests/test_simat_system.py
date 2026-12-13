@@ -1562,6 +1562,81 @@ tags: [عروض, شعر, HTML]
         # اختبار أمان البحث المرجعي قبل النحت دون اتصال أو بموضوع فارغ
         self.assertEqual(server._gather_teardown_reference_dossier_sync("", "", "testuser"), "")
 
+    def test_seecode_isnad_and_fiqh_simat_registration_and_rendering(self):
+        import json
+        from web_ui import seecode_scholarly
+
+        # التأكد من تسجيل السمتين المدمجتين في BUILTIN_SIMAT ببياناتهما الصحيحة
+        by_slug = {s["slug"]: s for s in simat_engine.BUILTIN_SIMAT}
+        self.assertIn("seecode-isnad-tree", by_slug)
+        self.assertIn("seecode-fiqh-dispute", by_slug)
+
+        isnad_sima = by_slug["seecode-isnad-tree"]
+        fiqh_sima = by_slug["seecode-fiqh-dispute"]
+        self.assertTrue(simat_engine.is_seecode_sima(isnad_sima))
+        self.assertTrue(simat_engine.is_seecode_isnad_sima(isnad_sima))
+        self.assertFalse(simat_engine.is_seecode_fiqh_sima(isnad_sima))
+
+        self.assertTrue(simat_engine.is_seecode_sima(fiqh_sima))
+        self.assertTrue(simat_engine.is_seecode_fiqh_sima(fiqh_sima))
+        self.assertFalse(simat_engine.is_seecode_isnad_sima(fiqh_sima))
+
+        # اختبار استخلاص JSON حتى مع فواصل زائدة أو نص محيط أو سياج markdown
+        noisy_llm_reply = (
+            "إليك تشجير الإسناد المطلوب:\n"
+            "```json\n"
+            "{\n"
+            '  "mode": "isnad",\n'
+            '  "title": "إسناد حديث تجريبي",\n'
+            '  "nodes": [\n'
+            '    {"id": "n1", "label": "النبي ﷺ", "role": "prophet", "layer": 0},\n'
+            '    {"id": "n2", "label": "أبو هريرة", "role": "sahabi", "layer": 1},\n'
+            '    {"id": "n3", "label": "الزهري", "role": "madar", "layer": 2, "is_madar": true},\n'
+            "  ],\n"
+            '  "edges": [\n'
+            '    {"from": "n1", "to": "n2", "label": "عن"},\n'
+            '    {"from": "n2", "to": "n3", "label": "حدثنا"},\n'
+            "  ],\n"
+            "}\n"
+            "```\n"
+            "انتهى."
+        )
+        extracted_str = seecode_scholarly.extract_seecode_spec_json(noisy_llm_reply, fallback_sima=isnad_sima)
+        extracted = json.loads(extracted_str)
+        self.assertEqual(extracted["mode"], "isnad")
+        self.assertEqual(len(extracted["nodes"]), 3)
+        self.assertEqual(len(extracted["edges"]), 2)
+        self.assertEqual(extracted["nodes"][2]["label"], "الزهري")
+
+        # اختبار تصيير HTML المستقل عبر simat_engine.render_sima_html
+        isnad_html = simat_engine.render_sima_html(isnad_sima, noisy_llm_reply, title="حديث تجريبي")
+        self.assertIn('dir="rtl"', isnad_html)
+        self.assertIn("إسناد حديث تجريبي", isnad_html)
+        self.assertIn("الزهري", isnad_html)
+        self.assertIn('id="seecode-spec"', isnad_html)
+        self.assertIn("btnExportSvg", isnad_html)
+        self.assertIn("btnExportPng", isnad_html)
+        self.assertIn("btnPlayStep", isnad_html)
+
+        fiqh_html = simat_engine.render_sima_html(
+            fiqh_sima,
+            seecode_scholarly.FIQH_DEMO_SAMPLE,
+            title="زكاة الحلي",
+        )
+        self.assertIn('dir="rtl"', fiqh_html)
+        self.assertIn("زكاة الحلي المباح للنساء", fiqh_html)
+        self.assertIn("القول الأول: لا زكاة فيه", fiqh_html)
+        self.assertIn("ثمرة الخلاف التطبيقية", fiqh_html)
+
+        # اختبار عقد التنفيذ في build_sima_execution_system_prompt
+        isnad_prompt = simat_engine.build_sima_execution_system_prompt(isnad_sima)
+        fiqh_prompt = simat_engine.build_sima_execution_system_prompt(fiqh_sima)
+        self.assertIn('"mode": "isnad"', isnad_prompt)
+        self.assertIn('role: "madar"', isnad_prompt)
+        self.assertIn('"focal"', isnad_prompt)
+        self.assertIn('"mode": "fiqh"', fiqh_prompt)
+        self.assertIn("ثمرة الخلاف", fiqh_prompt)
+
 
 if __name__ == "__main__":
     unittest.main()
