@@ -1219,6 +1219,943 @@ WHATSAPP_BENEFITS_STORY_TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
+TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
+<html lang="ar" dir="rtl">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{{TITLE}} — محاكي التفكيك ثلاثي الأبعاد (المغني)</title>
+<style>
+  :root {
+    --bg: #f3efe6;
+    --bg-deep: #e6dfd1;
+    --surface: rgba(255, 253, 248, 0.90);
+    --surface-solid: #fffdf8;
+    --ink: #1b2220;
+    --muted: #5a635f;
+    --border: rgba(27, 34, 32, 0.12);
+    --accent: #c84b31;
+    --accent-soft: rgba(200, 75, 49, 0.12);
+    --teal: #0f6e56;
+    --shadow: 0 14px 36px rgba(24, 30, 28, 0.12);
+  }
+  * { box-sizing: border-box; margin: 0; padding: 0; }
+  html, body {
+    width: 100%; height: 100%; overflow: hidden;
+    background: radial-gradient(circle at 50% 38%, #faf7f0 0%, var(--bg) 55%, var(--bg-deep) 100%);
+    color: var(--ink);
+    font-family: "Cairo", "Almarai", "Segoe UI", Tahoma, sans-serif;
+    user-select: none;
+  }
+  #stageWrap {
+    position: fixed; inset: 0; z-index: 1; cursor: grab;
+  }
+  #stageWrap:active { cursor: grabbing; }
+  canvas#glCanvas { width: 100%; height: 100%; display: block; }
+
+  /* --- الشريط العلوي --- */
+  .td-topbar {
+    position: fixed; top: 14px; right: 16px; left: 16px; z-index: 10;
+    display: flex; align-items: center; justify-content: space-between; gap: 12px;
+    pointer-events: none;
+  }
+  .td-brand-card, .td-top-actions {
+    pointer-events: auto;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    box-shadow: var(--shadow);
+  }
+  .td-brand-card {
+    padding: 10px 16px; max-width: 540px;
+    display: flex; align-items: center; gap: 12px;
+  }
+  .td-badge {
+    background: var(--accent); color: #fff;
+    font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
+    white-space: nowrap;
+  }
+  .td-title { font-size: 16px; font-weight: 900; line-height: 1.25; color: var(--ink); }
+  .td-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+  .td-top-actions {
+    padding: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+  }
+  .td-btn {
+    border: 1px solid var(--border); background: var(--surface-solid); color: var(--ink);
+    font-family: inherit; font-size: 12.5px; font-weight: 700;
+    padding: 7px 12px; border-radius: 10px; cursor: pointer;
+    transition: all 0.18s ease; display: inline-flex; align-items: center; gap: 5px;
+  }
+  .td-btn:hover { border-color: var(--accent); color: var(--accent); }
+  .td-btn.active {
+    background: var(--accent); color: #fff; border-color: var(--accent);
+    box-shadow: 0 4px 12px rgba(200, 75, 49, 0.28);
+  }
+  .td-btn.tour-on {
+    background: var(--teal); color: #fff; border-color: var(--teal);
+  }
+
+  /* --- اللوحة اليمنى (التحكم والتفكيك والأجزاء) --- */
+  .td-dock-right {
+    position: fixed; top: 86px; right: 16px; bottom: 16px; width: 282px; z-index: 10;
+    display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;
+  }
+  .td-panel {
+    pointer-events: auto;
+    background: var(--surface);
+    backdrop-filter: blur(12px);
+    border: 1px solid var(--border);
+    border-radius: 14px;
+    padding: 12px 14px;
+    box-shadow: var(--shadow);
+  }
+  .td-panel-title {
+    font-size: 12px; font-weight: 800; color: var(--muted);
+    margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;
+  }
+  .td-slider-row { margin-bottom: 10px; }
+  .td-slider-row:last-child { margin-bottom: 0; }
+  .td-slider-head {
+    display: flex; justify-content: space-between; align-items: center;
+    font-size: 12.5px; font-weight: 700; margin-bottom: 4px;
+  }
+  .td-slider-val { color: var(--accent); font-weight: 900; font-variant-numeric: tabular-nums; }
+  input[type="range"].td-range {
+    width: 100%; accent-color: var(--accent); cursor: pointer; height: 6px;
+  }
+  .td-seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
+  .td-cam-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 8px; }
+  .td-seg-btn {
+    border: 1px solid var(--border); background: var(--surface-solid); color: var(--ink);
+    font-family: inherit; font-size: 11.5px; font-weight: 700;
+    padding: 6px 6px; border-radius: 8px; cursor: pointer; transition: all 0.15s;
+  }
+  .td-seg-btn:hover { border-color: var(--accent); }
+  .td-seg-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
+
+  .td-sub-list {
+    display: flex; flex-direction: column; gap: 6px;
+    max-height: 280px; overflow-y: auto; padding-left: 2px;
+  }
+  .td-sub-btn {
+    width: 100%; text-align: right;
+    border: 1px solid var(--border); background: var(--surface-solid);
+    border-radius: 10px; padding: 8px 10px; cursor: pointer;
+    font-family: inherit; transition: all 0.16s;
+    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+  }
+  .td-sub-btn:hover { border-color: var(--accent); transform: translateX(-2px); }
+  .td-sub-btn.active {
+    background: var(--accent-soft); border-color: var(--accent);
+    box-shadow: inset 3px 0 0 var(--accent);
+  }
+  .td-sub-name { font-size: 12.5px; font-weight: 800; color: var(--ink); display: block; }
+  .td-sub-role { font-size: 11px; color: var(--muted); display: block; margin-top: 1px; }
+  .td-dot {
+    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    border: 1.5px solid rgba(0,0,0,0.18);
+  }
+
+  /* --- اللوحة اليسرى (القراءات الحية والرسم البياني + بطاقة الشرح) --- */
+  .td-dock-left {
+    position: fixed; top: 86px; left: 16px; width: 268px; z-index: 10;
+    display: flex; flex-direction: column; gap: 10px;
+    pointer-events: none;
+  }
+  .td-gauges {
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px;
+  }
+  .td-gauge {
+    background: rgba(243, 239, 230, 0.72);
+    border: 1px solid var(--border);
+    border-radius: 10px; padding: 8px 9px;
+  }
+  .td-g-lbl { font-size: 10.5px; font-weight: 700; color: var(--muted); }
+  .td-g-val {
+    font-size: 18px; font-weight: 900; color: var(--ink);
+    font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px;
+  }
+  .td-g-unit { font-size: 10.5px; font-weight: 700; color: var(--accent); margin-right: 3px; }
+  #telemetryChart {
+    width: 100%; height: 78px; display: block;
+    background: rgba(255, 255, 255, 0.65);
+    border: 1px solid var(--border); border-radius: 9px; margin-top: 8px;
+  }
+  .td-info-card {
+    border-right: 4px solid var(--accent);
+  }
+  .td-info-title { font-size: 13.5px; font-weight: 900; color: var(--accent); margin-bottom: 4px; }
+  .td-info-body { font-size: 12.5px; line-height: 1.6; color: var(--ink); }
+
+  /* --- تلميح تفاعلي سفلي --- */
+  .td-hint {
+    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 9;
+    background: rgba(27, 34, 32, 0.80); color: #faf7f0;
+    font-size: 11.5px; font-weight: 700; padding: 6px 14px; border-radius: 999px;
+    pointer-events: none; white-space: nowrap;
+  }
+  .td-error-box {
+    position: fixed; inset: 0; z-index: 99; display: none;
+    align-items: center; justify-content: center; padding: 24px;
+    background: var(--bg); text-align: center;
+  }
+  .td-error-card {
+    max-width: 480px; background: #fff; border: 1px solid var(--border);
+    border-radius: 16px; padding: 24px; box-shadow: var(--shadow);
+  }
+  @media (max-width: 820px) {
+    .td-dock-left { display: none; }
+    .td-dock-right { width: 230px; }
+  }
+</style>
+</head>
+<body>
+  <div id="stageWrap"><canvas id="glCanvas"></canvas></div>
+
+  <header class="td-topbar">
+    <div class="td-brand-card">
+      <span class="td-badge" id="tdBadge">تفكيك 3D</span>
+      <div>
+        <div class="td-title" id="tdTitle">{{TITLE}}</div>
+        <div class="td-sub" id="tdSub">{{SUBTITLE}}</div>
+      </div>
+    </div>
+    <div class="td-top-actions">
+      <button type="button" class="td-btn active" id="btnPlayPause">⏸ إيقاف</button>
+      <button type="button" class="td-btn tour-on" id="btnAutoTour">🎯 جولة تلقائية</button>
+      <button type="button" class="td-btn" id="btnReset">↺ إعادة الضبط</button>
+    </div>
+  </header>
+
+  <aside class="td-dock-right">
+    <div class="td-panel">
+      <div class="td-panel-title"><span>⚙️ التفكيك والقطع والتحكم</span></div>
+      <div class="td-slider-row">
+        <div class="td-slider-head">
+          <span>مقياس التفكيك (Explode)</span>
+          <span class="td-slider-val" id="explodeVal">0%</span>
+        </div>
+        <input type="range" class="td-range" id="explodeSlider" min="0" max="100" value="0">
+      </div>
+      <div class="td-slider-row">
+        <div class="td-slider-head">
+          <span id="inputLabel">سرعة التشغيل</span>
+          <span class="td-slider-val" id="speedVal">1.0×</span>
+        </div>
+        <input type="range" class="td-range" id="speedSlider" min="0" max="250" value="100">
+      </div>
+      <div class="td-seg-row" style="margin-top:10px;">
+        <button type="button" class="td-seg-btn" data-mode="solid">مصمت</button>
+        <button type="button" class="td-seg-btn active" data-mode="cutaway">قطاع شفاف</button>
+        <button type="button" class="td-seg-btn" data-mode="xray">أشعة سينية</button>
+      </div>
+      <div class="td-cam-row">
+        <button type="button" class="td-seg-btn active" data-cam="iso">منظور رئيسي</button>
+        <button type="button" class="td-seg-btn" data-cam="inside">قطاع داخلي</button>
+        <button type="button" class="td-seg-btn" data-cam="top">علوي</button>
+        <button type="button" class="td-seg-btn" data-cam="side">جانبي</button>
+      </div>
+    </div>
+
+    <div class="td-panel" style="flex:1;min-height:0;display:flex;flex-direction:column;">
+      <div class="td-panel-title">
+        <span>🧩 الأنظمة والأجزاء الفرعية</span>
+        <span id="subCountBadge"></span>
+      </div>
+      <div class="td-sub-list" id="subList"></div>
+    </div>
+  </aside>
+
+  <aside class="td-dock-left">
+    <div class="td-panel">
+      <div class="td-panel-title">
+        <span>📊 القراءات اللحظية الحية</span>
+        <span id="chartTitle" style="color:var(--accent);font-weight:800;"></span>
+      </div>
+      <div class="td-gauges" id="gaugesGrid"></div>
+      <canvas id="telemetryChart" width="240" height="78"></canvas>
+    </div>
+
+    <div class="td-panel td-info-card">
+      <div class="td-info-title" id="infoTitle">الآلة الكاملة</div>
+      <div class="td-info-body" id="infoBody">اسحب بالماوس لتدوير المجسّم ثلاثي الأبعاد، أو حرّك شريط التفكيك، أو اختر أي جزء من القائمة اليمنى لعزله وفحص آلية عمله.</div>
+    </div>
+  </aside>
+
+  <div class="td-hint" id="tdHint">🖱️ اسحب للتدوير · عجلة الماوس للتكبير · اختر أي جزء للتشريح والتركيز</div>
+
+  <div class="td-error-box" id="errBox">
+    <div class="td-error-card">
+      <h2 style="margin-bottom:8px;color:#c84b31;">تعذّر تشغيل محرك العرض ثلاثي الأبعاد</h2>
+      <p id="errMsg" style="font-size:14px;color:#5a635f;line-height:1.7;"></p>
+    </div>
+  </div>
+
+<script type="application/json" id="teardown-spec">{{TEARDOWN_SPEC_JSON}}</script>
+<script src="/static/js/three.min.js"></script>
+<script>
+(function(){
+  function showErr(msg){
+    var b = document.getElementById('errBox');
+    var m = document.getElementById('errMsg');
+    if (m) m.textContent = msg;
+    if (b) b.style.display = 'flex';
+  }
+  if (typeof window.THREE === 'undefined') {
+    showErr('لم يتم العثور على مكتبة three.min.js المحلية (/static/js/three.min.js). يرجى فتح المحاكي داخل تطبيق المغني.');
+    return;
+  }
+
+  var spec = {};
+  try {
+    var rawSpec = (document.getElementById('teardown-spec') || {}).textContent || '{}';
+    spec = JSON.parse(rawSpec);
+  } catch (e) {
+    showErr('تعذّر قراءة مواصفات النموذج ثلاثي الأبعاد: ' + e.message);
+    return;
+  }
+
+  var accentHex = spec.accent_color || '#c84b31';
+  document.documentElement.style.setProperty('--accent', accentHex);
+  if (spec.title) document.getElementById('tdTitle').textContent = spec.title;
+  if (spec.subtitle) document.getElementById('tdSub').textContent = spec.subtitle;
+  if (spec.badge_ar) document.getElementById('tdBadge').textContent = spec.badge_ar;
+  if (spec.input_label) document.getElementById('inputLabel').textContent = spec.input_label;
+  if (spec.chart_label_ar) document.getElementById('chartTitle').textContent = spec.chart_label_ar;
+
+  var canvas = document.getElementById('glCanvas');
+  var renderer;
+  try {
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  } catch (e) {
+    showErr('المتصفح الحالي لا يدعم WebGL اللازم للعرض ثلاثي الأبعاد.');
+    return;
+  }
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.08;
+
+  var scene = new THREE.Scene();
+  var camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 150);
+
+  // إضاءة استوديو نهارية دافئة على طريقة Teardown (وضوح عالٍ بلا إظلام)
+  var hemi = new THREE.HemisphereLight(0xfffdf8, 0xc9bfa8, 0.85);
+  scene.add(hemi);
+
+  var keyLight = new THREE.DirectionalLight(0xfff7ea, 1.15);
+  keyLight.position.set(7.5, 11.5, 8.0);
+  keyLight.castShadow = true;
+  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.camera.near = 1;
+  keyLight.shadow.camera.far = 36;
+  var d = 8.5;
+  keyLight.shadow.camera.left = -d; keyLight.shadow.camera.right = d;
+  keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
+  keyLight.shadow.bias = -0.0005;
+  scene.add(keyLight);
+
+  var fillLight = new THREE.DirectionalLight(0xd9e8f5, 0.45);
+  fillLight.position.set(-8, 5, -6);
+  scene.add(fillLight);
+
+  var rimLight = new THREE.DirectionalLight(0xffe1c2, 0.40);
+  rimLight.position.set(0, 4, -10);
+  scene.add(rimLight);
+
+  // أرضية الاستوديو وشبكة القياس المعمارية الخفيفة
+  var floorY = typeof spec.floor_y === 'number' ? spec.floor_y : -2.6;
+  var shadowFloor = new THREE.Mesh(
+    new THREE.PlaneGeometry(40, 40),
+    new THREE.ShadowMaterial({ opacity: 0.14 })
+  );
+  shadowFloor.rotation.x = -Math.PI / 2;
+  shadowFloor.position.y = floorY;
+  shadowFloor.receiveShadow = true;
+  scene.add(shadowFloor);
+
+  var grid = new THREE.GridHelper(22, 22, 0xbdb3a1, 0xd8d0c1);
+  grid.position.y = floorY - 0.005;
+  grid.material.opacity = 0.55;
+  grid.material.transparent = true;
+  scene.add(grid);
+
+  // --- مولّدات الأشكال الهندسية الإجرائية (Procedural 3D Geometry Kit) ---
+  function makeGearGeo(outerR, innerR, depth, teeth) {
+    outerR = outerR || 1.0; innerR = innerR || 0.28; depth = depth || 0.24; teeth = Math.max(6, Math.min(40, teeth || 14));
+    var shape = new THREE.Shape();
+    var rootR = outerR * 0.82;
+    var step = (Math.PI * 2) / teeth;
+    for (var i = 0; i < teeth; i++) {
+      var a0 = i * step;
+      var a1 = a0 + step * 0.22;
+      var a2 = a0 + step * 0.34;
+      var a3 = a0 + step * 0.62;
+      var a4 = a0 + step * 0.74;
+      if (i === 0) shape.moveTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
+      else shape.lineTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
+      shape.lineTo(Math.cos(a1) * rootR, Math.sin(a1) * rootR);
+      shape.lineTo(Math.cos(a2) * outerR, Math.sin(a2) * outerR);
+      shape.lineTo(Math.cos(a3) * outerR, Math.sin(a3) * outerR);
+      shape.lineTo(Math.cos(a4) * rootR, Math.sin(a4) * rootR);
+    }
+    shape.closePath();
+    if (innerR > 0.04 && innerR < rootR * 0.85) {
+      var hole = new THREE.Path();
+      hole.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+      shape.holes.push(hole);
+    }
+    var geo = new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 2 });
+    geo.translate(0, 0, -depth / 2);
+    return geo;
+  }
+
+  function makeHollowRingGeo(outerR, innerR, height) {
+    outerR = outerR || 0.75; innerR = innerR || 0.58; height = height || 1.5;
+    var shape = new THREE.Shape();
+    shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
+    var hole = new THREE.Path();
+    hole.absarc(0, 0, Math.min(innerR, outerR * 0.92), 0, Math.PI * 2, true);
+    shape.holes.push(hole);
+    var geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 32 });
+    geo.rotateX(Math.PI / 2);
+    geo.translate(0, height / 2, 0);
+    return geo;
+  }
+
+  function makeDomeGeo(r, h) {
+    r = r || 1.2; h = h || 1.2;
+    var pts = [];
+    for (var i = 0; i <= 16; i++) {
+      var u = i / 16;
+      var ang = u * Math.PI * 0.5;
+      pts.push(new THREE.Vector2(Math.cos(ang) * r, Math.sin(ang) * h));
+    }
+    return new THREE.LatheGeometry(pts, 32);
+  }
+
+  function buildGeometry(p) {
+    var sz = Array.isArray(p.size) ? p.size : [1, 1, 1];
+    switch (p.type) {
+      case 'cylinder':
+        return new THREE.CylinderGeometry(sz[0] || 0.5, sz[1] != null ? sz[1] : (sz[0] || 0.5), sz[2] || 1, sz[3] || 28);
+      case 'cone':
+        return new THREE.ConeGeometry(sz[0] || 0.6, sz[1] || 1.2, sz[2] || 24);
+      case 'sphere':
+        return new THREE.SphereGeometry(sz[0] || 0.5, 24, 18);
+      case 'torus':
+        return new THREE.TorusGeometry(sz[0] || 0.6, sz[1] || 0.14, 14, 32);
+      case 'ring':
+      case 'liner':
+        return makeHollowRingGeo(sz[0] || 0.68, sz[1] || 0.56, sz[2] || 1.4);
+      case 'gear':
+        return makeGearGeo(sz[0] || 0.9, sz[1] || 0.25, sz[2] || 0.22, sz[3] || 14);
+      case 'dome':
+        return makeDomeGeo(sz[0] || 1.2, sz[1] || 1.1);
+      case 'tube': {
+        var rawPts = Array.isArray(p.points) && p.points.length >= 2 ? p.points : [[0,0,0],[0,1,0],[1,1,0]];
+        var vecs = rawPts.map(function(v){ return new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0); });
+        var curve = new THREE.CatmullRomCurve3(vecs);
+        return new THREE.TubeGeometry(curve, 24, sz[0] || 0.12, 12, false);
+      }
+      default:
+        return new THREE.BoxGeometry(sz[0] || 1, sz[1] || 1, sz[2] || 1);
+    }
+  }
+
+  function makeMaterial(p) {
+    var col = new THREE.Color(p.color || '#64748b');
+    var isGlass = !!p.glass || !!p.housing;
+    var mat = new THREE.MeshStandardMaterial({
+      color: col,
+      metalness: typeof p.metalness === 'number' ? p.metalness : (isGlass ? 0.15 : 0.42),
+      roughness: typeof p.roughness === 'number' ? p.roughness : (isGlass ? 0.18 : 0.48),
+      transparent: isGlass || (typeof p.opacity === 'number' && p.opacity < 1),
+      opacity: typeof p.opacity === 'number' ? p.opacity : (isGlass ? 0.28 : 1.0),
+      emissive: new THREE.Color(p.emissive || '#000000'),
+      emissiveIntensity: typeof p.emissiveIntensity === 'number' ? p.emissiveIntensity : 0.0,
+      side: isGlass ? THREE.DoubleSide : THREE.FrontSide
+    });
+    mat.userData = {
+      baseOpacity: mat.opacity,
+      baseTransparent: mat.transparent,
+      isGlass: isGlass,
+      baseColor: col.clone(),
+      baseEmissive: mat.emissive.clone(),
+      baseEmissiveIntensity: mat.emissiveIntensity
+    };
+    return mat;
+  }
+
+  // --- بناء الأنظمة الفرعية والأجزاء ---
+  var machineRoot = new THREE.Group();
+  scene.add(machineRoot);
+
+  var subsystems = Array.isArray(spec.subsystems) && spec.subsystems.length ? spec.subsystems : [
+    { id: 'main', name_ar: 'الهيكل الرئيسي', role_ar: 'المكوّن الأساسي', detail_ar: 'عرض ثلاثي الأبعاد للآلة.', explode: [0,0,0] }
+  ];
+  var subMap = {};
+  subsystems.forEach(function(s, idx) {
+    var grp = new THREE.Group();
+    grp.name = s.id;
+    grp.userData = {
+      spec: s,
+      explodeVec: new THREE.Vector3(
+        (s.explode && s.explode[0]) || 0,
+        (s.explode && s.explode[1]) || 0,
+        (s.explode && s.explode[2]) || 0
+      ),
+      meshes: []
+    };
+    machineRoot.add(grp);
+    subMap[s.id] = grp;
+  });
+
+  var animatedParts = [];
+  var allMeshes = [];
+  var parts = Array.isArray(spec.parts) ? spec.parts : [];
+  parts.forEach(function(p) {
+    var targetGrp = subMap[p.subsystem] || subMap[subsystems[0].id];
+    var obj;
+    if (p.type === 'turbine') {
+      obj = new THREE.Group();
+      var sz = Array.isArray(p.size) ? p.size : [0.35, 1.3, 8, 0.16];
+      var hubMat = makeMaterial(p);
+      var hub = new THREE.Mesh(new THREE.CylinderGeometry(sz[0]||0.35, sz[0]||0.35, (sz[3]||0.18)*1.5, 20), hubMat);
+      hub.rotation.x = Math.PI / 2;
+      hub.castShadow = true; hub.receiveShadow = true;
+      obj.add(hub);
+      allMeshes.push(hub); targetGrp.userData.meshes.push(hub);
+      var nBlades = Math.max(3, Math.min(20, Math.round(sz[2] || 8)));
+      for (var bi = 0; bi < nBlades; bi++) {
+        var bMat = makeMaterial(p);
+        var blade = new THREE.Mesh(new THREE.BoxGeometry(sz[1]||1.2, (sz[3]||0.18)*1.4, 0.06), bMat);
+        var ang = (bi / nBlades) * Math.PI * 2;
+        var pivot = new THREE.Group();
+        pivot.rotation.z = ang;
+        blade.position.x = (sz[0]||0.35) + (sz[1]||1.2) * 0.45;
+        blade.rotation.x = 0.42;
+        blade.castShadow = true; blade.receiveShadow = true;
+        pivot.add(blade);
+        obj.add(pivot);
+        allMeshes.push(blade); targetGrp.userData.meshes.push(blade);
+      }
+    } else {
+      var geo = buildGeometry(p);
+      var mat = makeMaterial(p);
+      obj = new THREE.Mesh(geo, mat);
+      obj.castShadow = !mat.userData.isGlass;
+      obj.receiveShadow = true;
+      allMeshes.push(obj);
+      targetGrp.userData.meshes.push(obj);
+    }
+
+    var pos = Array.isArray(p.pos) ? p.pos : [0, 0, 0];
+    var rot = Array.isArray(p.rot) ? p.rot : [0, 0, 0];
+    obj.position.set(pos[0] || 0, pos[1] || 0, pos[2] || 0);
+    obj.rotation.set(rot[0] || 0, rot[1] || 0, rot[2] || 0);
+    targetGrp.add(obj);
+
+    if (p.motion && p.motion.type) {
+      animatedParts.push({
+        obj: obj,
+        basePos: obj.position.clone(),
+        baseRot: obj.rotation.clone(),
+        baseScale: obj.scale.clone(),
+        motion: p.motion
+      });
+    }
+  });
+
+  // --- الكاميرا المدارية السلسة (Zero-Dependency Orbit & Preset Glide) ---
+  var initCam = Array.isArray(spec.camera_init) ? spec.camera_init : [7.2, 4.4, 8.6];
+  var initTarget = Array.isArray(spec.target_init) ? spec.target_init : [0, 0.3, 0];
+  var camState = {
+    target: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
+    goalTarget: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
+    radius: 11.5, goalRadius: 11.5,
+    theta: 0.68, goalTheta: 0.68,
+    phi: 1.12, goalPhi: 1.12
+  };
+  function setCamGoalFromXYZ(cx, cy, cz, tx, ty, tz) {
+    tx = tx || 0; ty = ty || 0; tz = tz || 0;
+    camState.goalTarget.set(tx, ty, tz);
+    var dx = cx - tx, dy = cy - ty, dz = cz - tz;
+    var r = Math.max(2.5, Math.sqrt(dx*dx + dy*dy + dz*dz));
+    camState.goalRadius = r;
+    camState.goalTheta = Math.atan2(dx, dz);
+    camState.goalPhi = Math.max(0.18, Math.min(Math.PI * 0.48, Math.acos(Math.max(-1, Math.min(1, dy / r)))));
+  }
+  setCamGoalFromXYZ(initCam[0], initCam[1], initCam[2], initTarget[0], initTarget[1], initTarget[2]);
+  camState.radius = camState.goalRadius;
+  camState.theta = camState.goalTheta;
+  camState.phi = camState.goalPhi;
+
+  var dragging = false, lastX = 0, lastY = 0;
+  var autoTour = true;
+  var tourTimer = 0;
+  var tourStep = 0;
+
+  function stopAutoTour() {
+    if (!autoTour) return;
+    autoTour = false;
+    var b = document.getElementById('btnAutoTour');
+    if (b) { b.classList.remove('tour-on'); b.textContent = '🎯 جولة تلقائية'; }
+  }
+
+  var stageWrap = document.getElementById('stageWrap');
+  stageWrap.addEventListener('pointerdown', function(e){
+    stopAutoTour();
+    dragging = true; lastX = e.clientX; lastY = e.clientY;
+  });
+  window.addEventListener('pointermove', function(e){
+    if (!dragging) return;
+    var dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    camState.goalTheta -= dx * 0.0075;
+    camState.goalPhi = Math.max(0.18, Math.min(Math.PI * 0.49, camState.goalPhi - dy * 0.0065));
+  });
+  window.addEventListener('pointerup', function(){ dragging = false; });
+  stageWrap.addEventListener('wheel', function(e){
+    e.preventDefault();
+    stopAutoTour();
+    camState.goalRadius = Math.max(3.2, Math.min(24, camState.goalRadius + e.deltaY * 0.008));
+  }, { passive: false });
+
+  // --- الحالة التفاعلية ---
+  var playing = true;
+  var speedMult = 1.0;
+  var explodeTarget = 0.0;
+  var explodeCur = 0.0;
+  var displayMode = 'cutaway';
+  var selectedSub = 'all';
+
+  function applyVisualMode() {
+    subsystems.forEach(function(s) {
+      var grp = subMap[s.id];
+      var isSel = (selectedSub === 'all' || selectedSub === s.id);
+      grp.userData.meshes.forEach(function(mesh) {
+        var m = mesh.material;
+        if (!m || !m.userData) return;
+        var ud = m.userData;
+        m.wireframe = (displayMode === 'xray');
+        if (!isSel) {
+          m.transparent = true;
+          m.opacity = 0.14;
+          m.depthWrite = false;
+        } else if (displayMode === 'xray') {
+          m.transparent = true;
+          m.opacity = ud.isGlass ? 0.25 : 0.72;
+          m.depthWrite = false;
+        } else if (displayMode === 'solid') {
+          m.transparent = false;
+          m.opacity = ud.isGlass ? 0.88 : 1.0;
+          m.depthWrite = true;
+        } else { // cutaway
+          m.transparent = ud.baseTransparent || ud.isGlass;
+          m.opacity = ud.isGlass ? 0.22 : ud.baseOpacity;
+          m.depthWrite = !ud.isGlass;
+        }
+        m.needsUpdate = true;
+      });
+    });
+  }
+
+  function selectSubsystem(id, fromTour) {
+    if (!fromTour) stopAutoTour();
+    selectedSub = id;
+    document.querySelectorAll('.td-sub-btn').forEach(function(btn){
+      btn.classList.toggle('active', btn.dataset.sub === id);
+    });
+    if (id === 'all') {
+      document.getElementById('infoTitle').textContent = spec.title || 'الآلة الكاملة';
+      document.getElementById('infoBody').textContent = spec.overview_ar || 'المنظومة كاملة تعمل بتزامن ميكانيكي حي. حرّك شريط التفكيك أو اختر جزءًا محددًا لعزله.';
+      setCamGoalFromXYZ(initCam[0], initCam[1], initCam[2], initTarget[0], initTarget[1], initTarget[2]);
+    } else {
+      var s = subsystems.find(function(x){ return x.id === id; });
+      if (s) {
+        document.getElementById('infoTitle').textContent = s.name_ar || id;
+        document.getElementById('infoBody').textContent = s.detail_ar || s.role_ar || '';
+        if (Array.isArray(s.camera) && s.camera.length >= 3) {
+          setCamGoalFromXYZ(s.camera[0], s.camera[1], s.camera[2], s.camera[3]||0, s.camera[4]||0, s.camera[5]||0);
+        }
+      }
+    }
+    applyVisualMode();
+  }
+
+  // تعبئة قائمة الأنظمة الفرعية
+  var subList = document.getElementById('subList');
+  document.getElementById('subCountBadge').textContent = subsystems.length + ' أجزاء';
+  function addSubBtn(id, name, role, color, active) {
+    var btn = document.createElement('button');
+    btn.type = 'button';
+    btn.className = 'td-sub-btn' + (active ? ' active' : '');
+    btn.dataset.sub = id;
+    btn.innerHTML = '<div><span class="td-sub-name"></span><span class="td-sub-role"></span></div><span class="td-dot"></span>';
+    btn.querySelector('.td-sub-name').textContent = name;
+    btn.querySelector('.td-sub-role').textContent = role || '';
+    btn.querySelector('.td-dot').style.background = color || accentHex;
+    btn.addEventListener('click', function(){ selectSubsystem(id, false); });
+    subList.appendChild(btn);
+  }
+  addSubBtn('all', 'المنظومة كاملة', 'عرض جميع الأجزاء مترابطة', '#0f6e56', true);
+  subsystems.forEach(function(s){
+    addSubBtn(s.id, s.name_ar || s.id, s.role_ar || '', s.color || accentHex, false);
+  });
+
+  // تعبئة لوحة القراءات الحية
+  var gauges = Array.isArray(spec.gauges) && spec.gauges.length ? spec.gauges : [
+    { label_ar: 'السرعة الزاوية', unit_ar: 'دورة/د', base: 1200, amp: 80, freq: 1, decimals: 0 },
+    { label_ar: 'الضغط اللحظي', unit_ar: 'بار', base: 24, amp: 18, freq: 2, decimals: 1 }
+  ];
+  var gaugesGrid = document.getElementById('gaugesGrid');
+  var gaugeValueEls = [];
+  gauges.slice(0, 4).forEach(function(g) {
+    var card = document.createElement('div');
+    card.className = 'td-gauge';
+    card.innerHTML = '<div class="td-g-lbl"></div><div class="td-g-val"><span class="v">0</span><span class="td-g-unit"></span></div>';
+    card.querySelector('.td-g-lbl').textContent = g.label_ar || '';
+    card.querySelector('.td-g-unit').textContent = g.unit_ar || '';
+    gaugesGrid.appendChild(card);
+    gaugeValueEls.push({ el: card.querySelector('.v'), spec: g });
+  });
+
+  // ربط أزرار التحكم
+  var explodeSlider = document.getElementById('explodeSlider');
+  var speedSlider = document.getElementById('speedSlider');
+  explodeSlider.addEventListener('input', function(){
+    stopAutoTour();
+    explodeTarget = Number(explodeSlider.value) / 100;
+    document.getElementById('explodeVal').textContent = explodeSlider.value + '%';
+  });
+  speedSlider.addEventListener('input', function(){
+    speedMult = Number(speedSlider.value) / 100;
+    document.getElementById('speedVal').textContent = speedMult.toFixed(1) + '×';
+  });
+  document.getElementById('btnPlayPause').addEventListener('click', function(){
+    playing = !playing;
+    this.textContent = playing ? '⏸ إيقاف' : '▶ تشغيل';
+    this.classList.toggle('active', playing);
+  });
+  document.getElementById('btnAutoTour').addEventListener('click', function(){
+    autoTour = !autoTour;
+    tourTimer = 0;
+    this.classList.toggle('tour-on', autoTour);
+    this.textContent = autoTour ? '🎯 جولة تلقائية' : '🎯 جولة تلقائية';
+  });
+  document.getElementById('btnReset').addEventListener('click', function(){
+    stopAutoTour();
+    explodeSlider.value = '0'; explodeTarget = 0; document.getElementById('explodeVal').textContent = '0%';
+    speedSlider.value = '100'; speedMult = 1.0; document.getElementById('speedVal').textContent = '1.0×';
+    displayMode = 'cutaway';
+    document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.dataset.mode === 'cutaway'); });
+    selectSubsystem('all', true);
+  });
+  document.querySelectorAll('[data-mode]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      stopAutoTour();
+      displayMode = btn.dataset.mode;
+      document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b === btn); });
+      applyVisualMode();
+    });
+  });
+  var camPresets = {
+    iso: initCam,
+    inside: Array.isArray(spec.camera_inside) ? spec.camera_inside : [3.8, 2.0, 4.4],
+    top: [0.1, 12.5, 0.2],
+    side: [11.5, 1.8, 0.1]
+  };
+  document.querySelectorAll('[data-cam]').forEach(function(btn){
+    btn.addEventListener('click', function(){
+      stopAutoTour();
+      document.querySelectorAll('[data-cam]').forEach(function(b){ b.classList.toggle('active', b === btn); });
+      var c = camPresets[btn.dataset.cam] || initCam;
+      setCamGoalFromXYZ(c[0], c[1], c[2], initTarget[0], initTarget[1], initTarget[2]);
+    });
+  });
+
+  // الرسم البياني اللحظي (Canvas)
+  var chartCanvas = document.getElementById('telemetryChart');
+  var chartCtx = chartCanvas.getContext('2d');
+  var chartHistory = [];
+  function drawTelemetryChart(sampleNorm) {
+    chartHistory.push(Math.max(0.05, Math.min(0.95, sampleNorm)));
+    if (chartHistory.length > 72) chartHistory.shift();
+    var cw = chartCanvas.width, ch = chartCanvas.height;
+    chartCtx.clearRect(0, 0, cw, ch);
+    chartCtx.strokeStyle = 'rgba(27,34,32,0.10)';
+    chartCtx.lineWidth = 1;
+    for (var gy = 18; gy < ch; gy += 20) {
+      chartCtx.beginPath(); chartCtx.moveTo(0, gy); chartCtx.lineTo(cw, gy); chartCtx.stroke();
+    }
+    if (chartHistory.length < 2) return;
+    chartCtx.beginPath();
+    chartHistory.forEach(function(v, i){
+      var x = (i / 71) * cw;
+      var y = ch - v * (ch - 14) - 7;
+      if (i === 0) chartCtx.moveTo(x, y); else chartCtx.lineTo(x, y);
+    });
+    chartCtx.strokeStyle = accentHex;
+    chartCtx.lineWidth = 2.4;
+    chartCtx.stroke();
+    chartCtx.lineTo(((chartHistory.length - 1) / 71) * cw, ch);
+    chartCtx.lineTo(0, ch);
+    chartCtx.closePath();
+    chartCtx.fillStyle = 'rgba(200, 75, 49, 0.14)';
+    chartCtx.fill();
+  }
+
+  function resize() {
+    var w = window.innerWidth, h = window.innerHeight;
+    renderer.setSize(w, h, false);
+    camera.aspect = w / Math.max(1, h);
+    camera.updateProjectionMatrix();
+  }
+  window.addEventListener('resize', resize);
+  resize();
+  selectSubsystem('all', true);
+
+  // حلقة التحديث الرئيسية 60fps
+  var simTime = 0;
+  var prevTs = performance.now();
+  var frameIdx = 0;
+
+  function tick(now) {
+    requestAnimationFrame(tick);
+    var dt = Math.min(0.05, (now - prevTs) / 1000);
+    prevTs = now;
+    if (playing) simTime += dt * speedMult;
+
+    // جولة تلقائية ذكية تستعرض التفكيك والأجزاء حتى يتدخل المستخدم
+    if (autoTour) {
+      tourTimer += dt;
+      camState.goalTheta += dt * 0.20;
+      if (tourTimer > 4.2) {
+        tourTimer = 0;
+        tourStep = (tourStep + 1) % (subsystems.length + 2);
+        if (tourStep === 0) {
+          explodeTarget = 0; explodeSlider.value = '0'; document.getElementById('explodeVal').textContent = '0%';
+          selectSubsystem('all', true);
+        } else if (tourStep === subsystems.length + 1) {
+          selectSubsystem('all', true);
+          explodeTarget = 0.78; explodeSlider.value = '78'; document.getElementById('explodeVal').textContent = '78%';
+        } else {
+          explodeTarget = 0.22; explodeSlider.value = '22'; document.getElementById('explodeVal').textContent = '22%';
+          selectSubsystem(subsystems[tourStep - 1].id, true);
+        }
+      }
+    }
+
+    // تقارب سلس للتفكيك والكاميرا
+    explodeCur += (explodeTarget - explodeCur) * Math.min(1, dt * 7);
+    subsystems.forEach(function(s){
+      var grp = subMap[s.id];
+      var ev = grp.userData.explodeVec;
+      grp.position.set(ev.x * explodeCur, ev.y * explodeCur, ev.z * explodeCur);
+    });
+
+    camState.target.lerp(camState.goalTarget, Math.min(1, dt * 6));
+    camState.radius += (camState.goalRadius - camState.radius) * Math.min(1, dt * 6);
+    camState.theta += (camState.goalTheta - camState.theta) * Math.min(1, dt * 6);
+    camState.phi += (camState.goalPhi - camState.phi) * Math.min(1, dt * 6);
+    var sinP = Math.sin(camState.phi);
+    camera.position.set(
+      camState.target.x + camState.radius * sinP * Math.sin(camState.theta),
+      camState.target.y + camState.radius * Math.cos(camState.phi),
+      camState.target.z + camState.radius * sinP * Math.cos(camState.theta)
+    );
+    camera.lookAt(camState.target);
+
+    // تحديث الحركة الميكانيكية البارامترية من متغيّر simTime الواحد
+    for (var i = 0; i < animatedParts.length; i++) {
+      var item = animatedParts[i];
+      var m = item.motion;
+      var spd = typeof m.speed === 'number' ? m.speed : 2.2;
+      var amp = typeof m.amp === 'number' ? m.amp : 0.6;
+      var ph = typeof m.phase === 'number' ? m.phase : 0;
+      var ang = simTime * spd + ph;
+      var o = item.obj;
+      switch (m.type) {
+        case 'rotate_x': o.rotation.x = item.baseRot.x + ang; break;
+        case 'rotate_y': o.rotation.y = item.baseRot.y + ang; break;
+        case 'rotate_z': o.rotation.z = item.baseRot.z + ang; break;
+        case 'reciprocate_x': o.position.x = item.basePos.x + Math.sin(ang) * amp; break;
+        case 'reciprocate_y': o.position.y = item.basePos.y + Math.sin(ang) * amp; break;
+        case 'reciprocate_z': o.position.z = item.basePos.z + Math.sin(ang) * amp; break;
+        case 'crank_rod':
+          o.position.y = item.basePos.y + Math.sin(ang) * amp;
+          o.rotation.z = item.baseRot.z + Math.cos(ang) * (m.tilt || 0.24);
+          break;
+        case 'valve': {
+          var lift = Math.max(0, Math.sin(ang) - 0.62) / 0.38;
+          o.position.y = item.basePos.y - lift * amp;
+          break;
+        }
+        case 'glow_pulse': {
+          var pwr = Math.pow(Math.max(0, Math.sin(ang)), 6);
+          if (o.material && o.material.emissiveIntensity != null) {
+            o.material.emissiveIntensity = 0.08 + pwr * (m.intensity || 2.2);
+          }
+          var sc = 0.72 + pwr * 0.42;
+          o.scale.set(item.baseScale.x * sc, item.baseScale.y * sc, item.baseScale.z * sc);
+          break;
+        }
+        case 'pulse_scale': {
+          var ps = 1.0 + Math.sin(ang) * amp;
+          o.scale.set(item.baseScale.x * ps, item.baseScale.y * ps, item.baseScale.z * ps);
+          break;
+        }
+        case 'swing_z': o.rotation.z = item.baseRot.z + Math.sin(ang) * amp; break;
+        case 'swing_x': o.rotation.x = item.baseRot.x + Math.sin(ang) * amp; break;
+        case 'orbit_y': {
+          var rad = m.radius || 2.2;
+          o.position.x = item.basePos.x + Math.cos(ang) * rad;
+          o.position.z = item.basePos.z + Math.sin(ang) * rad;
+          break;
+        }
+      }
+    }
+
+    // تحديث القراءات الحية والرسم البياني كل إطارين
+    frameIdx++;
+    if (frameIdx % 2 === 0) {
+      var chartSignal = 0.5 + 0.38 * Math.sin(simTime * 2.4) * Math.min(1.2, speedMult);
+      gaugeValueEls.forEach(function(gv, gi) {
+        var gs = gv.spec;
+        var base = typeof gs.base === 'number' ? gs.base : 100;
+        var amp = typeof gs.amp === 'number' ? gs.amp : 10;
+        var freq = typeof gs.freq === 'number' ? gs.freq : 1.5;
+        var ph = typeof gs.phase === 'number' ? gs.phase : gi * 0.7;
+        var raw;
+        if (gs.scale_with_speed !== false) {
+          raw = base * (playing ? Math.max(0.05, speedMult) : 0) + Math.sin(simTime * freq + ph) * amp * Math.min(1.4, speedMult);
+        } else {
+          raw = base + Math.sin(simTime * freq + ph) * amp;
+        }
+        if (gs.type === 'pulse') {
+          raw = base + Math.pow(Math.max(0, Math.sin(simTime * freq + ph)), 4) * amp * Math.min(1.4, speedMult);
+        }
+        var dec = typeof gs.decimals === 'number' ? gs.decimals : 0;
+        gv.el.textContent = raw.toFixed(dec);
+        if (gi === 1) chartSignal = Math.max(0.08, Math.min(0.92, (raw - (base - amp)) / Math.max(1, amp * 2.2)));
+      });
+      drawTelemetryChart(chartSignal);
+    }
+
+    renderer.render(scene, camera);
+  }
+  requestAnimationFrame(tick);
+})();
+</script>
+</body>
+</html>
+"""
+
+
 # =============================================================================
 # 2) السمات الأساسية المدمجة في المغني (Built-in Flagship Simat)
 # =============================================================================
@@ -1387,6 +2324,194 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
 <article class="benefit-item"><h3><span class="benefit-num">١</span> تحرير محل النزاع قبل الترجيح</h3><p>أكثر ما يُخطئ فيه الباحثون إطلاق الخلاف قبل ضبط صورته؛ فمتى حُرِّر محل النزاع اتّضح وجه استدلال كل مذهب وزال توهّم التعارض.</p></article>
 <article class="benefit-item"><h3><span class="benefit-num">٢</span> التدرّج بالمتون المعتمدة</h3><p>البناء العلمي المتين يبدأ بضبط أصول الفن ومختصراته المحرّرة، ثم التوسّع في شروحها ومطوّلاتها مع التثبّت من العزو إلى مصادرها الأصلية.</p></article>
 <article class="benefit-item"><h3><span class="benefit-num">٣</span> قرنُ الرواية بالدراية والعمل</h3><p>لا تبلغ المعرفة تمامَ ثمرتها إلا حين يُقترن صحةُ النقل بدقّة الفهم، وتُثمر في السمت والعمل والإنصاف عند عرض أقوال أهل العلم.</p></article>""",
+    },
+    {
+        "id": "teardown-3d-simulator",
+        "slug": "teardown-3d-simulator",
+        "name": "محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)",
+        "icon": "⚙️",
+        "category": "interactive_html",
+        "description": "يحوّل أي آلة أو جهاز أو اختراع تاريخي أو عضو حيوي إلى محاكي ثلاثي الأبعاد تفاعلي في المتصفح (بمكتبة three.min.js المحلية بلا إنترنت) مع تفكيك الأجزاء 0–100%، وقطاع شفاف وأشعة سينية، وعزل الأنظمة الفرعية، وقراءات حية وجولة تلقائية عربية كاملة.",
+        "output_mode": "interactive_html",
+        "enabled": True,
+        "builtin": True,
+        "version": "1.0.0",
+        "author": "المغني (مستوحى من Teardown)",
+        "tags": ["3D", "Three.js", "تفكيك", "محاكاة", "هندسة", "تفاعلي"],
+        "source_url": "https://github.com/elvarofficial/teardown",
+        "instructions": """أنت مهندس محاكاة تفاعلية ثلاثية الأبعاد (Teardown 3D) خبير في تطبيق «المغني».
+مهمتك تحويل الآلة أو الجهاز أو المنظومة العلمية أو الاختراع التاريخي الذي يطلبه المستخدم إلى **مواصفات JSON بارامترية دقيقة ومضبوطة** يبني منها قالب المغني ثلاثي الأبعاد (`three.min.js` المحلي) محاكيًا تفاعليًا عربيًا كاملًا في المتصفح (تفكيك 0–100%، قطاع شفاف، أشعة سينية، عزل الأجزاء، قراءات لحظية حية، وجولة تلقائية).
+
+القواعد الهندسية الإلزامية (مستخلصة من منهج Teardown):
+1. أخرج **كائن JSON صالحًا فقط** (بلا أي نص تمهيدي وبلا HTML خارجي، لأن قالب المغني يتولى Three.js والإضاءة والكاميرا والواجهة العربية تلقائيًا).
+2. التزم بالأبعاد المتناسبة والحقيقية: كل جزء يتحرك من متغيّر زمني بارامتري واحد (`simTime`) ولا تتصادم الأجزاء عشوائيًا.
+3. قسّم الآلة إلى **4 إلى 6 أنظمة فرعية (`subsystems`)** واضحة بالعربية، لكل منها `id` إنجليزي قصير، و`name_ar`، و`role_ar`، و`detail_ar` (شرح هندسي/علمي دقيق في جملتين)، ومتجه تفكيك `explode: [dx, dy, dz]` متباعد بوضوح حتى تتفكك الآلة بجمال عند تحريك شريط التفكيك، وزاوية كاميرا مركّزة `camera: [cx, cy, cz, tx, ty, tz]`.
+4. ابنِ **16 إلى 36 قطعة ثلاثية الأبعاد (`parts`)** مرتبطة بأنظمتها الفرعية (`subsystem`) باستخدام الأشكال الهندسية المدعومة:
+   - `"box"` (`size: [w, h, d]`)
+   - `"cylinder"` (`size: [rTop, rBot, height, segs]`)
+   - `"cone"` (`size: [r, height, segs]`)
+   - `"sphere"` (`size: [r]`)
+   - `"torus"` (`size: [r, tube]`)
+   - `"ring"` أو `"liner"` (أسطوانة مفرّغة شفافة، `size: [outerR, innerR, height]`)
+   - `"gear"` (ترس مسنّن ثلاثي الأبعاد حقيقي، `size: [outerR, innerR, depth, teeth]`)
+   - `"turbine"` (مروحة/توربين بشفرات مائلة، `size: [hubR, bladeLen, bladeCount, depth]`)
+   - `"dome"` (قبة معمارية/حيوية، `size: [r, height]`)
+   - `"tube"` (أنبوب منحنٍ، `points: [[x,y,z], ...]`, `size: [radius]`)
+5. اجعل الغلاف الخارجي (`glass: true` أو `housing: true`) شفافًا في وضع القطاع الشفاف حتى يرى المستخدم الأجزاء الداخلية تتحرك بوضوح!
+6. أضف حركة حقيقية للأجزاء المتحركة عبر `"motion"`:
+   - `"rotate_x" | "rotate_y" | "rotate_z"` (`speed`, `phase`)
+   - `"reciprocate_x" | "reciprocate_y" | "reciprocate_z"` (`speed`, `amp`, `phase`)
+   - `"crank_rod"` (`speed`, `amp`, `phase`, `tilt`)
+   - `"valve"` (`speed`, `amp`, `phase`)
+   - `"glow_pulse"` (`speed`, `phase`, `intensity`) لغرف الاحتراق أو نبض الطاقة أو الإشارات
+   - `"pulse_scale"` (`speed`, `amp`, `phase`)
+   - `"swing_x" | "swing_z"` (`speed`, `amp`, `phase`)
+   - `"orbit_y"` (`speed`, `radius`, `phase`)
+7. أضف **4 قراءات رقمية عربية حية (`gauges`)** حقيقية تناسب الآلة (مثل السرعة، الضغط، العزم، الحرارة، التدفق، التردد) وعنوانًا للرسم البياني اللحظي (`chart_label_ar`).
+
+الهيكل الدقيق المطلوب للـ JSON:
+```json
+{
+  "title": "اسم الآلة بالعربية",
+  "subtitle": "وصف موجز في سطر واحد",
+  "badge_ar": "محاكي 3D",
+  "accent_color": "#c84b31",
+  "input_label": "اسم المدخل الرئيسي (مثل: سرعة الدوران / شدة الرياح / معدل النبض)",
+  "chart_label_ar": "عنوان الرسم البياني اللحظي",
+  "overview_ar": "شرح موجز لمبدأ عمل الآلة كاملة.",
+  "floor_y": -2.4,
+  "camera_init": [7.2, 4.4, 8.6],
+  "camera_inside": [3.6, 1.6, 4.2],
+  "target_init": [0, 0.2, 0],
+  "subsystems": [
+    {"id": "housing", "name_ar": "...", "role_ar": "...", "detail_ar": "...", "color": "#5b7c8d", "explode": [0, 2.2, 0], "camera": [6, 3.8, 7, 0, 0.5, 0]}
+  ],
+  "parts": [
+    {"subsystem": "housing", "type": "ring", "size": [0.7, 0.58, 1.8], "pos": [0, 0.8, 0], "rot": [0, 0, 0], "color": "#88a4b5", "glass": true, "metalness": 0.2, "roughness": 0.15}
+  ],
+  "gauges": [
+    {"label_ar": "سرعة الدوران", "unit_ar": "دورة/د", "base": 1800, "amp": 45, "freq": 1.2, "decimals": 0, "scale_with_speed": true}
+  ]
+}
+```""",
+        "template_html": TEARDOWN_3D_TEMPLATE,
+        "demo_title": "محرك احتراق داخلي رباعي الأشواط (V4/خطّي تفاعلي ثلاثي الأبعاد)",
+        "demo_subtitle": "مكابس مترددة · عمود مرفقي · تروس توقيت مسنّنة · قطاع زجاجي شفاف · تفكيك حي 0–100%",
+        "demo_sample": json.dumps({
+            "title": "محرك احتراق رباعي الأشواط تفاعلي (4 أسطوانات)",
+            "subtitle": "ترتيب الإشعال 1-3-4-2 · أسطوانات زجاجية شفافة · تروس توقيت مسننة وقراءات لحظية حية",
+            "badge_ar": "تفكيك 3D",
+            "accent_color": "#c84b31",
+            "input_label": "سرعة الدوران (Throttle)",
+            "chart_label_ar": "منحنى الضغط الداخلي",
+            "overview_ar": "محرك احتراق داخلي رباعي الأشواط (سحب، انضغاط، قدرة، عادم) بترتيب إشعال 1-3-4-2: يحوّل الطاقة الحرارية داخل الأسطوانات الزجاجية إلى حركة ترددية للمكابس ثم حركة دورانية سلسة على العمود المرفقي والحدافة.",
+            "floor_y": -2.4,
+            "camera_init": [7.6, 4.3, 8.8],
+            "camera_inside": [3.8, 1.5, 4.4],
+            "target_init": [0, 0.35, 0],
+            "subsystems": [
+                {
+                    "id": "block",
+                    "name_ar": "كتلة الأسطوانات الزجاجية",
+                    "role_ar": "الحاضن الشفاف لغرف الاحتراق",
+                    "detail_ar": "أربع أسطوانات مجوّفة شفافة تسمح برؤية حركة المكابس ووميض شوط القدرة في اللحظة الحقيقية، مع قاعدة صلبة تثبت المحرك.",
+                    "color": "#5b8299",
+                    "explode": [0, 1.7, -1.2],
+                    "camera": [6.5, 3.6, 7.2, 0, 0.7, 0]
+                },
+                {
+                    "id": "pistons",
+                    "name_ar": "المكابس وأذرع التوصيل",
+                    "role_ar": "تحويل الضغط إلى حركة ترددية",
+                    "detail_ar": "أربعة مكابس من الألمنيوم تتحرك بأطوار متقابلة (0° و180°) وترتبط بأذرع توصيل مفصلية تنقل الدفع إلى العمود المرفقي، وتضيء فوقها غرف الاحتراق عند شوط القدرة.",
+                    "color": "#c84b31",
+                    "explode": [0, 2.3, 0],
+                    "camera": [4.2, 2.6, 5.4, 0, 0.9, 0]
+                },
+                {
+                    "id": "crankshaft",
+                    "name_ar": "العمود المرفقي والحدافة",
+                    "role_ar": "تحويل التردد إلى دوران منتظم",
+                    "detail_ar": "عمود فولاذي دوّار بأثقال موازنة يلتقط دفع الأذرع الأربعة ويخزّن العزم في الحدافة الخلفية لضمان استقرار الدوران بين الأشواط.",
+                    "color": "#334155",
+                    "explode": [0, -1.3, 0],
+                    "camera": [5.6, 0.9, 6.2, 0, -0.7, 0]
+                },
+                {
+                    "id": "valves",
+                    "name_ar": "رأس الصمامات وعمود الكامات",
+                    "role_ar": "تنظيم السحب والعادم بدقة",
+                    "detail_ar": "عمود كامات علوي يدور بنصف سرعة العمود المرفقي ويفتح صمامات السحب والعادم بالتزامن مع أشواط المكابس الأربعة.",
+                    "color": "#d97706",
+                    "explode": [0, 3.3, 0],
+                    "camera": [4.8, 4.2, 5.6, 0, 2.1, 0]
+                },
+                {
+                    "id": "timing",
+                    "name_ar": "منظومة تروس التوقيت",
+                    "role_ar": "مزامنة 2:1 بين المرفق والكامات",
+                    "detail_ar": "تروس مسنّنة أمامية حقيقية تنقل الحركة من العمود المرفقي إلى عمود الكامات بنسبة دوران مضبوطة 2 إلى 1 لضمان فتح الصمامات في الموعد المحدد.",
+                    "color": "#0f6e56",
+                    "explode": [2.4, 0.2, 0],
+                    "camera": [6.8, 1.8, 4.0, 2.8, 0.5, 0]
+                }
+            ],
+            "parts": [
+                # قاعدة المحرك والكتلة الزجاجية
+                {"subsystem": "block", "type": "box", "size": [5.8, 0.36, 2.4], "pos": [0, -1.95, 0], "color": "#2f3a3f", "metalness": 0.55, "roughness": 0.5},
+                {"subsystem": "block", "type": "box", "size": [5.4, 1.9, 1.95], "pos": [0, 0.65, 0], "color": "#8cb2c9", "glass": True, "opacity": 0.16},
+                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [-1.8, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
+                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [-0.6, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
+                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [0.6, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
+                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [1.8, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
+                # أنابيب العادم الجانبية
+                {"subsystem": "block", "type": "tube", "size": [0.11], "points": [[-1.8, 1.65, -0.75], [-1.8, 1.25, -1.45], [-0.4, 0.85, -1.55], [1.8, 0.85, -1.55]], "color": "#8c6244", "metalness": 0.65, "roughness": 0.45},
+
+                # المكابس الأربعة + أذرع التوصيل + شرارة الاحتراق (ترتيب 1-3-4-2)
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [-1.8, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 0.0}},
+                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [-1.8, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 0.0, "tilt": 0.24}},
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [-1.8, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 0.0, "intensity": 2.6}},
+
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [-0.6, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 3.1416}},
+                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [-0.6, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 3.1416, "tilt": 0.24}},
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [-0.6, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 4.7124, "intensity": 2.6}},
+
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [0.6, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 3.1416}},
+                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [0.6, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 3.1416, "tilt": 0.24}},
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [0.6, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 1.5708, "intensity": 2.6}},
+
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [1.8, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 0.0}},
+                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [1.8, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 0.0, "tilt": 0.24}},
+                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [1.8, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 3.1416, "intensity": 2.6}},
+
+                # العمود المرفقي وأثقال الموازنة والحدافة
+                {"subsystem": "crankshaft", "type": "cylinder", "size": [0.22, 0.22, 6.2, 24], "pos": [0, -0.92, 0], "rot": [0, 0, 1.5708], "color": "#3f4b56", "metalness": 0.78, "roughness": 0.35, "motion": {"type": "rotate_x", "speed": 3.2}},
+                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [-1.8, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 0.0}},
+                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [-0.6, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 3.1416}},
+                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [0.6, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 3.1416}},
+                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [1.8, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 0.0}},
+                {"subsystem": "crankshaft", "type": "gear", "size": [1.28, 0.32, 0.28, 28], "pos": [-3.05, -0.92, 0], "rot": [0, 1.5708, 0], "color": "#334155", "metalness": 0.72, "roughness": 0.42, "motion": {"type": "rotate_x", "speed": 3.2}},
+
+                # رأس الصمامات وعمود الكامات العلوي
+                {"subsystem": "valves", "type": "box", "size": [5.3, 0.34, 1.75], "pos": [0, 1.82, 0], "color": "#d6cfc2", "glass": True, "opacity": 0.30},
+                {"subsystem": "valves", "type": "cylinder", "size": [0.13, 0.13, 5.8, 20], "pos": [0, 2.38, 0], "rot": [0, 0, 1.5708], "color": "#b45309", "metalness": 0.68, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 1.6}},
+                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [-1.8, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 1.2}},
+                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [-0.6, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 5.9}},
+                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [0.6, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 2.8}},
+                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [1.8, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 4.3}},
+
+                # تروس التوقيت الأمامية المتعاشقة (2:1)
+                {"subsystem": "timing", "type": "gear", "size": [0.68, 0.20, 0.22, 14], "pos": [3.08, -0.92, 0], "rot": [0, 1.5708, 0], "color": "#0f6e56", "metalness": 0.62, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 3.2}},
+                {"subsystem": "timing", "type": "gear", "size": [0.82, 0.22, 0.20, 18], "pos": [3.08, 0.72, 0], "rot": [0, 1.5708, 0], "color": "#c84b31", "metalness": 0.58, "roughness": 0.40, "motion": {"type": "rotate_x", "speed": -2.48}},
+                {"subsystem": "timing", "type": "gear", "size": [1.05, 0.24, 0.22, 24], "pos": [3.08, 2.38, 0], "rot": [0, 1.5708, 0], "color": "#0f6e56", "metalness": 0.62, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 1.6}}
+            ],
+            "gauges": [
+                {"label_ar": "سرعة الدوران", "unit_ar": "دورة/د", "base": 2400, "amp": 65, "freq": 1.6, "decimals": 0, "scale_with_speed": True},
+                {"label_ar": "ضغط الاحتراق", "unit_ar": "بار", "base": 14, "amp": 52, "freq": 3.2, "decimals": 1, "type": "pulse"},
+                {"label_ar": "العزم اللحظي", "unit_ar": "نيوتن·م", "base": 215, "amp": 28, "freq": 3.2, "decimals": 0, "scale_with_speed": True},
+                {"label_ar": "حرارة الرأس", "unit_ar": "°م", "base": 88, "amp": 4.5, "freq": 0.5, "decimals": 1, "scale_with_speed": False}
+            ]
+        }, ensure_ascii=False, indent=2),
     },
 ]
 
@@ -1991,6 +3116,33 @@ CURATED_GITHUB_SIMAT: List[Dict[str, str]] = [
         "url": "https://github.com/anthropics/skills/tree/main/skills/theme-factory",
         "tags": "ألوان, ثيمات",
     },
+    {
+        "name": "Teardown — Interactive 3D Machine Simulator",
+        "name_ar": "تفكيك الآلات ثلاثي الأبعاد التفاعلي (Teardown 3D)",
+        "repo": "elvarofficial/teardown",
+        "description": "مهارة تحويل أي آلة أو منظومة ميكانيكية إلى محاكي ثلاثي الأبعاد قابل للتفكيك والقطاع الشفاف في المتصفح.",
+        "description_ar": "مهارة تحويل أي آلة أو منظومة ميكانيكية إلى محاكي ثلاثي الأبعاد قابل للتفكيك والقطاع الشفاف في المتصفح.",
+        "url": "https://github.com/elvarofficial/teardown",
+        "tags": "3D, Three.js, تفكيك, محاكاة",
+    },
+    {
+        "name": "Anatomy — Isometric Blueprint Animations",
+        "name_ar": "التشريح والمخططات الإيزومترية المتحركة (Anatomy)",
+        "repo": "wheresryan22/anatomy",
+        "description": "تحويل أي فكرة مجردة أو منتج أو نظام إلى مخطط إيزومتري متحرك يوضح آلية العمل.",
+        "description_ar": "تحويل أي فكرة مجردة أو منتج أو نظام إلى مخطط إيزومتري متحرك يوضح آلية العمل.",
+        "url": "https://github.com/wheresryan22/anatomy",
+        "tags": "مخططات, إيزومتري, تفاعلي",
+    },
+    {
+        "name": "Anima — Sourced Live Science Figures",
+        "name_ar": "الرسوم العلمية الحية الموثّقة بالمصادر (Anima)",
+        "repo": "Garinmckayl/anima",
+        "description": "رسوم علمية وتشريحية تفاعلية حية يرتبط فيها كل جزء بتوثيق ومصدر علمي.",
+        "description_ar": "رسوم علمية وتشريحية تفاعلية حية يرتبط فيها كل جزء بتوثيق ومصدر علمي.",
+        "url": "https://github.com/Garinmckayl/anima",
+        "tags": "علوم, توثيق, رسوم تفاعلية",
+    },
 ]
 
 
@@ -2581,6 +3733,7 @@ def build_sima_execution_system_prompt(
     has_custom_tpl = bool(str(primary_sima.get("template_html") or "").strip())
     is_scholarly_builtin = str(primary_sima.get("id") or "") in {"scholarly-interactive-html", "arud-prosody-studio"}
     is_tf = is_theme_factory_sima(primary_sima)
+    is_td3d = is_teardown_3d_sima(primary_sima)
     bg = normalize_sima_background(primary_sima)
 
     role_line = (
@@ -2603,7 +3756,13 @@ def build_sima_execution_system_prompt(
             f"  واستخدم `{{{{AI_IMAGE_URL}}}}` للخلفية مع طبقة لونية متدرجة تضمن وضوح النص العربي."
         )
 
-    if is_tf:
+    if is_td3d:
+        exec_contract = (
+            "\n\n### ضوابط التنفيذ الحاسمة لسمة «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» داخل «المغني»:\n"
+            "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، والإضاءة، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
+            "- أخرج **كائن JSON صالحًا فقط** مطابقًا للبنية المشروحة أدناه (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده)، يصف الآلة أو الجهاز أو المنظومة المطلوبة بـ 4–6 أنظمة فرعية عربية و16–36 جزءًا ثلاثي الأبعاد متحركًا و4 قراءات لحظية حية.\n"
+        )
+    elif is_tf:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة داخل «المغني» لسمة «مصنع السمات»:\n"
             "- سيتولّى قالب «مصنع السمات» في المغني تلقائيًا جميع السمات العشر وألوانها وخطوطها وشريط التبديل التفاعلي بينها.\n"
@@ -2869,6 +4028,94 @@ def _apply_sima_background_to_html(
     return out
 
 
+def is_teardown_3d_sima(sima: Optional[Dict[str, Any]]) -> bool:
+    """التحقق مما إذا كانت السمة هي محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)."""
+    if not isinstance(sima, dict):
+        return False
+    sid = str(sima.get("id") or sima.get("slug") or "").strip().lower()
+    if sid in {"teardown-3d-simulator", "teardown-3d", "teardown"}:
+        return True
+    tpl = str(sima.get("template_html") or "")
+    return "{{TEARDOWN_SPEC_JSON}}" in tpl
+
+
+_EXT_THREE_SCRIPT_RE = re.compile(
+    r"""(<script\b[^>]*\bsrc\s*=\s*['"])https?://[^'"]*?\bthree(?:\.min)?\.js(?:\?[^'"]*)?(['"][^>]*>\s*</script>)""",
+    flags=re.IGNORECASE,
+)
+
+
+def _localize_three_js_in_html(doc: str) -> str:
+    """تبديل أي رابط CDN خارجي لمكتبة Three.js بالنسخة المحلية (/static/js/three.min.js) لضمان العمل أوفلاين."""
+    out = str(doc or "")
+    if not out:
+        return out
+    out = _EXT_THREE_SCRIPT_RE.sub(r"\1/static/js/three.min.js\2", out)
+    # إذا استخدمت الصفحة كائن THREE مباشرةً دون تحميل المكتبة المحلية بعد، نُدرجها قبل أول سكربت
+    if re.search(r"\bTHREE\s*\.", out) and "/static/js/three.min.js" not in out:
+        tag = '<script src="/static/js/three.min.js"></script>\n'
+        if re.search(r"<script\b", out, flags=re.IGNORECASE):
+            out = re.sub(r"<script\b", lambda m: tag + m.group(0), out, count=1, flags=re.IGNORECASE)
+        else:
+            out = _inject_before_head_close(out, tag.strip())
+    return out
+
+
+def _extract_teardown_spec_json(content: str, fallback_sima: Optional[Dict[str, Any]] = None) -> str:
+    """استخلاص وتحقق JSON مواصفات محاكي التفكيك ثلاثي الأبعاد مع حماية آمنة داخل وسم script."""
+    raw = str(content or "").strip()
+    # إزالة أسوار الكود (```json ... ```) أو وسم <script> إن وُجد
+    m_fence = re.search(r"```(?:json|js|javascript)?\s*\n(.*?)\n```", raw, flags=re.DOTALL | re.IGNORECASE)
+    if m_fence:
+        raw = m_fence.group(1).strip()
+    m_script = re.search(r"<script[^>]*id=['\"]teardown-spec['\"][^>]*>(.*?)</script>", raw, flags=re.DOTALL | re.IGNORECASE)
+    if m_script:
+        raw = m_script.group(1).strip()
+
+    parsed: Optional[Dict[str, Any]] = None
+    candidates = [raw]
+    i0 = raw.find("{")
+    i1 = raw.rfind("}")
+    if i0 != -1 and i1 > i0:
+        candidates.append(raw[i0 : i1 + 1])
+
+    for cand in candidates:
+        try:
+            obj = json.loads(cand)
+            if isinstance(obj, dict) and (obj.get("parts") or obj.get("subsystems")):
+                parsed = obj
+                break
+        except Exception:
+            # إزالة الفواصل الزائدة قبل الإغلاق إن أخطأ النموذج فيها
+            try:
+                fixed = re.sub(r",\s*([}\]])", r"\1", cand)
+                obj = json.loads(fixed)
+                if isinstance(obj, dict) and (obj.get("parts") or obj.get("subsystems")):
+                    parsed = obj
+                    break
+            except Exception:
+                continue
+
+    if parsed is None:
+        # العودة الآمنة لنموذج المحرك التفاعلي المدمج بدل إظهار شاشة فارغة
+        fb_raw = str((fallback_sima or {}).get("demo_sample") or "").strip()
+        try:
+            fb_obj = json.loads(fb_raw) if fb_raw else {}
+            if isinstance(fb_obj, dict) and fb_obj.get("parts"):
+                parsed = fb_obj
+        except Exception:
+            parsed = None
+    if parsed is None:
+        parsed = {
+            "title": "محاكي تفكيك ثلاثي الأبعاد",
+            "subtitle": "عرض تفاعلي محلي بمكتبة three.min.js",
+            "subsystems": [{"id": "core", "name_ar": "المحور الرئيسي", "role_ar": "المكوّن الدوار", "detail_ar": "آلية دوارة تفاعلية.", "explode": [0, 0, 0]}],
+            "parts": [{"subsystem": "core", "type": "gear", "size": [1.4, 0.35, 0.3, 18], "pos": [0, 0, 0], "color": "#c84b31", "motion": {"type": "rotate_z", "speed": 1.8}}],
+            "gauges": [{"label_ar": "السرعة", "unit_ar": "دورة/د", "base": 1200, "amp": 40, "freq": 1.5, "decimals": 0}],
+        }
+    return json.dumps(parsed, ensure_ascii=False).replace("</", "<\\/")
+
+
 def render_sima_html(
     sima: Dict[str, Any],
     content: str,
@@ -2881,7 +4128,27 @@ def render_sima_html(
     cleaned = _strip_code_fences(content)
     if re.search(r"^\s*(?:<!doctype\s+html|<html\b)", cleaned, flags=re.IGNORECASE):
         doc = _ensure_complete_standalone_html(cleaned)
+        doc = _localize_three_js_in_html(doc)
         return _apply_sima_background_to_html(doc, sima, bg_image_src=bg_image_src)
+
+    safe_title = html.escape(str(title or sima.get("name") or "مخرج المغني التفاعلي").strip())
+    safe_sub = html.escape(str(subtitle or sima.get("description") or "").strip())
+    safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
+    safe_theme = html.escape(str(initial_theme or "ocean-depths").strip())
+    today = datetime.now().strftime("%Y-%m-%d")
+
+    if is_teardown_3d_sima(sima):
+        tpl = str(sima.get("template_html") or "").strip() or TEARDOWN_3D_TEMPLATE
+        spec_json = _extract_teardown_spec_json(content, fallback_sima=sima)
+        rendered = (
+            tpl.replace("{{TITLE}}", safe_title)
+            .replace("{{SUBTITLE}}", safe_sub)
+            .replace("{{SIMA_NAME}}", safe_sima)
+            .replace("{{DATE}}", today)
+            .replace("{{TEARDOWN_SPEC_JSON}}", spec_json)
+        )
+        return _localize_three_js_in_html(rendered)
+
     body_html = _light_md_to_html(cleaned)
     custom_tpl = str(sima.get("template_html") or "").strip()
     if custom_tpl:
@@ -2897,11 +4164,6 @@ def render_sima_html(
         tpl = SCHOLARLY_INTERACTIVE_TEMPLATE
     else:
         tpl = UNIVERSAL_SIMA_TEMPLATE
-    safe_title = html.escape(str(title or sima.get("name") or "مخرج المغني التفاعلي").strip())
-    safe_sub = html.escape(str(subtitle or sima.get("description") or "").strip())
-    safe_sima = html.escape(str(sima.get("name") or "سمة المغني").strip())
-    safe_theme = html.escape(str(initial_theme or "ocean-depths").strip())
-    today = datetime.now().strftime("%Y-%m-%d")
     rendered = (
         tpl.replace("{{TITLE}}", safe_title)
         .replace("{{SUBTITLE}}", safe_sub)

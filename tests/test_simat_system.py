@@ -1249,6 +1249,67 @@ tags: [عروض, شعر, HTML]
         self.assertEqual(mkt["plugins"][0]["description"], "وصف من المستودع القائم")
         self.assertRegex(mkt["plugins"][0]["name"], r"^[a-zA-Z0-9][a-zA-Z0-9._-]*$")
 
+    def test_teardown_3d_arabic_sima_and_local_three_min_js(self):
+        import json as _json
+        import re as _re
+
+        # 1) التأكد من وجود مكتبة three.min.js المحلية الصالحة أوفلاين
+        three_path = WEB_UI / "static" / "js" / "three.min.js"
+        self.assertTrue(three_path.is_file(), "Missing local web_ui/static/js/three.min.js")
+        self.assertGreater(three_path.stat().st_size, 400_000)
+        head_txt = three_path.read_text(encoding="utf-8", errors="ignore")[:300]
+        self.assertIn("Three.js", head_txt)
+
+        # 2) التأكد من تسجيل السمة العربية المدمجة teardown-3d-simulator وسلامتها الأمنية
+        td_sima = next((s for s in simat_engine.BUILTIN_SIMAT if s["id"] == "teardown-3d-simulator"), None)
+        self.assertIsNotNone(td_sima)
+        self.assertTrue(simat_engine.is_teardown_3d_sima(td_sima))
+        safety = simat_engine.scan_sima_safety(td_sima["instructions"], td_sima["template_html"])
+        self.assertTrue(safety["safe"])
+        self.assertEqual(safety["warnings"], [])
+
+        # 3) اختبار إخراج النموذج الحي (محرك رباعي الأشواط ثلاثي الأبعاد بالعربية)
+        html_demo = simat_engine.render_sima_html(
+            td_sima,
+            td_sima["demo_sample"],
+            title=td_sima["demo_title"],
+            subtitle=td_sima["demo_subtitle"],
+        )
+        self.assertIn('lang="ar" dir="rtl"', html_demo)
+        self.assertIn('<script src="/static/js/three.min.js"></script>', html_demo)
+        self.assertNotIn("https://", html_demo)
+        for ar_ui in ("مقياس التفكيك", "قطاع شفاف", "أشعة سينية", "جولة تلقائية", "القراءات اللحظية الحية", "الأنظمة والأجزاء الفرعية"):
+            self.assertIn(ar_ui, html_demo)
+        m_spec = _re.search(r'<script type="application/json" id="teardown-spec">(.*?)</script>', html_demo, flags=_re.DOTALL)
+        self.assertIsNotNone(m_spec)
+        spec_obj = _json.loads(m_spec.group(1))
+        self.assertGreaterEqual(len(spec_obj.get("subsystems") or []), 4)
+        self.assertGreaterEqual(len(spec_obj.get("parts") or []), 20)
+
+        # 4) اختبار استخلاص JSON محاط بأسوار كود ونص عربي وفواصل زائدة من النموذج
+        fenced_llm = (
+            'إليك مواصفات توربين الرياح:\n```json\n'
+            '{"title":"توربين رياح ثلاثي الأبعاد","subsystems":[{"id":"rotor","name_ar":"الدوار","explode":[0,0,1.5],}],'
+            '"parts":[{"subsystem":"rotor","type":"turbine","size":[0.3,1.8,3,0.2],"pos":[0,1,0],"color":"#0f6e56","motion":{"type":"rotate_z","speed":2.0},},],}\n'
+            '```'
+        )
+        html_tur = simat_engine.render_sima_html(td_sima, fenced_llm, title="توربين رياح")
+        self.assertIn("توربين رياح ثلاثي الأبعاد", html_tur)
+        self.assertIn('"type": "turbine"', html_tur)
+
+        # 5) اختبار التوطين التلقائي لأي رابط CDN لـ three.min.js داخل HTML مستقل
+        ext_html = (
+            '<!DOCTYPE html><html lang="ar" dir="rtl"><head>'
+            '<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/build/three.min.js"></script>'
+            '</head><body><script>var s=new THREE.Scene();</script></body></html>'
+        )
+        loc_html = simat_engine.render_sima_html(td_sima, ext_html)
+        self.assertIn('/static/js/three.min.js', loc_html)
+        self.assertNotIn('cdn.jsdelivr.net', loc_html)
+
+        # 6) التأكد من وجود elvarofficial/teardown في قائمة سمات GitHub المنتقاة بالعربية
+        self.assertTrue(any(it.get("repo") == "elvarofficial/teardown" for it in simat_engine.CURATED_GITHUB_SIMAT))
+
 
 if __name__ == "__main__":
     unittest.main()
