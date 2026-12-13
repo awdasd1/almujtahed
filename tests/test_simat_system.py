@@ -1634,8 +1634,55 @@ tags: [عروض, شعر, HTML]
         self.assertIn('"mode": "isnad"', isnad_prompt)
         self.assertIn('role: "madar"', isnad_prompt)
         self.assertIn('"focal"', isnad_prompt)
+        self.assertIn("takhrij_locations", isnad_prompt)
+        self.assertIn("bio_sources", isnad_prompt)
         self.assertIn('"mode": "fiqh"', fiqh_prompt)
         self.assertIn("ثمرة الخلاف", fiqh_prompt)
+
+        # اختبار أداة «ملف الراوي وضبط الأسانيد» (rawi_isnad_engine) وربطها بالمشجّر وMCP المحلي والسحابي
+        from web_ui import rawi_isnad_engine as rie
+        from web_ui import shamela_local_mcp as slm
+        import remote_mcp_server.mcp_api as remote_api
+
+        # 1) التحقق من تسجيل الأداتين في MCP المحلي والسحابي
+        local_tool_names = {t["function"]["name"] for t in slm.SHAMELA_MCP_TOOLS_SPEC}
+        self.assertIn("rawi_profile", local_tool_names)
+        self.assertIn("hadith_isnad_dossier", local_tool_names)
+        self.assertIn("rawi_profile", remote_api._ALLOWED_TOOLS)
+        self.assertIn("hadith_isnad_dossier", remote_api._ALLOWED_TOOLS)
+
+        # 2) اختبار قصّ الترجمة المرقّمة وترجيح (ع) على المتشابه (تمييز) في نفس الصفحة
+        sample_page = (
+            "٧٥٥٨ - يحيى بن سعيد العطار، الأنصاري الشامي: ضعيف، من التاسعة. تمييز.\n"
+            "٧٥٥٩ - يحيى بن سعيد بن قيس الأنصاري المدني، أبو سعيد القاضي: ثقة ثبت، من الخامسة، مات سنة أربع وأربعين. ع.\n"
+        )
+        sliced = rie._slice_numbered_entry(sample_page, "", "يحيى بن سعيد الأنصاري", book_kind="tahrir")
+        self.assertIsNotNone(sliced)
+        self.assertEqual(sliced["entry_number"], "7559")
+        parsed = rie._parse_taqrib_entry(sliced["text"])
+        self.assertEqual(parsed["tabaqah"], "من الخامسة")
+        self.assertIn("ثقة ثبت", parsed["taqrib_summary"])
+        self.assertIn("ع", parsed["kuttub_symbols"])
+        self.assertIn("الجماعة (الكتب الستة)", parsed["kuttub_names"])
+        self.assertEqual(rie._infer_seecode_role(parsed["tabaqah"], parsed["taqrib_summary"], ""), "thiqa")
+
+        # 3) اختبار تعقيب «تحرير التقريب»: التمييز بين «بل: ضعيف» (يُقدَّم) والدفاع عن ثقة («قوله... لا يصح»)
+        self.assertEqual(
+            rie._infer_seecode_role("من السابعة", "صدوق", "بل: ضعيف يعتبر به، وحديثه صحيح إذا روى عنه العبادلة"),
+            "weak",
+        )
+        self.assertEqual(
+            rie._infer_seecode_role("من رؤوس الطبقة الثامنة", "ثقة حافظ إمام حجة", "قوله تغير حفظه لا يصح فقال الذهبي هذا منكر من القول"),
+            "thiqa",
+        )
+
+        # 4) التحقق من وجود زر الجلب الحي لملف الراوي وزر مواضع الحديث داخل HTML مشجّر الأسانيد
+        isnad_demo_html = simat_engine.render_sima_html(isnad_sima, seecode_scholarly.ISNAD_DEMO_SAMPLE)
+        self.assertIn("btnTakhrij", isnad_demo_html)
+        self.assertIn("btnFetchRawi", isnad_demo_html)
+        self.assertIn("/api/rawi-profile", isnad_demo_html)
+        self.assertIn("/api/hadith-isnad-dossier", isnad_demo_html)
+        self.assertIn("takhrij_locations", isnad_demo_html)
 
 
 if __name__ == "__main__":

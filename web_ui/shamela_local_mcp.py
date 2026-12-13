@@ -3574,6 +3574,43 @@ SHAMELA_MCP_TOOLS_SPEC = [
     {
         "type": "function",
         "function": {
+            "name": "rawi_profile",
+            "description": "ALMOGHNI NARRATOR PROFILE (ملف الراوي الموثّق من أمهات كتب الرجال) — Returns a structured, headword-verified narrator dossier from Shamela's classical Rijal canon: (1) Full name, Taqrib al-Tahdhib entry number, Tabaqah (الطبقة), death year, Ibn Hajar's verdict + Tahrir al-Taqrib review (بشار وشعيب) + al-Dhahabi's al-Kashif + Tabaqat al-Mudallisin grade if applicable, and decoded Kutub symbols (ع/خ/م/د/ت/س/ق), (2) Chronological Jarh wa-Ta'dil verdicts attributed to critics by death year, and (3) Exact classical biography sources (ابن سعد، البخاري، العقيلي، ابن أبي حاتم، ابن حبان، ابن عدي، المزي، الذهبي، ابن حجر) with volume, page, entry number, and sliced entry text.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "اسم الراوي المراد بناء ملفه الموثّق (مثل: 'يحيى بن سعيد الأنصاري' أو 'عبد الله بن لهيعة')"},
+                    "include_full_bios": {"type": "boolean", "description": "جلب نصوص التراجم من جميع أمهات كتب الرجال مرتَّبة بالوفاة (الافتراضي true)"},
+                    "max_sources": {"type": "integer", "description": "الحد الأقصى لمصادر الترجمة المرجعة (الافتراضي 10، الأقصى 18)"}
+                },
+                "required": ["name"]
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "hadith_isnad_dossier",
+            "description": "ALMOGHNI EXHAUSTIVE HADITH TAKHRIJ & ISNAD TREE DOSSIER (موسوعة تخريج الحديث وضبط أسانيده ورجاله) — Dedicated high-precision tool backing Almoghni's SeeCode Isnad Tree: (1) Exhaustive parallel takhrij across ALL Sunnah tiers (Sahihayn, Four Sunans, Ibn Khuzaymah, Ibn Hibban, Hakim, Musnad Ahmad, Darimi, Daraqutni, Bayhaqi, Bazzar, Tabarani, Musannafs) returning exact book edition, HADITH NUMBER, VOLUME, PAGE, and full isnad+matn window, (2) Automatic Madar (مدار الإسناد) detection from extracted chains, and (3) Structured rawi_profile cards for the key narrators in the chains.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "hadith_text": {"type": "string", "description": "متن أو طرف الحديث المطلوب تخريجه وضبط مواضع روايته وأسانيده"},
+                    "narrators": {
+                        "type": "array",
+                        "items": {"type": "string"},
+                        "description": "اختياري: أسماء رواة محددون لإرفاق بطاقاتهم الموثقة مع التخريج"
+                    },
+                    "max_books": {"type": "integer", "description": "الحد الأقصى لمخارج كتب السنة (الافتراضي 12، الأقصى 24)"},
+                    "max_narrators": {"type": "integer", "description": "الحد الأقصى لبطاقات الرواة المرفقة (الافتراضي 8، الأقصى 12)"},
+                    "include_full_bios": {"type": "boolean", "description": "تضمين كامل أمهات كتب الرجال لكل راوٍ (الافتراضي false للسرعة القصوى)"}
+                }
+            }
+        }
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "hadith_isnad_compass",
             "description": "ALMOGHNI HADITH MADAR, WORDING DIFFS & NARRATOR JARH COMPASS (بوصلة التخريج على المدار وفروق الألفاظ ونقد الرجال) — Performs in ONE chronological pass (oldest compiler/critic first — death_hijri ASC): (1) Primary & secondary takhrij across Kutub al-Sitta, Musnads, Musannafs & Sunans with extracted isnad pivots (مدار الإسناد) and lexical wording differences (فروق الألفاظ), (2) 'Ilal & takhrij verdicts from علل الحديث وكتب التخريج والشروح, and (3) Chronological narrator Jarh wa-Ta'dil timeline (تهذيب الكمال، السير، الميزان، اللسان، الجرح والتعديل، التقريب، الإصابة) whenever `narrator_name` is supplied.",
             "parameters": {
@@ -7095,6 +7132,7 @@ def execute_mcp_tool(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
                 "qiraat_dossier", "buldan_dossier", "raqaiq_dossier", "hadith_dossier",
                 "manuscript_parallel_dossier", "manuscript_footnote_dossier",
                 "bayt_panorama", "arabic_root_atlas", "interdisciplinary_radar", "hadith_isnad_compass",
+                "rawi_profile", "hadith_isnad_dossier",
                 "madhhab_consensus_matrix", "ayah_sciences_panorama", "aqidah_trajectory_map",
                 "usul_furu_bridge", "annals_event_triangulator") \
             and isinstance(result, dict) and result.get("status") == "ok":
@@ -7307,6 +7345,22 @@ def _execute_mcp_tool_impl(name: str, args: Dict[str, Any]) -> Dict[str, Any]:
             focus_query=args.get("focus_query") or args.get("query") or "",
             death_max=args.get("death_max"),
             limit_per_domain=int(args.get("limit_per_domain") or 6),
+        )
+    elif name == "rawi_profile":
+        import rawi_isnad_engine as _rie
+        return _rie.rawi_profile(
+            name=args.get("name") or args.get("narrator") or args.get("query") or "",
+            include_full_bios=bool(args.get("include_full_bios", True)),
+            max_sources=int(args.get("max_sources") or 10),
+        )
+    elif name == "hadith_isnad_dossier":
+        import rawi_isnad_engine as _rie
+        return _rie.hadith_isnad_dossier(
+            hadith_text=args.get("hadith_text") or args.get("text") or args.get("query") or "",
+            narrators=args.get("narrators") or [],
+            max_books=int(args.get("max_books") or 12),
+            max_narrators=int(args.get("max_narrators") or 8),
+            include_full_bios=bool(args.get("include_full_bios", False)),
         )
     elif name == "hadith_isnad_compass":
         return hadith_isnad_compass(

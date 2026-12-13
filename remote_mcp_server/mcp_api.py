@@ -110,6 +110,8 @@ _ALLOWED_TOOLS = {
     "arabic_root_atlas",
     "interdisciplinary_radar",
     "hadith_isnad_compass",
+    "rawi_profile",
+    "hadith_isnad_dossier",
     "madhhab_consensus_matrix",
     "ayah_sciences_panorama",
     "aqidah_trajectory_map",

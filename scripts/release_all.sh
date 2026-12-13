@@ -68,6 +68,7 @@ CLOUD_WEB_UI_FILES=(
   "almoghni_mcp_server.py"
   "book_identity.py"
   "hadith_takhrij.py"
+  "rawi_isnad_engine.py"
   "shamela_pdf.py"
   "quran_uthmani.json"
   "anchor_table.json"

@@ -114,9 +114,24 @@ ISNAD_DEMO_SAMPLE = json.dumps(
                 "focal": True,
                 "layer": 4,
                 "death": "143 هـ",
+                "tabaqah": "من الخامسة (تقريب: ت 7559)",
                 "grade": "ثقة ثبت · مدار الحديث",
+                "tahrir": "تحرير تقريب التهذيب (ج4 ص86 · ت 7559): يحيى بن سعيد بن قيس الأنصاري المدني، أبو سعيد القاضي: ثقة ثبت، من الخامسة، مات سنة أربع وأربعين أو بعدها. ع.",
+                "kuttub": ["الجماعة (الكتب الستة)"],
+                "jarh_quotes": [
+                    {"critic": "أحمد بن حنبل", "quote": "أثبت الناس", "source": "تهذيب التهذيب"},
+                    {"critic": "يحيى بن معين", "quote": "ثقة ثبت", "source": "الجرح والتعديل (ج9 ص152)"},
+                ],
+                "bio_sources": [
+                    "الطبقات الكبرى لابن سعد (ج7 ص517 · ت 2064)",
+                    "التاريخ الكبير للبخاري (ج4 ص108)",
+                    "الجرح والتعديل لابن أبي حاتم (ج9 ص152 · ت 628)",
+                    "تهذيب الكمال للمزي (ج31 ص346)",
+                    "سير أعلام النبلاء للذهبي (ج5 ص468 · ت 213)",
+                    "تحرير تقريب التهذيب (ج4 ص86 · ت 7559)",
+                ],
                 "detail_ar": "عليه مدار الحديث؛ تفرد به عن محمد بن إبراهيم التيمي، ثم اشتهر عنه ورواه عنه أكثر من مائتي راوٍ وقيل سبعمائة من الأئمة الحفاظ.",
-                "sources": ["الإرشاد للخليلي", "فتح الباري (1/11)"],
+                "sources": ["تحرير تقريب التهذيب (ج4 ص86 · ت 7559)", "سير أعلام النبلاء (ج5 ص468)", "فتح الباري (1/11)"],
             },
             {
                 "id": "sufyan_uyaynah",
@@ -125,9 +140,24 @@ ISNAD_DEMO_SAMPLE = json.dumps(
                 "role": "thiqa",
                 "layer": 5,
                 "death": "198 هـ",
-                "grade": "ثقة حافظ فقيه",
+                "tabaqah": "من رؤوس الطبقة الثامنة (تقريب: ت 2451)",
+                "grade": "ثقة حافظ فقيه إمام حجة",
+                "tahrir": "تحرير تقريب التهذيب (ت 2451): ثقة حافظ إمام حجة، وتعقّب المحققون قول من نسبه للتغيّر بأخرة وردّوا ذلك بكلام الذهبي.",
+                "tadlis": "المرتبة الثانية (تعريف أهل التقديس ص32 · ت 52): كان لا يدلّس إلا عن ثقة.",
+                "kuttub": ["الجماعة (الكتب الستة)"],
+                "jarh_quotes": [
+                    {"critic": "الشافعي", "quote": "مالك وسفيان قرينان", "source": "الجرح والتعديل (ج1 ص33)"},
+                    {"critic": "علي بن المديني", "quote": "ما في أصحاب الزهري أتقن من سفيان بن عيينة", "source": "ميزان الاعتدال (ج2 ص170)"},
+                ],
+                "bio_sources": [
+                    "الطبقات الكبرى لابن سعد (ج8 ص59 · ت 2468)",
+                    "التاريخ الكبير للبخاري (ج5 ص108 · ت 4930)",
+                    "الجرح والتعديل لابن أبي حاتم (ج1 ص33)",
+                    "الكاشف للذهبي (ج1 ص449 · ت 2002)",
+                    "تحرير تقريب التهذيب (ت 2451)",
+                ],
                 "detail_ar": "صرّح بالسماع من يحيى بن سعيد الأنصاري في رواية الحميدي عند البخاري، فانتفت شبهة تدليسه هنا.",
-                "sources": ["صحيح البخاري (1)"],
+                "sources": ["صحيح البخاري (ح 1 · ج1 ص6)", "تحرير تقريب التهذيب (ت 2451)"],
             },
             {
                 "id": "malik",
@@ -249,6 +279,19 @@ ISNAD_DEMO_SAMPLE = json.dumps(
                 "desc": "مقارنة الطريق المنقطع/الشاذ المنسوب لغير علقمة والتيمي بالطريق المحفوظ المتصل.",
                 "nodes": ["prophet", "umar", "weak_branch"],
             },
+        ],
+        "takhrij_locations": [
+            {"famous": "البخاري", "title": "صحيح البخاري - ط السلطانية", "hadith_number": 1, "part": "1", "page": 6, "tier": "الصحيحان"},
+            {"famous": "مسلم", "title": "صحيح مسلم - ط التركية", "hadith_number": 1907, "part": "6", "page": 48, "tier": "الصحيحان"},
+            {"famous": "أبو داود", "title": "سنن أبي داود - ت الأرنؤوط", "hadith_number": 2201, "part": "3", "page": 526, "tier": "الكتب الستة"},
+            {"famous": "الترمذي", "title": "سنن الترمذي - ط الرسالة", "hadith_number": 1647, "part": "3", "page": 457, "tier": "الكتب الستة"},
+            {"famous": "النسائي", "title": "سنن النسائي - ط المصرية", "hadith_number": 75, "part": "1", "page": 58, "tier": "الكتب الستة"},
+            {"famous": "ابن ماجه", "title": "سنن ابن ماجه - ت الأرنؤوط", "hadith_number": 4227, "part": "5", "page": 305, "tier": "الكتب الستة"},
+            {"famous": "أحمد", "title": "مسند أحمد - ط الرسالة", "hadith_number": 168, "part": "1", "page": 303, "tier": "السنن والمسانيد"},
+            {"famous": "ابن خزيمة", "title": "صحيح ابن خزيمة", "hadith_number": 142, "part": "1", "page": 73, "tier": "صحاح ما بعد الستة"},
+            {"famous": "ابن حبان", "title": "صحيح ابن حبان: التقاسيم والأنواع", "hadith_number": 3570, "part": "4", "page": 359, "tier": "صحاح ما بعد الستة"},
+            {"famous": "الدارقطني", "title": "سنن الدارقطني", "hadith_number": 131, "part": "1", "page": 76, "tier": "السنن والمسانيد"},
+            {"famous": "البيهقي", "title": "السنن الكبرى للبيهقي - ت التركي", "hadith_number": 184, "part": "1", "page": 127, "tier": "السنن والمسانيد"},
         ],
     },
     ensure_ascii=False,
@@ -591,6 +634,47 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     font-size: 11px; color: var(--muted); padding: 4px 8px;
     background: rgba(128, 128, 128, 0.07); border-radius: 6px; margin-bottom: 4px;
   }
+  .sc-rawi-box {
+    background: var(--accent-soft); border: 1px solid var(--border); border-right: 3px solid var(--accent);
+    border-radius: 8px; padding: 7px 9px; font-size: 11.3px; line-height: 1.6;
+  }
+  .sc-rawi-quote {
+    border: 1px solid var(--border); background: var(--surface-solid);
+    border-radius: 7px; padding: 5px 8px; margin-bottom: 5px; font-size: 11px; line-height: 1.55;
+  }
+  .sc-rawi-quote strong { color: var(--accent); }
+  .sc-rawi-quote small { display: block; color: var(--muted); font-size: 10px; margin-top: 2px; }
+  .sc-live-btn {
+    width: 100%; justify-content: center; padding: 7px 10px; font-size: 11.5px;
+    background: var(--emerald); color: #fff; border-color: var(--emerald);
+  }
+  .sc-live-btn:hover { opacity: 0.92; color: #fff; border-color: var(--emerald); }
+  .sc-live-btn:disabled { opacity: 0.6; cursor: wait; }
+  /* --- لوحة مواضع الحديث (الكتاب · رقم الحديث · الجزء · الصفحة) --- */
+  .sc-modal-backdrop {
+    position: absolute; inset: 0; z-index: 30; background: rgba(15, 20, 18, 0.42);
+    display: none; align-items: center; justify-content: center; padding: 18px;
+    backdrop-filter: blur(4px);
+  }
+  .sc-modal-backdrop.open { display: flex; }
+  .sc-modal-card {
+    width: min(760px, 100%); max-height: 84%; background: var(--surface-solid);
+    border: 1px solid var(--border); border-radius: 14px; box-shadow: var(--shadow);
+    display: flex; flex-direction: column; overflow: hidden;
+  }
+  .sc-modal-head {
+    padding: 11px 14px; border-bottom: 1px solid var(--border);
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  }
+  .sc-modal-body { padding: 12px 14px; overflow-y: auto; flex: 1; display: flex; flex-direction: column; gap: 8px; }
+  .sc-loc-row {
+    border: 1px solid var(--border); border-right: 3px solid var(--emerald);
+    border-radius: 9px; padding: 8px 10px; background: var(--surface);
+    display: flex; flex-direction: column; gap: 4px; font-size: 11.5px;
+  }
+  .sc-loc-top { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex-wrap: wrap; }
+  .sc-loc-badges { display: flex; gap: 5px; flex-wrap: wrap; }
+  .sc-loc-excerpt { font-size: 11px; color: var(--muted); line-height: 1.6; border-top: 1px dashed var(--border); padding-top: 5px; margin-top: 3px; }
 
   /* --- شريط التشغيل التدريجي السفلي + المفتاح اللوني --- */
   .sc-footer {
@@ -625,6 +709,7 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="sc-tools">
       <input type="search" id="scSearch" class="sc-search" placeholder="🔎 ابحث عن راوٍ أو قول...">
+      <button type="button" class="sc-btn" id="btnTakhrij" style="display:none;" title="عرض مواضع رواية الحديث: الكتاب، رقم الحديث، الجزء، والصفحة">📚 مواضع الحديث</button>
       <button type="button" class="sc-btn" id="btnDir" title="تبديل اتجاه التشجير (عمودي / أفقي يمين-ليسار)">⇅ اتجاه الشجرة</button>
       <button type="button" class="sc-btn" id="btnTheme" title="تبديل السمة اللونية">🎨 السمة</button>
       <button type="button" class="sc-btn" id="btnFit">⌖ توسيط</button>
@@ -658,6 +743,22 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
 
     <div id="scViewport">
       <svg id="scSvg" xmlns="http://www.w3.org/2000/svg"></svg>
+    </div>
+
+    <div class="sc-modal-backdrop" id="scTakhrijModal">
+      <div class="sc-modal-card">
+        <div class="sc-modal-head">
+          <div>
+            <div class="sc-insp-title" style="font-size:15.5px;">📚 مواضع رواية الحديث في كتب السنة (الكتاب · الرقم · الجزء · الصفحة)</div>
+            <div class="sc-insp-sub" id="scTakhrijSub">موثّق مباشرة من مكتبة الشاملة</div>
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="sc-btn" id="btnRefreshTakhrij">🔄 تحديث حي من الشاملة</button>
+            <button type="button" class="sc-insp-close" id="takhrijClose" title="إغلاق">×</button>
+          </div>
+        </div>
+        <div class="sc-modal-body" id="scTakhrijBody"></div>
+      </div>
     </div>
 
     <div class="sc-footer">
@@ -1168,7 +1269,166 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     });
   }
 
-  // بطاقة التحقيق الجانبية (Focus Panel)
+  // بطاقة التحقيق الجانبية (Focus Panel) + الربط الحي بأداة «ملف الراوي» ومواضع الرواية
+  var liveRawiCache = {};
+  var takhrijLocations = Array.isArray(spec.takhrij_locations) ? spec.takhrij_locations.slice() : [];
+
+  function resolveApiBase() {
+    try {
+      if (window.location && /^https?:/.test(window.location.protocol)) {
+        return window.location.origin;
+      }
+      if (document.referrer && /^https?:\/\//.test(document.referrer)) {
+        return new URL(document.referrer).origin;
+      }
+    } catch (e) {}
+    return '';
+  }
+
+  function renderTakhrijModal() {
+    var box = document.getElementById('scTakhrijBody');
+    var sub = document.getElementById('scTakhrijSub');
+    if (!box) return;
+    box.innerHTML = '';
+    if (sub) sub.textContent = (spec.hadith_text || spec.title || 'مواضع الحديث') + ' — ' + takhrijLocations.length + ' مخرّجًا';
+    if (!takhrijLocations.length) {
+      box.innerHTML = '<div class="sc-src-item">لا توجد مواضع محفوظة بعد — اضغط «🔄 تحديث حي من الشاملة» لجلب مواضع الحديث وأرقام الأحاديث والأجزاء والصفحات.</div>';
+      return;
+    }
+    takhrijLocations.forEach(function(loc){
+      var row = document.createElement('div');
+      row.className = 'sc-loc-row';
+      var top = document.createElement('div');
+      top.className = 'sc-loc-top';
+      var titleEl = document.createElement('strong');
+      titleEl.textContent = (loc.famous ? loc.famous + ' — ' : '') + (loc.title || loc.work || '');
+      top.appendChild(titleEl);
+      var badges = document.createElement('div');
+      badges.className = 'sc-loc-badges';
+      function addB(txt, bg, col) {
+        if (!txt) return;
+        var sp = document.createElement('span');
+        sp.className = 'sc-tag';
+        sp.textContent = txt;
+        if (bg) sp.style.background = bg;
+        if (col) sp.style.color = col;
+        badges.appendChild(sp);
+      }
+      if (loc.hadith_number != null && String(loc.hadith_number).trim()) addB('ح: ' + loc.hadith_number, '#edf7f2', '#0f6e56');
+      if (loc.part) addB('ج ' + loc.part, '#eef5fc', '#1e5799');
+      if (loc.page != null && String(loc.page).trim()) addB('ص ' + loc.page, '#fef7e0', '#b57c16');
+      if (loc.tier) addB(loc.tier);
+      top.appendChild(badges);
+      row.appendChild(top);
+      if (loc.isnad_excerpt) {
+        var ex = document.createElement('div');
+        ex.className = 'sc-loc-excerpt';
+        ex.textContent = loc.isnad_excerpt;
+        row.appendChild(ex);
+      }
+      box.appendChild(row);
+    });
+  }
+
+  if (mode === 'isnad') {
+    var btnTk = document.getElementById('btnTakhrij');
+    var tkModal = document.getElementById('scTakhrijModal');
+    if (btnTk && tkModal) {
+      btnTk.style.display = '';
+      btnTk.addEventListener('click', function(){
+        renderTakhrijModal();
+        tkModal.classList.add('open');
+      });
+      document.getElementById('takhrijClose').addEventListener('click', function(){ tkModal.classList.remove('open'); });
+      tkModal.addEventListener('click', function(ev){ if (ev.target === tkModal) tkModal.classList.remove('open'); });
+      var btnRefTk = document.getElementById('btnRefreshTakhrij');
+      if (btnRefTk) {
+        btnRefTk.addEventListener('click', function(){
+          var apiBase = resolveApiBase();
+          var qHadith = (spec.hadith_text || spec.title || '').replace(/[«»""]/g, '').trim();
+          if (!apiBase || !qHadith) {
+            document.getElementById('scTakhrijSub').textContent = 'التحديث الحي متاح عند فتح المشجّر داخل تطبيق «المغني».';
+            return;
+          }
+          btnRefTk.disabled = true;
+          btnRefTk.textContent = '⏳ جارٍ الجلب من الشاملة...';
+          fetch(apiBase + '/api/hadith-isnad-dossier?hadith=' + encodeURIComponent(qHadith) + '&max_books=14&max_narrators=4')
+            .then(function(r){ return r.json(); })
+            .then(function(data){
+              if (data && Array.isArray(data.takhrij_locations) && data.takhrij_locations.length) {
+                takhrijLocations = data.takhrij_locations;
+                renderTakhrijModal();
+              }
+            })
+            .catch(function(){})
+            .finally(function(){
+              btnRefTk.disabled = false;
+              btnRefTk.textContent = '🔄 تحديث حي من الشاملة';
+            });
+        });
+      }
+    }
+  }
+
+  function renderLiveRawiSection(container, prof) {
+    if (!prof || !prof.found) {
+      var empty = document.createElement('div');
+      empty.className = 'sc-src-item';
+      empty.textContent = 'لم يُعثر على ترجمة مرقّمة مطابقة بدقة لهذا الاسم في الأمهات الممسوحة.';
+      container.appendChild(empty);
+      return;
+    }
+    var c = prof.card || {};
+    var box = document.createElement('div');
+    box.className = 'sc-rawi-box';
+    var lines = [];
+    if (c.full_name) lines.push('الاسم الكامل: ' + c.full_name);
+    if (c.tabaqah) lines.push('الطبقة: ' + c.tabaqah + (c.taqrib_number ? ' (تقريب: ت ' + c.taqrib_number + ')' : ''));
+    if (c.death_text) lines.push('الوفاة: ' + c.death_text);
+    if (c.taqrib_summary) lines.push('خلاصة التقريب: ' + c.taqrib_summary);
+    if (c.tahrir_verdict) lines.push('تحرير التقريب (بشار وشعيب): ' + c.tahrir_verdict);
+    if (c.tadlis_info) lines.push('التدليس: ' + c.tadlis_info);
+    if (Array.isArray(c.kuttub_names) && c.kuttub_names.length) lines.push('من أخرج له: ' + c.kuttub_names.join(' · '));
+    box.innerHTML = lines.map(function(l){ return '<div>' + l.replace(/</g, '&lt;') + '</div>'; }).join('');
+    container.appendChild(box);
+
+    if (Array.isArray(prof.jarh_tadil_quotes) && prof.jarh_tadil_quotes.length) {
+      var secQ = document.createElement('div');
+      secQ.innerHTML = '<div class="sc-insp-sec-title">أقوال أئمة الجرح والتعديل (مرتّبة بالوفاة):</div>';
+      prof.jarh_tadil_quotes.slice(0, 6).forEach(function(q){
+        var qd = document.createElement('div');
+        qd.className = 'sc-rawi-quote';
+        qd.innerHTML = '<strong>' + (q.critic || '') + (q.critic_death && q.critic_death < 999 ? ' (ت ' + q.critic_death + 'هـ)' : '') + ':</strong> «' + (q.quote || '').replace(/</g, '&lt;') + '»<small>📚 ' + (q.source || '').replace(/</g, '&lt;') + '</small>';
+        secQ.appendChild(qd);
+      });
+      container.appendChild(secQ);
+    }
+
+    if (Array.isArray(prof.bio_sources) && prof.bio_sources.length) {
+      var secB = document.createElement('div');
+      secB.innerHTML = '<div class="sc-insp-sec-title">مصادر ترجمة الراوي في أمهات كتب الرجال (' + prof.bio_sources.length + '):</div>';
+      prof.bio_sources.forEach(function(bs){
+        var det = document.createElement('details');
+        det.className = 'sc-src-item';
+        det.style.cursor = 'pointer';
+        var sum = document.createElement('summary');
+        sum.style.fontWeight = '700';
+        sum.textContent = '📖 ' + (bs.citation || bs.book_title || '');
+        det.appendChild(sum);
+        if (bs.excerpt) {
+          var pEx = document.createElement('div');
+          pEx.style.marginTop = '5px';
+          pEx.style.lineHeight = '1.65';
+          pEx.style.color = 'var(--ink)';
+          pEx.textContent = bs.excerpt;
+          det.appendChild(pEx);
+        }
+        secB.appendChild(det);
+      });
+      container.appendChild(secB);
+    }
+  }
+
   function selectNode(id) {
     selectedId = id;
     var n = nodeById[id];
@@ -1193,15 +1453,115 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
       tags.appendChild(sp);
     }
     addTag(n.grade || st.label, st.fill, st.stroke);
+    if (n.tabaqah) addTag(n.tabaqah, '#eef5fc', '#1e5799');
     if (n.death) addTag('الوفاة: ' + n.death);
     if (n._isMadar && mode === 'isnad') addTag('★ مدار الإسناد (' + (n._inDeg + n._outDeg) + ' صلات)');
+    if (Array.isArray(n.kuttub) && n.kuttub.length) addTag('أخرج له: ' + n.kuttub.join('، '), '#edf7f2', '#0f6e56');
     addTag('طبقة ' + ((n._layer || 0) + 1));
     body.appendChild(tags);
+
+    if (n.tahrir || n.tadlis) {
+      var rbox = document.createElement('div');
+      rbox.className = 'sc-rawi-box';
+      if (n.tahrir) {
+        var d1 = document.createElement('div');
+        d1.textContent = n.tahrir;
+        rbox.appendChild(d1);
+      }
+      if (n.tadlis) {
+        var d2 = document.createElement('div');
+        d2.style.marginTop = '4px';
+        d2.textContent = '⚠ التدليس: ' + n.tadlis;
+        rbox.appendChild(d2);
+      }
+      body.appendChild(rbox);
+    }
 
     if (n.detail_ar) {
       var p = document.createElement('p');
       p.textContent = n.detail_ar;
       body.appendChild(p);
+    }
+
+    // زر الجلب الحي لملف الراوي الكامل من مكتبة الشاملة (في وضع الأسانيد لعقد الرواة)
+    if (mode === 'isnad' && n.role !== 'prophet' && n.role !== 'source') {
+      var liveWrap = document.createElement('div');
+      liveWrap.style.display = 'flex';
+      liveWrap.style.flexDirection = 'column';
+      liveWrap.style.gap = '7px';
+      var btnLive = document.createElement('button');
+      btnLive.type = 'button';
+      btnLive.id = 'btnFetchRawi';
+      btnLive.className = 'sc-btn sc-live-btn';
+      btnLive.textContent = '🔍 فتح ملف الراوي الكامل من أمهات كتب الرجال';
+      liveWrap.appendChild(btnLive);
+      var liveOut = document.createElement('div');
+      liveOut.style.display = 'flex';
+      liveOut.style.flexDirection = 'column';
+      liveOut.style.gap = '7px';
+      liveWrap.appendChild(liveOut);
+      body.appendChild(liveWrap);
+
+      if (liveRawiCache[n.label]) {
+        btnLive.textContent = '✓ ملف الراوي الموثّق من الشاملة (محدَّث)';
+        renderLiveRawiSection(liveOut, liveRawiCache[n.label]);
+      }
+      btnLive.addEventListener('click', function(){
+        var apiBase = resolveApiBase();
+        if (!apiBase) {
+          liveOut.innerHTML = '<div class="sc-src-item">هذه النسخة مفتوحة كملف HTML مستقل خارج التطبيق — افتحها داخل «المغني» لجلب كامل نصوص التراجم حيًّا من الشاملة.</div>';
+          return;
+        }
+        btnLive.disabled = true;
+        btnLive.textContent = '⏳ جارٍ فحص أمهات كتب الرجال...';
+        liveOut.innerHTML = '';
+        fetch(apiBase + '/api/rawi-profile?name=' + encodeURIComponent(n.label || '') + '&include_full_bios=true&max_sources=10')
+          .then(function(r){ return r.json(); })
+          .then(function(prof){
+            liveRawiCache[n.label] = prof;
+            renderLiveRawiSection(liveOut, prof);
+            btnLive.textContent = '✓ تم جلب ملف الراوي (' + (prof.sources_count || 0) + ' مصدرًا · ' + (prof.elapsed_sec || 0) + 'ث)';
+          })
+          .catch(function(){
+            liveOut.innerHTML = '<div class="sc-src-item">تعذر الاتصال بخادم المغني المحلي لجلب ملف الراوي.</div>';
+            btnLive.textContent = '🔍 فتح ملف الراوي الكامل من أمهات كتب الرجال';
+          })
+          .finally(function(){ btnLive.disabled = false; });
+      });
+    }
+
+    // مواضع الرواية المطابقة لعقدة المخرّج (مثل صحيح البخاري / مسلم / السنن الأربعة)
+    if (mode === 'isnad' && n.role === 'source' && takhrijLocations.length) {
+      var lbl = (n.label || '');
+      var matchedLocs = takhrijLocations.filter(function(loc){
+        var fam = loc.famous || '';
+        return (fam && lbl.indexOf(fam) >= 0) || (lbl.indexOf('السنن') >= 0 && loc.tier === 'الكتب الستة') || (lbl.indexOf('المسند') >= 0 && fam === 'أحمد');
+      });
+      if (!matchedLocs.length) matchedLocs = takhrijLocations.slice(0, 4);
+      var secLoc = document.createElement('div');
+      secLoc.innerHTML = '<div class="sc-insp-sec-title">📖 مواضع الرواية (الكتاب · رقم الحديث · الجزء · الصفحة):</div>';
+      matchedLocs.forEach(function(loc){
+        var d = document.createElement('div');
+        d.className = 'sc-rawi-quote';
+        d.innerHTML = '<strong>' + (loc.title || loc.famous || '') + '</strong>'
+          + '<small>' + (loc.hadith_number != null ? 'رقم الحديث: ' + loc.hadith_number + ' · ' : '')
+          + (loc.part ? 'الجزء: ' + loc.part + ' · ' : '')
+          + (loc.page != null ? 'الصفحة: ' + loc.page : '') + '</small>';
+        secLoc.appendChild(d);
+      });
+      body.appendChild(secLoc);
+    }
+
+    if (Array.isArray(n.jarh_quotes) && n.jarh_quotes.length) {
+      var secJQ = document.createElement('div');
+      secJQ.innerHTML = '<div class="sc-insp-sec-title">أقوال أئمة الجرح والتعديل:</div>';
+      n.jarh_quotes.forEach(function(q){
+        var qd = document.createElement('div');
+        qd.className = 'sc-rawi-quote';
+        qd.innerHTML = '<strong>' + (q.critic || '') + ':</strong> «' + (q.quote || '').replace(/</g, '&lt;') + '»' + (q.source ? '<small>📚 ' + q.source.replace(/</g, '&lt;') + '</small>' : '');
+        secJQ.appendChild(qd);
+      });
+      body.appendChild(secJQ);
     }
 
     var parents = (inEdges[id] || []).map(function(e){ return { node: nodeById[e.from], label: e.label }; }).filter(function(x){ return x.node; });
@@ -1234,6 +1594,18 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
       });
       secC.appendChild(listC);
       body.appendChild(secC);
+    }
+
+    if (Array.isArray(n.bio_sources) && n.bio_sources.length) {
+      var secBS = document.createElement('div');
+      secBS.innerHTML = '<div class="sc-insp-sec-title">مصادر الترجمة في أمهات كتب الرجال:</div>';
+      n.bio_sources.forEach(function(src){
+        var d = document.createElement('div');
+        d.className = 'sc-src-item';
+        d.textContent = '📖 ' + src;
+        secBS.appendChild(d);
+      });
+      body.appendChild(secBS);
     }
 
     if (Array.isArray(n.sources) && n.sources.length) {

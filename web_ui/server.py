@@ -38443,6 +38443,48 @@ def _gather_teardown_reference_dossier_sync(
         return ""
 
 
+def _gather_seecode_isnad_dossier_sync(title: str, source_text: str) -> str:
+    """تغذية إلزامية سريعة قبل بناء مشجّر الأسانيد (SeeCode):
+    تستخرج نص الحديث أو أسماء الرواة من البحث وتستدعي rawi_isnad_engine.hadith_isnad_dossier
+    لإمداد النموذج بأرقام الأحاديث والأجزاء والصفحات الحقيقية وبطاقات الرواة من أمهات كتب الرجال."""
+    try:
+        import rawi_isnad_engine as _rie
+        blob = f"{title or ''}\n{source_text or ''}"
+        # 1) استخراج متن الحديث من بين علامتي تنصيص «...» أو "..."
+        hadith_q = ""
+        for pat in (r"«([^»]{12,180})»", r"\"([^\"]{12,180})\"", r"حديث\s+([^\n،\.]{10,110})"):
+            m = re.search(pat, blob)
+            if m:
+                cand = " ".join(m.group(1).split()).strip()
+                if len(cand) >= 12:
+                    hadith_q = cand
+                    break
+        if not hadith_q:
+            # خط رجعة: عنوان البحث إن كان نص حديث أو مسألة حديثية
+            t_clean = " ".join(str(title or "").split()).strip()
+            if len(t_clean) >= 10:
+                hadith_q = t_clean[:140]
+        # 2) استخراج أسماء الرواة المذكورين في النص (إن وجدت سلاسل إسناد)
+        narrs: List[str] = []
+        try:
+            ext_n, _ = _extract_isnad_narrators_from_texts([source_text or ""], max_names=8)
+            narrs = list(ext_n or [])
+        except Exception:
+            narrs = []
+        if not hadith_q and not narrs:
+            return ""
+        dos = _rie.hadith_isnad_dossier(
+            hadith_text=hadith_q,
+            narrators=narrs[:6],
+            max_books=10,
+            max_narrators=6,
+            include_full_bios=False,
+        )
+        return _rie.format_isnad_dossier_for_llm(dos)
+    except Exception:
+        return ""
+
+
 def _maybe_review_teardown_3d_sync(
     sima: Dict[str, Any],
     raw_out: str,
@@ -38634,7 +38676,11 @@ def _apply_active_simat_to_existing_reply_sync(
     td_ref_dossier = (
         _gather_teardown_reference_dossier_sync(doc_title, prior_reply, owner_id)
         if is_td_sima
-        else ""
+        else (
+            _gather_seecode_isnad_dossier_sync(doc_title, prior_reply)
+            if simat_engine.is_seecode_isnad_sima(primary_sima)
+            else ""
+        )
     )
     user_payload = (
         f"العنوان: {doc_title}\n"
@@ -46936,7 +46982,11 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
         td_ref_apply = (
             _gather_teardown_reference_dossier_sync(title or target.get("name") or "", source_text, owner_id)
             if is_td_target
-            else ""
+            else (
+                _gather_seecode_isnad_dossier_sync(title or target.get("name") or "", source_text)
+                if simat_engine.is_seecode_isnad_sima(target)
+                else ""
+            )
         )
         user_msg = (
             f"العنوان المقترح: {title or 'إخراج تفاعلي من المغني'}\n"
@@ -47029,6 +47079,41 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
         return await asyncio.to_thread(_run_apply)
     except Exception as exc:
         raise HTTPException(status_code=502, detail=f"تعذر تطبيق السمة: {str(exc)[:240]}")
+
+
+@app.get("/api/rawi-profile")
+async def api_rawi_profile(
+    name: str = "",
+    include_full_bios: bool = True,
+    max_sources: int = 10,
+):
+    """نقطة API حيّة لأداة «ملف الراوي الموثّق» — متصلة مباشرة ببطاقة التحقيق في سمة مشجّر الأسانيد (SeeCode)."""
+    if len((name or "").strip()) < 2:
+        raise HTTPException(status_code=400, detail="يلزم تمرير اسم الراوي في name.")
+    import rawi_isnad_engine as _rie
+    try:
+        cap = max(1, min(int(max_sources or 10), 18))
+        return await asyncio.to_thread(_rie.rawi_profile, name.strip(), bool(include_full_bios), cap)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"تعذر جلب ملف الراوي: {str(exc)[:220]}")
+
+
+@app.get("/api/hadith-isnad-dossier")
+async def api_hadith_isnad_dossier(
+    hadith: str = "",
+    max_books: int = 14,
+    max_narrators: int = 8,
+):
+    """نقطة API حيّة لموسوعة تخريج الحديث ومواضع روايته بالكتاب ورقم الحديث والجزء والصفحة وبطاقات الرواة."""
+    if len((hadith or "").strip()) < 4:
+        raise HTTPException(status_code=400, detail="يلزم تمرير نص أو طرف الحديث في hadith.")
+    import rawi_isnad_engine as _rie
+    try:
+        b_cap = max(3, min(int(max_books or 14), 24))
+        n_cap = max(1, min(int(max_narrators or 8), 12))
+        return await asyncio.to_thread(_rie.hadith_isnad_dossier, hadith.strip(), None, b_cap, n_cap, False)
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"تعذر جلب مواضع الحديث: {str(exc)[:220]}")
 
 
 # =============================================================================
