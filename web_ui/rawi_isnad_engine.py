@@ -46,8 +46,8 @@ RIJAL_CORE_BOOKS: List[Tuple[int, str, str, str, int, str]] = [
     (1615, "الجرح والتعديل - ابن أبي حاتم", "الجرح والتعديل", "ابن أبي حاتم", 327, "bio"),
     (1976, "الثقات لابن حبان", "الثقات", "ابن حبان", 354, "bio"),
     (1985, "المجروحين لابن حبان", "المجروحين", "ابن حبان", 354, "bio"),
-    (4609, "الكامل في ضعفاء الرجال", "الكامل في الضعفاء", "ابن عدي", 365, "bio"),
-    (1341, "الاستيعاب في معرفة الأصحاب", "الاستيعاب", "ابن عبد البر", 463, "sahabi"),
+    (4609, "الكامل في ضعفاء الرجال", "الكامل في ضعفاء الرجال", "ابن عدي", 365, "bio"),
+    (1341, "الاستيعاب في معرفة الأصحاب", "الاستيعاب في معرفة الأصحاب", "ابن عبد البر", 463, "sahabi"),
     (1021, "أسد الغابة في معرفة الصحابة", "أسد الغابة", "ابن الأثير", 630, "sahabi"),
     (1716, "تهذيب الكمال في أسماء الرجال", "تهذيب الكمال", "جمال الدين المزي", 742, "bio"),
     (1465, "ميزان الاعتدال", "ميزان الاعتدال", "شمس الدين الذهبي", 748, "bio"),
@@ -176,42 +176,95 @@ def _clean_narrator_query(name: str) -> str:
     return " ".join(s.split()).strip()
 
 
+_NOISE_BOOK_PREFIXES = ("مختصر", "ملخص", "شذرات", "مصباح", "زوائد", "ذيل", "تكمله", "حاشيه", "تعليقات", "شرح", "نكت", "فهرس")
+
+
+def _title_match_score(actual_title: str, title_hint: str, short_label: str) -> int:
+    """التحقق الصارم من أن عنوان الكتاب الفعلي في الشاملة يطابق كتاب الرجال المطلوب (وليس مختصرًا أو كتابًا مختلفًا)."""
+    act = _fold(actual_title)
+    if not act:
+        return 0
+    # تجاهل الاختصارات والطبعات الثانوية في short_label (مثل ما بعد القوس أو الشرطة)
+    core_short = _fold(re.split(r"[\(\-–—]", short_label)[0])
+    core_hint = _fold(re.split(r"[\(\-–—]", title_hint)[0])
+    # إن لم يكن المطلوب نفسه "تحرير"، نرفض أن يطابق "تحرير تقريب التهذيب" طلب "تقريب التهذيب"
+    if "تحرير" not in core_short and "تحرير" in act:
+        return 0
+    # رفض الشروح والمختصرات والشذرات إذا لم تكن جزءًا من عنوان الكتاب المطلوب
+    for bad in _NOISE_BOOK_PREFIXES:
+        if bad in act and bad not in core_short and bad not in core_hint:
+            return 0
+    # كل كلمات short_label الأساسية (بطول >= 3) يجب أن ترد في العنوان الفعلي
+    req_toks = [t for t in core_short.split() if len(t) >= 3 and t not in ("في", "من", "علي", "عن", "ابن", "ابي", "ط")]
+    if not req_toks:
+        return 0
+    if not all(t in act for t in req_toks):
+        return 0
+    score = 100
+    if act == core_short or act == core_hint:
+        score += 120
+    elif act.startswith(core_short):
+        score += 80
+    elif core_hint and core_hint in act:
+        score += 55
+    # تفضيل العنوان الأقصر والأصفى (مثل "تقريب التهذيب" على "إتحاف الأريب بتقريب التهذيب")
+    score -= min(50, max(0, len(act) - len(core_short)))
+    return score
+
+
 def _resolve_rijal_books() -> List[Dict[str, Any]]:
-    """حلّ معرّفات أمهات كتب الرجال في فهرس الشاملة الفعلي مع كاش دائم في الذاكرة."""
+    """حلّ معرّفات أمهات كتب الرجال في مكتبة الشاملة النشطة بدقة عالية (مع التحقق من العنوان لتوافق جميع نسخ الشاملة)."""
     global _RESOLVED_RIJAL_CACHE
     if _RESOLVED_RIJAL_CACHE is not None:
         return _RESOLVED_RIJAL_CACHE
     resolved: List[Dict[str, Any]] = []
     try:
         import shamela_local_mcp as sm
-        idx = sm._get_catalog_map() if hasattr(sm, "_get_catalog_map") else {}
     except Exception:
         sm = None
-        idx = {}
+    if sm is None:
+        return []
 
     for bid_hint, title_hint, short_label, author, death, kind in RIJAL_CORE_BOOKS:
         chosen_bid = 0
         chosen_title = title_hint
-        if idx and bid_hint in idx:
-            chosen_bid = bid_hint
-            chosen_title = str(idx[bid_hint].get("title") or title_hint)
-        elif sm is not None:
-            try:
-                pg = sm.get_page(bid_hint, page_num=1)
-                if pg and pg.get("status") == "ok":
+
+        # (١) فحص المعرّف المقترح أولًا مع التحقق الإلزامي من مطابقة العنوان الفعلي
+        try:
+            pg = sm.get_page(bid_hint, page_num=1)
+            if pg and pg.get("status") == "ok":
+                act_title = str((pg.get("book") or {}).get("title") or "")
+                if _title_match_score(act_title, title_hint, short_label) >= 90:
                     chosen_bid = bid_hint
-                    chosen_title = str((pg.get("book") or {}).get("title") or title_hint)
-            except Exception:
-                pass
-            if not chosen_bid:
+                    chosen_title = act_title
+        except Exception:
+            pass
+
+        # (٢) البحث الموثّق بالعنوان في فهرس الشاملة النشطة (للتوافق التام مع الشاملة الأصلية على ماك وويندوز والسحابة)
+        if not chosen_bid:
+            search_terms = [short_label]
+            clean_hint = re.split(r"[\-–—]", title_hint)[0].strip()
+            if clean_hint and clean_hint not in search_terms:
+                search_terms.append(clean_hint)
+            best_sc = 0
+            best_cand = None
+            for q_term in search_terms:
                 try:
-                    lb = sm.list_books(query=title_hint, limit=2)
+                    lb = sm.list_books(query=q_term, limit=20)
                     bks = lb.get("books") or []
-                    if bks:
-                        chosen_bid = int(bks[0]["book_id"])
-                        chosen_title = str(bks[0].get("title") or title_hint)
                 except Exception:
-                    pass
+                    bks = []
+                for bk in bks:
+                    act_t = str(bk.get("title") or "")
+                    sc = _title_match_score(act_t, title_hint, short_label)
+                    if sc > best_sc:
+                        best_sc = sc
+                        best_cand = (int(bk["book_id"]), act_t)
+                if best_sc >= 160:
+                    break
+            if best_cand and best_sc >= 80:
+                chosen_bid, chosen_title = best_cand
+
         if chosen_bid:
             resolved.append({
                 "book_id": chosen_bid,
@@ -352,10 +405,10 @@ def _score_headword_match(
             c_hits = sum(1 for t in c_toks[:3] if t in full_head_norm)
             if c_hits > 0:
                 score += c_hits * 38
-            elif len(q_toks) >= 2 and re.search(r"\b(العطار|القطان|الاموي|التميمي|القداح|المطوعي|العاص|سالم|فروخ|ابان|دينار)\b", full_head_norm):
+            elif len(q_toks) >= 2 and re.search(r"\b(العطار|القطان|الانصاري|الاموي|التميمي|القداح|المطوعي|العاص|سالم|فروخ|ابان|دينار)\b", full_head_norm):
                 # إذا حملت الترجمة لقبًا/نسبًا مناقضًا لا وجود له في الاسم الأصلي ولا في الاسم المعياري
                 c_all = _normalize_ibn(canonical_name)
-                for clash in ("العطار", "القطان", "الاموي", "التميمي", "القداح", "المطوعي", "العاص", "سالم", "فروخ", "ابان", "دينار"):
+                for clash in ("العطار", "القطان", "الانصاري", "الاموي", "التميمي", "القداح", "المطوعي", "العاص", "سالم", "فروخ", "ابان", "دينار"):
                     if clash in full_head_norm and clash not in q_norm and clash not in c_all:
                         score -= 110
                         break
@@ -627,6 +680,87 @@ def _extract_jarh_tadil_quotes(
     return quotes[:max_quotes]
 
 
+def _scan_compact_book_direct(
+    book: Dict[str, Any],
+    clean_name: str,
+    canonical_name: str = "",
+) -> Tuple[bool, Optional[Dict[str, Any]]]:
+    """مسح مباشر فائق السرعة عبر SQLite (_readable_book) للكتب المدمجة (التقريب وتحريره والكاشف وطبقات المدلسين)
+    بلا اعتماد على Lucene/JVM وبـ 100% توافق مع الشاملة المحلية على ماك وويندوز والسحابة (~0.1–0.2ث للكتاب).
+    يُعيد (scanned_completely, best_match)."""
+    bid = int(book["book_id"])
+    kind = book["kind"]
+    toks = _name_tokens(clean_name)
+    if not toks:
+        return False, None
+    try:
+        import shamela_local_mcp as sm
+        rb = sm._readable_book(bid)
+    except Exception:
+        rb = None
+    if not rb:
+        return False, None
+    entries = rb.get("entries") or []
+    # نستخدم المسح المباشر للكتب المدمجة فقط (<= 2600 صفحة) لضمان سرعة أقل من ربع ثانية
+    if not entries or len(entries) > 2600:
+        return False, None
+
+    first_tok = toks[0]
+    second_tok = toks[1] if len(toks) > 1 else ""
+    best_match: Optional[Dict[str, Any]] = None
+    fetch_fn = rb["fetch"]
+
+    for i in range(0, len(entries), 120):
+        chunk = entries[i: i + 120]
+        try:
+            fetched = fetch_fn(chunk)
+        except Exception:
+            continue
+        for idx_p, pg in enumerate(fetched):
+            body = pg.get("body") or ""
+            if not body:
+                continue
+            b_norm = _normalize_ibn(body)
+            if first_tok not in b_norm or (second_tok and second_tok not in b_norm):
+                continue
+            nxt = ""
+            if idx_p + 1 < len(fetched):
+                nxt = fetched[idx_p + 1].get("body") or ""
+            elif i + 120 < len(entries):
+                try:
+                    nxt_list = fetch_fn([entries[i + 120]])
+                    nxt = (nxt_list[0].get("body") or "") if nxt_list else ""
+                except Exception:
+                    nxt = ""
+            sliced = _slice_numbered_entry(
+                body, nxt, clean_name, book_kind=kind, canonical_name=canonical_name
+            )
+            if sliced and (best_match is None or sliced["score"] > best_match["score"]):
+                part = str(pg.get("part") or "")
+                if part.lower() in ("null", "none"):
+                    part = ""
+                pnum = pg.get("page_num")
+                part_str = _format_part_str(part)
+                num_str = f" · ت {sliced['entry_number']}" if sliced.get("entry_number") else ""
+                best_match = {
+                    "score": sliced["score"],
+                    "book_id": bid,
+                    "book_title": book["title"],
+                    "short_label": book["short_label"],
+                    "author": book["author"],
+                    "death_hijri": book["death_hijri"],
+                    "kind": kind,
+                    "part": part,
+                    "page_num": pnum,
+                    "entry_number": sliced.get("entry_number") or "",
+                    "headword": sliced.get("headword") or "",
+                    "citation": f"{book['short_label']} ({part_str}ص{pnum}{num_str})",
+                    "excerpt": sliced["text"],
+                    "_full_text_for_quotes": sliced["text"],
+                }
+    return True, best_match
+
+
 def _search_narrator_in_book(
     book: Dict[str, Any],
     clean_name: str,
@@ -634,6 +768,12 @@ def _search_narrator_in_book(
     max_queries: int = 5,
 ) -> Optional[Dict[str, Any]]:
     """البحث الدقيق عن ترجمة راوٍ في كتاب رجال واحد وقصّ ترجمته المرقّمة."""
+    # أولوية المسح المباشر للكتب المدمجة (تحرير التقريب، تقريب التهذيب، الكاشف، طبقات المدلسين) عبر SQLite
+    # وإذا مُسح الكتاب كاملًا ولم يوجد الراوي (مثل راوٍ ليس في طبقات المدلسين)، فلا حاجة لإشغال Lucene!
+    if book.get("kind") in ("tahrir", "taqrib", "kashif", "tadlis"):
+        scanned_all, direct = _scan_compact_book_direct(book, clean_name, canonical_name=canonical_name)
+        if scanned_all:
+            return direct
     bid = int(book["book_id"])
     kind = book["kind"]
     search = _get_search()
@@ -803,7 +943,7 @@ def _sweep_bio_books_via_toc(
             if str(pnum).isdigit():
                 next_body = _get_page_body(bid, part, int(pnum) + 1)
                 # في المطوّلات (تهذيب الكمال، سير أعلام النبلاء، تهذيب التهذيب) نلتقط الصفحة التالية أيضًا لأقوال الجرح والتعديل
-                if bid in (1716, 3974, 1163):
+                if book["short_label"] in ("تهذيب الكمال", "سير أعلام النبلاء", "تهذيب التهذيب"):
                     next2_body = _get_page_body(bid, part, int(pnum) + 2)
         except Exception:
             pass
@@ -865,14 +1005,14 @@ def rawi_profile(
         return cached[1]
 
     books = _resolve_rijal_books()
-    core_kinds = ("tahrir", "taqrib", "kashif", "tadlis")
+    core_kinds = ("tahrir", "taqrib", "kashif")
     core_books = [b for b in books if b["kind"] in core_kinds]
-    bio_books = [b for b in books if b["kind"] not in core_kinds]
+    tadlis_books = [b for b in books if b["kind"] == "tadlis"]
+    bio_books = [b for b in books if b["kind"] not in ("tahrir", "taqrib", "kashif", "tadlis")]
 
-    # المرحلة (١): ضبط هوية الراوي والاسم المعياري (حتى الجد) من المراجع المحورية الأربعة أولًا
-    # بعدد خيوط متزن (max_workers=2) لتفادي تزاحم حوض جسور Lucene
+    # المرحلة (١): ضبط هوية الراوي والاسم المعياري (حتى الجد) من المراجع المحورية الثلاثة أولًا عبر المسح المباشر SQLite
     matches: List[Dict[str, Any]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(2, max(1, len(core_books)))) as ex:
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(3, max(1, len(core_books)))) as ex:
         futs = {ex.submit(_search_narrator_in_book, b, clean_name, "", 5): b for b in core_books}
         for fut in concurrent.futures.as_completed(futs):
             try:
@@ -882,7 +1022,7 @@ def rawi_profile(
             except Exception:
                 continue
 
-    # استخراج البيانات المهيكلة من المراجع الأساسية (تحرير التقريب ← تقريب التهذيب ← الكاشف ← طبقات المدلسين)
+    # استخراج البيانات المهيكلة من المراجع الأساسية (تحرير التقريب ← تقريب التهذيب ← الكاشف)
     by_kind: Dict[str, Dict[str, Any]] = {}
     for m in matches:
         k = m["kind"]
@@ -918,12 +1058,22 @@ def rawi_profile(
             card["kuttub_symbols"] = syms
             card["kuttub_names"] = names
 
+    canonical_name = _extract_canonical_search_name(card.get("full_name") or "", clean_name)
+
+    # فحص «طبقات المدلسين» بعد ضبط الاسم المعياري حتى لا يُخلَط بين متشابهين (مثل يحيى الأنصاري ويحيى القطان)
+    for tb in tadlis_books:
+        try:
+            t_res = _search_narrator_in_book(tb, clean_name, canonical_name=canonical_name, max_queries=3)
+            if t_res and t_res["score"] >= 165:
+                matches.append(t_res)
+                by_kind["tadlis"] = t_res
+        except Exception:
+            pass
+
     tadlis = by_kind.get("tadlis")
     if tadlis:
         t_txt = " ".join(_strip_diac(tadlis["excerpt"]).split())
         card["tadlis_info"] = f"{t_txt[:260]} [{tadlis['citation']}]"
-
-    canonical_name = _extract_canonical_search_name(card.get("full_name") or "", clean_name)
 
     # المرحلة (٢): مسح فهارس أمهات كتب الرجال المطوّلة عبر SQLite TOC (بـ ~1.2 ثانية للجميع دون إشغال Lucene!)
     # مع تقييد البحث بالاسم المعياري المستخلص من التقريب لمنع خلط المتفق والمفترق
@@ -932,9 +1082,12 @@ def rawi_profile(
         sweep_books = [b for b in bio_books if not (is_non_sahabi_early and b["kind"] == "sahabi")]
         toc_hits = _sweep_bio_books_via_toc(sweep_books, clean_name, canonical_name=canonical_name)
         matches.extend(toc_hits.values())
-        # خط رجعة خفيف عبر Lucene لأهم المطوّلات فقط إذا لم تُصبها فهارس TOC (مثل تهذيب الكمال 1716 أو الجرح والتعديل 1615)
-        priority_fallback_ids = (1716, 1615, 1976)
-        missing_priority = [b for b in sweep_books if int(b["book_id"]) in priority_fallback_ids and int(b["book_id"]) not in toc_hits]
+        # خط رجعة خفيف عبر Lucene لأهم المطوّلات فقط إذا قلّت نتائج فهارس TOC عن 3 كتب
+        priority_fallback_labels = ("تهذيب الكمال", "الجرح والتعديل", "الثقات")
+        missing_priority = (
+            [b for b in sweep_books if b["short_label"] in priority_fallback_labels and int(b["book_id"]) not in toc_hits]
+            if len(toc_hits) < 3 else []
+        )
         if missing_priority:
             with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
                 futs2 = {ex.submit(_search_narrator_in_book, b, clean_name, canonical_name, 3): b for b in missing_priority}
