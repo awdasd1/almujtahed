@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.16.35 (نسخة تجريبية)
+
+- **الترقية الكاملة لمحرك «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» إلى `Three.js r186.1` + `GTAOPass` + المراجعة البصرية التلقائية عبر Playwright Vision (`web_ui/static/js/three.min.js`, `web_ui/simat_engine.py`, `web_ui/teardown_reviewer.py`, `web_ui/server.py`):**
+  - **تحديث المكتبة المحلية أوفلاين من `r128` إلى `Three.js r186.1` مع حزم المعالجة اللاحقة (`THREE_ADDONS`):** تجميع `EffectComposer` و`RenderPass` و`GTAOPass` و`OutputPass` و`RoomEnvironment` داخل ملف واحد محلي (`web_ui/static/js/three.min.js` · 766 KB أوفلاين 100%).
+  - **جودة استوديو `elvarofficial/teardown` الحقيقية:** تفعيل **الظلال التلامسية العميقة `GTAOPass`** + **`8× MSAA` (`HalfFloatType`)** + **`THREE.NeutralToneMapping`** (Khronos PBR Neutral) + **ظلال `VSMShadowMap` ناعمة بدقة `4096×4096`** + عدسة تليفوتوغرافية `26°` مع زر `✨ استوديو GTAO` للتحكم بالأداء على الأجهزة المتوسطة، وإصلاح ظلال الأشباح عند القطع المقطعي (`gtaoPass.normalMaterial.clippingPlanes`) وتعشيق دوائر الخطوة للتروس الحلزونية في محرك V8 المدمج (247 قطعة 3D).
+  - **إضافة «حلقة المراجعة البصرية الذاتية بالمتصفح» (`web_ui/teardown_reviewer.py` + `web_ui/server.py`):** بعد توليد كود `window.TEARDOWN_BUILD` (بمستوى تفكير `medium` وثوابت أبعاد دقيقة)، يشغّل الخادم Playwright Chromium على خادم محلي معزول لالتقاط **لوحة مراجعة 2×2 لأربع زوايا حقيقية** (منظور رئيسي، زاوية مقابلة مصمتة، تفكيك 65%، قطع مقطعي 48%) ويرسلها مع أخطاء الكونسول إلى نموذج الرؤية (Vision LLM) لتدقيق الاتصال والنِسب وإصلاح أي عيوب تلقائيًا والتحقق من صحة JS عبر `node --check`، مع تضمين الوحدة في نسختي ماك وويندوز (`macos/build_app.sh`, `windows/build_app.sh`).
+
 ## 1.16.34 (نسخة تجريبية)
 
 - **ترقية محرك «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» إلى معمارية النحت الفوتوواقعي CAD الحقيقية 100% (`elvarofficial/teardown` v2.0 — `web_ui/simat_engine.py`):**

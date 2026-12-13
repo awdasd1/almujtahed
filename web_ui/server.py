@@ -38370,6 +38370,67 @@ def _sima_output_looks_truncated(text: str) -> bool:
     return False
 
 
+def _maybe_review_teardown_3d_sync(
+    sima: Dict[str, Any],
+    raw_out: str,
+    rendered_html: str,
+    *,
+    title: str,
+    source_text: str,
+    user_note: str,
+    model_id: str,
+    api_key: str,
+    subtitle: str = "",
+) -> Tuple[str, str, Dict[str, Any]]:
+    """حلقة المراجعة البصرية التلقائية عبر Playwright Chromium + Vision LLM لسمة Teardown 3D."""
+    if not simat_engine.is_teardown_3d_sima(sima):
+        return raw_out, rendered_html, {}
+    if not (api_key or "").strip():
+        return raw_out, rendered_html, {}
+    try:
+        import teardown_reviewer
+    except Exception:
+        return raw_out, rendered_html, {}
+
+    static_dir = Path(__file__).resolve().parent / "static"
+
+    def _call_vision(msgs: List[Dict[str, Any]]) -> str:
+        return _call_openrouter_complete_sima_sync(
+            model_id=model_id,
+            messages=msgs,
+            api_key=api_key,
+            temperature=0.18,
+            max_tokens=32000,
+            timeout=180,
+            thinking_level="low",
+        )
+
+    def _re_render(s_obj: Dict[str, Any], code_txt: str, t_str: str) -> str:
+        return simat_engine.render_sima_html(
+            s_obj,
+            code_txt,
+            title=t_str,
+            subtitle=subtitle or f"أُنتج بسمة «{s_obj.get('name', '')}» داخل تطبيق المغني",
+        )
+
+    try:
+        return teardown_reviewer.refine_teardown_3d_with_vision_sync(
+            sima,
+            raw_out,
+            rendered_html,
+            title=title,
+            source_text=source_text,
+            user_note=user_note,
+            static_dir=static_dir,
+            call_llm_fn=_call_vision,
+            render_fn=_re_render,
+            extract_js_fn=simat_engine._extract_teardown_build_js,
+            max_rounds=1,
+        )
+    except Exception:
+        return raw_out, rendered_html, {}
+
+
 def _call_openrouter_complete_sima_sync(
     model_id: str,
     messages: List[Dict[str, Any]],
@@ -38500,6 +38561,7 @@ def _apply_active_simat_to_existing_reply_sync(
         + "\nالبحث / الإجابة السابقة المراد إخراجها وترتيبها بالكامل دون اختصار أو بتر وفق السمة المحددة:\n"
         + prior_reply[:80000]
     )
+    is_td_sima = simat_engine.is_teardown_3d_sima(primary_sima)
     raw_out = _call_openrouter_complete_sima_sync(
         model_id=model,
         messages=[
@@ -38509,8 +38571,8 @@ def _apply_active_simat_to_existing_reply_sync(
         api_key=key,
         temperature=0.2,
         max_tokens=32000,
-        timeout=180,
-        thinking_level="low",
+        timeout=210 if is_td_sima else 180,
+        thinking_level="medium" if is_td_sima else "low",
     )
     secs = round(time.time() - started, 1)
     if not (raw_out or "").strip():
@@ -38520,14 +38582,27 @@ def _apply_active_simat_to_existing_reply_sync(
         bg_norm = simat_engine.normalize_sima_background(primary_sima)
         bg_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
         eff_img_model = bg_norm["background_image_model"] or getattr(req, "image_model", None)
+        sub_txt = f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»"
         rendered = simat_engine.render_sima_html(
             primary_sima,
             raw_out,
             title=doc_title,
-            subtitle=f"إخراج تفاعلي للبحث السابق وفق سمة «{primary_sima.get('name', '')}»",
+            subtitle=sub_txt,
             initial_theme=simat_engine.detect_requested_theme_factory_slug(user_note) if simat_engine.is_theme_factory_sima(primary_sima) else "",
             bg_image_src=bg_uri,
         )
+        if is_td_sima:
+            raw_out, rendered, _td_rev = _maybe_review_teardown_3d_sync(
+                primary_sima,
+                raw_out,
+                rendered,
+                title=doc_title,
+                source_text=prior_reply,
+                user_note=user_note,
+                model_id=model,
+                api_key=key,
+                subtitle=sub_txt,
+            )
         rendered, gen_imgs = _hydrate_sima_html_images_sync(
             rendered, owner_id, key, eff_img_model
         )
@@ -46769,6 +46844,7 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
             + "\nالنص المراد إخراجه وتطبيق السمة عليه بالكامل دون اختصار أو بتر:\n"
             + source_text[:80000]
         )
+        is_td_target = simat_engine.is_teardown_3d_sima(target)
         raw_out = _call_openrouter_complete_sima_sync(
             model_id=model,
             messages=[
@@ -46778,8 +46854,8 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
             api_key=key,
             temperature=0.25,
             max_tokens=32000,
-            timeout=180,
-            thinking_level="low",
+            timeout=210 if is_td_target else 180,
+            thinking_level="medium" if is_td_target else "low",
         )
         if not (raw_out or "").strip():
             raise RuntimeError("لم يرجع النموذج محتوى بعد تطبيق السمة")
@@ -46788,13 +46864,27 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
             bg_norm = simat_engine.normalize_sima_background(target)
             bg_data_uri, bg_bytes = _resolve_sima_uploaded_bg_data_uri(owner_id, bg_norm["background_image_url"])
             eff_image_model = bg_norm["background_image_model"] or image_model
+            sub_txt_apply = f"أُنتج بسمة «{target.get('name', '')}» داخل تطبيق المغني"
             rendered = simat_engine.render_sima_html(
                 target,
                 raw_out,
                 title=title or target.get("name") or "مخرج المغني التفاعلي",
-                subtitle=f"أُنتج بسمة «{target.get('name', '')}» داخل تطبيق المغني",
+                subtitle=sub_txt_apply,
                 bg_image_src=bg_data_uri,
             )
+            td_review_meta: Dict[str, Any] = {}
+            if is_td_target:
+                raw_out, rendered, td_review_meta = _maybe_review_teardown_3d_sync(
+                    target,
+                    raw_out,
+                    rendered,
+                    title=title or target.get("name") or "مخرج المغني التفاعلي",
+                    source_text=source_text,
+                    user_note=extra_note,
+                    model_id=model,
+                    api_key=key,
+                    subtitle=sub_txt_apply,
+                )
             rendered, gen_imgs = _hydrate_sima_html_images_sync(rendered, owner_id, key, eff_image_model)
             out_dir = UPLOADS_BUCKET_DIR / owner_id / "simat"
             out_dir.mkdir(parents=True, exist_ok=True)

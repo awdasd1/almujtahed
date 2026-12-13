@@ -51,6 +51,7 @@ cp -p "$ROOT/web_ui/motion_styles_studio.py" "$STAGE/source/web_ui/motion_styles
 cp -p "$ROOT/web_ui/motion_director_pipeline.py" "$STAGE/source/web_ui/motion_director_pipeline.py"
 cp -p "$ROOT/web_ui/github_service.py" "$STAGE/source/web_ui/github_service.py"
 cp -p "$ROOT/web_ui/simat_engine.py" "$STAGE/source/web_ui/simat_engine.py"
+cp -p "$ROOT/web_ui/teardown_reviewer.py" "$STAGE/source/web_ui/teardown_reviewer.py"
 cp -p "$ROOT/web_ui/mcp_so_directory.py" "$STAGE/source/web_ui/mcp_so_directory.py"
 cp -p "$ROOT/web_ui/shamela_pdf.py" "$STAGE/source/web_ui/shamela_pdf.py"
 cp -p "$ROOT/web_ui/doc_convert.py" "$STAGE/source/web_ui/doc_convert.py"

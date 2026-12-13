@@ -1298,8 +1298,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 
   /* --- اللوحة اليمنى (التحكم والتفكيك والأجزاء) --- */
   .td-dock-right {
-    position: fixed; top: 86px; right: 16px; bottom: 16px; width: 282px; z-index: 10;
-    display: flex; flex-direction: column; gap: 10px;
+    position: fixed; top: 80px; right: 14px; bottom: 14px; width: 248px; z-index: 10;
+    display: flex; flex-direction: column; gap: 8px;
     pointer-events: none;
   }
   .td-panel {
@@ -1448,6 +1448,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="td-top-actions">
       <button type="button" class="td-btn active" id="btnPlayPause">⏸ إيقاف</button>
+      <button type="button" class="td-btn active" id="btnStudioAO" title="تفعيل/تعطيل الظلال التلامسية العميقة GTAO">✨ استوديو GTAO</button>
       <button type="button" class="td-btn tour-on" id="btnAutoTour">🎯 جولة تلقائية</button>
       <button type="button" class="td-btn" id="btnReset">↺ إعادة الضبط</button>
     </div>
@@ -1549,117 +1550,178 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   var canvas = document.getElementById('glCanvas');
+  var Addons = window.THREE_ADDONS || {};
+  var hasPostProc = !!(Addons.EffectComposer && Addons.RenderPass && Addons.GTAOPass && Addons.OutputPass && Addons.Pass);
   var renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({
+      canvas: canvas,
+      antialias: !hasPostProc,
+      preserveDrawingBuffer: true,
+      powerPreference: 'high-performance'
+    });
   } catch (e) {
     showErr('المتصفح الحالي لا يدعم WebGL اللازم للعرض ثلاثي الأبعاد.');
     return;
   }
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.outputEncoding = THREE.sRGBEncoding;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.06;
+  var maxDpr = Math.min(window.devicePixelRatio || 1, 2);
+  renderer.setPixelRatio(maxDpr);
+  if ('outputColorSpace' in renderer && THREE.SRGBColorSpace) {
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
+  } else {
+    renderer.outputEncoding = THREE.sRGBEncoding;
+  }
+  // Khronos PBR Neutral Tone Mapping (Three.js r186) — exact factory whites, gloss-blacks & metals
+  renderer.toneMapping = (THREE.NeutralToneMapping != null) ? THREE.NeutralToneMapping : THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.02;
   renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.shadowMap.type = (THREE.VSMShadowMap != null) ? THREE.VSMShadowMap : THREE.PCFSoftShadowMap;
   renderer.localClippingEnabled = true;
 
   var scene = new THREE.Scene();
 
-  // خلفية استوديو فوتوغرافي متدرجة عموديًا (مستوحاة من elvarofficial/teardown stage.js)
+  // خلفية استوديو فوتوغرافي متدرجة عموديًا (elvarofficial/teardown stage.js)
   (function setupStudioBackdrop(){
     var bgC = document.createElement('canvas');
     bgC.width = 4; bgC.height = 512;
     var g = bgC.getContext('2d');
     var grd = g.createLinearGradient(0, 0, 0, 512);
     grd.addColorStop(0.0, '#f3f3f4');
-    grd.addColorStop(0.55, '#eaebed');
-    grd.addColorStop(1.0, '#e2e3e6');
+    grd.addColorStop(0.55, '#e9eaec');
+    grd.addColorStop(1.0, '#e3e4e6');
     g.fillStyle = grd;
     g.fillRect(0, 0, 4, 512);
     var bgTex = new THREE.CanvasTexture(bgC);
-    bgTex.encoding = THREE.sRGBEncoding;
+    if ('colorSpace' in bgTex && THREE.SRGBColorSpace) bgTex.colorSpace = THREE.SRGBColorSpace;
+    else bgTex.encoding = THREE.sRGBEncoding;
     scene.background = bgTex;
   })();
 
-  // بيئة استوديو HDR حقيقية عبر PMREMGenerator + 4 لوحات إضاءة Softboxes
-  // (السر الهندسي وراء انعكاسات المعادن المصقولة والزجاج والـ Clearcoat في Teardown 3D)
+  // بيئة استوديو HDR حقيقية عبر PMREMGenerator + 4 لوحات إضاءة Softboxes عالية السطوع
   try {
     var pmrem = new THREE.PMREMGenerator(renderer);
-    pmrem.compileEquirectangularShader();
     var envScene = new THREE.Scene();
-    envScene.background = new THREE.Color(0xd9dadd);
+    envScene.background = new THREE.Color('#d9dadd');
     function addSoftbox(w, h, pos, lookAt, k) {
-      var m = new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide });
+      var m = new THREE.MeshBasicMaterial({ color: new THREE.Color(1, 1, 1).multiplyScalar(k), side: THREE.DoubleSide });
       var p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
       p.position.set(pos[0], pos[1], pos[2]);
       p.lookAt(lookAt[0], lookAt[1], lookAt[2]);
       envScene.add(p);
     }
-    addSoftbox(12, 12, [0, 9.5, 0], [0, 0, 0], 2.5);
-    addSoftbox(3, 14, [-11, 4.5, 3], [0, 0, 0], 3.2);
-    addSoftbox(3, 14, [11, 4.5, -2], [0, 0, 0], 2.1);
-    addSoftbox(18, 2, [0, 1.5, 11], [0, 0, 0], 1.5);
+    addSoftbox(12, 12, [0, 14, 2], [0, 0, 0], 2.6);
+    addSoftbox(3, 14, [-12, 4, 6], [0, 0, 0], 3.4);
+    addSoftbox(3, 14, [12, 4, -4], [0, 0, 0], 2.2);
+    addSoftbox(18, 2, [0, 2, 14], [0, 0, 0], 1.6);
     var envFloor = new THREE.Mesh(
-      new THREE.PlaneGeometry(40, 40),
-      new THREE.MeshBasicMaterial({ color: 0xc9cacd, side: THREE.DoubleSide })
+      new THREE.CircleGeometry(40, 32),
+      new THREE.MeshBasicMaterial({ color: '#c9cacd', side: THREE.DoubleSide })
     );
     envFloor.rotation.x = -Math.PI / 2;
-    envFloor.position.y = -4;
+    envFloor.position.y = -3.5;
     envScene.add(envFloor);
     scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+    if ('environmentIntensity' in scene) scene.environmentIntensity = 1.0;
     pmrem.dispose();
   } catch (envErr) {}
 
-  // عدسة تليفوتوغرافية احترافية (FOV = 28°) لمنع تشوّه المنظور الهندسي
-  var camera = new THREE.PerspectiveCamera(28, window.innerWidth / window.innerHeight, 0.08, 140);
+  // عدسة تليفوتوغرافية احترافية (FOV = 26°) مطابقة لاستوديو Teardown
+  var camera = new THREE.PerspectiveCamera(26, window.innerWidth / window.innerHeight, 0.08, 140);
 
-  // إضاءة استوديو ثلاثية النقاط عالية الدقة (2048×2048 Soft Shadows)
-  var hemi = new THREE.HemisphereLight(0xffffff, 0xc8cace, 0.45);
+  // إضاءة استوديو عالية الدقة مع VSM Soft Shadows (4096×4096)
+  var hemi = new THREE.HemisphereLight('#ffffff', '#cfd0d3', 0.68);
   scene.add(hemi);
 
-  var keyLight = new THREE.DirectionalLight(0xffffff, 1.18);
-  keyLight.position.set(7.5, 13.0, 9.0);
+  var keyLight = new THREE.DirectionalLight('#ffffff', 2.15);
+  keyLight.position.set(-6.5, 14.5, 8.5);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(2048, 2048);
+  keyLight.shadow.mapSize.set(4096, 4096);
   keyLight.shadow.camera.near = 1;
-  keyLight.shadow.camera.far = 42;
+  keyLight.shadow.camera.far = 46;
   var d = 8.5;
   keyLight.shadow.camera.left = -d; keyLight.shadow.camera.right = d;
   keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
+  keyLight.shadow.radius = 12;
+  keyLight.shadow.blurSamples = 20;
   keyLight.shadow.bias = -0.0004;
   keyLight.shadow.normalBias = 0.02;
   scene.add(keyLight);
 
-  var rimLight = new THREE.DirectionalLight(0xf4f8ff, 0.48);
-  rimLight.position.set(-8.5, 6.0, -7.5);
+  var rimLight = new THREE.DirectionalLight('#f4f8ff', 0.55);
+  rimLight.position.set(8.5, 6.0, -7.5);
   scene.add(rimLight);
-
-  var fillLight = new THREE.DirectionalLight(0xeef4ff, 0.32);
-  fillLight.position.set(6.5, 2.5, -8.5);
-  scene.add(fillLight);
 
   // مستوى القطع المقطعي الحقيقي ثلاثي الأبعاد (Real 3D Section-Cut Clipping Plane)
   var clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 12);
   var cutTarget = 0.0;
   var cutCur = 0.0;
 
-  // أرضية التقاط الظل الناعمة مع polygonOffset لمنع وميض Z-fighting
+  // أرضية التقاط الظل الناعمة مع polygonOffset (مطابقة لـ stage.js)
   var floorY = typeof spec.floor_y === 'number' ? spec.floor_y : -2.6;
   var shadowFloor = new THREE.Mesh(
     new THREE.PlaneGeometry(44, 44),
-    new THREE.ShadowMaterial({ opacity: 0.14, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
+    new THREE.ShadowMaterial({ color: '#5d636c', opacity: 0.25, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -8 })
   );
   shadowFloor.rotation.x = -Math.PI / 2;
   shadowFloor.position.y = floorY;
   shadowFloor.receiveShadow = true;
   scene.add(shadowFloor);
 
-  var grid = new THREE.GridHelper(24, 24, 0xc3c8cf, 0xd9dde2);
+  var grid = new THREE.GridHelper(24, 24, 0xc8cdd4, 0xdfe3e8);
   grid.position.y = floorY - 0.006;
-  grid.material.opacity = 0.40;
+  grid.material.opacity = 0.34;
   grid.material.transparent = true;
   scene.add(grid);
+
+  // خط المعالجة اللاحقة السينمائي (EffectComposer + 8× MSAA + GTAOPass + OutputPass)
+  var composer = null;
+  var gtaoPass = null;
+  var gtaoEnabled = true;
+  var lastGtaoClipped = false;
+  if (hasPostProc) {
+    try {
+      var rt = new THREE.WebGLRenderTarget(
+        Math.max(4, window.innerWidth),
+        Math.max(4, window.innerHeight),
+        { type: THREE.HalfFloatType, samples: 8 }
+      );
+      composer = new Addons.EffectComposer(renderer, rt);
+      composer.addPass(new Addons.RenderPass(scene, camera));
+
+      function makeTogglePass(fn) {
+        var p = new Addons.Pass();
+        p.needsSwap = false;
+        p.render = function() { fn(); };
+        return p;
+      }
+      function aoSkip(show) {
+        shadowFloor.visible = show;
+        grid.visible = show;
+      }
+      gtaoPass = new Addons.GTAOPass(scene, camera, Math.max(4, window.innerWidth), Math.max(4, window.innerHeight));
+      gtaoPass.output = Addons.GTAOPass.OUTPUT.Default;
+      gtaoPass.blendIntensity = 0.72;
+      gtaoPass.updateGtaoMaterial({
+        radius: 0.32,
+        distanceExponent: 1.4,
+        thickness: 0.65,
+        scale: 1.0,
+        samples: 16,
+        distanceFallOff: 1.0,
+        screenSpaceRadius: false
+      });
+      gtaoPass.updatePdMaterial({
+        lumaPhi: 10, depthPhi: 2, normalPhi: 3, radius: 6, rings: 2, samples: 16
+      });
+      composer.addPass(makeTogglePass(function(){ aoSkip(false); }));
+      composer.addPass(gtaoPass);
+      composer.addPass(makeTogglePass(function(){ aoSkip(true); }));
+      composer.addPass(new Addons.OutputPass());
+    } catch (postErr) {
+      composer = null;
+      gtaoPass = null;
+    }
+  }
 
   // --- مكتبة الأشكال الهندسية والعضوية ثلاثية الأبعاد عالية الدقة (Precision CAD & Sculpting Kit) ---
   function makeHelicalGearGeo(teeth, rOut, rRoot, width, helix, holeR) {
@@ -2171,7 +2233,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       };
       if (p.image_url) {
         texLoader.load(p.image_url, function(tex){
-          tex.encoding = THREE.sRGBEncoding;
+          if ('colorSpace' in tex && THREE.SRGBColorSpace) tex.colorSpace = THREE.SRGBColorSpace;
+          else tex.encoding = THREE.sRGBEncoding;
           tex.anisotropy = Math.min(8, renderer.capabilities.getMaxAnisotropy() || 1);
           imgMat.map = tex;
           imgMat.needsUpdate = true;
@@ -2500,6 +2563,15 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     this.textContent = playing ? '⏸ إيقاف' : '▶ تشغيل';
     this.classList.toggle('active', playing);
   });
+  var btnStudioAO = document.getElementById('btnStudioAO');
+  if (btnStudioAO) {
+    if (!gtaoPass) btnStudioAO.style.display = 'none';
+    btnStudioAO.addEventListener('click', function(){
+      gtaoEnabled = !gtaoEnabled;
+      if (gtaoPass) gtaoPass.enabled = gtaoEnabled;
+      this.classList.toggle('active', gtaoEnabled);
+    });
+  }
   document.getElementById('btnAutoTour').addEventListener('click', function(){
     autoTour = !autoTour;
     tourTimer = 0;
@@ -2570,9 +2642,14 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   }
 
   function resize() {
-    var w = window.innerWidth, h = window.innerHeight;
+    var w = Math.max(4, window.innerWidth), h = Math.max(4, window.innerHeight);
+    renderer.setPixelRatio(maxDpr);
     renderer.setSize(w, h, false);
-    camera.aspect = w / Math.max(1, h);
+    if (composer) {
+      composer.setPixelRatio(maxDpr);
+      composer.setSize(w, h);
+    }
+    camera.aspect = w / h;
     camera.updateProjectionMatrix();
   }
   window.addEventListener('resize', resize);
@@ -2769,8 +2846,98 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       drawTelemetryChart(chartSignal);
     }
 
+    renderStudioFrame();
+  }
+
+  function renderStudioFrame() {
+    if (gtaoPass && gtaoPass.normalMaterial) {
+      var needClip = (cutCur >= 0.005);
+      if (needClip !== lastGtaoClipped) {
+        lastGtaoClipped = needClip;
+        gtaoPass.normalMaterial.clippingPlanes = needClip ? [clipPlane] : null;
+        gtaoPass.normalMaterial.needsUpdate = true;
+      }
+    }
+    if (composer) {
+      try {
+        composer.render();
+        return;
+      } catch (compErr) {
+        composer = null;
+        gtaoPass = null;
+      }
+    }
     renderer.render(scene, camera);
   }
+
+  // واجهة تحكم حتمية لمراجعة الجودة البصرية بالمتصفح (Playwright Vision Self-Review)
+  window.__TD_CONTROL__ = {
+    setView: function(opts) {
+      opts = opts || {};
+      stopAutoTour();
+      if (typeof opts.playing === 'boolean') playing = opts.playing;
+      if (typeof opts.time === 'number') simTime = opts.time;
+      if (typeof opts.explode === 'number') {
+        explodeTarget = explodeCur = opts.explode;
+        explodeSlider.value = String(Math.round(opts.explode * 100));
+        document.getElementById('explodeVal').textContent = explodeSlider.value + '%';
+      }
+      if (typeof opts.cut === 'number') {
+        cutTarget = cutCur = opts.cut;
+        if (cutSlider) {
+          cutSlider.value = String(Math.round(opts.cut * 100));
+          document.getElementById('cutVal').textContent = cutSlider.value + '%';
+        }
+      }
+      if (opts.mode) {
+        displayMode = opts.mode;
+        document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.dataset.mode === displayMode); });
+        applyVisualMode();
+      }
+      if (opts.cam && opts.cam.length >= 3) {
+        var tgt = opts.target || initTarget;
+        setCamGoalFromXYZ(opts.cam[0], opts.cam[1], opts.cam[2], tgt[0]||0, tgt[1]||0, tgt[2]||0);
+        camState.target.copy(camState.goalTarget);
+        camState.radius = camState.goalRadius;
+        camState.theta = camState.goalTheta;
+        camState.phi = camState.goalPhi;
+      }
+      if (opts.hideHud) {
+        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer').forEach(function(el){ el.style.display = 'none'; });
+      } else {
+        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer').forEach(function(el){ el.style.display = ''; });
+      }
+      // تحديث فوري للمشهد ورسم إطار واحد نظيف
+      clipPlane.constant = (cutCur < 0.005) ? 14.0 : (4.2 - cutCur * 8.4);
+      subsystems.forEach(function(s){
+        var grp = subMap[s.id];
+        var ev = grp.userData.explodeVec;
+        grp.position.set(ev.x * explodeCur, ev.y * explodeCur, ev.z * explodeCur);
+      });
+      var sinP = Math.sin(camState.phi);
+      camera.position.set(
+        camState.target.x + camState.radius * sinP * Math.sin(camState.theta),
+        camState.target.y + camState.radius * Math.cos(camState.phi),
+        camState.target.z + camState.radius * sinP * Math.cos(camState.theta)
+      );
+      camera.lookAt(camState.target);
+      if (customUpdateFn) {
+        try { customUpdateFn(simTime, { dt: 0.016, playing: playing, speed: speedMult, explode: explodeCur, cut: cutCur, mode: displayMode, selected: selectedSub }); } catch (e) {}
+      }
+      renderStudioFrame();
+    },
+    info: function() {
+      return {
+        revision: THREE.REVISION,
+        hasGTAO: !!gtaoPass,
+        subsystems: subsystems.length,
+        meshes: allMeshes.length,
+        initCam: initCam,
+        initTarget: initTarget
+      };
+    }
+  };
+  window.__TD_READY__ = true;
   requestAnimationFrame(tick);
 })();
 </script>
@@ -2954,20 +3121,21 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
         "name": "محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)",
         "icon": "⚙️",
         "category": "interactive_html",
-        "description": "محرك تفكيك ونحت ثلاثي الأبعاد فوتوواقعي (بمكتبة three.min.js المحلية مع إضاءة استوديو PMREM Softboxes وعدسة تليفوتوغرافية 28° ومشرط قطع مقطعي 3D حقيقي) يحوّل أي آلة ميكانيكية أو كائن حي (مثل النحلة أو القلب) إلى مجسّم ثلاثي الأبعاد منحوت بدقة 100% وقابل للتفكيك والتدوير والتشريح الحي.",
+        "description": "محرك تفكيك ونحت ثلاثي الأبعاد فوتوواقعي يعمل بـ Three.js r186.1 المحلي + ظلال تلامسية عميقة GTAOPass + 8× MSAA + VSM 4K + NeutralToneMapping + مشرط قطع مقطعي 3D حقيقي + مراجعة بصرية تلقائية بالمتصفح (Playwright Vision).",
         "output_mode": "interactive_html",
         "enabled": True,
         "builtin": True,
-        "version": "2.0.0",
+        "version": "2.5.0",
         "author": "المغني (مستوحى من elvarofficial/teardown)",
-        "tags": ["3D", "Three.js", "PMREM", "تفكيك", "تشريح", "CAD", "محاكاة", "تفاعلي"],
+        "tags": ["3D", "Three.js r186", "GTAO", "تفكيك", "تشريح", "CAD", "Vision Review", "تفاعلي"],
         "source_url": "https://github.com/elvarofficial/teardown",
-        "instructions": """أنت مهندس تصميم CAD ونحت ثلاثي الأبعاد فوتوواقعي خبير في تطبيق «المغني»، تعمل على نفس معمارية `elvarofficial/teardown`.
-مهمتك تحويل الآلة أو الجهاز أو الكائن الحي أو العضو التشريحي الذي في البحث إلى **كود JavaScript إجرائي نقي يبني مجسّمًا ثلاثي الأبعاد حقيقيًا 100%** عبر الدالة `window.TEARDOWN_BUILD = function(THREE, kit) { ... };`.
+        "instructions": """أنت مهندس تصميم CAD ونحت ثلاثي الأبعاد فوتوواقعي خبير في تطبيق «المغني»، تعمل على نفس معمارية `elvarofficial/teardown` (بمحرك `Three.js r186.1` + `GTAOPass` + `8× MSAA` + `VSM 4K` + `NeutralToneMapping`).
+مهمتك تحويل الآلة أو الجهاز أو الكائن الحي أو العضو التشريحي الذي في البحث إلى **كود JavaScript إجرائي تفصيلي (300 إلى 600 سطر)** يبني مجسّمًا ثلاثي الأبعاد حقيقيًا 100% عبر الدالة `window.TEARDOWN_BUILD = function(THREE, kit) { ... };`.
 
 ### القواعد الذهبية للجودة الفوتوواقعية ثلاثية الأبعاد (إلزامية!):
 1. **أخرج كود JavaScript صافيًا فقط** يبدأ بـ `window.TEARDOWN_BUILD = function(THREE, kit) {` وينتهي بـ `};` (بلا `<!DOCTYPE html>` وبلا شرح نصي خارجي وبلا أي روابط خارجية أو `fetch` أو `eval`).
-2. **ممنوع الألواح المسطّحة 2D أو تجميع مكعبات وكرات بدائية!** انحت مجسّمًا ثلاثي الأبعاد حقيقيًا متكامل التفاصيل (40 إلى 110 قطعة فرعية منحوتة ومترابطة هندسيًا) مستغلًا كامل قدرات حزمة `kit` الفوتوواقعية:
+2. **ابدأ دائمًا بكتلة ثوابت هندسية حقيقية في أعلى الدالة (`var BORE = ..., PITCH = ..., L_BODY = ...`)** واشتق منها مواقع كل المفاصل والتروس والأطراف والأنابيب رياضيًا حتى **يتلامس كل جزء بمفصله بدقة تامة بلا أي قطعة عائمة وبلا اختراق أو تداخل**! (مثلاً: مسافة مركزي أي ترسين متعاشقين = مجموع نصفي قطري الخطوة؛ وبداية كل طرف/أنبوب = نقطة اتصاله بالهيكل!).
+3. **ممنوع الألواح المسطّحة 2D أو التبسيط السطحي بمكعبات وكرات بدائية!** ابنِ **60 إلى 180 قطعة فرعية ثلاثية الأبعاد منحوتة ومشطوفة الحواف** (لأن محركنا يشغّل `GTAOPass` حقيقي يبرز كل شطفة وبرغي وحلقة وعرق ونتوء بظلال تلامسية عميقة!) مستغلًا كامل قدرات حزمة `kit`:
    - **خامات الاستوديو PBR (`kit.M`)** (كلها تعكس إضاءة PMREM Softboxes وتستجيب تلقائيًا للقطع المقطعي والشفافية):
      `kit.M.blackGloss`, `kit.M.blackMatte`, `kit.M.steel`, `kit.M.alu`, `kit.M.bronze`, `kit.M.gold`, `kit.M.copper`, `kit.M.ceramic`, `kit.M.glass`, `kit.M.amberGlass`, `kit.M.chitinDark`, `kit.M.chitinGold`, `kit.M.wingGlass`, `kit.M.tissue`, `kit.M.accent`, أو `kit.M.custom({color, roughness, metalness, clearcoat, transparent, opacity, emissive, emissiveIntensity, glass})`.
    - **مولّدات النحت والـ CAD الدقيقة (`kit.G`)**:
@@ -3190,14 +3358,16 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
   }
 
   var frontZ = PITCH * 2 + 0.34;
-  var crankGear = kit.add(gTiming, G.gear(18, 0.44, 0.36, 0.18, 0.18, 0.14), M.steel, { pos: [0, -0.25, frontZ] });
-  var idlerGear = kit.add(gTiming, G.gear(24, 0.58, 0.49, 0.18, -0.18, 0.15), M.bronze, { pos: [0, 0.68, frontZ] });
+  // تعشيق دقيق لدوائر الخطوة (pitch circles): المسافة بين المراكز = مجموع نصفَي القطر
+  var crankGear = kit.add(gTiming, G.gear(18, 0.48, 0.39, 0.18, 0.18, 0.14), M.steel, { pos: [0, -0.25, frontZ] });
+  var idlerGear = kit.add(gTiming, G.gear(24, 0.62, 0.52, 0.18, -0.18, 0.15), M.bronze, { pos: [0, 0.76, frontZ] });
+  G.boltCircle(idlerGear, 0.28, 6, 0.028, 0.22, M.steel, 'z', 0);
   var camGears = [];
   for (var b4 = 0; b4 < 2; b4++) {
     var sgn4 = b4 === 0 ? 1 : -1;
-    var gx = sgn4 * 1.12, gy = 1.48;
-    var cg = kit.add(gTiming, G.gear(36, 0.84, 0.74, 0.18, 0.18, 0.16), M.steel, { pos: [gx, gy, frontZ] });
-    G.boltCircle(cg, 0.36, 6, 0.032, 0.22, M.accent, 'z', 0);
+    var gx = sgn4 * 1.12, gy = 1.62;
+    var cg = kit.add(gTiming, G.gear(36, 0.88, 0.78, 0.18, 0.18, 0.16), M.steel, { pos: [gx, gy, frontZ] });
+    G.boltCircle(cg, 0.38, 6, 0.032, 0.22, M.accent, 'z', 0);
     camGears.push(cg);
   }
 
@@ -3224,7 +3394,7 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
   kit.hotspot(gTiming,  [0, 0.68, frontZ + 0.22], 'تروس توقيت حلزونية 2:1', 'timing', '#0f6e56');
   kit.hotspot(gExhaust, [-2.35, 0.35, -0.9], 'مجمّع العادم المنحني', 'exhaust', '#ea580c');
 
-  kit.setCamera([9.2, 4.9, 11.4], [0, 0.45, 0], [4.6, 2.2, 5.4]);
+  kit.setCamera([10.8, 5.6, 13.4], [0, 0.42, 0], [5.2, 2.5, 6.2]);
 
   return {
     meta: {

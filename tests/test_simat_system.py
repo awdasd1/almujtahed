@@ -1292,6 +1292,12 @@ tags: [عروض, شعر, HTML]
             "PMREMGenerator",
             "localClippingEnabled = true",
             "MeshPhysicalMaterial",
+            "NeutralToneMapping",
+            "VSMShadowMap",
+            "GTAOPass",
+            "EffectComposer",
+            "OutputPass",
+            "window.__TD_CONTROL__",
             "makeHelicalGearGeo",
             "makeHelixSpringGeo",
             "makeTaperedTubeGeo",
@@ -1395,6 +1401,73 @@ tags: [عروض, شعر, HTML]
         img_parts = [p for p in out_spec["parts"] if p["type"] == "image_layer"]
         self.assertEqual(len(img_parts), 3)
         self.assertTrue(all(str(p.get("image_url") or "").startswith("data:image/png;base64,FAKE_") for p in img_parts))
+
+    def test_teardown_3d_r186_bundle_and_vision_self_review_loop(self):
+        """التحقق من حزمة Three.js r186.1 + GTAOPass ومن حلقة المراجعة البصرية الذاتية (teardown_reviewer)."""
+        from unittest import mock as _mock
+        import teardown_reviewer
+
+        three_txt = (WEB_UI / "static" / "js" / "three.min.js").read_text(encoding="utf-8", errors="ignore")
+        for sym in ("r186.1", "GTAOPass", "EffectComposer", "OutputPass", "THREE_ADDONS"):
+            self.assertIn(sym, three_txt)
+
+        # اختبار التحقق الصرفي لـ JS عبر Node
+        ok_good, err_good = teardown_reviewer.validate_js_syntax_with_node("window.TEARDOWN_BUILD = function(){ return {}; };")
+        self.assertTrue(ok_good, err_good)
+        ok_bad, _ = teardown_reviewer.validate_js_syntax_with_node("window.TEARDOWN_BUILD = function( { broken")
+        self.assertFalse(ok_bad)
+
+        # اختبار حلقة المراجعة البصرية مع محاكاة اللقطة المجمّعة ونموذج الرؤية
+        td_sima = next(s for s in simat_engine.BUILTIN_SIMAT if s["id"] == "teardown-3d-simulator")
+        v1_js = (
+            'window.TEARDOWN_BUILD = function(THREE, kit) {\n'
+            '  var g = kit.sub("core", { name_ar: "الهيكل", explode: [0,0,0] });\n'
+            '  kit.add(g, kit.G.bevelBox(1,1,1,0.05), kit.M.steel);\n'
+            '  return { meta: { title: "نموذج مبدئي" }, gauges: [], update: function(){ return {}; } };\n'
+            '};'
+        )
+        v2_js = (
+            'window.TEARDOWN_BUILD = function(THREE, kit) {\n'
+            '  var g = kit.sub("core", { name_ar: "الهيكل المحسّن", explode: [0,0,0] });\n'
+            '  kit.add(g, kit.G.bevelBox(1,1,1,0.05), kit.M.blackGloss);\n'
+            '  kit.add(g, kit.G.gear(24,0.8,0.68,0.2,0.15,0.2), kit.M.bronze);\n'
+            '  return { meta: { title: "نموذج محسّن بعد المراجعة البصرية" }, gauges: [], update: function(){ return {}; } };\n'
+            '};'
+        )
+        v1_html = simat_engine.render_sima_html(td_sima, v1_js, title="اختبار")
+        seen_msgs = []
+
+        def _fake_vision(msgs):
+            seen_msgs.append(msgs)
+            return f"```javascript\n{v2_js}\n```"
+
+        fake_caps = [
+            {"sheet_data_uri": "data:image/png;base64,FAKE_SHEET_1", "console_errors": [], "mesh_count": 12, "subsystem_count": 1, "three_revision": "186"},
+            {"sheet_data_uri": "data:image/png;base64,FAKE_SHEET_2", "console_errors": [], "mesh_count": 48, "subsystem_count": 1, "three_revision": "186"},
+        ]
+        with _mock.patch.object(teardown_reviewer, "capture_teardown_review_sheet", side_effect=fake_caps):
+            out_raw, out_html, rev = teardown_reviewer.refine_teardown_3d_with_vision_sync(
+                td_sima,
+                v1_js,
+                v1_html,
+                title="اختبار",
+                source_text="بحث هندسي عن آلة دقيقة.",
+                user_note="",
+                static_dir=WEB_UI / "static",
+                call_llm_fn=_fake_vision,
+                render_fn=lambda s, c, t: simat_engine.render_sima_html(s, c, title=t),
+                extract_js_fn=simat_engine._extract_teardown_build_js,
+                max_rounds=1,
+            )
+        self.assertTrue(rev["reviewed"])
+        self.assertTrue(rev["improved"])
+        self.assertEqual(rev["mesh_count_before"], 12)
+        self.assertEqual(rev["mesh_count_after"], 48)
+        self.assertEqual(len(seen_msgs), 1)
+        # التأكد من إرسال صورة اللقطة المجمّعة (image_url) فعلًا لنموذج الرؤية
+        user_blocks = seen_msgs[0][1]["content"]
+        self.assertTrue(any(isinstance(b, dict) and b.get("type") == "image_url" for b in user_blocks))
+        self.assertIn("نموذج محسّن بعد المراجعة البصرية", out_html)
 
 
 if __name__ == "__main__":
