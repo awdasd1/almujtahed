@@ -1517,6 +1517,50 @@ tags: [عروض, شعر, HTML]
         self.assertIn("if (geo.isObject3D)", cleaned_html)
         self.assertIn("window.__TD_ERROR__", cleaned_html)
         self.assertIn("clipUnclipped", cleaned_html)
+        # اختبار أدوات النحت العضوي Loft + Keels + IK2 + VertexColors + خطوط الإشارة SVG وتأطير الكاميرا
+        self.assertIn("loft: makeLoftGeo", cleaned_html)
+        self.assertIn("keels: makeKeelsMod", cleaned_html)
+        self.assertIn("ik2: solveIK2", cleaned_html)
+        self.assertIn("useMat.vertexColors = true", cleaned_html)
+        self.assertIn('id="hotspotSvg"', cleaned_html)
+        self.assertIn('id="btnLabels"', cleaned_html)
+        self.assertIn('id="btnHudToggle"', cleaned_html)
+        self.assertIn("measuredBoxInfo", cleaned_html)
+
+        # اختبار التوقف المبكر APPROVED_NO_CHANGES في المراجعة متعددة الجولات (3 جولات)
+        early_calls = []
+        def _fake_approve(msgs):
+            early_calls.append(len(msgs))
+            return "APPROVED_NO_CHANGES"
+        with _mock.patch.object(
+            teardown_reviewer,
+            "capture_teardown_review_sheet",
+            return_value={
+                "sheet_data_uri": "data:image/png;base64,FAKE",
+                "console_errors": [],
+                "mesh_count": 64,
+                "subsystem_count": 5,
+                "three_revision": "186",
+                "info": {"box": {"size": [6, 3, 5], "radius": 4.0, "fitDist": 18.0}},
+            },
+        ):
+            _, _, rev_early = teardown_reviewer.refine_teardown_3d_with_vision_sync(
+                td_sima,
+                v1_js,
+                v1_html,
+                title="عقرب",
+                source_text="وصف العقرب",
+                user_note="",
+                static_dir=WEB_UI / "static",
+                call_llm_fn=_fake_approve,
+                render_fn=lambda s, c, t: simat_engine.render_sima_html(s, c, title=t),
+                extract_js_fn=simat_engine._extract_teardown_build_js,
+                max_rounds=3,
+            )
+        self.assertTrue(rev_early["approved_early"])
+        self.assertEqual(len(early_calls), 1)
+        # اختبار أمان البحث المرجعي قبل النحت دون اتصال أو بموضوع فارغ
+        self.assertEqual(server._gather_teardown_reference_dossier_sync("", "", "testuser"), "")
 
 
 if __name__ == "__main__":

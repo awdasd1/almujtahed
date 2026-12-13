@@ -48,7 +48,7 @@ if (process.env.ALMOGHNI_CHROMIUM_BIN) {
   launchOpts.executablePath = process.env.ALMOGHNI_CHROMIUM_BIN;
 }
 const browser = await chromium.launch(launchOpts);
-const page = await browser.newPage({ viewport: { width: 960, height: 540 }, deviceScaleFactor: 1 });
+const page = await browser.newPage({ viewport: { width: 1280, height: 720 }, deviceScaleFactor: 1 });
 
 const errors = [];
 page.on('pageerror', (err) => errors.push(String(err && err.message ? err.message : err)));
@@ -64,7 +64,7 @@ try {
 }
 const tdErr = await page.evaluate(() => window.__TD_ERROR__ || null);
 if (tdErr && !errors.includes(tdErr)) errors.push(tdErr);
-await page.waitForTimeout(250);
+await page.waitForTimeout(220);
 
 const info = await page.evaluate(() => {
   if (window.__TD_CONTROL__ && typeof window.__TD_CONTROL__.info === 'function') {
@@ -73,14 +73,33 @@ const info = await page.evaluate(() => {
   return { revision: null, hasGTAO: false, subsystems: 0, meshes: 0, initCam: [9, 5, 11], initTarget: [0, 0.3, 0] };
 });
 
+// اختبار تفاعلي سريع للأزرار والأوضاع (كما يفعل كلود كود في lsheet للتحقق من خلو التفاعل من الأخطاء)
+let uiChecksPassed = true;
+try {
+  await page.evaluate(() => {
+    const clickSel = (s) => { const el = document.querySelector(s); if (el) el.click(); };
+    clickSel('[data-mode="solid"]');
+    clickSel('[data-mode="xray"]');
+    clickSel('[data-mode="cutaway"]');
+    clickSel('#btnLabels');
+    clickSel('#btnLabels');
+    const subBtns = document.querySelectorAll('.td-sub-btn');
+    if (subBtns.length > 1) subBtns[1].click();
+    if (subBtns.length > 0) subBtns[0].click();
+  });
+} catch (uiErr) {
+  uiChecksPassed = false;
+  errors.push('UI interaction check failed: ' + String(uiErr));
+}
+
 const ic = Array.isArray(info.initCam) ? info.initCam : [9.2, 4.9, 11.4];
 const it = Array.isArray(info.initTarget) ? info.initTarget : [0, 0.4, 0];
 
 const shots = [
-  { name: '01_hero.png', opts: { playing: false, time: 0.75, explode: 0, cut: 0, mode: 'cutaway', cam: ic, target: it, hideHud: false } },
-  { name: '02_opposite.png', opts: { playing: false, time: 1.45, explode: 0, cut: 0, mode: 'solid', cam: [-ic[0] * 0.95, ic[1] * 0.85, ic[2] * 0.9], target: it, hideHud: true } },
+  { name: '01_hero.png', opts: { playing: false, time: 0.35, explode: 0, cut: 0, mode: 'cutaway', cam: ic, target: it, hideHud: false } },
+  { name: '02_opposite.png', opts: { playing: false, time: 1.65, explode: 0, cut: 0, mode: 'solid', cam: [-ic[0] * 0.95, ic[1] * 0.85, ic[2] * 0.9], target: it, hideHud: true } },
   { name: '03_explode.png', opts: { playing: false, time: 0.75, explode: 0.65, cut: 0, mode: 'cutaway', cam: [ic[0] * 1.15, ic[1] * 1.15, ic[2] * 1.15], target: it, hideHud: true } },
-  { name: '04_section.png', opts: { playing: false, time: 1.1, explode: 0, cut: 0.48, mode: 'solid', cam: [ic[0] * 0.75, ic[1] * 0.7, ic[2] * 0.92], target: it, hideHud: true } },
+  { name: '04_section.png', opts: { playing: false, time: 1.15, explode: 0, cut: 0.48, mode: 'solid', cam: [ic[0] * 0.78, ic[1] * 0.72, ic[2] * 0.92], target: it, hideHud: true } },
 ];
 
 for (const s of shots) {
@@ -94,7 +113,7 @@ for (const s of shots) {
 }
 
 await browser.close();
-fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify({ info, errors }, null, 2), 'utf8');
+fs.writeFileSync(path.join(outDir, 'meta.json'), JSON.stringify({ info, errors, uiChecksPassed }, null, 2), 'utf8');
 """
 
 
@@ -177,10 +196,10 @@ def validate_js_syntax_with_node(js_code: str) -> Tuple[bool, str]:
 
 
 def _stitch_contact_sheet(tile_paths: List[Tuple[str, Path]], out_path: Path) -> bytes:
-    """دمج 4 لقطات في لوحة مراجعة 2×2 (1280×720 PNG) مع تسميات واضحة لكل زاوية."""
+    """دمج 4 لقطات في لوحة مراجعة 2×2 عالية الوضوح (1440×810 PNG) مع تسميات واضحة لكل زاوية."""
     from PIL import Image, ImageDraw
 
-    tw, th = 640, 360
+    tw, th = 720, 405
     sheet = Image.new("RGB", (tw * 2, th * 2), (240, 241, 244))
     draw = ImageDraw.Draw(sheet)
     positions = [(0, 0), (tw, 0), (0, th), (tw, th)]
@@ -319,17 +338,18 @@ def refine_teardown_3d_with_vision_sync(
     call_llm_fn: Callable[[List[Dict[str, Any]]], str],
     render_fn: Callable[[Dict[str, Any], str, str], str],
     extract_js_fn: Callable[[str], str],
-    max_rounds: int = 1,
+    max_rounds: int = 3,
 ) -> Tuple[str, str, Dict[str, Any]]:
     """
-    حلقة المراجعة البصرية الذاتية (Playwright Vision Self-Review Loop):
-    تلتقط 4 لقطات فعلية من المحاكي وتعرضها على نموذج الرؤية لتدقيق النسب والاتصال والتفاصيل
-    وتحسين كود window.TEARDOWN_BUILD تلقائيًا.
+    حلقة المراجعة البصرية الذاتية متعددة الجولات (Playwright Vision Self-Review Loop — 3 جولات ذكية مع توقف مبكر):
+    تلتقط 4 لقطات فعلية عالية الدقة من المحاكي (مع اختبار تفاعلي للأزرار ولحظتين زمنيتين) وتعرضها على نموذج الرؤية
+    لتدقيق النسب والاتصال والتشريح الداخلي والمفاصل وإصلاح كود window.TEARDOWN_BUILD تدريجيًا كما في معمارية كلود كود.
     """
     review_info: Dict[str, Any] = {
         "reviewed": False,
         "rounds": 0,
         "improved": False,
+        "approved_early": False,
         "mesh_count_before": 0,
         "mesh_count_after": 0,
         "console_errors_before": [],
@@ -341,7 +361,27 @@ def refine_teardown_3d_with_vision_sync(
     if not cur_js:
         return cur_raw, cur_html, review_info
 
-    for rnd in range(1, max(1, int(max_rounds)) + 1):
+    round_focus_map = {
+        1: (
+            "تركيز الجولة 1 (الكتلة والنسب والترابط وتأطير الكاميرا):\n"
+            "- استبدل أي مكعبات أو أطباق بدائية في الكائنات الحية أو الأغطية المنحنية بمولّد `kit.G.loft(sections, { mod: kit.G.keels(...), color })` ذي ألوان الرؤوس التشريحية الحقيقية.\n"
+            "- افحص اللقطة 3 (التفكيك 65%): هل هناك أي أجزاء متكدّسة عند `(0,0,0)` بسبب إلحاقها بـ `subId` بدل مفصلها `jPivot`؟ ألحق كل قطعة بمفصلها `THREE.Group`!\n"
+            "- تأكّد من عدم وجود وجوه مقلوبة (inverted winding) ومن أن المجسّم كاملًا واضح في منتصف اللقطة 1 غير مقصوص."
+        ),
+        2: (
+            "تركيز الجولة 2 (الكينماتيكا العكسية IK والتشريح الداخلي والواقعية المجهرية):\n"
+            "- افحص تلامس الأرجل/القواعد مع الأرض (`floor_y`) باستخدام `kit.G.ik2(...)` كي لا يطفو طرف أو يغوص تحت الأرض، وافحص حركة المجسّم بين اللقطة 1 (`t=0.35`) واللقطة 2 (`t=1.65`).\n"
+            "- افحص اللقطة 4 (القطع المقطعي 48%): هل تظهر الأعضاء الداخلية الحقيقية (قلب/غدد/عضلات/أمعاء أو مكابس/تروس/نوابض) بتفصيل واضح ومتمايز لونيًا؟ أضف ما ينقصها!"
+        ),
+        3: (
+            "تركيز الجولة 3 (الصقل النهائي والتسميات وخلوّ التفاعل من العيوب):\n"
+            "- راجع مواقع دبابيس `kit.hotspot` كي تشير إلى النقاط التشريحية/الميكانيكية الصحيحة بدقة دون تكدّس، وتأكّد من توازن الإضاءة والتباين وخلوّ الكونسول من أي أخطاء.\n"
+            "- إذا كانت اللقطات الأربع ممتازة ومتقنة وخالية من أي خطأ بصري أو برمجي، أجب بكلمة `APPROVED_NO_CHANGES` فقط لإيقاف المراجعة فورًا."
+        ),
+    }
+
+    total_rounds = max(1, min(4, int(max_rounds)))
+    for rnd in range(1, total_rounds + 1):
         t0 = time.time()
         cap = capture_teardown_review_sheet(cur_html, static_dir=static_dir)
         if not cap or not cap.get("sheet_data_uri"):
@@ -356,15 +396,32 @@ def refine_teardown_3d_with_vision_sync(
             if cap.get("console_errors")
             else "لا توجد أخطاء JS/WebGL في المتصفح."
         )
+        box_info = (cap.get("info") or {}).get("box") or {}
+        box_txt = (
+            f"صندوق الإحاطة الفعلي (Box3): أبعاد {box_info.get('size')} · نصف القطر {box_info.get('radius')} · مسافة التأطير المثلى {box_info.get('fitDist')}"
+            if box_info
+            else ""
+        )
+        focus_txt = round_focus_map.get(rnd, round_focus_map[3])
+        early_stop_note = (
+            "\n- إذا وجدتَ المجسّم متقنًا بنسبة عالية جدًا وخاليًا من الأخطاء والتداخلات (مثل جودة معارض التشريح والـ CAD) يمكنك الرد بكلمة `APPROVED_NO_CHANGES` فقط."
+            if (rnd >= 2 and not cap.get("console_errors"))
+            else ""
+        )
+
         critique_prompt = (
-            f"انظر بعينيك إلى لوحة المراجعة الفعلية (4 زوايا حقيقية من المتصفح لمجسّم «{title}» بعد تشغيل Three.js r{cap.get('three_revision')} + GTAO):\n"
+            f"جولة المراجعة البصرية {rnd}/{total_rounds} — انظر بعينيك إلى لوحة المراجعة عالية الدقة (4 زوايا حقيقية من المتصفح لمجسّم «{title}» بعد تشغيل Three.js r{cap.get('three_revision')} + GTAO):\n"
             f"- عدد القطع المبنية حاليًا: {cap.get('mesh_count', 0)} قطعة، وعدد الأنظمة الفرعية: {cap.get('subsystem_count', 0)}.\n"
-            f"- {err_summary}\n\n"
+            + (f"- {box_txt}\n" if box_txt else "")
+            + f"- {err_summary}\n\n"
+            + f"### {focus_txt}\n\n"
             "### قائمة المراجعة البصرية الهندسية الصارمة (وفق معيار elvarofficial/teardown):\n"
             "1. **الاتصال والمفاصل (الأهم!):** افحص إن كانت أي قطعة عائمة أو متكدسة عند نقطة الأصل `(0,0,0)` (خطأ شائع: إلحاق قطع المفصل بـ `kit.add(subId, ...)` بدل إلحاقها بمجموعة المفصل `kit.add(jPivot, ...)`!). ألحق كل قطعة مفصلية بمفصلها `THREE.Group` وأصلح الإحداثيات والأبعاد فورًا حتى يتصل كل طرف وذيل وذراع ومكبس بمفصله بدقة تامة.\n"
-            "2. **الواقعية وكثافة التفاصيل (CAD Quality):** ارفع مستوى الواقعية والتفاصيل الدقيقة بشكل ملموس (أضف حواف مشطوفة `extrude`/`bevelBox`، حلقات براغي `boltCircle`، شرائح/أضلاع، أنابيب منحنية `tube`/`taperedTube`، نوابض `helix` أو تروس `gear` أو عروق وأعضاء داخلية منحوتة بـ `lathe` حسب طبيعة الموضوع) حتى يبدو المجسّم حقيقيًا تمامًا كصور الكتالوج الهندسي.\n"
-            "3. **التأطير والكاميرا:** تأكّد أن المجسّم يملأ 60–70% من منتصف الشاشة في اللقطة 1 دون أن يُقصّ أو يختبئ خلف اللوحات الجانبية، وأن التوزيع في اللقطة 3 (التفكيك 65%) منظم وواضح.\n"
-            "4. **سلامة الكود:** أخرج **الكود الكامل المحسّن فقط** يبدأ بـ `window.TEARDOWN_BUILD = function(THREE, kit) {` وينتهي بـ `};` بلا أي شرح نصي قبله أو بعده وبلا `fetch`/`eval`/`document.cookie`.\n\n"
+            "2. **الواقعية وكثافة التفاصيل (CAD / Anatomical Quality):** ارفع مستوى الواقعية والتفاصيل الدقيقة بشكل ملموس مستغلًا `kit.G.loft(sections, { mod: kit.G.keels(...), color })` للأجسام العضوية والدروع ذات التدرج اللوني، و`kit.G.ik2(...)` لثبات الأرجل على الأرض، و`extrude`/`bevelBox`/`boltCircle`/`tube`/`taperedTube`/`helix`/`gear`/`lathe` للآلات والأعضاء الداخلية حتى يبدو المجسّم حقيقيًا كصور الكتالوج الهندسي والتشريحي.\n"
+            "3. **التأطير والكاميرا:** تأكّد أن المجسّم يملأ 62–72% من منتصف الشاشة في اللقطة 1 دون أن يُقصّ أو يختبئ خلف اللوحات الجانبية، وأن التوزيع في اللقطة 3 (التفكيك 65%) منظم وواضح.\n"
+            "4. **سلامة الكود:** أخرج **الكود الكامل المحسّن فقط** يبدأ بـ `window.TEARDOWN_BUILD = function(THREE, kit) {` وينتهي بـ `};` بلا أي شرح نصي قبله أو بعده وبلا `fetch`/`eval`/`document.cookie`."
+            + early_stop_note
+            + "\n\n"
             + (f"ملاحظة الباحث الأصلية: {user_note}\n" if user_note else "")
             + f"مقتطف من البحث الأصلي للاستيثاق من الأسماء والأجزاء:\n{source_text[:4500]}\n\n"
             + f"الكود الحالي المطلوب تحسينه وإصلاح عيوبه البصرية:\n```javascript\n{cur_js[:28000]}\n```"
@@ -374,9 +431,9 @@ def refine_teardown_3d_with_vision_sync(
             {
                 "role": "system",
                 "content": (
-                    "أنت مهندس CAD وفنان 3D بصري صارم (معيار elvarofficial/teardown). "
+                    "أنت مهندس CAD وفنان تشريح 3D بصري صارم (معيار elvarofficial/teardown). "
                     "تفحص اللقطات الأربع المصوَّرة من المتصفح بدقة وتُعيد كتابة دالة `window.TEARDOWN_BUILD = function(THREE, kit) { ... };` "
-                    "كاملةً ومحسّنة هندسيًا وبصريًا دون أي نص خارجي."
+                    "كاملةً ومحسّنة هندسيًا وبصريًا دون أي نص خارجي (أو تجيب بـ `APPROVED_NO_CHANGES` فقط إن لم يبقَ أي عيب بصري أو برمجي)."
                 ),
             },
             {
@@ -391,6 +448,11 @@ def refine_teardown_3d_with_vision_sync(
         try:
             refined_raw = call_llm_fn(messages)
         except Exception:
+            break
+
+        if "APPROVED_NO_CHANGES" in (refined_raw or "") and not cap.get("console_errors"):
+            review_info["approved_early"] = True
+            print(f"✅ [Teardown 3D Vision Review] اعتماد مبكر في الجولة {rnd} (0 أخطاء · {cap.get('mesh_count', 0)} قطعة)", flush=True)
             break
 
         refined_js = extract_js_fn(refined_raw)
@@ -417,7 +479,7 @@ def refine_teardown_3d_with_vision_sync(
         review_info["rounds"] = rnd
         review_info["improved"] = True
         print(
-            f"🔍 [Teardown 3D Vision Review] جولة {rnd}: {review_info['mesh_count_before']} ← {review_info['mesh_count_after'] or '?'} قطعة 3D في {round(time.time() - t0, 1)}ث",
+            f"🔍 [Teardown 3D Vision Review] جولة {rnd}/{total_rounds}: {cap.get('mesh_count', 0)} ← {review_info['mesh_count_after'] or '?'} قطعة 3D في {round(time.time() - t0, 1)}ث",
             flush=True,
         )
 

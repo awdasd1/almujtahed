@@ -38379,6 +38379,66 @@ def _sima_output_looks_truncated(text: str) -> bool:
     return False
 
 
+def _gather_teardown_reference_dossier_sync(
+    subject_title: str,
+    source_text: str,
+    owner_id: str,
+    *,
+    timeout_sec: int = 6,
+) -> str:
+    """بحث مرجعي سريع (6 ثوانٍ كحد أقصى) لاستخلاص الأبعاد والنسب والحركة الحقيقية قبل نحت المجسّم 3D."""
+    try:
+        clean_title = re.sub(r"[#*`_«»\"'()\[\]]+", " ", str(subject_title or "")).strip()
+        clean_title = re.sub(r"\s+", " ", clean_title)[:100]
+        if not clean_title:
+            return ""
+        snippets: List[str] = []
+        tav_key = ""
+        try:
+            tav_key = (load_provider_keys(owner_id).get("tavily") or "").strip()
+        except Exception:
+            tav_key = ""
+        if tav_key:
+            q = f"{clean_title} anatomy kinematics mechanical proportions dimensions segments"
+            res = _tavily_search_sync(q, tav_key, max_results=4, timeout=timeout_sec, search_depth="basic")
+            for item in (res.get("results") or [])[:4]:
+                t_i = str(item.get("title") or "").strip()
+                c_i = str(item.get("content") or "").strip()[:380]
+                if c_i:
+                    snippets.append(f"- {t_i}: {c_i}")
+        else:
+            # بحث خفيف مجاني عبر واجهة ويكيبيديا العربية ثم الإنجليزية (بدون مفتاح API وبمهلة قصيرة)
+            for lang in ("ar", "en"):
+                if len(snippets) >= 3:
+                    break
+                enc = urllib.parse.quote_plus(clean_title)
+                api_u = (
+                    f"https://{lang}.wikipedia.org/w/api.php?action=query&list=search&srsearch={enc}"
+                    "&srlimit=2&utf8=1&format=json"
+                )
+                req_http = urllib.request.Request(api_u, headers={"User-Agent": "Almoghni-Teardown/1.16"})
+                try:
+                    with urllib.request.urlopen(req_http, timeout=max(2, timeout_sec // 2)) as resp:
+                        data = json.loads(resp.read().decode("utf-8", errors="replace"))
+                    for hit in ((data.get("query") or {}).get("search") or [])[:2]:
+                        ht = str(hit.get("title") or "").strip()
+                        hs = html.unescape(re.sub(r"<[^>]+>", " ", str(hit.get("snippet") or ""))).strip()
+                        if ht and hs:
+                            snippets.append(f"- [{lang.upper()}] {ht}: {hs[:320]}")
+                except Exception:
+                    continue
+        if not snippets:
+            return ""
+        print(f"📐 [Teardown 3D Reference] جُمع {len(snippets)} مرجعًا قياسيًا لـ «{clean_title[:50]}»", flush=True)
+        return (
+            "\n\n### بيانات ومقاييس مرجعية حقيقية (استند إليها في ضبط النسب وعدد الحلقات والأعضاء والزوايا قبل النحت):\n"
+            + "\n".join(snippets[:4])
+            + "\n"
+        )
+    except Exception:
+        return ""
+
+
 def _maybe_review_teardown_3d_sync(
     sima: Dict[str, Any],
     raw_out: str,
@@ -38391,7 +38451,7 @@ def _maybe_review_teardown_3d_sync(
     api_key: str,
     subtitle: str = "",
 ) -> Tuple[str, str, Dict[str, Any]]:
-    """حلقة المراجعة البصرية التلقائية عبر Playwright Chromium + Vision LLM لسمة Teardown 3D."""
+    """حلقة المراجعة البصرية التلقائية عبر Playwright Chromium + Vision LLM لسمة Teardown 3D (حتى 3 جولات مع اعتماد مبكر)."""
     try:
         import simat_engine
         import teardown_reviewer
@@ -38435,7 +38495,7 @@ def _maybe_review_teardown_3d_sync(
             call_llm_fn=_call_vision,
             render_fn=_re_render,
             extract_js_fn=simat_engine._extract_teardown_build_js,
-            max_rounds=1,
+            max_rounds=3,
         )
     except Exception as _rev_exc:
         print(f"⚠️ [Teardown 3D Review] تخطّي المراجعة البصرية مع الإبقاء على المجسّم المولّد: {_rev_exc}", flush=True)
@@ -38566,13 +38626,19 @@ def _apply_active_simat_to_existing_reply_sync(
     sys_prompt = simat_engine.build_sima_execution_system_prompt(
         primary_sima, picked_simat=picked_simat, is_preview=False
     )
+    is_td_sima = simat_engine.is_teardown_3d_sima(primary_sima)
+    td_ref_dossier = (
+        _gather_teardown_reference_dossier_sync(doc_title, prior_reply, owner_id)
+        if is_td_sima
+        else ""
+    )
     user_payload = (
         f"العنوان: {doc_title}\n"
         + (f"طلب الباحث: {user_note}\n" if user_note else "")
+        + td_ref_dossier
         + "\nالبحث / الإجابة السابقة المراد إخراجها وترتيبها بالكامل دون اختصار أو بتر وفق السمة المحددة:\n"
         + prior_reply[:80000]
     )
-    is_td_sima = simat_engine.is_teardown_3d_sima(primary_sima)
     raw_out = _call_openrouter_complete_sima_sync(
         model_id=model,
         messages=[
@@ -46862,13 +46928,19 @@ async def apply_sima_endpoint(request: Request, payload: Any = Body(...)):
                 "seconds": round(time.time() - started, 2),
             }
         sys_prompt = simat_engine.build_sima_execution_system_prompt(target, is_preview=False)
+        is_td_target = simat_engine.is_teardown_3d_sima(target)
+        td_ref_apply = (
+            _gather_teardown_reference_dossier_sync(title or target.get("name") or "", source_text, owner_id)
+            if is_td_target
+            else ""
+        )
         user_msg = (
             f"العنوان المقترح: {title or 'إخراج تفاعلي من المغني'}\n"
             + (f"ملاحظة إضافية من الباحث: {extra_note}\n" if extra_note else "")
+            + td_ref_apply
             + "\nالنص المراد إخراجه وتطبيق السمة عليه بالكامل دون اختصار أو بتر:\n"
             + source_text[:80000]
         )
-        is_td_target = simat_engine.is_teardown_3d_sima(target)
         raw_out = _call_openrouter_complete_sima_sync(
             model_id=model,
             messages=[

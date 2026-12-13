@@ -1268,156 +1268,162 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     box-shadow: var(--shadow);
   }
   .td-brand-card {
-    padding: 10px 16px; max-width: 540px;
-    display: flex; align-items: center; gap: 12px;
+    padding: 7px 12px; max-width: 410px;
+    display: flex; align-items: center; gap: 9px;
   }
   .td-badge {
     background: var(--accent); color: #fff;
-    font-size: 11px; font-weight: 800; padding: 3px 9px; border-radius: 999px;
+    font-size: 10px; font-weight: 800; padding: 2px 8px; border-radius: 999px;
     white-space: nowrap;
   }
-  .td-title { font-size: 16px; font-weight: 900; line-height: 1.25; color: var(--ink); }
-  .td-sub { font-size: 12px; color: var(--muted); margin-top: 2px; line-height: 1.3; }
+  .td-title { font-size: 13.5px; font-weight: 900; line-height: 1.2; color: var(--ink); }
+  .td-sub { font-size: 10.5px; color: var(--muted); margin-top: 1px; line-height: 1.25; }
   .td-top-actions {
-    padding: 6px; display: flex; align-items: center; gap: 6px; flex-wrap: wrap;
+    padding: 4px 5px; display: flex; align-items: center; gap: 4px; flex-wrap: wrap;
   }
   .td-btn {
     border: 1px solid var(--border); background: var(--surface-solid); color: var(--ink);
-    font-family: inherit; font-size: 12.5px; font-weight: 700;
-    padding: 7px 12px; border-radius: 10px; cursor: pointer;
-    transition: all 0.18s ease; display: inline-flex; align-items: center; gap: 5px;
+    font-family: inherit; font-size: 11px; font-weight: 700;
+    padding: 5px 9px; border-radius: 8px; cursor: pointer;
+    transition: all 0.18s ease; display: inline-flex; align-items: center; gap: 4px;
   }
   .td-btn:hover { border-color: var(--accent); color: var(--accent); }
   .td-btn.active {
     background: var(--accent); color: #fff; border-color: var(--accent);
-    box-shadow: 0 4px 12px rgba(200, 75, 49, 0.28);
+    box-shadow: 0 3px 10px rgba(200, 75, 49, 0.24);
   }
   .td-btn.tour-on {
     background: var(--teal); color: #fff; border-color: var(--teal);
   }
 
-  /* --- اللوحة اليمنى (التحكم والتفكيك والأجزاء) --- */
+  /* --- اللوحة اليمنى الرشيقة (التحكم والتفكيك والأجزاء — تترك 78% من الشاشة للمجسّم) --- */
   .td-dock-right {
-    position: fixed; top: 80px; right: 14px; bottom: 14px; width: 248px; z-index: 10;
-    display: flex; flex-direction: column; gap: 8px;
-    pointer-events: none;
+    position: fixed; top: 64px; right: 10px; bottom: 10px; width: 204px; z-index: 10;
+    display: flex; flex-direction: column; gap: 6px;
+    pointer-events: none; transition: opacity 0.2s, transform 0.2s;
   }
   .td-panel {
     pointer-events: auto;
-    background: var(--surface);
+    background: rgba(255, 255, 255, 0.80);
     backdrop-filter: blur(12px);
     border: 1px solid var(--border);
-    border-radius: 14px;
-    padding: 12px 14px;
-    box-shadow: var(--shadow);
+    border-radius: 12px;
+    padding: 9px 10px;
+    box-shadow: 0 8px 24px rgba(17, 24, 39, 0.08);
   }
   .td-panel-title {
-    font-size: 12px; font-weight: 800; color: var(--muted);
-    margin-bottom: 8px; display: flex; align-items: center; justify-content: space-between;
+    font-size: 11px; font-weight: 800; color: var(--muted);
+    margin-bottom: 6px; display: flex; align-items: center; justify-content: space-between;
   }
-  .td-slider-row { margin-bottom: 10px; }
+  .td-slider-row { margin-bottom: 7px; }
   .td-slider-row:last-child { margin-bottom: 0; }
   .td-slider-head {
     display: flex; justify-content: space-between; align-items: center;
-    font-size: 12.5px; font-weight: 700; margin-bottom: 4px;
+    font-size: 11px; font-weight: 700; margin-bottom: 2px;
   }
   .td-slider-val { color: var(--accent); font-weight: 900; font-variant-numeric: tabular-nums; }
   input[type="range"].td-range {
-    width: 100%; accent-color: var(--accent); cursor: pointer; height: 6px;
+    width: 100%; accent-color: var(--accent); cursor: pointer; height: 5px;
   }
-  .td-seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 5px; }
-  .td-cam-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px; margin-top: 8px; }
+  .td-seg-row { display: grid; grid-template-columns: repeat(3, 1fr); gap: 4px; }
+  .td-cam-row { display: grid; grid-template-columns: repeat(2, 1fr); gap: 4px; margin-top: 6px; }
   .td-seg-btn {
     border: 1px solid var(--border); background: var(--surface-solid); color: var(--ink);
-    font-family: inherit; font-size: 11.5px; font-weight: 700;
-    padding: 6px 6px; border-radius: 8px; cursor: pointer; transition: all 0.15s;
+    font-family: inherit; font-size: 10.5px; font-weight: 700;
+    padding: 4px 4px; border-radius: 7px; cursor: pointer; transition: all 0.15s;
   }
   .td-seg-btn:hover { border-color: var(--accent); }
   .td-seg-btn.active { background: var(--ink); color: #fff; border-color: var(--ink); }
 
   .td-sub-list {
-    display: flex; flex-direction: column; gap: 6px;
-    max-height: 280px; overflow-y: auto; padding-left: 2px;
+    display: flex; flex-direction: column; gap: 4px;
+    max-height: 260px; overflow-y: auto; padding-left: 2px;
   }
   .td-sub-btn {
     width: 100%; text-align: right;
-    border: 1px solid var(--border); background: var(--surface-solid);
-    border-radius: 10px; padding: 8px 10px; cursor: pointer;
+    border: 1px solid var(--border); background: rgba(255,255,255,0.92);
+    border-radius: 8px; padding: 6px 8px; cursor: pointer;
     font-family: inherit; transition: all 0.16s;
-    display: flex; align-items: center; justify-content: space-between; gap: 8px;
+    display: flex; align-items: center; justify-content: space-between; gap: 6px;
   }
   .td-sub-btn:hover { border-color: var(--accent); transform: translateX(-2px); }
   .td-sub-btn.active {
     background: var(--accent-soft); border-color: var(--accent);
     box-shadow: inset 3px 0 0 var(--accent);
   }
-  .td-sub-name { font-size: 12.5px; font-weight: 800; color: var(--ink); display: block; }
-  .td-sub-role { font-size: 11px; color: var(--muted); display: block; margin-top: 1px; }
+  .td-sub-name { font-size: 11px; font-weight: 800; color: var(--ink); display: block; }
+  .td-sub-role { font-size: 9.5px; color: var(--muted); display: block; margin-top: 1px; line-height: 1.25; }
   .td-dot {
-    width: 10px; height: 10px; border-radius: 50%; flex-shrink: 0;
+    width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0;
     border: 1.5px solid rgba(0,0,0,0.18);
   }
 
-  /* --- اللوحة اليسرى (القراءات الحية والرسم البياني + بطاقة الشرح) --- */
+  /* --- اللوحة اليسرى الرشيقة (القراءات الحية والرسم البياني + بطاقة الشرح) --- */
   .td-dock-left {
-    position: fixed; top: 86px; left: 16px; width: 268px; z-index: 10;
-    display: flex; flex-direction: column; gap: 10px;
-    pointer-events: none;
+    position: fixed; top: 64px; left: 10px; width: 198px; z-index: 10;
+    display: flex; flex-direction: column; gap: 6px;
+    pointer-events: none; transition: opacity 0.2s, transform 0.2s;
   }
+  body.td-hud-hidden .td-dock-right,
+  body.td-hud-hidden .td-dock-left,
+  body.td-hud-hidden .td-hint { opacity: 0; pointer-events: none; transform: translateY(8px); }
   .td-gauges {
-    display: grid; grid-template-columns: repeat(2, 1fr); gap: 7px;
+    display: grid; grid-template-columns: repeat(2, 1fr); gap: 5px;
   }
   .td-gauge {
-    background: rgba(243, 239, 230, 0.72);
+    background: rgba(243, 239, 230, 0.65);
     border: 1px solid var(--border);
-    border-radius: 10px; padding: 8px 9px;
+    border-radius: 8px; padding: 5px 7px;
   }
-  .td-g-lbl { font-size: 10.5px; font-weight: 700; color: var(--muted); }
+  .td-g-lbl { font-size: 9.5px; font-weight: 700; color: var(--muted); line-height: 1.2; }
   .td-g-val {
-    font-size: 18px; font-weight: 900; color: var(--ink);
-    font-variant-numeric: tabular-nums; line-height: 1.2; margin-top: 2px;
+    font-size: 14px; font-weight: 900; color: var(--ink);
+    font-variant-numeric: tabular-nums; line-height: 1.15; margin-top: 2px;
   }
-  .td-g-unit { font-size: 10.5px; font-weight: 700; color: var(--accent); margin-right: 3px; }
+  .td-g-unit { font-size: 9.5px; font-weight: 700; color: var(--accent); margin-right: 2px; }
   #telemetryChart {
-    width: 100%; height: 78px; display: block;
+    width: 100%; height: 56px; display: block;
     background: rgba(255, 255, 255, 0.65);
-    border: 1px solid var(--border); border-radius: 9px; margin-top: 8px;
+    border: 1px solid var(--border); border-radius: 8px; margin-top: 6px;
   }
   .td-info-card {
-    border-right: 4px solid var(--accent);
+    border-right: 3px solid var(--accent);
   }
-  .td-info-title { font-size: 13.5px; font-weight: 900; color: var(--accent); margin-bottom: 4px; }
-  .td-info-body { font-size: 12.5px; line-height: 1.6; color: var(--ink); }
+  .td-info-title { font-size: 11.5px; font-weight: 900; color: var(--accent); margin-bottom: 3px; }
+  .td-info-body { font-size: 10.5px; line-height: 1.5; color: var(--ink); max-height: 115px; overflow-y: auto; }
 
   /* --- تلميح تفاعلي سفلي --- */
   .td-hint {
-    position: fixed; bottom: 14px; left: 50%; transform: translateX(-50%); z-index: 9;
-    background: rgba(27, 34, 32, 0.80); color: #faf7f0;
-    font-size: 11.5px; font-weight: 700; padding: 6px 14px; border-radius: 999px;
-    pointer-events: none; white-space: nowrap;
+    position: fixed; bottom: 10px; left: 50%; transform: translateX(-50%); z-index: 9;
+    background: rgba(27, 34, 32, 0.72); color: #faf7f0;
+    font-size: 10.5px; font-weight: 700; padding: 4px 12px; border-radius: 999px;
+    pointer-events: none; white-space: nowrap; transition: opacity 0.2s;
   }
   .td-hotspot-layer {
     position: fixed; inset: 0; z-index: 6; pointer-events: none; overflow: hidden;
   }
+  .td-hotspot-svg {
+    position: fixed; inset: 0; width: 100%; height: 100%; z-index: 5; pointer-events: none;
+  }
   .td-pin {
-    position: absolute; transform: translate(-50%, -100%);
+    position: absolute; transform: translate(-50%, -50%);
     pointer-events: auto; cursor: pointer;
-    display: inline-flex; align-items: center; gap: 6px;
-    background: rgba(255, 253, 248, 0.94); color: var(--ink);
-    border: 1.5px solid var(--accent); border-radius: 999px;
-    padding: 4px 10px 4px 8px; font-size: 11.5px; font-weight: 800;
-    box-shadow: 0 6px 18px rgba(24, 30, 28, 0.16);
-    white-space: nowrap; transition: transform 0.16s, background 0.16s, color 0.16s, opacity 0.2s;
+    display: inline-flex; align-items: center; gap: 5px;
+    background: rgba(255, 255, 255, 0.90); color: var(--ink);
+    border: 1px solid rgba(27, 34, 32, 0.18); border-radius: 7px;
+    padding: 3px 8px 3px 6px; font-size: 10.5px; font-weight: 800;
+    box-shadow: 0 3px 12px rgba(24, 30, 28, 0.12);
+    white-space: nowrap; transition: background 0.15s, color 0.15s, opacity 0.2s;
   }
   .td-pin:hover, .td-pin.active {
-    background: var(--accent); color: #fff; transform: translate(-50%, -108%) scale(1.05);
+    background: var(--accent); color: #fff; border-color: var(--accent);
   }
   .td-pin-dot {
-    width: 8px; height: 8px; border-radius: 50%; background: var(--accent);
-    box-shadow: 0 0 0 3px rgba(200, 75, 49, 0.22); flex-shrink: 0;
+    width: 6px; height: 6px; border-radius: 50%; background: var(--accent);
+    flex-shrink: 0;
   }
   .td-pin:hover .td-pin-dot, .td-pin.active .td-pin-dot {
-    background: #fff; box-shadow: 0 0 0 3px rgba(255,255,255,0.35);
+    background: #fff;
   }
   .td-error-box {
     position: fixed; inset: 0; z-index: 99; display: none;
@@ -1436,6 +1442,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 </head>
 <body>
   <div id="stageWrap"><canvas id="glCanvas"></canvas></div>
+  <svg id="hotspotSvg" class="td-hotspot-svg"></svg>
   <div id="hotspotLayer" class="td-hotspot-layer"></div>
 
   <header class="td-topbar">
@@ -1448,9 +1455,11 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     </div>
     <div class="td-top-actions">
       <button type="button" class="td-btn active" id="btnPlayPause">⏸ إيقاف</button>
-      <button type="button" class="td-btn active" id="btnStudioAO" title="تفعيل/تعطيل الظلال التلامسية العميقة GTAO">✨ استوديو GTAO</button>
-      <button type="button" class="td-btn tour-on" id="btnAutoTour">🎯 جولة تلقائية</button>
-      <button type="button" class="td-btn" id="btnReset">↺ إعادة الضبط</button>
+      <button type="button" class="td-btn active" id="btnLabels" title="إظهار/إخفاء تسميات الأجزاء">🏷 التسميات</button>
+      <button type="button" class="td-btn active" id="btnStudioAO" title="تفعيل/تعطيل الظلال التلامسية العميقة GTAO">✨ GTAO</button>
+      <button type="button" class="td-btn tour-on" id="btnAutoTour">🎯 جولة</button>
+      <button type="button" class="td-btn" id="btnHudToggle" title="إخفاء/إظهار الألواح الجانبية">👁 عرض كامل</button>
+      <button type="button" class="td-btn" id="btnReset">↺ ضبط</button>
     </div>
   </header>
 
@@ -1882,6 +1891,165 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     return new THREE.LatheGeometry(pts, 32);
   }
 
+  // --- مولّد النحت العضوي والتشريحي متعدد المقاطع (Parametric Super-Ellipsoid Loft + Vertex Colors + Granular Keels) ---
+  // مستوحى من أسلوب elvarofficial/teardown (body.js): يبني أغلفة عضوية وهياكل هندسية ناعمة متصلة بلا حواف حادة أو مكعبات بدائية
+  function makeLoftGeo(sections, opts) {
+    opts = opts || {};
+    if (!Array.isArray(sections) || sections.length < 2) {
+      return new THREE.SphereGeometry(0.5, 24, 18);
+    }
+    var na = Math.max(8, Math.min(96, Math.round(opts.na || 36)));
+    var nx = Math.max(4, Math.min(120, Math.round(opts.nx || 36)));
+    var axis = opts.axis || 'x';
+    var modFn = typeof opts.mod === 'function' ? opts.mod : null;
+    var colFn = typeof opts.color === 'function' ? opts.color : null;
+    var x0 = sections[0].x;
+    var x1 = sections[sections.length - 1].x;
+    var dir = x1 >= x0 ? 1 : -1;
+    var pos = [];
+    var cols = colFn ? [] : null;
+    var idx = [];
+    var tmpCol = new THREE.Color();
+
+    function evalSection(xv) {
+      var i = 0;
+      while (i < sections.length - 2 && (xv - sections[i + 1].x) * dir > 0) i++;
+      var p = sections[i], q = sections[i + 1];
+      var denom = (q.x - p.x);
+      var u = Math.abs(denom) > 1e-6 ? Math.max(0, Math.min(1, (xv - p.x) / denom)) : 0;
+      var k = u * u * (3 - 2 * u) * 0.5 + u * 0.5;
+      function f(name, defVal) {
+        var pv = (p[name] != null) ? p[name] : defVal;
+        var qv = (q[name] != null) ? q[name] : defVal;
+        return pv + (qv - pv) * k;
+      }
+      return {
+        w: Math.max(0.0005, f('w', 0.5)),
+        t: Math.max(0.0005, f('t', f('w', 0.5))),
+        b: Math.max(0.0005, f('b', f('t', f('w', 0.5)))),
+        y: f('y', 0),
+        n: Math.max(0.5, f('n', 2))
+      };
+    }
+
+    function pushPt(along, up, side) {
+      if (axis === 'z') pos.push(side, up, along);
+      else if (axis === 'y') pos.push(side, along, up);
+      else pos.push(along, up, side);
+    }
+
+    function pushCol(u, a, xv) {
+      if (!cols) return;
+      var cv = colFn(u, a, xv);
+      if (cv && cv.isColor) tmpCol.copy(cv);
+      else tmpCol.set(cv != null ? cv : 0xffffff);
+      cols.push(tmpCol.r, tmpCol.g, tmpCol.b);
+    }
+
+    for (var i = 0; i <= nx; i++) {
+      var u = i / nx;
+      var xv = x0 + (x1 - x0) * u;
+      var s = evalSection(xv);
+      var e = 2.0 / s.n;
+      for (var j = 0; j <= na; j++) {
+        var a = ((j % na) / na) * Math.PI * 2;
+        var c = Math.cos(a), d = Math.sin(a);
+        var r = modFn ? modFn(u, a, xv) : 1.0;
+        var up = s.y + (d > 0 ? s.t : s.b) * (d < 0 ? -1 : (d > 0 ? 1 : 0)) * Math.pow(Math.abs(d), e) * r;
+        var side = s.w * (c < 0 ? -1 : (c > 0 ? 1 : 0)) * Math.pow(Math.abs(c), e) * r;
+        pushPt(xv, up, side);
+        pushCol(u, a, xv);
+      }
+    }
+
+    for (var i2 = 0; i2 < nx; i2++) {
+      for (var j2 = 0; j2 < na; j2++) {
+        var a0 = i2 * (na + 1) + j2;
+        var b0 = a0 + na + 1;
+        if (dir > 0) idx.push(a0, b0, a0 + 1, b0, b0 + 1, a0 + 1);
+        else idx.push(a0, a0 + 1, b0, b0, a0 + 1, b0 + 1);
+      }
+    }
+
+    if (opts.cap !== false) {
+      var caps = [[0, dir > 0], [nx, dir < 0]];
+      for (var ci = 0; ci < caps.length; ci++) {
+        var row = caps[ci][0], flip = caps[ci][1];
+        var capX = row ? x1 : x0;
+        var cs = evalSection(capX);
+        var cIdx = pos.length / 3;
+        pushPt(capX, cs.y, 0);
+        pushCol(row / nx, 0, capX);
+        var o = row * (na + 1);
+        for (var j3 = 0; j3 < na; j3++) {
+          if (flip) idx.push(cIdx, o + j3, o + j3 + 1);
+          else idx.push(cIdx, o + j3 + 1, o + j3);
+        }
+      }
+    }
+
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+    if (cols) g.setAttribute('color', new THREE.Float32BufferAttribute(cols, 3));
+    g.setIndex(idx);
+    g.computeVertexNormals();
+    // تنعيم خط اللحام الطولي لإزالة أي حافة تظليل مرئية
+    var nAttr = g.attributes.normal;
+    for (var si = 0; si <= nx; si++) {
+      var ia = si * (na + 1), ib = ia + na;
+      var nv = new THREE.Vector3(
+        nAttr.getX(ia) + nAttr.getX(ib),
+        nAttr.getY(ia) + nAttr.getY(ib),
+        nAttr.getZ(ia) + nAttr.getZ(ib)
+      ).normalize();
+      nAttr.setXYZ(ia, nv.x, nv.y, nv.z);
+      nAttr.setXYZ(ib, nv.x, nv.y, nv.z);
+    }
+    return g;
+  }
+
+  // مولّد حوافّ وأضلاع محبّبة (Granular Keels / Ribs) لاستخدامه داخل kit.G.loft(..., { mod })
+  function makeKeelsMod(angles, amp, beads, width) {
+    angles = Array.isArray(angles) ? angles : [0.5, 1.57, 2.64];
+    amp = typeof amp === 'number' ? amp : 0.08;
+    beads = typeof beads === 'number' ? beads : 12;
+    width = typeof width === 'number' ? width : 0.14;
+    function sstep(a, b, x) { var u = Math.min(1, Math.max(0, (x - a) / (b - a))); return u * u * (3 - 2 * u); }
+    return function(u, a) {
+      var k = 0;
+      for (var i = 0; i < angles.length; i++) {
+        var d = Math.abs(a - angles[i]);
+        d = Math.min(d, Math.PI * 2 - d);
+        k = Math.max(k, Math.exp(-Math.pow(d / width, 2)));
+      }
+      var beadWave = beads > 0 ? (0.55 + 0.45 * Math.sin(u * beads * Math.PI * 2)) : 1.0;
+      return 1.0 + amp * k * beadWave * sstep(0, 0.06, u) * sstep(0, 0.06, 1 - u);
+    };
+  }
+
+  // حلّال كينماتيكا عكسية تحليلي (2-Bone IK) لضمان ملامسة الأرجل والأذرع للأرض بدقة دون طفو أو غوص
+  function solveIK2(origin, target, l1, l2, bendUp) {
+    var ox = origin[0]||0, oy = origin[1]||0, oz = origin[2]||0;
+    var tx = target[0]||0, ty = target[1]||0, tz = target[2]||0;
+    var dx = tx - ox, dy = ty - oy, dz = tz - oz;
+    var horiz = Math.hypot(dx, dz) || 1e-6;
+    var dist = Math.min(Math.hypot(dx, dy, dz), l1 + l2 - 0.004);
+    dist = Math.max(Math.abs(l1 - l2) + 0.004, dist);
+    var baseAng = Math.atan2(dy, horiz);
+    var cosA = Math.max(-1, Math.min(1, (l1 * l1 + dist * dist - l2 * l2) / (2 * l1 * dist)));
+    var sgn = (bendUp === false) ? -1 : 1;
+    var a1 = baseAng + sgn * Math.acos(cosA);
+    var jHoriz = l1 * Math.cos(a1);
+    var jY = oy + l1 * Math.sin(a1);
+    var ux = dx / horiz, uz = dz / horiz;
+    return {
+      origin: [ox, oy, oz],
+      joint: [ox + ux * jHoriz, jY, oz + uz * jHoriz],
+      end: [tx, ty, tz],
+      angle1: a1
+    };
+  }
+
   function buildGeometry(p) {
     var sz = Array.isArray(p.size) ? p.size : [1, 1, 1];
     switch (p.type) {
@@ -1961,6 +2129,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   var hotspotPins = [];
   var texLoader = new THREE.TextureLoader();
   var hotspotLayerEl = document.getElementById('hotspotLayer');
+  var hotspotSvgEl = document.getElementById('hotspotSvg');
+  var showLabels = true;
   var accentHex = spec.accent_color || '#c84b31';
   var customUpdateFn = null;
   var customCameraCfg = null;
@@ -2027,6 +2197,9 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       bevelBox: makeBevelBoxGeo,
       taperedTube: makeTaperedTubeGeo,
       dome: makeDomeGeo,
+      loft: makeLoftGeo,
+      keels: makeKeelsMod,
+      ik2: solveIK2,
       lathe: function(pts2d, segs) {
         var v2 = pts2d.map(function(p){
           return p instanceof THREE.Vector2 ? p : new THREE.Vector2(p[0]||0, p[1]||0);
@@ -2115,6 +2288,13 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       var useMat = baseMat.clone ? baseMat.clone() : baseMat;
       var baseUd = (baseMat.userData || {});
       var isGlass = (typeof opts.glass === 'boolean') ? opts.glass : !!baseUd.isGlass;
+      // تفعيل ألوان الرؤوس تلقائيًا عند استخدام kit.G.loft(..., { color }) لإبراز التدرجات التشريحية الحقيقية
+      if (geo && geo.attributes && geo.attributes.color) {
+        useMat.vertexColors = true;
+        if (opts.vertexTint !== true && useMat.color) {
+          useMat.color.setHex(0xffffff);
+        }
+      }
       useMat.clippingPlanes = opts.noClip ? [] : [clipPlane];
       useMat.clipShadows = !opts.noClip;
       if (isGlass) {
@@ -2178,9 +2358,12 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       var ownerSub = findOwnerSubGroup(parentObj);
       var sid = subId || (ownerSub ? ownerSub.name : (subsystems[0] ? subsystems[0].id : 'all'));
       var hCol = new THREE.Color(color || accentHex);
-      var hMat = makePhysicalMat({ color: hCol, emissive: hCol, emissiveIntensity: 0.75, roughness: 0.22, noClip: true });
-      var anchor = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), hMat);
+      var hMat = makePhysicalMat({ color: hCol, emissive: hCol, emissiveIntensity: 0.45, roughness: 0.25, noClip: true });
+      // نقطة ارتكاز دقيقة (2mm studio dot) لا تشوّه المجسّم، تتصل ببطاقة التسمية عبر خط إشارة SVG
+      var anchor = new THREE.Mesh(new THREE.SphereGeometry(0.028, 10, 8), hMat);
       anchor.position.set(pos[0]||0, pos[1]||0, pos[2]||0);
+      anchor.castShadow = false;
+      anchor.receiveShadow = false;
       parentObj.add(anchor);
       allMeshes.push(anchor);
       if (ownerSub && ownerSub.userData) ownerSub.userData.meshes.push(anchor);
@@ -2197,7 +2380,16 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
           selectSubsystem(sid, false);
         });
         hotspotLayerEl.appendChild(pinEl);
-        hotspotPins.push({ mesh: anchor, el: pinEl, subsystem: sid });
+        var lineEl = null;
+        if (hotspotSvgEl) {
+          lineEl = document.createElementNS('http://www.w3.org/2000/svg', 'line');
+          lineEl.setAttribute('stroke', color || accentHex);
+          lineEl.setAttribute('stroke-width', '1.35');
+          lineEl.setAttribute('stroke-opacity', '0.72');
+          lineEl.setAttribute('stroke-dasharray', '2.5 2');
+          hotspotSvgEl.appendChild(lineEl);
+        }
+        hotspotPins.push({ mesh: anchor, el: pinEl, lineEl: lineEl, subsystem: sid, color: color || accentHex });
       }
       return anchor;
     },
@@ -2402,10 +2594,11 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     }
   });
 
-  // --- معايرة الاستوديو التلقائية لمقياس المجسّم (Scale-Invariant Stage: mm / cm / m) ---
+  // --- معايرة الاستوديو التلقائية لمقياس المجسّم وتأطير الكاميرا (Scale-Invariant Stage + Telephoto Auto-Framing) ---
   var stageScale = 1.0;
   var clipZMin = -4.2, clipZMax = 4.2, clipUnclipped = 14.0;
   var minZoom = 3.2, maxZoom = 24.0, wheelStep = 0.008;
+  var measuredBoxInfo = { radius: 4.5, center: [0, 0.3, 0], size: [6, 4, 6], fitDist: 15.0 };
   try {
     machineRoot.updateMatrixWorld(true);
     var mBox = new THREE.Box3().setFromObject(machineRoot);
@@ -2414,12 +2607,20 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       var mCenter = new THREE.Vector3();
       mBox.getSize(mSize);
       mBox.getCenter(mCenter);
-      var mRadius = Math.max(2.5, mSize.length() * 0.5);
+      var mRadius = Math.max(1.2, mSize.length() * 0.5);
+      var fovRad = (camera.fov * Math.PI) / 180;
+      var fitDist = (mRadius / Math.sin(fovRad * 0.5)) * 1.15;
+      measuredBoxInfo = {
+        radius: Number(mRadius.toFixed(2)),
+        center: [Number(mCenter.x.toFixed(2)), Number(mCenter.y.toFixed(2)), Number(mCenter.z.toFixed(2))],
+        size: [Number(mSize.x.toFixed(2)), Number(mSize.y.toFixed(2)), Number(mSize.z.toFixed(2))],
+        fitDist: Number(fitDist.toFixed(2))
+      };
       stageScale = Math.max(0.6, mRadius / 4.5);
       camera.near = Math.max(0.05, mRadius * 0.008);
       camera.far = Math.max(160, mRadius * 30);
       camera.updateProjectionMatrix();
-      minZoom = Math.max(2.0, mRadius * 0.42);
+      minZoom = Math.max(1.6, mRadius * 0.42);
       maxZoom = Math.max(24.0, mRadius * 6.5);
       wheelStep = Math.max(0.008, mRadius * 0.0018);
 
@@ -2450,15 +2651,32 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
           gtaoPass.updateGtaoMaterial({ radius: 0.32 * Math.min(12, stageScale) });
         }
         hotspotPins.forEach(function(hp){
-          if (hp && hp.mesh) hp.mesh.scale.setScalar(Math.min(8, stageScale * 0.85));
+          if (hp && hp.mesh) hp.mesh.scale.setScalar(Math.min(2.2, Math.max(0.8, stageScale * 0.45)));
         });
       }
     }
   } catch (scaleErr) {}
 
-  // --- الكاميرا المدارية السلسة (Zero-Dependency Orbit & Preset Glide) ---
-  var initCam = (customCameraCfg && Array.isArray(customCameraCfg.init)) ? customCameraCfg.init : (Array.isArray(spec.camera_init) ? spec.camera_init : [9.5, 5.2, 11.2]);
-  var initTarget = (customCameraCfg && Array.isArray(customCameraCfg.target)) ? customCameraCfg.target : (Array.isArray(spec.target_init) ? spec.target_init : [0, 0.3, 0]);
+  // --- الكاميرا المدارية السلسة (Zero-Dependency Orbit & Preset Glide + حماية التأطير التليفوتوغرافي) ---
+  var initCam = (customCameraCfg && Array.isArray(customCameraCfg.init)) ? customCameraCfg.init.slice() : (Array.isArray(spec.camera_init) ? spec.camera_init.slice() : [9.5, 5.2, 11.2]);
+  var initTarget = (customCameraCfg && Array.isArray(customCameraCfg.target)) ? customCameraCfg.target.slice() : (Array.isArray(spec.target_init) ? spec.target_init.slice() : [0, 0.3, 0]);
+  try {
+    var curTargetV = new THREE.Vector3(initTarget[0]||0, initTarget[1]||0, initTarget[2]||0);
+    var curCamV = new THREE.Vector3(initCam[0]||9.5, initCam[1]||5.2, initCam[2]||11.2);
+    var boxCenterV = new THREE.Vector3(measuredBoxInfo.center[0], measuredBoxInfo.center[1], measuredBoxInfo.center[2]);
+    if (curTargetV.distanceTo(boxCenterV) > measuredBoxInfo.radius * 1.15) {
+      initTarget = [boxCenterV.x, boxCenterV.y, boxCenterV.z];
+      curTargetV.copy(boxCenterV);
+    }
+    var curDist = curCamV.distanceTo(curTargetV);
+    if (curDist < measuredBoxInfo.fitDist * 0.72) {
+      var dirV = curCamV.clone().sub(curTargetV);
+      if (dirV.lengthSq() < 1e-4) dirV.set(0.65, 0.38, 0.75);
+      dirV.normalize().multiplyScalar(measuredBoxInfo.fitDist);
+      var adjCam = curTargetV.clone().add(dirV);
+      initCam = [adjCam.x, adjCam.y, adjCam.z];
+    }
+  } catch (camFitErr) {}
   var camState = {
     target: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
     goalTarget: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
@@ -2704,6 +2922,23 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       setCamGoalFromXYZ(c[0], c[1], c[2], initTarget[0], initTarget[1], initTarget[2]);
     });
   });
+  var btnLabels = document.getElementById('btnLabels');
+  if (btnLabels) {
+    btnLabels.addEventListener('click', function(){
+      showLabels = !showLabels;
+      btnLabels.classList.toggle('active', showLabels);
+      if (hotspotLayerEl) hotspotLayerEl.style.display = showLabels ? '' : 'none';
+      if (hotspotSvgEl) hotspotSvgEl.style.display = showLabels ? '' : 'none';
+    });
+  }
+  var btnHudToggle = document.getElementById('btnHudToggle');
+  if (btnHudToggle) {
+    btnHudToggle.addEventListener('click', function(){
+      var hidden = document.body.classList.toggle('td-hud-hidden');
+      btnHudToggle.classList.toggle('active', hidden);
+      btnHudToggle.textContent = hidden ? '👁 إظهار الألواح' : '👁 عرض كامل';
+    });
+  }
 
   // الرسم البياني اللحظي (Canvas)
   var chartCanvas = document.getElementById('telemetryChart');
@@ -2888,22 +3123,49 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
-    // إسقاط الدبابيس التشريحية ثلاثية الأبعاد على الشاشة بدقة فورية
+    // إسقاط الدبابيس التشريحية ثلاثية الأبعاد مع خطوط إشارة SVG وتفادي التداخل التلقائي (Leader-Line Callouts)
     if (hotspotPins.length) {
       var vpW = window.innerWidth, vpH = window.innerHeight;
       var tmpV = new THREE.Vector3();
+      var placed = [];
       for (var hi = 0; hi < hotspotPins.length; hi++) {
         var hp = hotspotPins[hi];
         hp.mesh.getWorldPosition(tmpV);
         tmpV.project(camera);
-        var visible = (tmpV.z > -1 && tmpV.z < 1);
-        var sx = (tmpV.x * 0.5 + 0.5) * vpW;
-        var sy = (-tmpV.y * 0.5 + 0.5) * vpH - 12;
-        hp.el.style.display = visible ? 'inline-flex' : 'none';
-        hp.el.style.left = sx.toFixed(1) + 'px';
-        hp.el.style.top = sy.toFixed(1) + 'px';
+        var visible = showLabels && (tmpV.z > -1 && tmpV.z < 1);
+        var ax = (tmpV.x * 0.5 + 0.5) * vpW;
+        var ay = (-tmpV.y * 0.5 + 0.5) * vpH;
+        if (!visible || ax < 18 || ax > vpW - 18 || ay < 18 || ay > vpH - 18) {
+          hp.el.style.display = 'none';
+          if (hp.lineEl) hp.lineEl.style.display = 'none';
+          continue;
+        }
+        // دفع بطاقة التسمية خارج المركز قليلًا بمسار نظيف وتفادي تداخل البطاقات المتجاورة
+        var lx = ax + (ax >= vpW * 0.5 ? 28 : -28);
+        var ly = ay - 26;
+        lx = Math.max(225, Math.min(vpW - 225, lx));
+        ly = Math.max(72, Math.min(vpH - 42, ly));
+        for (var pi = 0; pi < placed.length; pi++) {
+          if (Math.abs(lx - placed[pi].x) < 118 && Math.abs(ly - placed[pi].y) < 26) {
+            ly = (ly <= placed[pi].y) ? (placed[pi].y - 28) : (placed[pi].y + 28);
+            ly = Math.max(72, Math.min(vpH - 42, ly));
+          }
+        }
+        placed.push({ x: lx, y: ly });
+        hp.el.style.display = 'inline-flex';
+        hp.el.style.left = lx.toFixed(1) + 'px';
+        hp.el.style.top = ly.toFixed(1) + 'px';
         hp.el.classList.toggle('active', selectedSub === hp.subsystem);
-        hp.el.style.opacity = (selectedSub === 'all' || selectedSub === hp.subsystem) ? '1' : '0.45';
+        var opVal = (selectedSub === 'all' || selectedSub === hp.subsystem) ? '1' : '0.35';
+        hp.el.style.opacity = opVal;
+        if (hp.lineEl) {
+          hp.lineEl.style.display = '';
+          hp.lineEl.setAttribute('x1', ax.toFixed(1));
+          hp.lineEl.setAttribute('y1', ay.toFixed(1));
+          hp.lineEl.setAttribute('x2', lx.toFixed(1));
+          hp.lineEl.setAttribute('y2', ly.toFixed(1));
+          hp.lineEl.setAttribute('stroke-opacity', opVal === '1' ? '0.72' : '0.22');
+        }
       }
     }
 
@@ -2998,9 +3260,9 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
         camState.phi = camState.goalPhi;
       }
       if (opts.hideHud) {
-        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer').forEach(function(el){ el.style.display = 'none'; });
+        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer,#hotspotSvg').forEach(function(el){ el.style.display = 'none'; });
       } else {
-        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer').forEach(function(el){ el.style.display = ''; });
+        document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer,#hotspotSvg').forEach(function(el){ el.style.display = ''; });
       }
       // تحديث فوري للمشهد ورسم إطار واحد نظيف
       clipPlane.constant = (cutCur < 0.005) ? clipUnclipped : (clipZMax - cutCur * (clipZMax - clipZMin));
@@ -3028,7 +3290,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
         subsystems: subsystems.length,
         meshes: allMeshes.length,
         initCam: initCam,
-        initTarget: initTarget
+        initTarget: initTarget,
+        box: measuredBoxInfo
       };
     }
   };
@@ -3234,7 +3497,10 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
    - **خامات الاستوديو PBR (`kit.M`)** (كلها تعكس إضاءة PMREM Softboxes وتستجيب تلقائيًا للقطع المقطعي والشفافية):
      `kit.M.blackGloss`, `kit.M.blackMatte`, `kit.M.steel`, `kit.M.alu`, `kit.M.bronze`, `kit.M.gold`, `kit.M.copper`, `kit.M.ceramic`, `kit.M.glass`, `kit.M.amberGlass`, `kit.M.chitinDark`, `kit.M.chitinGold`, `kit.M.wingGlass`, `kit.M.tissue`, `kit.M.accent`, أو `kit.M.custom({color, roughness, metalness, clearcoat, transparent, opacity, emissive, emissiveIntensity, glass})`.
    - **مولّدات النحت والـ CAD الدقيقة (`kit.G`)**:
-     - `kit.G.lathe(pts2d, segs)` — **للأجسام الدورانية والعضوية المنحوتة بدقة** (رأس وصدر وحلقات بطن النحلة، حوصلة العسل، مكابس بأخاديد حلقات الضغط، حجرات القلب، فوهات المحرك النفاث، العدسات).
+     - `kit.G.loft(sections, { na, nx, mod, color, axis })` — **الأقوى لنحت الأجسام العضوية والتشريحية الواقعية بدقة المتاحف!** يأخذ مصفوفة مقاطع عرضية فائقة البيضاوية `[{ x, w, t, b, y, n }, ...]` (نصف العرض `w`، ارتفاع علوي `t`، عمق سفلي `b`، ارتفاع المركز `y`، استدارة/تربيع `n=2` بيضاوي و`n=4` مربع مشطوف)، مع دالة `mod(u, a, x)` للحوافّ والأضلاع البارزة (مثل `kit.G.keels(angles, amp, beads, width)`) ودالة `color(u, a, x)` لتلوين الرؤوس (`Vertex Colors`) بتدرّجات لونية حقيقية (يُفعّل `vertexColors` تلقائيًا داخل `kit.add`!). استخدمه لنحت دروع العقرب والحشرات، حلقات البطن والذيل، حجرة السم، الأعضاء الداخلية، وهياكل الطائرات والسفن!
+     - `kit.G.keels(angles, amp, beads, width)` — مولّد نتوءات وأضلاع محبّبة يُمرَّر كـ `mod` إلى `kit.G.loft` لإضافة الواقعية الميكروسكوبية للأصداف والدروع والهياكل!
+     - `kit.G.ik2(origin, target, l1, l2, bendUp)` — **حلّال كينماتيكا عكسية تحليلي (2-Bone IK)** يُعيد `{ origin, joint, end, angle1 }` لضمان استقرار أقدام الأرجل المفصلية على سطح الأرض `floor_y` بدقة هندسية تامة دون طفو أو اختراق!
+     - `kit.G.lathe(pts2d, segs)` — **للأجسام الدورانية والعضوية المنحوتة بدقة** (حوصلة العسل، مكابس بأخاديد حلقات الضغط، حجرات القلب، فوهات المحرك النفاث، العدسات).
      - `kit.G.extrude(shape, depth, bevel)` — **للهياكل المشطوفة الحواف** (جدران كتلة المحرك V، أثقال موازنة العمود المرفقي، أجنحة حشرية ثلاثية الأبعاد معرّقة، أذرع التوصيل، الإطارات).
      - `kit.G.gear(teeth, rOut, rRoot, width, helix, holeR)` — **تروس حلزونية مسنّنة ومشطوفة حقيقية**!
      - `kit.G.helix(r, wireR, turns, height, segs)` — **نوابض لولبية ثلاثية الأبعاد حقيقية** (نوابض الصمامات، القصبات الهوائية الحلزونية، الملفات).
