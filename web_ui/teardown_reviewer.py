@@ -58,10 +58,12 @@ page.on('console', (msg) => {
 
 await page.goto(url, { waitUntil: 'domcontentloaded', timeout: 20000 });
 try {
-  await page.waitForFunction(() => window.__TD_READY__ === true, null, { timeout: 12000 });
+  await page.waitForFunction(() => window.__TD_READY__ === true || !!window.__TD_ERROR__, null, { timeout: 12000 });
 } catch (e) {
   errors.push('Timed out waiting for __TD_READY__');
 }
+const tdErr = await page.evaluate(() => window.__TD_ERROR__ || null);
+if (tdErr && !errors.includes(tdErr)) errors.push(tdErr);
 await page.waitForTimeout(250);
 
 const info = await page.evaluate(() => {
@@ -359,7 +361,7 @@ def refine_teardown_3d_with_vision_sync(
             f"- عدد القطع المبنية حاليًا: {cap.get('mesh_count', 0)} قطعة، وعدد الأنظمة الفرعية: {cap.get('subsystem_count', 0)}.\n"
             f"- {err_summary}\n\n"
             "### قائمة المراجعة البصرية الهندسية الصارمة (وفق معيار elvarofficial/teardown):\n"
-            "1. **الاتصال والتداخل:** هل هناك أي قطعة عائمة في الهواء، أو ذراع/أنبوب/مكبس/عضو يخترق جدارًا أو لا يتصل بمفصله بدقة؟ أصلح الإحداثيات والأبعاد فورًا.\n"
+            "1. **الاتصال والمفاصل (الأهم!):** افحص إن كانت أي قطعة عائمة أو متكدسة عند نقطة الأصل `(0,0,0)` (خطأ شائع: إلحاق قطع المفصل بـ `kit.add(subId, ...)` بدل إلحاقها بمجموعة المفصل `kit.add(jPivot, ...)`!). ألحق كل قطعة مفصلية بمفصلها `THREE.Group` وأصلح الإحداثيات والأبعاد فورًا حتى يتصل كل طرف وذيل وذراع ومكبس بمفصله بدقة تامة.\n"
             "2. **الواقعية وكثافة التفاصيل (CAD Quality):** ارفع مستوى الواقعية والتفاصيل الدقيقة بشكل ملموس (أضف حواف مشطوفة `extrude`/`bevelBox`، حلقات براغي `boltCircle`، شرائح/أضلاع، أنابيب منحنية `tube`/`taperedTube`، نوابض `helix` أو تروس `gear` أو عروق وأعضاء داخلية منحوتة بـ `lathe` حسب طبيعة الموضوع) حتى يبدو المجسّم حقيقيًا تمامًا كصور الكتالوج الهندسي.\n"
             "3. **التأطير والكاميرا:** تأكّد أن المجسّم يملأ 60–70% من منتصف الشاشة في اللقطة 1 دون أن يُقصّ أو يختبئ خلف اللوحات الجانبية، وأن التوزيع في اللقطة 3 (التفكيك 65%) منظم وواضح.\n"
             "4. **سلامة الكود:** أخرج **الكود الكامل المحسّن فقط** يبدأ بـ `window.TEARDOWN_BUILD = function(THREE, kit) {` وينتهي بـ `};` بلا أي شرح نصي قبله أو بعده وبلا `fetch`/`eval`/`document.cookie`.\n\n"

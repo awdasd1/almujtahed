@@ -1498,6 +1498,26 @@ tags: [عروض, شعر, HTML]
         self.assertIn("العقرب الميكانيكي 3D", out_h)
         self.assertNotIn("Cross-Plane V8", out_h)
 
+        # اختبار قصّ أي نص أو كلمة javascript زائدة بعد نهاية دالة TEARDOWN_BUILD + دعم THREE.Group في kit.add ومعايرة المقياس
+        trailing_junk_code = (
+            "window.TEARDOWN_BUILD = function(THREE, kit) {\n"
+            "  var g = kit.sub('armor', { name_ar: 'الدرع' });\n"
+            "  var grp = new THREE.Group();\n"
+            "  kit.add(g, grp);\n"
+            "  return { meta: { title: 'عقرب نظيف' }, gauges: [], update: function(){ return {}; } };\n"
+            "};\n"
+            "javascript\n"
+            "// انتهى الكود بالكامل\n"
+        )
+        cleaned_js = simat_engine._extract_teardown_build_js(trailing_junk_code)
+        self.assertTrue(cleaned_js.endswith("};"))
+        self.assertNotIn("\njavascript", cleaned_js)
+        self.assertNotIn("انتهى الكود", cleaned_js)
+        cleaned_html = simat_engine.render_sima_html(td_sima, trailing_junk_code, title="عقرب نظيف")
+        self.assertIn("if (geo.isObject3D)", cleaned_html)
+        self.assertIn("window.__TD_ERROR__", cleaned_html)
+        self.assertIn("clipUnclipped", cleaned_html)
+
 
 if __name__ == "__main__":
     unittest.main()

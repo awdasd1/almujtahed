@@ -1531,6 +1531,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 <script>
 (function(){
   function showErr(msg){
+    window.__TD_ERROR__ = msg;
+    if (window.console && console.error) console.error('[Teardown 3D]', msg);
     var b = document.getElementById('errBox');
     var m = document.getElementById('errMsg');
     if (m) m.textContent = msg;
@@ -2026,7 +2028,9 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       taperedTube: makeTaperedTubeGeo,
       dome: makeDomeGeo,
       lathe: function(pts2d, segs) {
-        var v2 = pts2d.map(function(p){ return new THREE.Vector2(p[0], p[1]); });
+        var v2 = pts2d.map(function(p){
+          return p instanceof THREE.Vector2 ? p : new THREE.Vector2(p[0]||0, p[1]||0);
+        });
         return new THREE.LatheGeometry(v2, segs || 36);
       },
       extrude: function(shape, depth, bevel) {
@@ -2068,11 +2072,46 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       return registerSub(cfg);
     },
     add: function(parent, geo, mat, opts) {
-      opts = opts || {};
       var parentObj = typeof parent === 'string' ? subMap[parent] : parent;
       if (!parentObj) parentObj = machineRoot;
+      if (!geo) return null;
+      // دعم تمرير THREE.Group أو THREE.Mesh أو أي THREE.Object3D مباشرةً عبر kit.add(parent, obj, opts)
+      if (geo.isObject3D) {
+        var objOpts = (mat && typeof mat === 'object' && !mat.isMaterial) ? mat : (opts || {});
+        var objOwnerSub = objOpts.ownerSub || findOwnerSubGroup(parentObj);
+        if (objOpts.pos) geo.position.set(objOpts.pos[0]||0, objOpts.pos[1]||0, objOpts.pos[2]||0);
+        if (objOpts.rot) geo.rotation.set(objOpts.rot[0]||0, objOpts.rot[1]||0, objOpts.rot[2]||0);
+        if (objOpts.scale) {
+          if (typeof objOpts.scale === 'number') geo.scale.set(objOpts.scale, objOpts.scale, objOpts.scale);
+          else geo.scale.set(objOpts.scale[0]||1, objOpts.scale[1]||1, objOpts.scale[2]||1);
+        }
+        parentObj.add(geo);
+        geo.traverse(function(ch){
+          if (ch && ch.isMesh) {
+            if (allMeshes.indexOf(ch) === -1) allMeshes.push(ch);
+            if (objOwnerSub && objOwnerSub.userData && objOwnerSub.userData.meshes && objOwnerSub.userData.meshes.indexOf(ch) === -1) {
+              objOwnerSub.userData.meshes.push(ch);
+            }
+            if (ch.material && !Array.isArray(ch.material)) {
+              if (!ch.material.clippingPlanes || !ch.material.clippingPlanes.length) {
+                if (!objOpts.noClip) {
+                  ch.material.clippingPlanes = [clipPlane];
+                  ch.material.clipShadows = true;
+                }
+              }
+            }
+          }
+        });
+        return geo;
+      }
+      opts = opts || {};
       var ownerSub = opts.ownerSub || findOwnerSubGroup(parentObj);
       var baseMat = mat || kitM.alu;
+      if (typeof baseMat === 'string' || typeof baseMat === 'number') {
+        baseMat = makePhysicalMat({ color: baseMat });
+      } else if (baseMat && !baseMat.isMaterial && typeof baseMat === 'object') {
+        baseMat = makePhysicalMat(baseMat);
+      }
       var useMat = baseMat.clone ? baseMat.clone() : baseMat;
       var baseUd = (baseMat.userData || {});
       var isGlass = (typeof opts.glass === 'boolean') ? opts.glass : !!baseUd.isGlass;
@@ -2109,7 +2148,9 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       var parentObj = typeof parent === 'string' ? subMap[parent] : parent;
       if (!parentObj) parentObj = machineRoot;
       var ownerSub = findOwnerSubGroup(parentObj);
-      var vecs = pts3d.map(function(v){ return new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0); });
+      var vecs = pts3d.map(function(v){
+        return v instanceof THREE.Vector3 ? v : new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0);
+      });
       var fCurve = new THREE.CatmullRomCurve3(vecs);
       var grp = new THREE.Group();
       var pCount = Math.max(3, Math.min(36, Math.round(opts.count || 12)));
@@ -2361,6 +2402,60 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     }
   });
 
+  // --- معايرة الاستوديو التلقائية لمقياس المجسّم (Scale-Invariant Stage: mm / cm / m) ---
+  var stageScale = 1.0;
+  var clipZMin = -4.2, clipZMax = 4.2, clipUnclipped = 14.0;
+  var minZoom = 3.2, maxZoom = 24.0, wheelStep = 0.008;
+  try {
+    machineRoot.updateMatrixWorld(true);
+    var mBox = new THREE.Box3().setFromObject(machineRoot);
+    if (!mBox.isEmpty() && isFinite(mBox.min.x) && isFinite(mBox.max.x)) {
+      var mSize = new THREE.Vector3();
+      var mCenter = new THREE.Vector3();
+      mBox.getSize(mSize);
+      mBox.getCenter(mCenter);
+      var mRadius = Math.max(2.5, mSize.length() * 0.5);
+      stageScale = Math.max(0.6, mRadius / 4.5);
+      camera.near = Math.max(0.05, mRadius * 0.008);
+      camera.far = Math.max(160, mRadius * 30);
+      camera.updateProjectionMatrix();
+      minZoom = Math.max(2.0, mRadius * 0.42);
+      maxZoom = Math.max(24.0, mRadius * 6.5);
+      wheelStep = Math.max(0.008, mRadius * 0.0018);
+
+      clipZMin = mBox.min.z - Math.max(0.4, mSize.z * 0.10);
+      clipZMax = mBox.max.z + Math.max(0.4, mSize.z * 0.10);
+      clipUnclipped = Math.max(14.0, Math.abs(mBox.max.z) + mRadius * 4.5);
+      clipPlane.constant = clipUnclipped;
+
+      if (stageScale > 1.35) {
+        var dShadow = Math.max(8.5, mRadius * 2.1);
+        keyLight.position.set(mCenter.x - mRadius * 1.45, mCenter.y + mRadius * 3.1, mCenter.z + mRadius * 1.85);
+        keyLight.target.position.copy(mCenter);
+        scene.add(keyLight.target);
+        keyLight.shadow.camera.left = -dShadow;
+        keyLight.shadow.camera.right = dShadow;
+        keyLight.shadow.camera.top = dShadow;
+        keyLight.shadow.camera.bottom = -dShadow;
+        keyLight.shadow.camera.near = Math.max(0.5, mRadius * 0.15);
+        keyLight.shadow.camera.far = mRadius * 10.5;
+        keyLight.shadow.camera.updateProjectionMatrix();
+
+        shadowFloor.scale.set(stageScale, stageScale, 1);
+        shadowFloor.position.set(mCenter.x, floorY, mCenter.z);
+        grid.scale.set(stageScale, 1, stageScale);
+        grid.position.set(mCenter.x, floorY - 0.006 * stageScale, mCenter.z);
+
+        if (gtaoPass && typeof gtaoPass.updateGtaoMaterial === 'function') {
+          gtaoPass.updateGtaoMaterial({ radius: 0.32 * Math.min(12, stageScale) });
+        }
+        hotspotPins.forEach(function(hp){
+          if (hp && hp.mesh) hp.mesh.scale.setScalar(Math.min(8, stageScale * 0.85));
+        });
+      }
+    }
+  } catch (scaleErr) {}
+
   // --- الكاميرا المدارية السلسة (Zero-Dependency Orbit & Preset Glide) ---
   var initCam = (customCameraCfg && Array.isArray(customCameraCfg.init)) ? customCameraCfg.init : (Array.isArray(spec.camera_init) ? spec.camera_init : [9.5, 5.2, 11.2]);
   var initTarget = (customCameraCfg && Array.isArray(customCameraCfg.target)) ? customCameraCfg.target : (Array.isArray(spec.target_init) ? spec.target_init : [0, 0.3, 0]);
@@ -2375,7 +2470,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     tx = tx || 0; ty = ty || 0; tz = tz || 0;
     camState.goalTarget.set(tx, ty, tz);
     var dx = cx - tx, dy = cy - ty, dz = cz - tz;
-    var r = Math.max(2.5, Math.sqrt(dx*dx + dy*dy + dz*dz));
+    var r = Math.max(minZoom * 0.6, Math.sqrt(dx*dx + dy*dy + dz*dz));
     camState.goalRadius = r;
     camState.goalTheta = Math.atan2(dx, dz);
     camState.goalPhi = Math.max(0.18, Math.min(Math.PI * 0.48, Math.acos(Math.max(-1, Math.min(1, dy / r)))));
@@ -2413,7 +2508,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   stageWrap.addEventListener('wheel', function(e){
     e.preventDefault();
     stopAutoTour();
-    camState.goalRadius = Math.max(3.2, Math.min(24, camState.goalRadius + e.deltaY * 0.008));
+    camState.goalRadius = Math.max(minZoom, Math.min(maxZoom, camState.goalRadius + e.deltaY * wheelStep));
   }, { passive: false });
 
   // --- الحالة التفاعلية ---
@@ -2690,7 +2785,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     // تقارب سلس للتفكيك ومستوى القطع المقطعي والكاميرا
     explodeCur += (explodeTarget - explodeCur) * Math.min(1, dt * 7);
     cutCur += (cutTarget - cutCur) * Math.min(1, dt * 8);
-    clipPlane.constant = (cutCur < 0.005) ? 14.0 : (4.2 - cutCur * 8.4);
+    clipPlane.constant = (cutCur < 0.005) ? clipUnclipped : (clipZMax - cutCur * (clipZMax - clipZMin));
     subsystems.forEach(function(s){
       var grp = subMap[s.id];
       var ev = grp.userData.explodeVec;
@@ -2908,7 +3003,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
         document.querySelectorAll('.td-topbar,.td-dock-right,.td-dock-left,.td-hint,#hotspotLayer').forEach(function(el){ el.style.display = ''; });
       }
       // تحديث فوري للمشهد ورسم إطار واحد نظيف
-      clipPlane.constant = (cutCur < 0.005) ? 14.0 : (4.2 - cutCur * 8.4);
+      clipPlane.constant = (cutCur < 0.005) ? clipUnclipped : (clipZMax - cutCur * (clipZMax - clipZMin));
       subsystems.forEach(function(s){
         var grp = subMap[s.id];
         var ev = grp.userData.explodeVec;
@@ -3159,8 +3254,9 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
 4. **التفصيل المعماري للآلات الميكانيكية (محرك، توربين، ساعة، مضخة، ذراع آلي):**
    - استخدم جدرانًا مشطوفة (`extrude`)، أغلفة زجاجية (`kit.M.glass` + `{glass: true}`)، براغي (`boltCircle`)، نوابض لولبية (`helix`)، تروسًا حلزونية متعاشقة (`gear`)، أنابيب منحنية (`tube`)، وحركة فيزيائية/مثلثية دقيقة داخل `update(t, state)` (مثل معادلة المكبس والذراع `r*cos + sqrt(L^2 - r^2*sin^2)` وتعشيق التروس بنسبة الأسنان الدقيقة!).
 5. **العقد البرمجي المطلوب داخل `window.TEARDOWN_BUILD`:**
+   - **المقياس القياسي للاستوديو:** صمّم أبعاد المجسّم حول المركز `(0, 0, 0)` ضمن مدى كليّ يقارب `6 إلى 12` وحدة (واجعل `floor_y` بين `-2.0` و`-3.5`) لتتوافق الإضاءة و`GTAO` والكاميرا تلقائيًا.
    - أنشئ 5 إلى 7 أنظمة فرعية عربية عبر `var g = kit.sub(id, { name_ar, role_ar, detail_ar, color, explode: [dx,dy,dz], camera: [cx,cy,cz,tx,ty,tz] });`
-   - أضف القطع عبر `kit.add(groupOrSubId, geo, mat, { pos, rot, scale, glass })`
+   - أضف القطع عبر `kit.add(groupOrSubId, geo, mat, { pos, rot, scale, glass })` — وعند بناء مفصل متحرك (`var jPivot = new THREE.Group(); parent.add(jPivot);`) **ألحق هندسة ذلك المفصل بـ `jPivot` نفسه عبر `kit.add(jPivot, geo, mat, ...)`** وليس بجذر `subId` حتى تتحرك القطع فعليًا مع مفصلها في `update(t, state)`!
    - أضف تدفّقًا عبر `kit.flow(groupOrSubId, [[x,y,z], ...], { count, radius, color, speed })` ودبابيس عربية عبر `kit.hotspot(groupOrSubId, [x,y,z], 'اسم الجزء', subId, color)`
    - اضبط الكاميرا عبر `kit.setCamera([cx, cy, cz], [tx, ty, tz], [ix, iy, iz])`
    - أعد في النهاية كائنًا بالشكل:
@@ -5027,6 +5123,68 @@ _TEARDOWN_FORBIDDEN_JS_RE = re.compile(
 )
 
 
+def _slice_balanced_js_function(code: str) -> str:
+    """قصّ جسم دالة window.TEARDOWN_BUILD حتى قوس الإغلاق المتوازن } بدقة (لحذف أي نص أو سياج متبقٍ بعدها)."""
+    brace_start = code.find("{")
+    if brace_start < 0:
+        return code
+    n = len(code)
+    depth = 0
+    i = brace_start
+    in_str: Optional[str] = None
+    in_line_comment = False
+    in_block_comment = False
+    escaped = False
+    while i < n:
+        ch = code[i]
+        nxt = code[i + 1] if i + 1 < n else ""
+        if in_line_comment:
+            if ch == "\n":
+                in_line_comment = False
+            i += 1
+            continue
+        if in_block_comment:
+            if ch == "*" and nxt == "/":
+                in_block_comment = False
+                i += 2
+                continue
+            i += 1
+            continue
+        if in_str is not None:
+            if escaped:
+                escaped = False
+            elif ch == "\\":
+                escaped = True
+            elif ch == in_str:
+                in_str = None
+            i += 1
+            continue
+        if ch == "/" and nxt == "/":
+            in_line_comment = True
+            i += 2
+            continue
+        if ch == "/" and nxt == "*":
+            in_block_comment = True
+            i += 2
+            continue
+        if ch in ("'", '"', "`"):
+            in_str = ch
+            i += 1
+            continue
+        if ch == "{":
+            depth += 1
+        elif ch == "}":
+            depth -= 1
+            if depth == 0:
+                end = i + 1
+                if end < n and code[end] == ";":
+                    end += 1
+                    return code[:end].strip()
+                return (code[:end] + ";").strip()
+        i += 1
+    return code
+
+
 def _extract_teardown_build_js(content: str) -> str:
     """استخلاص والتحقق الأمني من دالة النحت ثلاثي الأبعاد الإجرائية window.TEARDOWN_BUILD(THREE, kit)."""
     raw = str(content or "").strip()
@@ -5056,7 +5214,7 @@ def _extract_teardown_build_js(content: str) -> str:
         idx = cand.find("TEARDOWN_BUILD")
         if idx >= 0:
             cand = "window." + cand[idx:]
-    cand = cand.strip()
+    cand = _slice_balanced_js_function(cand.strip())
     # فحص أمني على الكود الفعلي (مع تجاهل التعليقات السطرية // حتى لا يُرفض تعليق توضيحي)
     code_no_line_comments = re.sub(r"(?m)//[^\n]*$", "", cand)
     if _TEARDOWN_FORBIDDEN_JS_RE.search(code_no_line_comments):
