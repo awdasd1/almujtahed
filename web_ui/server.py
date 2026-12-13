@@ -38300,6 +38300,15 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                 _owner_simat = _simat_eng.merge_owner_simat(_load_owned_list(_owner_id, "simat") or [])
                 _picked = _simat_eng.resolve_active_simat(_owner_simat, req.active_simat)
                 _html_sima = next((s for s in _picked if _simat_eng.is_visual_sima_mode(s.get("output_mode"))), None)
+                # لا نغلّف ردًا نصيًا عاديًا داخل قالب Teardown 3D إذا لم يحتوِ على كود TEARDOWN_BUILD أو JSON صالح
+                # (حتى لا يسقط القالب صامتًا إلى نموذج المحرك الافتراضي على بحث عقرب/نحلة/قلب!)
+                if _html_sima and _simat_eng.is_teardown_3d_sima(_html_sima):
+                    _has_td_js = bool(_simat_eng._extract_teardown_build_js(res["reply"]))
+                    _has_td_json = bool(
+                        re.search(r'"parts"\s*:', res["reply"]) and re.search(r'"subsystems"\s*:', res["reply"])
+                    )
+                    if not (_has_td_js or _has_td_json):
+                        _html_sima = None
                 if _html_sima:
                     _title_m = re.search(r"^(?:#{1,3}\s+|<h[12][^>]*>)(.+?)(?:</h[12]>|$)", res["reply"].strip(), flags=re.MULTILINE | re.I)
                     _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")
@@ -38383,37 +38392,38 @@ def _maybe_review_teardown_3d_sync(
     subtitle: str = "",
 ) -> Tuple[str, str, Dict[str, Any]]:
     """حلقة المراجعة البصرية التلقائية عبر Playwright Chromium + Vision LLM لسمة Teardown 3D."""
-    if not simat_engine.is_teardown_3d_sima(sima):
-        return raw_out, rendered_html, {}
-    if not (api_key or "").strip():
-        return raw_out, rendered_html, {}
     try:
+        import simat_engine
         import teardown_reviewer
     except Exception:
         return raw_out, rendered_html, {}
-
-    static_dir = Path(__file__).resolve().parent / "static"
-
-    def _call_vision(msgs: List[Dict[str, Any]]) -> str:
-        return _call_openrouter_complete_sima_sync(
-            model_id=model_id,
-            messages=msgs,
-            api_key=api_key,
-            temperature=0.18,
-            max_tokens=32000,
-            timeout=180,
-            thinking_level="low",
-        )
-
-    def _re_render(s_obj: Dict[str, Any], code_txt: str, t_str: str) -> str:
-        return simat_engine.render_sima_html(
-            s_obj,
-            code_txt,
-            title=t_str,
-            subtitle=subtitle or f"أُنتج بسمة «{s_obj.get('name', '')}» داخل تطبيق المغني",
-        )
-
     try:
+        if not simat_engine.is_teardown_3d_sima(sima):
+            return raw_out, rendered_html, {}
+        if not (api_key or "").strip():
+            return raw_out, rendered_html, {}
+
+        static_dir = Path(__file__).resolve().parent / "static"
+
+        def _call_vision(msgs: List[Dict[str, Any]]) -> str:
+            return _call_openrouter_complete_sima_sync(
+                model_id=model_id,
+                messages=msgs,
+                api_key=api_key,
+                temperature=0.18,
+                max_tokens=32000,
+                timeout=180,
+                thinking_level="low",
+            )
+
+        def _re_render(s_obj: Dict[str, Any], code_txt: str, t_str: str) -> str:
+            return simat_engine.render_sima_html(
+                s_obj,
+                code_txt,
+                title=t_str,
+                subtitle=subtitle or f"أُنتج بسمة «{s_obj.get('name', '')}» داخل تطبيق المغني",
+            )
+
         return teardown_reviewer.refine_teardown_3d_with_vision_sync(
             sima,
             raw_out,
@@ -38427,7 +38437,8 @@ def _maybe_review_teardown_3d_sync(
             extract_js_fn=simat_engine._extract_teardown_build_js,
             max_rounds=1,
         )
-    except Exception:
+    except Exception as _rev_exc:
+        print(f"⚠️ [Teardown 3D Review] تخطّي المراجعة البصرية مع الإبقاء على المجسّم المولّد: {_rev_exc}", flush=True)
         return raw_out, rendered_html, {}
 
 
@@ -38673,7 +38684,20 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                 "",
             )
             if _simat_eng.is_simat_transform_request(_last_u, _prior_a, _picked_simat):
-                return _apply_active_simat_to_existing_reply_sync(req, request, _picked_simat, _prior_a, _last_u)
+                try:
+                    return _apply_active_simat_to_existing_reply_sync(req, request, _picked_simat, _prior_a, _last_u)
+                except Exception as _apply_exc:
+                    print(f"⚠️ [Simat Transform] فشل تطبيق السمة مباشرةً: {_apply_exc}", flush=True)
+                    return {
+                        "model": normalize_model_id(req.model or "google/gemini-3.8-flash"),
+                        "provider": req.provider or "openrouter",
+                        "thinking_level": req.thinking_level,
+                        "thinking_effort": None,
+                        "agent_group": f"✨ سمة: {_picked_simat[0].get('name', '')}",
+                        "witnesses": [],
+                        "free_mode": False,
+                        "reply": f"⚠️ تعذّر إخراج السمة المطلوبة ({_picked_simat[0].get('name', '')}): {_apply_exc}",
+                    }
             _sima_block = _simat_eng.build_simat_prompt_injection(_owner_simat, req.active_simat)
             if _sima_block:
                 req.system_prompt = (f"{req.system_prompt}\n\n{_sima_block}".strip() if req.system_prompt else _sima_block)

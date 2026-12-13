@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.16.36 (نسخة تجريبية)
+
+- **إصلاح عطل حرج كان يتسبب في سقوط سمة «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» إلى محرك V8 الافتراضي عند تطبيقها على أبحاث أخرى كالعقرب (`web_ui/server.py`, `web_ui/simat_engine.py`):**
+  - **إصلاح `NameError: name 'simat_engine' is not defined` داخل `_maybe_review_teardown_3d_sync`:** إضافة `import simat_engine` محليًا وتغليف كامل الدالة بكتلة `try/except` آمنة بحيث لا يتلف الكود المولَّد ولا ينهار مسار تطبيق السمة بعد انتهاء النموذج من بناء المجسّم.
+  - **منع السقوط الصامت إلى المحادثة الحرة أو محرك V8 الافتراضي:** في مسار `_chat_endpoint_sync_impl` عند طلب «طبق السمة»، لا يُسقَط الخطأ صامتًا إلى `_free_chat_sync`، وفي غلاف `sima_artifact` التلقائي يُمنَع تغليف أي نص نثري عادي داخل قالب `Teardown 3D` إن لم يحتوِ على `TEARDOWN_BUILD` أو JSON صالح.
+  - **تقوية مستخلص الكود `_extract_teardown_build_js`:** دعم أسوار الكود غير الموسومة (```` ``` ````) وصيغة `function TEARDOWN_BUILD(THREE, kit)` وتجاهل التعليقات السطرية `//` أثناء الفحص الأمني حتى لا تُرفَض تعليقات توضيحية بريئة بالخطأ.
+
 ## 1.16.35 (نسخة تجريبية)
 
 - **الترقية الكاملة لمحرك «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» إلى `Three.js r186.1` + `GTAOPass` + المراجعة البصرية التلقائية عبر Playwright Vision (`web_ui/static/js/three.min.js`, `web_ui/simat_engine.py`, `web_ui/teardown_reviewer.py`, `web_ui/server.py`):**

@@ -5032,8 +5032,11 @@ def _extract_teardown_build_js(content: str) -> str:
     raw = str(content or "").strip()
     if not raw:
         return ""
-    m_fence = re.search(r"```(?:js|javascript)\s*\n(.*?)\n```", raw, flags=re.DOTALL | re.IGNORECASE)
+    m_fence = re.search(r"```(?:js|javascript|ts)?\s*\n(.*?)\n```", raw, flags=re.DOTALL | re.IGNORECASE)
     cand = m_fence.group(1).strip() if m_fence else raw
+    # إزالة سياج كود مفتوح في البداية أو النهاية إن لم يُغلق
+    cand = re.sub(r"^```(?:js|javascript|ts)?\s*\n", "", cand, flags=re.IGNORECASE)
+    cand = re.sub(r"\n?```\s*$", "", cand)
     m_script = re.search(
         r"<script[^>]*id=['\"]teardown-custom-build['\"][^>]*>(.*?)</script>",
         cand,
@@ -5043,16 +5046,20 @@ def _extract_teardown_build_js(content: str) -> str:
         cand = m_script.group(1).strip()
     if "TEARDOWN_BUILD" not in cand:
         return ""
-    idx = cand.find("window.TEARDOWN_BUILD")
-    if idx < 0:
+    m_fn = re.search(r"\bfunction\s+TEARDOWN_BUILD\s*\(", cand)
+    idx_win = cand.find("window.TEARDOWN_BUILD")
+    if idx_win >= 0:
+        cand = cand[idx_win:]
+    elif m_fn:
+        cand = "window.TEARDOWN_BUILD = function(" + cand[m_fn.end() :]
+    else:
         idx = cand.find("TEARDOWN_BUILD")
         if idx >= 0:
             cand = "window." + cand[idx:]
-    else:
-        cand = cand[idx:]
     cand = cand.strip()
-    # رفض أي استدعاءات شبكة أو وصول محظور للمتصفح
-    if _TEARDOWN_FORBIDDEN_JS_RE.search(cand):
+    # فحص أمني على الكود الفعلي (مع تجاهل التعليقات السطرية // حتى لا يُرفض تعليق توضيحي)
+    code_no_line_comments = re.sub(r"(?m)//[^\n]*$", "", cand)
+    if _TEARDOWN_FORBIDDEN_JS_RE.search(code_no_line_comments):
         return ""
     return cand.replace("</", "<\\/")
 

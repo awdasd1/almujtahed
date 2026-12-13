@@ -1469,6 +1469,35 @@ tags: [عروض, شعر, HTML]
         self.assertTrue(any(isinstance(b, dict) and b.get("type") == "image_url" for b in user_blocks))
         self.assertIn("نموذج محسّن بعد المراجعة البصرية", out_html)
 
+        # اختبار دالة الخادم _maybe_review_teardown_3d_sync مباشرةً (ضمان عدم حدوث NameError: simat_engine!)
+        # وكذلك ضمان عدم سقوط بحث العقرب إلى محرك V8 عند وجود تعليقات أو function TEARDOWN_BUILD
+        scorpion_fn = (
+            "```\n"
+            "// نموذج العقرب ثلاثي الأبعاد - بلا fetch() أو eval()\n"
+            "function TEARDOWN_BUILD(THREE, kit) {\n"
+            "  var g = kit.sub('tail', { name_ar: 'الذيل متعدد المفاصل', explode: [0, 1.2, -1.5] });\n"
+            "  kit.add(g, kit.G.taperedTube([[0,0,0],[0,0.8,-0.8],[0,1.6,-0.2]], 0.16, 0.04, 24, 12), kit.M.chitinDark);\n"
+            "  return { meta: { title: 'العقرب الميكانيكي 3D' }, gauges: [], update: function(){ return {}; } };\n"
+            "}\n```"
+        )
+        extracted_scorp = simat_engine._extract_teardown_build_js(scorpion_fn)
+        self.assertTrue(extracted_scorp.startswith("window.TEARDOWN_BUILD = function("))
+        scorp_html = simat_engine.render_sima_html(td_sima, scorpion_fn, title="العقرب الميكانيكي")
+        self.assertIn("العقرب الميكانيكي 3D", scorp_html)
+        self.assertNotIn("Cross-Plane V8", scorp_html)
+        out_r, out_h, meta_r = server._maybe_review_teardown_3d_sync(
+            td_sima,
+            scorpion_fn,
+            scorp_html,
+            title="العقرب الميكانيكي",
+            source_text="عجائب تركيب العقرب ميكانيكيًا",
+            user_note="طبق السمة",
+            model_id="google/gemini-3.8-flash",
+            api_key="",  # بدون مفتاح يرجع فورًا دون أي NameError وبالمجسّم نفسه
+        )
+        self.assertIn("العقرب الميكانيكي 3D", out_h)
+        self.assertNotIn("Cross-Plane V8", out_h)
+
 
 if __name__ == "__main__":
     unittest.main()
