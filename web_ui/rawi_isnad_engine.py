@@ -248,11 +248,38 @@ _ENTRY_START_RE = re.compile(
 )
 
 
-def _score_headword_match(head_text: str, raw_name: str) -> Tuple[int, str]:
-    """حساب دقة مطابقة رأس الترجمة للراوي مع عقاب صارم لورود الاسم بعد (عن / أخو / والد / مولى / جد)."""
+def _format_part_str(part: Any) -> str:
+    p = str(part or "").strip()
+    if not p or p.lower() in ("0", "null", "none"):
+        return ""
+    return f"ج{p} "
+
+
+def _extract_canonical_search_name(full_name: str, fallback_name: str) -> str:
+    """استخلاص الاسم النسبي المميّز (حتى الجدّ) من ترجمة التقريب لتمييز المتفق والمفترق في أمهات الرجال."""
+    fn = _strip_diac(full_name or "").strip()
+    if not fn:
+        return fallback_name
+    # إزالة أرقام الترجمة والرموز والوصف بعد الفاصلة
+    fn = re.sub(r"^[\d٠-٩]+\s*[-–—\.\)]?\s*", "", fn)
+    fn = fn.split("،", 1)[0].split(",", 1)[0].strip()
+    # إزالة الجمل الاعتراضية مثل "بفتح الفاء..."
+    fn = re.sub(r"\bب(?:فتح|ضم|كسر|تشديد|سكون|مهملة|معجمة|التصغير)[^،:]*", "", fn).strip()
+    words = fn.split()
+    if len(words) >= 4:
+        return " ".join(words[:6])
+    return fn or fallback_name
+
+
+def _score_headword_match(
+    head_text: str,
+    raw_name: str,
+    canonical_name: str = "",
+) -> Tuple[int, str]:
+    """حساب دقة مطابقة رأس الترجمة للراوي مع عقاب صارم لورود الاسم بعد (عن / أخو / والد / مولى / جد) وللمتفق والمفترق."""
     head_clean = _strip_diac(head_text).strip()
-    # الرأس الحقيقي هو ما قبل النقطتين أو الجملة التعريفية الأولى (بحد أقصى 140 حرفًا)
-    head_segment = head_clean.split(":", 1)[0][:140]
+    # الرأس الحقيقي هو ما قبل النقطتين أو الجملة التعريفية الأولى (بحد أقصى 165 حرفًا)
+    head_segment = head_clean.split(":", 1)[0][:165]
     head_norm = _normalize_ibn(head_segment)
     q_norm = _normalize_ibn(raw_name)
     q_toks = _name_tokens(raw_name)
@@ -269,8 +296,8 @@ def _score_headword_match(head_text: str, raw_name: str) -> Tuple[int, str]:
     # إزالة رموز المخرجين أو الرقم في أول السطر (مثل "ع سفيان" أو "52 ع سفيان" أو "ت س يحيى")
     prefix_no_syms = re.sub(r"^(?:[\d]+|ع|خ|م|د|ت|س|ق|خت|بخ|مد|عس|تمييز|صح|ز|ي|ص|فق|\s)+$", "", prefix).strip()
     if prefix_no_syms:
-        # إذا سبقه اسم شخص آخر أو (عن / أخو / والد / جد / ابن / بنت / مولى) فهذه ليست ترجمة الراوي نفسه!
-        if re.search(r"\b(عن|اخو|اخت|والد|ابو|ام|جد|جده|ابن|بنت|مولي|خادم|تلميذ|شيخ)\b", prefix_no_syms):
+        # إذا سبقه اسم شخص آخر أو (عن / أخو / والد / جد / ابن / بنت / مولى / باب) فهذه ليست ترجمة الراوي نفسه!
+        if re.search(r"\b(عن|اخو|اخت|والد|ابو|ام|جد|جده|ابن|بنت|مولي|خادم|تلميذ|شيخ|باب|ذكر|حفظ|كلام|معرفه|جلاله)\b", prefix_no_syms):
             return 0, ""
         # سماح محدود جدًا ببادئة مثل "أبو عبد الله" قبل الاسم
         if len(prefix_no_syms.split()) > 2:
@@ -301,12 +328,41 @@ def _score_headword_match(head_text: str, raw_name: str) -> Tuple[int, str]:
     # مكافأة كبرى لبدء الرأس فعليًا بأول اسم للراوي
     if pos <= 18:
         score += 45
-    # مكافأة لمطابقة النسبة/الشهرة الأخيرة (مثل "الانصاري" أو "القطان" أو "لهيعه" أو "عيينه")
-    if len(q_toks) >= 2 and q_toks[-1] in head_norm:
+
+    # ضبط المتفق والمفترق: إذا حدّد السائل نسبةً أو شهرةً أخيرةً (مثل: الأنصاري، القطان، العطار، الثوري، المكي)
+    # ولم ترد في رأس الترجمة (ولا في الاسم الكامل للترجمة)، نخصم بشدة لمنع الخلط بين متشابهَي الأسماء!
+    if len(q_toks) >= 3:
+        disambig = q_toks[-1]
+        full_head_norm = _normalize_ibn(head_clean[:260])
+        if disambig in head_norm:
+            score += 48
+        elif disambig in full_head_norm:
+            score += 24
+        else:
+            # مثال: السائل طلب "يحيى بن سعيد الأنصاري"، والترجمة هي "يحيى بن سعيد بن العاص الأموي"
+            score -= 95
+    elif len(q_toks) >= 2 and q_toks[-1] in head_norm:
         score += 35
-    # خصم لتمييز متشابه إذا لم يكن فيه تطابق تام
-    if "تمييز" in head_clean[:180] and ratio < 1.0:
-        score -= 40
+
+    # مكافأة إضافية قوية عند مطابقة اسم الجد المميز المستخلص من التقريب (مثل "قيس" في "يحيى بن سعيد بن قيس")
+    if canonical_name:
+        c_toks = [t for t in _name_tokens(canonical_name) if t not in q_toks]
+        if c_toks:
+            full_head_norm = _normalize_ibn(head_clean[:260])
+            c_hits = sum(1 for t in c_toks[:3] if t in full_head_norm)
+            if c_hits > 0:
+                score += c_hits * 38
+            elif len(q_toks) >= 2 and re.search(r"\b(العطار|القطان|الاموي|التميمي|القداح|المطوعي|العاص|سالم|فروخ|ابان|دينار)\b", full_head_norm):
+                # إذا حملت الترجمة لقبًا/نسبًا مناقضًا لا وجود له في الاسم الأصلي ولا في الاسم المعياري
+                c_all = _normalize_ibn(canonical_name)
+                for clash in ("العطار", "القطان", "الاموي", "التميمي", "القداح", "المطوعي", "العاص", "سالم", "فروخ", "ابان", "دينار"):
+                    if clash in full_head_norm and clash not in q_norm and clash not in c_all:
+                        score -= 110
+                        break
+
+    # خصم صارم لـ (تمييز) إلا إذا طابق لقبه الخاص في استعلام المستخدم
+    if re.search(r"(?:^|[\s\(\.\[])تمييز(?:$|[\s\)\.\•])", head_clean[:240]):
+        score -= 85
     return score, head_segment
 
 
@@ -315,6 +371,7 @@ def _slice_numbered_entry(
     next_page_body: str,
     raw_name: str,
     book_kind: str = "bio",
+    canonical_name: str = "",
 ) -> Optional[Dict[str, Any]]:
     """استخلاص الترجمة المرقّمة الخاصة بالراوي وحده من نص الصفحة (مع إكمالها من الصفحة التالية عند الامتداد)."""
     if not page_body:
@@ -338,7 +395,7 @@ def _slice_numbered_entry(
         if len(chunk) < 12:
             continue
         is_cross_ref = chunk.lstrip().startswith("°") or "يأتي." in chunk[:120] or "في الكنى" in chunk[:120]
-        sc, head_seg = _score_headword_match(chunk[:220], raw_name)
+        sc, head_seg = _score_headword_match(chunk[:280], raw_name, canonical_name=canonical_name)
         if sc <= 0:
             continue
         # الترجمة المرقّمة الأصلية مقدَّمة بقوة على إحالات "° -" المختصرة أو المبهمات أو (تمييز)
@@ -348,19 +405,19 @@ def _slice_numbered_entry(
             sc -= 120
         # ترجيح الراوي المشهور (ع = الجماعة، خ، م) على المتشابه الهامشي الموسوم بـ "تمييز"
         chunk_clean = _strip_diac(chunk)
-        if re.search(r"[\.\s]تمييز[\.\s•$]", chunk_clean):
-            sc -= 60
-        elif re.search(r"[\.\s]ع[\.\s•$]", chunk_clean[:320]):
-            sc += 42
-        elif re.search(r"[\.\s][خم][\.\s•$]", chunk_clean[:320]):
-            sc += 20
+        if re.search(r"(?:^|[\.\s\(\[])تمييز(?:[\.\s•\)\]\r\n]|$)", chunk_clean[:360]):
+            sc -= 95
+        elif re.search(r"(?:^|[\.\s\(\[])ع(?:[\.\s•\)\]\r\n]|$)", chunk_clean[:360]):
+            sc += 55
+        elif re.search(r"(?:^|[\.\s\(\[])[خم](?:[\.\s•\)\]\r\n]|$)", chunk_clean[:360]):
+            sc += 24
         if sc > best_score:
-            # إذا كانت هذه آخر ترجمة في الصفحة وامتدت للصفحة التالية (مثل تعقيب "• بل:" في تحرير التقريب)
+            # إذا كانت هذه آخر ترجمة في الصفحة وامتدت للصفحة التالية (مثل تعقيب "• بل:" في تحرير التقريب أو ترجمة مطوّلة)
             full_chunk = chunk
             if i == len(starts) - 1 and next_page_body:
                 nxt = next_page_body.replace("\r\n", "\n").replace("\r", "\n")
                 m_nxt = _ENTRY_START_RE.search(nxt)
-                cont = nxt[: m_nxt.start()].strip() if m_nxt else nxt[:700].strip()
+                cont = nxt[: m_nxt.start()].strip() if m_nxt else nxt[:1100].strip()
                 if cont:
                     full_chunk = (chunk + "\n" + cont).strip()
             best_score = sc
@@ -368,7 +425,7 @@ def _slice_numbered_entry(
                 "score": sc,
                 "entry_number": entry_num,
                 "headword": head_seg,
-                "text": full_chunk[:2400],
+                "text": full_chunk[:2800],
                 "is_cross_ref": is_cross_ref,
             }
 
@@ -376,16 +433,16 @@ def _slice_numbered_entry(
     if best is None and book_kind in ("bio", "sahabi"):
         lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
         for idx_ln, ln in enumerate(lines):
-            sc, head_seg = _score_headword_match(ln[:200], raw_name)
-            if sc >= 140:
-                excerpt = "\n".join(lines[idx_ln: idx_ln + 8])[:1600]
+            sc, head_seg = _score_headword_match(ln[:220], raw_name, canonical_name=canonical_name)
+            if sc >= 145:
+                excerpt = "\n".join(lines[idx_ln: idx_ln + 12])[:2000]
                 return {
                     "score": sc,
                     "entry_number": "",
                     "headword": head_seg,
                     "text": excerpt,
                 }
-    if best and best_score >= 110:
+    if best and best_score >= 120:
         return best
     return None
 
@@ -395,17 +452,24 @@ def _decode_kuttub_symbols(raw_tail: str) -> Tuple[List[str], List[str]]:
     clean = _strip_diac(raw_tail).translate(_AR_DIGITS)
     # آخر جملة قصيرة قبل النقطة الأخيرة أو تعقيب "•"
     seg = clean.split("•", 1)[0].strip()
-    # نلتقط الرموز في آخر 45 حرفًا من نص ابن حجر
+    # نلتقط الرموز في آخر 55 حرفًا من نص ابن حجر
     tail = seg[-55:]
     # إن سبقها نقطة (مثل: "مات سنة أربع وأربعين. ع.") نأخذ ما بعد آخر نقطة
     parts = [p.strip() for p in re.split(r"[\.،]", tail) if p.strip()]
     cand_str = parts[-1] if parts else tail
-    # نسمح بفك الرموز فقط إن كانت قصيرة ومؤلفة من رموز معروفة
-    tokens = re.findall(r"تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4]", cand_str)
-    # نتحقق أن السلسلة المرشحة لا تحوي كلمات نثرية طويلة غير رموز
+    # دعم طبعة التقريب (3076) التي تضع الرموز في آخر السطر بدون نقطة فاصلة مثل: "مات سنة أربع وأربعين أو بعدها ع"
+    # أو "مات سنة ثمان وتسعين [ومائة] بخ م"
     non_sym = re.sub(r"(?:تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4\s\.\-\(\)\[\]])", "", cand_str)
     if len(non_sym) > 5:
-        return [], []
+        # نلتقط فقط سلسلة الرموز المنفصلة في نهاية النص بعد آخر كلمة نثرية طويلة
+        m_end = re.search(
+            r"(?:^|\s)((?:(?:تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4])(?:\s+|$)){1,7})$",
+            cand_str.strip(),
+        )
+        if not m_end:
+            return [], []
+        cand_str = m_end.group(1).strip()
+    tokens = re.findall(r"تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4]", cand_str)
     syms: List[str] = []
     names: List[str] = []
     for t in tokens:
@@ -413,6 +477,11 @@ def _decode_kuttub_symbols(raw_tail: str) -> Tuple[List[str], List[str]]:
             syms.append(t)
             names.append(KUTTUB_SYMBOL_MAP[t])
     return syms, names
+
+
+_TAQRIB_VERDICT_SPLIT_RE = re.compile(
+    r"\s+(?=(?:ثقة|ثبت|صدوق|ضعيف|مقبول|مستور|مجهول|متروك|كذاب|متهم|لين|صالح|صحابي|له صحبة|مخضرم|لا بأس به|ليس به بأس|مختلف فيه|إمام|حافظ|أحد الأئمة|فقيه)\b)"
+)
 
 
 def _parse_taqrib_entry(entry_text: str) -> Dict[str, Any]:
@@ -436,15 +505,21 @@ def _parse_taqrib_entry(entry_text: str) -> Dict[str, Any]:
         main_part, tahrir_part = clean.split("•", 1)
         out["tahrir_verdict"] = " ".join(tahrir_part.split())[:650]
 
-    # فصل الاسم (قبل النقطتين) عن الحكم والطبقة والوفاة (بعد النقطتين)
+    # فصل الاسم (قبل النقطتين، أو قبل أول لفظ جرح/تعديل في طبعة التقريب 3076 الخالية من النقطتين)
     body = main_part
     if ":" in main_part:
         head, body = main_part.split(":", 1)
         head = re.sub(r"^[\d٠-٩]+\s*[-–—\.\)]?\s*", "", head).strip()
         out["full_name"] = " ".join(head.split())[:180]
     else:
-        head = re.sub(r"^[\d٠-٩]+\s*[-–—\.\)]?\s*", "", main_part).strip()
-        out["full_name"] = " ".join(head.split()[:12])
+        stripped_main = re.sub(r"^[\d٠-٩]+\s*[-–—\.\)]?\s*", "", main_part).strip()
+        m_v = _TAQRIB_VERDICT_SPLIT_RE.search(stripped_main)
+        if m_v and m_v.start() >= 6:
+            out["full_name"] = " ".join(stripped_main[: m_v.start()].split())[:180]
+            body = stripped_main[m_v.start():].strip()
+        else:
+            out["full_name"] = " ".join(stripped_main.split()[:12])
+            body = stripped_main
 
     body_norm = " ".join(body.split())
     # استخراج الطبقة بدقة (مثل: "من الخامسة"، "من كبار التاسعة"، "من رؤوس الطبقة الثامنة"، "صحابي")
@@ -465,7 +540,11 @@ def _parse_taqrib_entry(entry_text: str) -> Dict[str, Any]:
         body_norm,
     )
     if m_death:
-        out["death_text"] = m_death.group(1).strip()
+        out["death_text"] = re.sub(
+            r"\s+(?:تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4])(?:\s+(?:تمييز|خت|بخ|عخ|مق|مد|خد|تم|عس|سي|فق|[عخمدتسقزيبص4]))*\s*$",
+            "",
+            m_death.group(1).strip(),
+        ).strip()
 
     # الخلاصة عند ابن حجر (ما قبل الطبقة أو الوفاة)
     summary_part = body_norm
@@ -520,7 +599,7 @@ def _extract_jarh_tadil_quotes(
     seen_keys = set()
     quotes: List[Dict[str, Any]] = []
     for src in bio_sources:
-        txt = _strip_diac(src.get("excerpt") or "")
+        txt = _strip_diac(src.get("_full_text_for_quotes") or src.get("excerpt") or "")
         if not txt:
             continue
         cite = src.get("citation") or src.get("book_title") or ""
@@ -548,7 +627,12 @@ def _extract_jarh_tadil_quotes(
     return quotes[:max_quotes]
 
 
-def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[Dict[str, Any]]:
+def _search_narrator_in_book(
+    book: Dict[str, Any],
+    clean_name: str,
+    canonical_name: str = "",
+    max_queries: int = 5,
+) -> Optional[Dict[str, Any]]:
     """البحث الدقيق عن ترجمة راوٍ في كتاب رجال واحد وقصّ ترجمته المرقّمة."""
     bid = int(book["book_id"])
     kind = book["kind"]
@@ -557,8 +641,12 @@ def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[
     if not toks:
         return None
 
-    # بناء استعلامات مرشّحة ذكية: (١) العبارة الكاملة، (٢) بصيغة "ابن" بدل "بن" لطبعة تقريب التهذيب، (٣) الاسم والأب (مثل "يحيى بن سعيد")
+    # بناء استعلامات مرشّحة ذكية: (١) العبارة الكاملة، (٢) بصيغة "ابن" بدل "بن" لطبعة تقريب التهذيب، (٣) الاسم المعياري أو الاسم والأب
     queries: List[Tuple[str, str]] = [(clean_name, "phrase")]
+    if canonical_name and _normalize_ibn(canonical_name) != _normalize_ibn(clean_name):
+        c_words = canonical_name.split()
+        if len(c_words) >= 4:
+            queries.append((" ".join(c_words[:5]), "phrase"))
     if " بن " in clean_name:
         queries.append((clean_name.replace(" بن ", " ابن "), "phrase"))
         parts = clean_name.split()
@@ -575,10 +663,18 @@ def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[
     if len(toks) >= 2:
         queries.append((" ".join(toks[:4]), "words"))
 
+    # إزالة التكرار مع الحفاظ على الترتيب
+    dedup_queries: List[Tuple[str, str]] = []
+    seen_q = set()
+    for q_pair in queries:
+        if q_pair not in seen_q:
+            seen_q.add(q_pair)
+            dedup_queries.append(q_pair)
+
     seen_pages = set()
     best_match: Optional[Dict[str, Any]] = None
 
-    for q_str, q_mode in queries:
+    for q_str, q_mode in dedup_queries[:max_queries]:
         try:
             r = search.search(q_str, mode=q_mode, book_ids=[bid], limit=6)
             hits = r.get("results") or []
@@ -588,6 +684,8 @@ def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[
             continue
         for h in hits[:5]:
             part = str(h.get("part") or "")
+            if part.lower() in ("null", "none"):
+                part = ""
             pnum = h.get("page_num")
             pkey = (part, str(pnum))
             if pkey in seen_pages:
@@ -602,9 +700,11 @@ def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[
                     next_body = _get_page_body(bid, part, int(pnum) + 1)
             except Exception:
                 next_body = ""
-            sliced = _slice_numbered_entry(body, next_body, clean_name, book_kind=kind)
+            sliced = _slice_numbered_entry(
+                body, next_body, clean_name, book_kind=kind, canonical_name=canonical_name
+            )
             if sliced and (best_match is None or sliced["score"] > best_match["score"]):
-                part_str = f"ج{part} " if part and part != "0" else ""
+                part_str = _format_part_str(part)
                 num_str = f" · ت {sliced['entry_number']}" if sliced.get("entry_number") else ""
                 best_match = {
                     "score": sliced["score"],
@@ -620,12 +720,130 @@ def _search_narrator_in_book(book: Dict[str, Any], clean_name: str) -> Optional[
                     "headword": sliced.get("headword") or "",
                     "citation": f"{book['short_label']} ({part_str}ص{pnum}{num_str})",
                     "excerpt": sliced["text"],
+                    "_full_text_for_quotes": sliced["text"],
                 }
-        # إذا وجدنا تطابقًا قويًا جدًا (> 240) لترجمة مرقّمة أصلية نتوقف مبكرًا لتوفير الوقت
-        if best_match and best_match["score"] >= 240 and best_match.get("entry_number"):
+        # إذا وجدنا تطابقًا قويًا جدًا (> 250) لترجمة مرقّمة أصلية نتوقف مبكرًا لتوفير الوقت
+        if best_match and best_match["score"] >= 250 and best_match.get("entry_number"):
             break
 
     return best_match
+
+
+def _sweep_bio_books_via_toc(
+    bio_books: List[Dict[str, Any]],
+    clean_name: str,
+    canonical_name: str = "",
+) -> Dict[int, Dict[str, Any]]:
+    """مسح فهارس أمهات كتب الرجال المطوّلة عبر SQLite مباشرةً (search_toc_across_books) بدقة عالية وسرعة فائقة دون إشغال Lucene."""
+    if not bio_books:
+        return {}
+    try:
+        import shamela_local_mcp as sm
+        if not hasattr(sm, "search_toc_across_books"):
+            return {}
+    except Exception:
+        return {}
+
+    book_map = {int(b["book_id"]): b for b in bio_books}
+    book_ids = list(book_map.keys())
+    toc_queries: List[str] = []
+    if canonical_name:
+        cw = canonical_name.split()
+        if len(cw) >= 4:
+            toc_queries.append(" ".join(cw[:5]))
+    if clean_name and clean_name not in toc_queries:
+        toc_queries.append(clean_name)
+
+    best_toc_per_book: Dict[int, Tuple[int, Dict[str, Any]]] = {}
+    for tq in toc_queries[:2]:
+        try:
+            resp = sm.search_toc_across_books(tq, book_ids=book_ids, max_hits=72, per_book_limit=6)
+            rows = resp.get("results") or []
+        except Exception:
+            rows = []
+        for row in rows:
+            bid = int(row.get("book_id") or 0)
+            if bid not in book_map:
+                continue
+            heading = str(row.get("heading") or "")
+            snippet = str(row.get("snippet") or "")
+            sc_h, _ = _score_headword_match(heading, clean_name, canonical_name=canonical_name)
+            if sc_h <= 0:
+                continue
+            # مكافأة إذا كان الرأس في الفهرس نفسه يحتوي رمز الجماعة (ع) أو مطابقًا تمامًا للنسب
+            h_clean = _strip_diac(heading)
+            if re.search(r"(?:^|[\.\s\(\[])ع(?:[\.\s\)\]]|$)", h_clean):
+                sc_h += 45
+            if re.search(r"(?:^|[\.\s\(\[])تمييز(?:[\.\s\)\]]|$)", h_clean):
+                sc_h -= 90
+            # التحقق من أن النص المصاحب يؤكد نفس النسب المميز عند وجوده
+            if canonical_name:
+                c_extra = [t for t in _name_tokens(canonical_name) if t not in _name_tokens(clean_name)][:2]
+                if c_extra and any(t in _normalize_ibn(snippet[:300]) for t in c_extra):
+                    sc_h += 28
+            prev = best_toc_per_book.get(bid)
+            if prev is None or sc_h > prev[0]:
+                best_toc_per_book[bid] = (sc_h, row)
+
+    out: Dict[int, Dict[str, Any]] = {}
+    for bid, (toc_sc, row) in best_toc_per_book.items():
+        if toc_sc < 130:
+            continue
+        book = book_map[bid]
+        part = str(row.get("part") or "")
+        if part.lower() in ("null", "none"):
+            part = ""
+        pnum = row.get("page_num")
+        body = _get_page_body(bid, part, pnum)
+        if not body:
+            continue
+        next_body = ""
+        next2_body = ""
+        try:
+            if str(pnum).isdigit():
+                next_body = _get_page_body(bid, part, int(pnum) + 1)
+                # في المطوّلات (تهذيب الكمال، سير أعلام النبلاء، تهذيب التهذيب) نلتقط الصفحة التالية أيضًا لأقوال الجرح والتعديل
+                if bid in (1716, 3974, 1163):
+                    next2_body = _get_page_body(bid, part, int(pnum) + 2)
+        except Exception:
+            pass
+        sliced = _slice_numbered_entry(
+            body, next_body, clean_name, book_kind=book["kind"], canonical_name=canonical_name
+        )
+        if not sliced:
+            # إذا طابق العنوان الفهرسي بدقة عالية جدًا نأخذ مقطع الصفحة حول العنوان مباشرةً
+            if toc_sc < 175:
+                continue
+            m_num = re.search(r"([٠-٩\d]{1,5})", str(row.get("heading") or ""))
+            sliced = {
+                "score": toc_sc,
+                "entry_number": (m_num.group(1).translate(_AR_DIGITS) if m_num else ""),
+                "headword": str(row.get("heading") or "")[:160],
+                "text": (body + ("\n" + next_body[:900] if next_body else ""))[:2600],
+            }
+        else:
+            # دمج تعزيز الفهرس
+            sliced["score"] = max(sliced["score"], toc_sc + 25)
+        part_str = _format_part_str(part)
+        num_str = f" · ت {sliced['entry_number']}" if sliced.get("entry_number") else ""
+        full_for_quotes = sliced["text"] + ("\n" + next2_body[:1600] if next2_body else "")
+        out[bid] = {
+            "score": sliced["score"],
+            "book_id": bid,
+            "book_title": book["title"],
+            "short_label": book["short_label"],
+            "author": book["author"],
+            "death_hijri": book["death_hijri"],
+            "kind": book["kind"],
+            "part": part,
+            "page_num": pnum,
+            "entry_number": sliced.get("entry_number") or "",
+            "headword": sliced.get("headword") or "",
+            "citation": f"{book['short_label']} ({part_str}ص{pnum}{num_str})",
+            "excerpt": sliced["text"],
+            "_full_text_for_quotes": full_for_quotes,
+        }
+    return out
 
 
 def rawi_profile(
@@ -647,11 +865,15 @@ def rawi_profile(
         return cached[1]
 
     books = _resolve_rijal_books()
-    target_books = books if include_full_bios else [b for b in books if b["kind"] in ("tahrir", "taqrib", "kashif", "tadlis", "sahabi")]
+    core_kinds = ("tahrir", "taqrib", "kashif", "tadlis")
+    core_books = [b for b in books if b["kind"] in core_kinds]
+    bio_books = [b for b in books if b["kind"] not in core_kinds]
 
+    # المرحلة (١): ضبط هوية الراوي والاسم المعياري (حتى الجد) من المراجع المحورية الأربعة أولًا
+    # بعدد خيوط متزن (max_workers=2) لتفادي تزاحم حوض جسور Lucene
     matches: List[Dict[str, Any]] = []
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(6, max(1, len(target_books)))) as ex:
-        futs = {ex.submit(_search_narrator_in_book, b, clean_name): b for b in target_books}
+    with concurrent.futures.ThreadPoolExecutor(max_workers=min(2, max(1, len(core_books)))) as ex:
+        futs = {ex.submit(_search_narrator_in_book, b, clean_name, "", 5): b for b in core_books}
         for fut in concurrent.futures.as_completed(futs):
             try:
                 res = fut.result()
@@ -701,6 +923,44 @@ def rawi_profile(
         t_txt = " ".join(_strip_diac(tadlis["excerpt"]).split())
         card["tadlis_info"] = f"{t_txt[:260]} [{tadlis['citation']}]"
 
+    canonical_name = _extract_canonical_search_name(card.get("full_name") or "", clean_name)
+
+    # المرحلة (٢): مسح فهارس أمهات كتب الرجال المطوّلة عبر SQLite TOC (بـ ~1.2 ثانية للجميع دون إشغال Lucene!)
+    # مع تقييد البحث بالاسم المعياري المستخلص من التقريب لمنع خلط المتفق والمفترق
+    if include_full_bios and bio_books:
+        is_non_sahabi_early = bool(card["tabaqah"] and "صحابي" not in card["tabaqah"] and "صحبة" not in card["tabaqah"])
+        sweep_books = [b for b in bio_books if not (is_non_sahabi_early and b["kind"] == "sahabi")]
+        toc_hits = _sweep_bio_books_via_toc(sweep_books, clean_name, canonical_name=canonical_name)
+        matches.extend(toc_hits.values())
+        # خط رجعة خفيف عبر Lucene لأهم المطوّلات فقط إذا لم تُصبها فهارس TOC (مثل تهذيب الكمال 1716 أو الجرح والتعديل 1615)
+        priority_fallback_ids = (1716, 1615, 1976)
+        missing_priority = [b for b in sweep_books if int(b["book_id"]) in priority_fallback_ids and int(b["book_id"]) not in toc_hits]
+        if missing_priority:
+            with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
+                futs2 = {ex.submit(_search_narrator_in_book, b, clean_name, canonical_name, 3): b for b in missing_priority}
+                for fut in concurrent.futures.as_completed(futs2):
+                    try:
+                        res = fut.result()
+                        if res:
+                            matches.append(res)
+                    except Exception:
+                        continue
+    elif not primary_taqrib:
+        # إذا كان صحابيًا ولم يُضبط في التقريب، نفحص كتب الصحابة عبر TOC
+        sahabi_books = [b for b in bio_books if b["kind"] == "sahabi"]
+        if sahabi_books:
+            toc_sah = _sweep_bio_books_via_toc(sahabi_books, clean_name, canonical_name=canonical_name)
+            matches.extend(toc_sah.values())
+            for m in toc_sah.values():
+                if "sahabi" not in by_kind or m["score"] > by_kind["sahabi"]["score"]:
+                    by_kind["sahabi"] = m
+
+    # تحديث by_kind بالنتائج الجديدة (للصحابة)
+    for m in matches:
+        k = m["kind"]
+        if k not in by_kind or m["score"] > by_kind[k]["score"]:
+            by_kind[k] = m
+
     # إن كان صحابيًا ولم يرد في التقريب بطبقة تابعة للتابعين، نأخذ من الإصابة أو أسد الغابة (بتحقق قوي >= 210)
     if not card["tabaqah"] and by_kind.get("sahabi") and by_kind["sahabi"]["score"] >= 210 and not primary_taqrib:
         card["tabaqah"] = "صحابي"
@@ -715,11 +975,24 @@ def rawi_profile(
         card["tabaqah"], card["taqrib_summary"] or card["kashif_summary"], card["tahrir_verdict"]
     )
 
-    # ترتيب مصادر الترجمة زمنيًا بوفاة المؤلف (الأقدم فالأقدم)
+    # استخراج أقوال أئمة الجرح والتعديل من جميع التراجم المضبوطة قبل القصّ
+    jarh_quotes = _extract_jarh_tadil_quotes(filtered_matches, self_name=clean_name, max_quotes=10)
+
+    # ترتيب مصادر الترجمة زمنيًا بوفاة المؤلف (الأقدم فالأقدم) مع ضمان ظهور المراجع الأساسية (التقريب وتحريره والكاشف) دائمًا
     filtered_matches.sort(key=lambda x: (x["death_hijri"], -x["score"]))
     cap = max(3, min(int(max_sources or 10), 18))
+    selected_matches = filtered_matches[:cap]
+    selected_ids = {int(m["book_id"]) for m in selected_matches}
+    # إن كان المستخدم طلب حدًا صغيرًا (مثل 5) نضمن بقاء تحرير التقريب/التقريب والكاشف ضمن القائمة
+    for must_kind in ("tahrir", "taqrib", "kashif"):
+        mk = by_kind.get(must_kind)
+        if mk and int(mk["book_id"]) not in selected_ids and len(selected_matches) >= 3:
+            selected_matches[-1] = mk
+            selected_ids.add(int(mk["book_id"]))
+            selected_matches.sort(key=lambda x: (x["death_hijri"], -x["score"]))
+
     bio_sources = []
-    for m in filtered_matches[:cap]:
+    for m in selected_matches:
         bio_sources.append({
             "book_id": m["book_id"],
             "book_title": m["book_title"],
@@ -733,8 +1006,6 @@ def rawi_profile(
             "excerpt": m["excerpt"][:950],
         })
 
-    jarh_quotes = _extract_jarh_tadil_quotes(bio_sources, self_name=clean_name, max_quotes=10)
-
     # تكوين خلاصة واحدة جاهزة للعرض الفوري في بطاقة الراوي
     verdict_parts = []
     if card["taqrib_summary"]:
@@ -747,6 +1018,7 @@ def rawi_profile(
         f"تُرجم له في {len(bio_sources)} مصدرًا من أمهات كتب الرجال." if bio_sources else "لم يُعثر على ترجمة مطابقة بدقة في الأمهات الممسوحة."
     )
 
+    elapsed = round(time.monotonic() - t0, 3)
     result: Dict[str, Any] = {
         "status": "ok",
         "tool": "rawi_profile",
@@ -758,9 +1030,11 @@ def rawi_profile(
         "jarh_tadil_quotes": jarh_quotes,
         "bio_sources": bio_sources,
         "sources_count": len(bio_sources),
-        "elapsed_sec": round(time.monotonic() - t0, 3),
+        "elapsed_sec": elapsed,
     }
-    _RAWI_PROFILE_CACHE[cache_key] = (time.monotonic(), result)
+    # لا نُخزّن في الكاش نتيجة ناقصة بدون بطاقة أساسية إن حدث تعثر عابر
+    if card.get("taqrib_summary") or card.get("kashif_summary") or len(bio_sources) >= 2:
+        _RAWI_PROFILE_CACHE[cache_key] = (time.monotonic(), result)
     return result
 
 
@@ -904,7 +1178,7 @@ def takhrij_all_routes(
                     curr_pos = (ht.to_int(part) or 999, ht.to_int(page) or 99999)
                     if (curr_has and not prev_has) or (curr_has == prev_has and curr_pos < prev_pos):
                         num_txt = f"ح ({hnum})" if curr_has else "بلا رقم ظاهر"
-                        part_txt = f"ج{part} " if part and part != "0" else ""
+                        part_txt = _format_part_str(part)
                         prev.update({
                             "hadith_number": hnum,
                             "part": part,
@@ -915,7 +1189,7 @@ def takhrij_all_routes(
                     continue
                 isnad_excerpt = _extract_hadith_window(body, quote, max_len=780)
                 num_txt = f"ح ({hnum})" if hnum is not None and str(hnum).strip() else "بلا رقم ظاهر"
-                part_txt = f"ج{part} " if part and part != "0" else ""
+                part_txt = _format_part_str(part)
                 found_by_work[work_name] = {
                     "tier": tier_name,
                     "famous": famous,

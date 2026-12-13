@@ -1676,6 +1676,32 @@ tags: [عروض, شعر, HTML]
             "thiqa",
         )
 
+        # 3b) اختبار طبعة تقريب التهذيب (3076) الخالية من النقطتين والنقطة الختامية، ومنع خلط المتفق والمفترق (الأنصاري مقابل العطار والأموي)
+        taqrib_3076_page = (
+            "٧٥٥٦- يحيى ابن سعيد ابن العاص الأموي أخو عمرو الأشدق ثقة من الثالثة مات في حدود الثمانين بخ م\n"
+            "٧٥٥٧- يحيى ابن سعيد ابن فروخ التميمي أبو سعيد القطان البصري ثقة متقن حافظ إمام قدوة من كبار التاسعة مات سنة ثمان وتسعين ع\n"
+            "٧٥٥٨- يحيى ابن سعيد العطار بمهملة وآخره راء الأنصاري الشامي ضعيف من التاسعة أيضا مات قبل الذي قبله بمدة تمييز\n"
+            "٧٥٥٩- يحيى ابن سعيد ابن قيس الأنصاري المدني أبو سعيد القاضي ثقة ثبت من الخامسة مات سنة أربع وأربعين أو بعدها ع\n"
+        )
+        sliced_ansari = rie._slice_numbered_entry(taqrib_3076_page, "", "يحيى بن سعيد الأنصاري", book_kind="taqrib")
+        self.assertIsNotNone(sliced_ansari)
+        self.assertEqual(sliced_ansari["entry_number"], "7559")
+        parsed_3076 = rie._parse_taqrib_entry(sliced_ansari["text"])
+        self.assertEqual(parsed_3076["tabaqah"], "من الخامسة")
+        self.assertEqual(parsed_3076["taqrib_summary"], "ثقة ثبت")
+        self.assertIn("ع", parsed_3076["kuttub_symbols"])
+        self.assertNotIn("ثقة", parsed_3076["full_name"])
+
+        sliced_qattan = rie._slice_numbered_entry(taqrib_3076_page, "", "يحيى بن سعيد القطان", book_kind="taqrib")
+        self.assertIsNotNone(sliced_qattan)
+        self.assertEqual(sliced_qattan["entry_number"], "7557")
+
+        # 3c) التأكد من نظافة تنسيق الجزء (لا يظهر «جnull» أبدًا)
+        self.assertEqual(rie._format_part_str("null"), "")
+        self.assertEqual(rie._format_part_str("None"), "")
+        self.assertEqual(rie._format_part_str("0"), "")
+        self.assertEqual(rie._format_part_str("4"), "ج4 ")
+
         # 4) التحقق من وجود زر الجلب الحي لملف الراوي وزر مواضع الحديث داخل HTML مشجّر الأسانيد
         isnad_demo_html = simat_engine.render_sima_html(isnad_sima, seecode_scholarly.ISNAD_DEMO_SAMPLE)
         self.assertIn("btnTakhrij", isnad_demo_html)
