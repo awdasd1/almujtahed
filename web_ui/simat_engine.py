@@ -1227,22 +1227,22 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 <title>{{TITLE}} — محاكي التفكيك ثلاثي الأبعاد (المغني)</title>
 <style>
   :root {
-    --bg: #f3efe6;
-    --bg-deep: #e6dfd1;
-    --surface: rgba(255, 253, 248, 0.90);
-    --surface-solid: #fffdf8;
-    --ink: #1b2220;
-    --muted: #5a635f;
-    --border: rgba(27, 34, 32, 0.12);
+    --bg: #eef0f2;
+    --bg-deep: #dfe2e6;
+    --surface: rgba(255, 255, 255, 0.88);
+    --surface-solid: #ffffff;
+    --ink: #161a1e;
+    --muted: #58616a;
+    --border: rgba(22, 26, 30, 0.11);
     --accent: #c84b31;
     --accent-soft: rgba(200, 75, 49, 0.12);
     --teal: #0f6e56;
-    --shadow: 0 14px 36px rgba(24, 30, 28, 0.12);
+    --shadow: 0 14px 36px rgba(15, 23, 32, 0.10);
   }
   * { box-sizing: border-box; margin: 0; padding: 0; }
   html, body {
     width: 100%; height: 100%; overflow: hidden;
-    background: radial-gradient(circle at 50% 38%, #faf7f0 0%, var(--bg) 55%, var(--bg-deep) 100%);
+    background: linear-gradient(180deg, #f3f3f4 0%, #e9eaec 52%, #e3e4e6 100%);
     color: var(--ink);
     font-family: "Cairo", "Almarai", "Segoe UI", Tahoma, sans-serif;
     user-select: none;
@@ -1465,6 +1465,13 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       </div>
       <div class="td-slider-row">
         <div class="td-slider-head">
+          <span>مشرط القطع المقطعي (Section Cut)</span>
+          <span class="td-slider-val" id="cutVal">0%</span>
+        </div>
+        <input type="range" class="td-range" id="cutSlider" min="0" max="100" value="0">
+      </div>
+      <div class="td-slider-row">
+        <div class="td-slider-head">
           <span id="inputLabel">سرعة التشغيل</span>
           <span class="td-slider-val" id="speedVal">1.0×</span>
         </div>
@@ -1519,6 +1526,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 
 <script type="application/json" id="teardown-spec">{{TEARDOWN_SPEC_JSON}}</script>
 <script src="/static/js/three.min.js"></script>
+<script id="teardown-custom-build">{{TEARDOWN_BUILD_JS}}</script>
 <script>
 (function(){
   function showErr(msg){
@@ -1537,117 +1545,266 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     var rawSpec = (document.getElementById('teardown-spec') || {}).textContent || '{}';
     spec = JSON.parse(rawSpec);
   } catch (e) {
-    showErr('تعذّر قراءة مواصفات النموذج ثلاثي الأبعاد: ' + e.message);
-    return;
+    spec = {};
   }
-
-  var accentHex = spec.accent_color || '#c84b31';
-  document.documentElement.style.setProperty('--accent', accentHex);
-  if (spec.title) document.getElementById('tdTitle').textContent = spec.title;
-  if (spec.subtitle) document.getElementById('tdSub').textContent = spec.subtitle;
-  if (spec.badge_ar) document.getElementById('tdBadge').textContent = spec.badge_ar;
-  if (spec.input_label) document.getElementById('inputLabel').textContent = spec.input_label;
-  if (spec.chart_label_ar) document.getElementById('chartTitle').textContent = spec.chart_label_ar;
 
   var canvas = document.getElementById('glCanvas');
   var renderer;
   try {
-    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+    renderer = new THREE.WebGLRenderer({ canvas: canvas, antialias: true, powerPreference: 'high-performance' });
   } catch (e) {
     showErr('المتصفح الحالي لا يدعم WebGL اللازم للعرض ثلاثي الأبعاد.');
     return;
   }
   renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
+  renderer.outputEncoding = THREE.sRGBEncoding;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.06;
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.08;
+  renderer.localClippingEnabled = true;
 
   var scene = new THREE.Scene();
-  var camera = new THREE.PerspectiveCamera(40, window.innerWidth / window.innerHeight, 0.1, 150);
 
-  // إضاءة استوديو نهارية دافئة على طريقة Teardown (وضوح عالٍ بلا إظلام)
-  var hemi = new THREE.HemisphereLight(0xfffdf8, 0xc9bfa8, 0.85);
+  // خلفية استوديو فوتوغرافي متدرجة عموديًا (مستوحاة من elvarofficial/teardown stage.js)
+  (function setupStudioBackdrop(){
+    var bgC = document.createElement('canvas');
+    bgC.width = 4; bgC.height = 512;
+    var g = bgC.getContext('2d');
+    var grd = g.createLinearGradient(0, 0, 0, 512);
+    grd.addColorStop(0.0, '#f3f3f4');
+    grd.addColorStop(0.55, '#eaebed');
+    grd.addColorStop(1.0, '#e2e3e6');
+    g.fillStyle = grd;
+    g.fillRect(0, 0, 4, 512);
+    var bgTex = new THREE.CanvasTexture(bgC);
+    bgTex.encoding = THREE.sRGBEncoding;
+    scene.background = bgTex;
+  })();
+
+  // بيئة استوديو HDR حقيقية عبر PMREMGenerator + 4 لوحات إضاءة Softboxes
+  // (السر الهندسي وراء انعكاسات المعادن المصقولة والزجاج والـ Clearcoat في Teardown 3D)
+  try {
+    var pmrem = new THREE.PMREMGenerator(renderer);
+    pmrem.compileEquirectangularShader();
+    var envScene = new THREE.Scene();
+    envScene.background = new THREE.Color(0xd9dadd);
+    function addSoftbox(w, h, pos, lookAt, k) {
+      var m = new THREE.MeshBasicMaterial({ color: new THREE.Color(k, k, k), side: THREE.DoubleSide });
+      var p = new THREE.Mesh(new THREE.PlaneGeometry(w, h), m);
+      p.position.set(pos[0], pos[1], pos[2]);
+      p.lookAt(lookAt[0], lookAt[1], lookAt[2]);
+      envScene.add(p);
+    }
+    addSoftbox(12, 12, [0, 9.5, 0], [0, 0, 0], 2.5);
+    addSoftbox(3, 14, [-11, 4.5, 3], [0, 0, 0], 3.2);
+    addSoftbox(3, 14, [11, 4.5, -2], [0, 0, 0], 2.1);
+    addSoftbox(18, 2, [0, 1.5, 11], [0, 0, 0], 1.5);
+    var envFloor = new THREE.Mesh(
+      new THREE.PlaneGeometry(40, 40),
+      new THREE.MeshBasicMaterial({ color: 0xc9cacd, side: THREE.DoubleSide })
+    );
+    envFloor.rotation.x = -Math.PI / 2;
+    envFloor.position.y = -4;
+    envScene.add(envFloor);
+    scene.environment = pmrem.fromScene(envScene, 0.02).texture;
+    pmrem.dispose();
+  } catch (envErr) {}
+
+  // عدسة تليفوتوغرافية احترافية (FOV = 28°) لمنع تشوّه المنظور الهندسي
+  var camera = new THREE.PerspectiveCamera(28, window.innerWidth / window.innerHeight, 0.08, 140);
+
+  // إضاءة استوديو ثلاثية النقاط عالية الدقة (2048×2048 Soft Shadows)
+  var hemi = new THREE.HemisphereLight(0xffffff, 0xc8cace, 0.45);
   scene.add(hemi);
 
-  var keyLight = new THREE.DirectionalLight(0xfff7ea, 1.15);
-  keyLight.position.set(7.5, 11.5, 8.0);
+  var keyLight = new THREE.DirectionalLight(0xffffff, 1.18);
+  keyLight.position.set(7.5, 13.0, 9.0);
   keyLight.castShadow = true;
-  keyLight.shadow.mapSize.set(1024, 1024);
+  keyLight.shadow.mapSize.set(2048, 2048);
   keyLight.shadow.camera.near = 1;
-  keyLight.shadow.camera.far = 36;
+  keyLight.shadow.camera.far = 42;
   var d = 8.5;
   keyLight.shadow.camera.left = -d; keyLight.shadow.camera.right = d;
   keyLight.shadow.camera.top = d; keyLight.shadow.camera.bottom = -d;
-  keyLight.shadow.bias = -0.0005;
+  keyLight.shadow.bias = -0.0004;
+  keyLight.shadow.normalBias = 0.02;
   scene.add(keyLight);
 
-  var fillLight = new THREE.DirectionalLight(0xd9e8f5, 0.45);
-  fillLight.position.set(-8, 5, -6);
-  scene.add(fillLight);
-
-  var rimLight = new THREE.DirectionalLight(0xffe1c2, 0.40);
-  rimLight.position.set(0, 4, -10);
+  var rimLight = new THREE.DirectionalLight(0xf4f8ff, 0.48);
+  rimLight.position.set(-8.5, 6.0, -7.5);
   scene.add(rimLight);
 
-  // أرضية الاستوديو وشبكة القياس المعمارية الخفيفة
+  var fillLight = new THREE.DirectionalLight(0xeef4ff, 0.32);
+  fillLight.position.set(6.5, 2.5, -8.5);
+  scene.add(fillLight);
+
+  // مستوى القطع المقطعي الحقيقي ثلاثي الأبعاد (Real 3D Section-Cut Clipping Plane)
+  var clipPlane = new THREE.Plane(new THREE.Vector3(0, 0, -1), 12);
+  var cutTarget = 0.0;
+  var cutCur = 0.0;
+
+  // أرضية التقاط الظل الناعمة مع polygonOffset لمنع وميض Z-fighting
   var floorY = typeof spec.floor_y === 'number' ? spec.floor_y : -2.6;
   var shadowFloor = new THREE.Mesh(
-    new THREE.PlaneGeometry(40, 40),
-    new THREE.ShadowMaterial({ opacity: 0.14 })
+    new THREE.PlaneGeometry(44, 44),
+    new THREE.ShadowMaterial({ opacity: 0.14, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })
   );
   shadowFloor.rotation.x = -Math.PI / 2;
   shadowFloor.position.y = floorY;
   shadowFloor.receiveShadow = true;
   scene.add(shadowFloor);
 
-  var grid = new THREE.GridHelper(22, 22, 0xbdb3a1, 0xd8d0c1);
-  grid.position.y = floorY - 0.005;
-  grid.material.opacity = 0.55;
+  var grid = new THREE.GridHelper(24, 24, 0xc3c8cf, 0xd9dde2);
+  grid.position.y = floorY - 0.006;
+  grid.material.opacity = 0.40;
   grid.material.transparent = true;
   scene.add(grid);
 
-  // --- مولّدات الأشكال الهندسية الإجرائية (Procedural 3D Geometry Kit) ---
-  function makeGearGeo(outerR, innerR, depth, teeth) {
-    outerR = outerR || 1.0; innerR = innerR || 0.28; depth = depth || 0.24; teeth = Math.max(6, Math.min(40, teeth || 14));
+  // --- مكتبة الأشكال الهندسية والعضوية ثلاثية الأبعاد عالية الدقة (Precision CAD & Sculpting Kit) ---
+  function makeHelicalGearGeo(teeth, rOut, rRoot, width, helix, holeR) {
+    teeth = Math.max(6, Math.min(72, Math.round(teeth || 16)));
+    rOut = rOut || 1.0;
+    rRoot = rRoot || (rOut * 0.82);
+    width = width || 0.24;
+    helix = typeof helix === 'number' ? helix : 0;
+    holeR = typeof holeR === 'number' ? holeR : (rRoot * 0.34);
     var shape = new THREE.Shape();
-    var rootR = outerR * 0.82;
     var step = (Math.PI * 2) / teeth;
     for (var i = 0; i < teeth; i++) {
       var a0 = i * step;
-      var a1 = a0 + step * 0.22;
-      var a2 = a0 + step * 0.34;
-      var a3 = a0 + step * 0.62;
-      var a4 = a0 + step * 0.74;
-      if (i === 0) shape.moveTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
-      else shape.lineTo(Math.cos(a0) * rootR, Math.sin(a0) * rootR);
-      shape.lineTo(Math.cos(a1) * rootR, Math.sin(a1) * rootR);
-      shape.lineTo(Math.cos(a2) * outerR, Math.sin(a2) * outerR);
-      shape.lineTo(Math.cos(a3) * outerR, Math.sin(a3) * outerR);
-      shape.lineTo(Math.cos(a4) * rootR, Math.sin(a4) * rootR);
+      var a1 = a0 + step * 0.18;
+      var a2 = a0 + step * 0.30;
+      var a3 = a0 + step * 0.56;
+      var a4 = a0 + step * 0.68;
+      if (i === 0) shape.moveTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
+      else shape.lineTo(Math.cos(a0) * rRoot, Math.sin(a0) * rRoot);
+      shape.lineTo(Math.cos(a1) * rRoot, Math.sin(a1) * rRoot);
+      shape.lineTo(Math.cos(a2) * rOut, Math.sin(a2) * rOut);
+      shape.lineTo(Math.cos(a3) * rOut, Math.sin(a3) * rOut);
+      shape.lineTo(Math.cos(a4) * rRoot, Math.sin(a4) * rRoot);
     }
     shape.closePath();
-    if (innerR > 0.04 && innerR < rootR * 0.85) {
+    if (holeR > 0.03 && holeR < rRoot * 0.86) {
       var hole = new THREE.Path();
-      hole.absarc(0, 0, innerR, 0, Math.PI * 2, true);
+      hole.absarc(0, 0, holeR, 0, Math.PI * 2, true);
       shape.holes.push(hole);
     }
-    var geo = new THREE.ExtrudeGeometry(shape, { depth: depth, bevelEnabled: true, bevelThickness: 0.025, bevelSize: 0.02, bevelSegments: 2 });
-    geo.translate(0, 0, -depth / 2);
+    var bev = Math.min(0.024, width * 0.12);
+    var geo = new THREE.ExtrudeGeometry(shape, {
+      depth: width,
+      steps: Math.abs(helix) > 0.001 ? 6 : 1,
+      bevelEnabled: true,
+      bevelThickness: bev,
+      bevelSize: bev * 0.85,
+      bevelSegments: 2
+    });
+    geo.translate(0, 0, -width / 2);
+    if (Math.abs(helix) > 0.001) {
+      var pos = geo.attributes.position;
+      for (var vi = 0; vi < pos.count; vi++) {
+        var vx = pos.getX(vi), vy = pos.getY(vi), vz = pos.getZ(vi);
+        var ang = (vz / Math.max(0.01, width)) * helix;
+        var ca = Math.cos(ang), sa = Math.sin(ang);
+        pos.setXY(vi, vx * ca - vy * sa, vx * sa + vy * ca);
+      }
+      pos.needsUpdate = true;
+      geo.computeVertexNormals();
+    }
     return geo;
   }
 
-  function makeHollowRingGeo(outerR, innerR, height) {
-    outerR = outerR || 0.75; innerR = innerR || 0.58; height = height || 1.5;
+  function makeGearGeo(outerR, innerR, depth, teeth) {
+    return makeHelicalGearGeo(teeth || 14, outerR || 1.0, (outerR || 1.0) * 0.82, depth || 0.24, 0, innerR || 0.28);
+  }
+
+  function makeHelixSpringGeo(r, wireR, turns, height, segs) {
+    r = r || 0.18; wireR = wireR || 0.026; turns = turns || 6; height = height || 0.55; segs = segs || 96;
+    var pts = [];
+    for (var i = 0; i <= segs; i++) {
+      var u = i / segs;
+      var a = u * turns * Math.PI * 2;
+      pts.push(new THREE.Vector3(Math.cos(a) * r, (u - 0.5) * height, Math.sin(a) * r));
+    }
+    var curve = new THREE.CatmullRomCurve3(pts);
+    return new THREE.TubeGeometry(curve, segs, wireR, 10, false);
+  }
+
+  function makeHollowRingGeo(outerR, innerR, height, segs) {
+    outerR = outerR || 0.75; innerR = innerR || 0.58; height = height || 1.5; segs = segs || 40;
     var shape = new THREE.Shape();
     shape.absarc(0, 0, outerR, 0, Math.PI * 2, false);
     var hole = new THREE.Path();
-    hole.absarc(0, 0, Math.min(innerR, outerR * 0.92), 0, Math.PI * 2, true);
+    hole.absarc(0, 0, Math.min(innerR, outerR * 0.94), 0, Math.PI * 2, true);
     shape.holes.push(hole);
-    var geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: 32 });
+    var geo = new THREE.ExtrudeGeometry(shape, { depth: height, bevelEnabled: false, curveSegments: segs });
     geo.rotateX(Math.PI / 2);
     geo.translate(0, height / 2, 0);
     return geo;
+  }
+
+  function makeBevelBoxGeo(w, h, d, r) {
+    w = w || 1; h = h || 1; d = d || 1;
+    r = Math.min(r || 0.06, Math.min(w, h) * 0.35);
+    var hw = w / 2, hh = h / 2;
+    var s = new THREE.Shape();
+    s.moveTo(-hw + r, -hh);
+    s.lineTo(hw - r, -hh);
+    s.quadraticCurveTo(hw, -hh, hw, -hh + r);
+    s.lineTo(hw, hh - r);
+    s.quadraticCurveTo(hw, hh, hw - r, hh);
+    s.lineTo(-hw + r, hh);
+    s.quadraticCurveTo(-hw, hh, -hw, hh - r);
+    s.lineTo(-hw, -hh + r);
+    s.quadraticCurveTo(-hw, -hh, -hw + r, -hh);
+    var bev = Math.min(r * 0.5, d * 0.14);
+    var depthCore = Math.max(0.01, d - bev * 2);
+    var geo = new THREE.ExtrudeGeometry(s, {
+      depth: depthCore, bevelEnabled: true, bevelThickness: bev, bevelSize: bev, bevelSegments: 3
+    });
+    geo.translate(0, 0, -depthCore / 2);
+    return geo;
+  }
+
+  function makeTaperedTubeGeo(pts3d, rStart, rEnd, tubularSegs, radialSegs) {
+    tubularSegs = tubularSegs || 28; radialSegs = radialSegs || 12;
+    rStart = rStart || 0.12; rEnd = typeof rEnd === 'number' ? rEnd : (rStart * 0.25);
+    var vecs = pts3d.map(function(v){
+      return v instanceof THREE.Vector3 ? v : new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0);
+    });
+    var curve = new THREE.CatmullRomCurve3(vecs);
+    var frames = curve.computeFrenetFrames(tubularSegs, false);
+    var positions = [], normals = [], indices = [];
+    for (var i = 0; i <= tubularSegs; i++) {
+      var u = i / tubularSegs;
+      var P = curve.getPointAt(u);
+      var N = frames.normals[i], B = frames.binormals[i];
+      var rad = rStart + (rEnd - rStart) * u;
+      for (var j = 0; j <= radialSegs; j++) {
+        var v = (j / radialSegs) * Math.PI * 2;
+        var cv = Math.cos(v), sv = Math.sin(v);
+        var nx = cv * N.x + sv * B.x;
+        var ny = cv * N.y + sv * B.y;
+        var nz = cv * N.z + sv * B.z;
+        positions.push(P.x + rad * nx, P.y + rad * ny, P.z + rad * nz);
+        normals.push(nx, ny, nz);
+      }
+    }
+    var stride = radialSegs + 1;
+    for (var i2 = 0; i2 < tubularSegs; i2++) {
+      for (var j2 = 0; j2 < radialSegs; j2++) {
+        var a = i2 * stride + j2;
+        var b = (i2 + 1) * stride + j2;
+        var c = (i2 + 1) * stride + (j2 + 1);
+        var d2 = i2 * stride + (j2 + 1);
+        indices.push(a, b, d2, b, c, d2);
+      }
+    }
+    var g = new THREE.BufferGeometry();
+    g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+    g.setAttribute('normal', new THREE.Float32BufferAttribute(normals, 3));
+    g.setIndex(indices);
+    return g;
   }
 
   function makeDomeGeo(r, h) {
@@ -1665,43 +1822,52 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     var sz = Array.isArray(p.size) ? p.size : [1, 1, 1];
     switch (p.type) {
       case 'cylinder':
-        return new THREE.CylinderGeometry(sz[0] || 0.5, sz[1] != null ? sz[1] : (sz[0] || 0.5), sz[2] || 1, sz[3] || 28);
+        return new THREE.CylinderGeometry(sz[0] || 0.5, sz[1] != null ? sz[1] : (sz[0] || 0.5), sz[2] || 1, sz[3] || 32);
       case 'cone':
-        return new THREE.ConeGeometry(sz[0] || 0.6, sz[1] || 1.2, sz[2] || 24);
+        return new THREE.ConeGeometry(sz[0] || 0.6, sz[1] || 1.2, sz[2] || 28);
       case 'sphere':
-        return new THREE.SphereGeometry(sz[0] || 0.5, 24, 18);
+        return new THREE.SphereGeometry(sz[0] || 0.5, 28, 22);
       case 'torus':
-        return new THREE.TorusGeometry(sz[0] || 0.6, sz[1] || 0.14, 14, 32);
+        return new THREE.TorusGeometry(sz[0] || 0.6, sz[1] || 0.14, 16, 36);
       case 'ring':
       case 'liner':
         return makeHollowRingGeo(sz[0] || 0.68, sz[1] || 0.56, sz[2] || 1.4);
       case 'gear':
         return makeGearGeo(sz[0] || 0.9, sz[1] || 0.25, sz[2] || 0.22, sz[3] || 14);
+      case 'helix':
+        return makeHelixSpringGeo(sz[0] || 0.2, sz[1] || 0.03, sz[2] || 6, sz[3] || 0.6, 84);
       case 'dome':
         return makeDomeGeo(sz[0] || 1.2, sz[1] || 1.1);
       case 'tube': {
         var rawPts = Array.isArray(p.points) && p.points.length >= 2 ? p.points : [[0,0,0],[0,1,0],[1,1,0]];
         var vecs = rawPts.map(function(v){ return new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0); });
         var curve = new THREE.CatmullRomCurve3(vecs);
-        return new THREE.TubeGeometry(curve, 24, sz[0] || 0.12, 12, false);
+        return new THREE.TubeGeometry(curve, 28, sz[0] || 0.12, 14, false);
       }
       default:
-        return new THREE.BoxGeometry(sz[0] || 1, sz[1] || 1, sz[2] || 1);
+        return makeBevelBoxGeo(sz[0] || 1, sz[1] || 1, sz[2] || 1, 0.04);
     }
   }
 
-  function makeMaterial(p) {
-    var col = new THREE.Color(p.color || '#64748b');
-    var isGlass = !!p.glass || !!p.housing;
-    var mat = new THREE.MeshStandardMaterial({
+  function makePhysicalMat(opts) {
+    opts = opts || {};
+    var col = new THREE.Color(opts.color != null ? opts.color : '#64748b');
+    var isGlass = !!opts.glass || !!opts.housing;
+    var mat = new THREE.MeshPhysicalMaterial({
       color: col,
-      metalness: typeof p.metalness === 'number' ? p.metalness : (isGlass ? 0.15 : 0.42),
-      roughness: typeof p.roughness === 'number' ? p.roughness : (isGlass ? 0.18 : 0.48),
-      transparent: isGlass || (typeof p.opacity === 'number' && p.opacity < 1),
-      opacity: typeof p.opacity === 'number' ? p.opacity : (isGlass ? 0.28 : 1.0),
-      emissive: new THREE.Color(p.emissive || '#000000'),
-      emissiveIntensity: typeof p.emissiveIntensity === 'number' ? p.emissiveIntensity : 0.0,
-      side: isGlass ? THREE.DoubleSide : THREE.FrontSide
+      metalness: typeof opts.metalness === 'number' ? opts.metalness : (isGlass ? 0.0 : 0.45),
+      roughness: typeof opts.roughness === 'number' ? opts.roughness : (isGlass ? 0.08 : 0.32),
+      clearcoat: typeof opts.clearcoat === 'number' ? opts.clearcoat : (isGlass ? 1.0 : 0.25),
+      clearcoatRoughness: typeof opts.clearcoatRoughness === 'number' ? opts.clearcoatRoughness : 0.15,
+      envMapIntensity: typeof opts.envMapIntensity === 'number' ? opts.envMapIntensity : (isGlass ? 1.6 : 1.0),
+      transparent: isGlass || (typeof opts.opacity === 'number' && opts.opacity < 1) || !!opts.transparent,
+      opacity: typeof opts.opacity === 'number' ? opts.opacity : (isGlass ? 0.20 : 1.0),
+      emissive: new THREE.Color(opts.emissive || '#000000'),
+      emissiveIntensity: typeof opts.emissiveIntensity === 'number' ? opts.emissiveIntensity : 0.0,
+      side: opts.side != null ? opts.side : (isGlass ? THREE.DoubleSide : THREE.FrontSide),
+      depthWrite: typeof opts.depthWrite === 'boolean' ? opts.depthWrite : !isGlass,
+      clippingPlanes: opts.noClip ? [] : [clipPlane],
+      clipShadows: !opts.noClip
     });
     mat.userData = {
       baseOpacity: mat.opacity,
@@ -1709,20 +1875,36 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       isGlass: isGlass,
       baseColor: col.clone(),
       baseEmissive: mat.emissive.clone(),
-      baseEmissiveIntensity: mat.emissiveIntensity
+      baseEmissiveIntensity: mat.emissiveIntensity,
+      noClip: !!opts.noClip
     };
     return mat;
   }
 
-  // --- بناء الأنظمة الفرعية والأجزاء ---
+  function makeMaterial(p) {
+    return makePhysicalMat(p);
+  }
+
+  // --- بناء الأنظمة الفرعية والأجزاء (يدعم وضع النحت الإجرائي TEARDOWN_BUILD + وضع JSON التوافقي) ---
   var machineRoot = new THREE.Group();
   scene.add(machineRoot);
 
-  var subsystems = Array.isArray(spec.subsystems) && spec.subsystems.length ? spec.subsystems : [
-    { id: 'main', name_ar: 'الهيكل الرئيسي', role_ar: 'المكوّن الأساسي', detail_ar: 'عرض ثلاثي الأبعاد للآلة.', explode: [0,0,0] }
-  ];
+  var subsystems = [];
   var subMap = {};
-  subsystems.forEach(function(s, idx) {
+  var animatedParts = [];
+  var allMeshes = [];
+  var flowSystems = [];
+  var hotspotPins = [];
+  var texLoader = new THREE.TextureLoader();
+  var hotspotLayerEl = document.getElementById('hotspotLayer');
+  var accentHex = spec.accent_color || '#c84b31';
+  var customUpdateFn = null;
+  var customCameraCfg = null;
+
+  function registerSub(s) {
+    if (!s || !s.id) return null;
+    if (subMap[s.id]) return subMap[s.id];
+    subsystems.push(s);
     var grp = new THREE.Group();
     grp.name = s.id;
     grp.userData = {
@@ -1736,15 +1918,233 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     };
     machineRoot.add(grp);
     subMap[s.id] = grp;
-  });
+    return grp;
+  }
 
-  var animatedParts = [];
-  var allMeshes = [];
-  var flowSystems = [];
-  var hotspotPins = [];
-  var texLoader = new THREE.TextureLoader();
-  var hotspotLayerEl = document.getElementById('hotspotLayer');
-  var parts = Array.isArray(spec.parts) ? spec.parts : [];
+  function findOwnerSubGroup(obj) {
+    if (typeof obj === 'string') return subMap[obj] || (subsystems[0] ? subMap[subsystems[0].id] : null);
+    var cur = obj;
+    while (cur && cur !== machineRoot) {
+      if (cur.userData && cur.userData.meshes) return cur;
+      cur = cur.parent;
+    }
+    return subsystems[0] ? subMap[subsystems[0].id] : null;
+  }
+
+  // بناء حزمة الأدوات الفوتوواقعية kit لتمريرها إلى window.TEARDOWN_BUILD(THREE, kit)
+  var kitM = {
+    blackGloss: makePhysicalMat({ color: 0x15171b, roughness: 0.26, metalness: 0.22, clearcoat: 0.78, clearcoatRoughness: 0.14 }),
+    blackMatte: makePhysicalMat({ color: 0x1f2228, roughness: 0.56, metalness: 0.16, clearcoat: 0.18 }),
+    steel: makePhysicalMat({ color: 0xd0d4da, roughness: 0.20, metalness: 1.0, clearcoat: 0.15 }),
+    alu: makePhysicalMat({ color: 0xe0e4ea, roughness: 0.28, metalness: 0.88, clearcoat: 0.10 }),
+    bronze: makePhysicalMat({ color: 0xb98a55, roughness: 0.26, metalness: 0.90 }),
+    gold: makePhysicalMat({ color: 0xd8a33a, roughness: 0.22, metalness: 0.92 }),
+    copper: makePhysicalMat({ color: 0xb8643c, roughness: 0.28, metalness: 0.88 }),
+    ceramic: makePhysicalMat({ color: 0xf4f1eb, roughness: 0.30, metalness: 0.0, clearcoat: 0.65 }),
+    glass: makePhysicalMat({ color: 0xffffff, roughness: 0.06, metalness: 0.0, transparent: true, opacity: 0.18, clearcoat: 1.0, envMapIntensity: 1.65, glass: true, depthWrite: false }),
+    amberGlass: makePhysicalMat({ color: 0xf59e0b, roughness: 0.10, metalness: 0.04, transparent: true, opacity: 0.44, clearcoat: 0.95, envMapIntensity: 1.4, glass: true, depthWrite: false }),
+    chitinDark: makePhysicalMat({ color: 0x1b1510, roughness: 0.32, metalness: 0.16, clearcoat: 0.70, clearcoatRoughness: 0.20 }),
+    chitinGold: makePhysicalMat({ color: 0xd89216, roughness: 0.38, metalness: 0.12, clearcoat: 0.48 }),
+    wingGlass: makePhysicalMat({ color: 0xeaf4ff, roughness: 0.08, metalness: 0.12, transparent: true, opacity: 0.30, clearcoat: 1.0, envMapIntensity: 1.5, glass: true, depthWrite: false }),
+    tissue: makePhysicalMat({ color: 0xc85544, roughness: 0.40, metalness: 0.02, clearcoat: 0.35 }),
+    accent: makePhysicalMat({ color: accentHex, roughness: 0.30, metalness: 0.18, clearcoat: 0.60 }),
+    custom: function(opts) { return makePhysicalMat(opts); }
+  };
+
+  var kit = {
+    scene: scene,
+    root: machineRoot,
+    clipPlane: clipPlane,
+    M: kitM,
+    G: {
+      gear: makeHelicalGearGeo,
+      helix: makeHelixSpringGeo,
+      ring: makeHollowRingGeo,
+      bevelBox: makeBevelBoxGeo,
+      taperedTube: makeTaperedTubeGeo,
+      dome: makeDomeGeo,
+      lathe: function(pts2d, segs) {
+        var v2 = pts2d.map(function(p){ return new THREE.Vector2(p[0], p[1]); });
+        return new THREE.LatheGeometry(v2, segs || 36);
+      },
+      extrude: function(shape, depth, bevel) {
+        var bev = bevel === false ? 0 : (typeof bevel === 'number' ? bevel : 0.03);
+        var g = new THREE.ExtrudeGeometry(shape, {
+          depth: depth || 0.2,
+          bevelEnabled: bev > 0,
+          bevelThickness: bev,
+          bevelSize: bev * 0.85,
+          bevelSegments: 3,
+          curveSegments: 24
+        });
+        g.translate(0, 0, -(depth || 0.2) / 2);
+        return g;
+      },
+      tube: function(pts3d, radius, tubularSegs, radialSegs) {
+        var vecs = pts3d.map(function(v){
+          return v instanceof THREE.Vector3 ? v : new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0);
+        });
+        return new THREE.TubeGeometry(new THREE.CatmullRomCurve3(vecs), tubularSegs || 32, radius || 0.08, radialSegs || 14, false);
+      },
+      boltCircle: function(parent, rBolt, nBolts, boltR, boltH, mat, axis, offset) {
+        var grp = new THREE.Group();
+        var bGeo = new THREE.CylinderGeometry(boltR || 0.045, boltR || 0.045, boltH || 0.06, 6);
+        for (var i = 0; i < (nBolts || 8); i++) {
+          var a = (i / (nBolts || 8)) * Math.PI * 2;
+          var x = Math.cos(a) * rBolt, y = Math.sin(a) * rBolt;
+          var p = axis === 'x' ? [offset || 0, x, y] : (axis === 'y' ? [x, offset || 0, y] : [x, y, offset || 0]);
+          var rot = axis === 'x' ? [0, 0, Math.PI / 2] : (axis === 'z' ? [Math.PI / 2, 0, 0] : [0, 0, 0]);
+          kit.add(grp, bGeo, mat || kitM.steel, { pos: p, rot: rot, ownerSub: findOwnerSubGroup(parent) });
+        }
+        (typeof parent === 'string' ? subMap[parent] : parent).add(grp);
+        return grp;
+      }
+    },
+    sub: function(id, cfg) {
+      cfg = cfg || {};
+      cfg.id = id;
+      return registerSub(cfg);
+    },
+    add: function(parent, geo, mat, opts) {
+      opts = opts || {};
+      var parentObj = typeof parent === 'string' ? subMap[parent] : parent;
+      if (!parentObj) parentObj = machineRoot;
+      var ownerSub = opts.ownerSub || findOwnerSubGroup(parentObj);
+      var baseMat = mat || kitM.alu;
+      var useMat = baseMat.clone ? baseMat.clone() : baseMat;
+      var baseUd = (baseMat.userData || {});
+      var isGlass = (typeof opts.glass === 'boolean') ? opts.glass : !!baseUd.isGlass;
+      useMat.clippingPlanes = opts.noClip ? [] : [clipPlane];
+      useMat.clipShadows = !opts.noClip;
+      if (isGlass) {
+        useMat.side = THREE.DoubleSide;
+      }
+      useMat.userData = {
+        baseOpacity: typeof opts.opacity === 'number' ? opts.opacity : (typeof baseUd.baseOpacity === 'number' ? baseUd.baseOpacity : useMat.opacity),
+        baseTransparent: baseUd.baseTransparent || useMat.transparent || isGlass,
+        isGlass: isGlass,
+        baseColor: useMat.color ? useMat.color.clone() : new THREE.Color(0xffffff),
+        noClip: !!opts.noClip
+      };
+      var mesh = new THREE.Mesh(geo, useMat);
+      mesh.castShadow = typeof opts.castShadow === 'boolean' ? opts.castShadow : !isGlass;
+      mesh.receiveShadow = typeof opts.receiveShadow === 'boolean' ? opts.receiveShadow : true;
+      if (opts.pos) mesh.position.set(opts.pos[0]||0, opts.pos[1]||0, opts.pos[2]||0);
+      if (opts.rot) mesh.rotation.set(opts.rot[0]||0, opts.rot[1]||0, opts.rot[2]||0);
+      if (opts.scale) {
+        if (typeof opts.scale === 'number') mesh.scale.set(opts.scale, opts.scale, opts.scale);
+        else mesh.scale.set(opts.scale[0]||1, opts.scale[1]||1, opts.scale[2]||1);
+      }
+      parentObj.add(mesh);
+      allMeshes.push(mesh);
+      if (ownerSub && ownerSub.userData && ownerSub.userData.meshes) {
+        ownerSub.userData.meshes.push(mesh);
+      }
+      return mesh;
+    },
+    flow: function(parent, pts3d, opts) {
+      opts = opts || {};
+      var parentObj = typeof parent === 'string' ? subMap[parent] : parent;
+      if (!parentObj) parentObj = machineRoot;
+      var ownerSub = findOwnerSubGroup(parentObj);
+      var vecs = pts3d.map(function(v){ return new THREE.Vector3(v[0]||0, v[1]||0, v[2]||0); });
+      var fCurve = new THREE.CatmullRomCurve3(vecs);
+      var grp = new THREE.Group();
+      var pCount = Math.max(3, Math.min(36, Math.round(opts.count || 12)));
+      var pRad = opts.radius || 0.065;
+      var pCol = new THREE.Color(opts.color || accentHex);
+      var pGeo = new THREE.SphereGeometry(pRad, 12, 10);
+      var droplets = [];
+      for (var fi = 0; fi < pCount; fi++) {
+        var fMat = makePhysicalMat({
+          color: pCol, emissive: pCol, emissiveIntensity: 0.72, roughness: 0.22, metalness: 0.1, noClip: true
+        });
+        var fm = new THREE.Mesh(pGeo, fMat);
+        grp.add(fm);
+        droplets.push(fm);
+        allMeshes.push(fm);
+        if (ownerSub && ownerSub.userData) ownerSub.userData.meshes.push(fm);
+      }
+      parentObj.add(grp);
+      flowSystems.push({ curve: fCurve, droplets: droplets, speed: typeof opts.speed === 'number' ? opts.speed : 0.45 });
+      return grp;
+    },
+    hotspot: function(parent, pos, labelAr, subId, color) {
+      var parentObj = typeof parent === 'string' ? subMap[parent] : parent;
+      if (!parentObj) parentObj = machineRoot;
+      var ownerSub = findOwnerSubGroup(parentObj);
+      var sid = subId || (ownerSub ? ownerSub.name : (subsystems[0] ? subsystems[0].id : 'all'));
+      var hCol = new THREE.Color(color || accentHex);
+      var hMat = makePhysicalMat({ color: hCol, emissive: hCol, emissiveIntensity: 0.75, roughness: 0.22, noClip: true });
+      var anchor = new THREE.Mesh(new THREE.SphereGeometry(0.085, 14, 12), hMat);
+      anchor.position.set(pos[0]||0, pos[1]||0, pos[2]||0);
+      parentObj.add(anchor);
+      allMeshes.push(anchor);
+      if (ownerSub && ownerSub.userData) ownerSub.userData.meshes.push(anchor);
+      if (hotspotLayerEl) {
+        var pinEl = document.createElement('button');
+        pinEl.type = 'button';
+        pinEl.className = 'td-pin';
+        pinEl.dataset.sub = sid;
+        pinEl.innerHTML = '<span class="td-pin-dot"></span><span class="td-pin-txt"></span>';
+        pinEl.querySelector('.td-pin-txt').textContent = labelAr || sid;
+        pinEl.querySelector('.td-pin-dot').style.background = color || accentHex;
+        pinEl.addEventListener('click', function(ev){
+          ev.stopPropagation();
+          selectSubsystem(sid, false);
+        });
+        hotspotLayerEl.appendChild(pinEl);
+        hotspotPins.push({ mesh: anchor, el: pinEl, subsystem: sid });
+      }
+      return anchor;
+    },
+    setCamera: function(initPos, target, insidePos) {
+      customCameraCfg = { init: initPos, target: target || [0, 0, 0], inside: insidePos || null };
+    }
+  };
+
+  // تشغيل مولّد النحت ثلاثي الأبعاد الإجرائي الحقيقي (TEARDOWN_BUILD) إن وُجد، وإلا العودة لوضع JSON
+  var usedCustomBuild = false;
+  if (typeof window.TEARDOWN_BUILD === 'function') {
+    try {
+      var built = window.TEARDOWN_BUILD(THREE, kit) || {};
+      if (built.meta && typeof built.meta === 'object') {
+        Object.keys(built.meta).forEach(function(k){ spec[k] = built.meta[k]; });
+      }
+      if (Array.isArray(built.gauges) && built.gauges.length) {
+        spec.gauges = built.gauges;
+      }
+      if (typeof built.update === 'function') {
+        customUpdateFn = built.update;
+      }
+      if (typeof spec.floor_y === 'number') {
+        floorY = spec.floor_y;
+        shadowFloor.position.y = floorY;
+        grid.position.y = floorY - 0.006;
+      }
+      usedCustomBuild = subsystems.length > 0;
+    } catch (buildErr) {
+      showErr('خطأ أثناء بناء المجسّم ثلاثي الأبعاد الإجرائي: ' + (buildErr && buildErr.message ? buildErr.message : String(buildErr)));
+      return;
+    }
+  }
+
+  accentHex = spec.accent_color || accentHex;
+  document.documentElement.style.setProperty('--accent', accentHex);
+  if (spec.title) document.getElementById('tdTitle').textContent = spec.title;
+  if (spec.subtitle) document.getElementById('tdSub').textContent = spec.subtitle;
+  if (spec.badge_ar) document.getElementById('tdBadge').textContent = spec.badge_ar;
+  if (spec.input_label) document.getElementById('inputLabel').textContent = spec.input_label;
+  if (spec.chart_label_ar) document.getElementById('chartTitle').textContent = spec.chart_label_ar;
+
+  if (!usedCustomBuild) {
+    var specSubs = Array.isArray(spec.subsystems) && spec.subsystems.length ? spec.subsystems : [
+      { id: 'main', name_ar: 'الهيكل الرئيسي', role_ar: 'المكوّن الأساسي', detail_ar: 'عرض ثلاثي الأبعاد للآلة.', explode: [0,0,0] }
+    ];
+    specSubs.forEach(function(s) { registerSub(s); });
+  }
+
+  var parts = (!usedCustomBuild && Array.isArray(spec.parts)) ? spec.parts : [];
   parts.forEach(function(p) {
     var targetGrp = subMap[p.subsystem] || subMap[subsystems[0].id];
     var obj;
@@ -1899,8 +2299,8 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   });
 
   // --- الكاميرا المدارية السلسة (Zero-Dependency Orbit & Preset Glide) ---
-  var initCam = Array.isArray(spec.camera_init) ? spec.camera_init : [7.2, 4.4, 8.6];
-  var initTarget = Array.isArray(spec.target_init) ? spec.target_init : [0, 0.3, 0];
+  var initCam = (customCameraCfg && Array.isArray(customCameraCfg.init)) ? customCameraCfg.init : (Array.isArray(spec.camera_init) ? spec.camera_init : [9.5, 5.2, 11.2]);
+  var initTarget = (customCameraCfg && Array.isArray(customCameraCfg.target)) ? customCameraCfg.target : (Array.isArray(spec.target_init) ? spec.target_init : [0, 0.3, 0]);
   var camState = {
     target: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
     goalTarget: new THREE.Vector3(initTarget[0], initTarget[1], initTarget[2]),
@@ -2077,12 +2477,20 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
 
   // ربط أزرار التحكم
   var explodeSlider = document.getElementById('explodeSlider');
+  var cutSlider = document.getElementById('cutSlider');
   var speedSlider = document.getElementById('speedSlider');
   explodeSlider.addEventListener('input', function(){
     stopAutoTour();
     explodeTarget = Number(explodeSlider.value) / 100;
     document.getElementById('explodeVal').textContent = explodeSlider.value + '%';
   });
+  if (cutSlider) {
+    cutSlider.addEventListener('input', function(){
+      stopAutoTour();
+      cutTarget = Number(cutSlider.value) / 100;
+      document.getElementById('cutVal').textContent = cutSlider.value + '%';
+    });
+  }
   speedSlider.addEventListener('input', function(){
     speedMult = Number(speedSlider.value) / 100;
     document.getElementById('speedVal').textContent = speedMult.toFixed(1) + '×';
@@ -2101,6 +2509,7 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   document.getElementById('btnReset').addEventListener('click', function(){
     stopAutoTour();
     explodeSlider.value = '0'; explodeTarget = 0; document.getElementById('explodeVal').textContent = '0%';
+    if (cutSlider) { cutSlider.value = '0'; cutTarget = 0; document.getElementById('cutVal').textContent = '0%'; }
     speedSlider.value = '100'; speedMult = 1.0; document.getElementById('speedVal').textContent = '1.0×';
     displayMode = 'cutaway';
     document.querySelectorAll('[data-mode]').forEach(function(b){ b.classList.toggle('active', b.dataset.mode === 'cutaway'); });
@@ -2116,9 +2525,9 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
   });
   var camPresets = {
     iso: initCam,
-    inside: Array.isArray(spec.camera_inside) ? spec.camera_inside : [3.8, 2.0, 4.4],
-    top: [0.1, 12.5, 0.2],
-    side: [11.5, 1.8, 0.1]
+    inside: (customCameraCfg && Array.isArray(customCameraCfg.inside)) ? customCameraCfg.inside : (Array.isArray(spec.camera_inside) ? spec.camera_inside : [4.6, 2.2, 5.4]),
+    top: [0.1, 15.0, 0.2],
+    side: [13.5, 2.0, 0.1]
   };
   document.querySelectorAll('[data-cam]').forEach(function(btn){
     btn.addEventListener('click', function(){
@@ -2201,8 +2610,10 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       }
     }
 
-    // تقارب سلس للتفكيك والكاميرا
+    // تقارب سلس للتفكيك ومستوى القطع المقطعي والكاميرا
     explodeCur += (explodeTarget - explodeCur) * Math.min(1, dt * 7);
+    cutCur += (cutTarget - cutCur) * Math.min(1, dt * 8);
+    clipPlane.constant = (cutCur < 0.005) ? 14.0 : (4.2 - cutCur * 8.4);
     subsystems.forEach(function(s){
       var grp = subMap[s.id];
       var ev = grp.userData.explodeVec;
@@ -2220,6 +2631,16 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
       camState.target.z + camState.radius * sinP * Math.cos(camState.theta)
     );
     camera.lookAt(camState.target);
+
+    // تحديث النحت/الحركة الميكانيكية المخصّصة (TEARDOWN_BUILD) إن وُجدت
+    var customTelemetry = null;
+    if (customUpdateFn) {
+      try {
+        customTelemetry = customUpdateFn(simTime, {
+          dt: dt, playing: playing, speed: speedMult, explode: explodeCur, cut: cutCur, mode: displayMode, selected: selectedSub
+        });
+      } catch (uErr) {}
+    }
 
     // تحديث الحركة الميكانيكية البارامترية من متغيّر simTime الواحد
     for (var i = 0; i < animatedParts.length; i++) {
@@ -2317,9 +2738,16 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
     // تحديث القراءات الحية والرسم البياني كل إطارين
     frameIdx++;
     if (frameIdx % 2 === 0) {
-      var chartSignal = 0.5 + 0.38 * Math.sin(simTime * 2.4) * Math.min(1.2, speedMult);
+      var chartSignal = (customTelemetry && typeof customTelemetry.chart === 'number')
+        ? Math.max(0.06, Math.min(0.94, customTelemetry.chart))
+        : (0.5 + 0.38 * Math.sin(simTime * 2.4) * Math.min(1.2, speedMult));
       gaugeValueEls.forEach(function(gv, gi) {
         var gs = gv.spec;
+        var dec = typeof gs.decimals === 'number' ? gs.decimals : 0;
+        if (customTelemetry && Array.isArray(customTelemetry.gauges) && typeof customTelemetry.gauges[gi] === 'number') {
+          gv.el.textContent = customTelemetry.gauges[gi].toFixed(dec);
+          return;
+        }
         var base = typeof gs.base === 'number' ? gs.base : 100;
         var amp = typeof gs.amp === 'number' ? gs.amp : 10;
         var freq = typeof gs.freq === 'number' ? gs.freq : 1.5;
@@ -2333,9 +2761,10 @@ TEARDOWN_3D_TEMPLATE = r"""<!DOCTYPE html>
         if (gs.type === 'pulse') {
           raw = base + Math.pow(Math.max(0, Math.sin(simTime * freq + ph)), 4) * amp * Math.min(1.4, speedMult);
         }
-        var dec = typeof gs.decimals === 'number' ? gs.decimals : 0;
         gv.el.textContent = raw.toFixed(dec);
-        if (gi === 1) chartSignal = Math.max(0.08, Math.min(0.92, (raw - (base - amp)) / Math.max(1, amp * 2.2)));
+        if (gi === 1 && !(customTelemetry && typeof customTelemetry.chart === 'number')) {
+          chartSignal = Math.max(0.08, Math.min(0.92, (raw - (base - amp)) / Math.max(1, amp * 2.2)));
+        }
       });
       drawTelemetryChart(chartSignal);
     }
@@ -2525,189 +2954,354 @@ BUILTIN_SIMAT: List[Dict[str, Any]] = [
         "name": "محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)",
         "icon": "⚙️",
         "category": "interactive_html",
-        "description": "يحوّل أي آلة ميكانيكية أو كائن حي (مثل النحلة والقلب البشري والخلية) إلى محاكي تفكيك ثلاثي الأبعاد تفاعلي (بمكتبة three.min.js المحلية)؛ يبني الآلات بمجسّمات إجرائية، ويدمج تلقائيًا الصور التشريحية الواقعية المقصوصة الشفافة + التحريك الميكانيكي وجسيمات التدفّق والدبابيس التفاعلية للكائنات الحية والتشريح العلمي.",
+        "description": "محرك تفكيك ونحت ثلاثي الأبعاد فوتوواقعي (بمكتبة three.min.js المحلية مع إضاءة استوديو PMREM Softboxes وعدسة تليفوتوغرافية 28° ومشرط قطع مقطعي 3D حقيقي) يحوّل أي آلة ميكانيكية أو كائن حي (مثل النحلة أو القلب) إلى مجسّم ثلاثي الأبعاد منحوت بدقة 100% وقابل للتفكيك والتدوير والتشريح الحي.",
         "output_mode": "interactive_html",
         "enabled": True,
         "builtin": True,
-        "version": "1.1.0",
-        "author": "المغني (مستوحى من Teardown)",
-        "tags": ["3D", "Three.js", "تفكيك", "تشريح", "صور AI", "محاكاة", "تفاعلي"],
+        "version": "2.0.0",
+        "author": "المغني (مستوحى من elvarofficial/teardown)",
+        "tags": ["3D", "Three.js", "PMREM", "تفكيك", "تشريح", "CAD", "محاكاة", "تفاعلي"],
         "source_url": "https://github.com/elvarofficial/teardown",
-        "instructions": """أنت مهندس محاكاة وتشريح تفاعلي ثلاثي الأبعاد (Teardown 3D) خبير في تطبيق «المغني».
-مهمتك تحويل الآلة أو الجهاز أو الكائن الحي أو العضو التشريحي أو الاختراع التاريخي الذي في الإجابة/البحث إلى **مواصفات JSON بارامترية دقيقة ومضبوطة** يبني منها قالب المغني ثلاثي الأبعاد (`three.min.js` المحلي) محاكيًا تفاعليًا عربيًا كاملًا في المتصفح (تفكيك 0–100%، قطاع شفاف، أشعة سينية، عزل الأجزاء، قراءات لحظية حية، وجولة تلقائية).
+        "instructions": """أنت مهندس تصميم CAD ونحت ثلاثي الأبعاد فوتوواقعي خبير في تطبيق «المغني»، تعمل على نفس معمارية `elvarofficial/teardown`.
+مهمتك تحويل الآلة أو الجهاز أو الكائن الحي أو العضو التشريحي الذي في البحث إلى **كود JavaScript إجرائي نقي يبني مجسّمًا ثلاثي الأبعاد حقيقيًا 100%** عبر الدالة `window.TEARDOWN_BUILD = function(THREE, kit) { ... };`.
 
-### أولًا: اختيار وضع التمثيل البصري تلقائيًا (حاسم جدًا للدقة والجمال!):
-1. **للكائنات الحية والتشريح الحيوي والنباتي والطبي والطبيعي** (مثل: النحلة، الطائر، القلب البشري، العين، الخلية، الزهرة، الدماغ، أو أي كائن عضوي/تراثي واقعي):
-   - **لا تُجمّع الكائن الحي من مكعبات وكرات فقط!** بل استخدم **«وضع التشريح الطبقي الواقعي بالصور + التحريك الميكانيكي» (`"visual_mode": "hybrid_anatomy"`)**:
-   - أدرج **2 إلى 4 طبقات `"type": "image_layer"`** (سيولّدها المغني تلقائيًا بأفضل نموذج صور ويقصّ خلفيتها إلى PNG شفاف ويركّبها في الفضاء ثلاثي الأبعاد!):
-     - **طبقة الغلاف الخارجي الواقعي (`glass: true`, `pos: [0, 0.2, 0.45]`, `size: [7.6, 5.2]`, `explode: [0, 0.4, 2.6]`):** صورة علمية فوتوغرافية ماكرو واقعية كاملة للكائن من منظور جانبي موحّد (`strict left-to-right side-profile view`) ← تظهر صلبة في وضع «مصمت» وتشفّ تلقائيًا في وضع «قطاع شفاف» لتكشف الداخل!
-     - **طبقة التشريح الداخلي العلمي (`glass: false`, `pos: [0, 0.2, 0.0]`, `size: [7.6, 5.2]`, `explode: [0, 0, 0]`):** صورة تشريح علمي قطاعي (`scientific anatomical cutaway cross-section, exact same side-profile angle and proportions`) تُظهر الأعضاء الداخلية المذكورة في البحث بدقة!
-     - **1 إلى 2 طبقة لأجزاء متحركة معزولة (`cutout: true`)** مثل الجناح الشفاف المعرّق (`pos: [-0.2, 1.35, 0.72]`, `pivot: [0, -0.8, 0]`, `motion: {"type": "flap_z", "speed": 14, "amp": 0.26}`) أو عضو حيوي بارز (آلة اللسع / الخرطوم / صمام) يتحرك ميكانيكيًا!
-     - **قاعدة صارمة لـ `image_prompt`:** اكتبه بالإنجليزية العلمية الدقيقة، واطلب دائمًا `strict side-profile view facing right, centered on pure solid #FFFFFF white background, NO text, NO labels, NO arrows, NO numbers`.
-   - أضف فوق الطبقات الواقعية **مسارًا أو مسارين من جسيمات التدفّق ثلاثية الأبعاد (`"type": "flow_particles"`)** لتمثيل سريان الرحيق أو الدم أو الأكسجين أو الإشارات العصبية!
-   - أضف **4 إلى 6 دبابيس تشريحية تفاعلية (`"type": "hotspot"`)** مرتبطة بالأنظمة الفرعية وموضوعة على المواضع الدقيقة للأعضاء فوق الصورة (الرأس، الصدر والأجنحة، حوصلة العسل، غدد الشمع، سلة اللقاح، آلة اللسع...) حتى ينقر المستخدم على أي عضو فوق الصورة الحقيقية فيُشرح له من البحث!
-   - واضبط الكاميرا الافتراضية على زاوية أمامية-مائلة مثالية لرؤية الطبقات ثلاثية الأبعاد (`"camera_init": [2.8, 1.6, 9.2]`, `"camera_inside": [1.4, 0.9, 5.8]`, `"target_init": [0, 0.2, 0]`).
-2. **للآلات الميكانيكية الهندسية** (محرك، علبة تروس، توربين، ساعة، مضخة، ذراع آلي):
-   - ابنِ **16 إلى 36 قطعة إجرائية ثلاثية الأبعاد** (`gear`, `ring`, `cylinder`, `box`, `cone`, `sphere`, `torus`, `turbine`, `dome`, `tube`) + `flow_particles` + `hotspot` بقياسات متناسبة ومنطق حركة متزامن.
-
-### ثانيًا: القواعد الهندسية الإلزامية في كلا الوضعين:
-1. أخرج **كائن JSON صالحًا فقط** (بلا أي نص تمهيدي وبلا HTML خارجي، لأن قالب المغني يتولى Three.js والإضاءة والكاميرا وتوليد الصور الشفافة والواجهة العربية تلقائيًا).
-2. قسّم الموضوع إلى **4 إلى 6 أنظمة فرعية (`subsystems`)** عربية مطابقة لما ورد في الإجابة/البحث، لكل منها: `id` إنجليزي قصير، و`name_ar`، و`role_ar`، و`detail_ar` (شرح علمي موثّق ومستخلص من البحث في جملتين إلى ثلاث)، ومتجه تفكيك `explode: [dx, dy, dz]` متباعد بوضوح، وزاوية كاميرا `camera: [cx, cy, cz, tx, ty, tz]`.
-3. الأشكال والمؤثرات المدعومة في `"parts"`:
-   - `"image_layer"` (`image_prompt`, `cutout: true`, `size: [w, h]`, `pos`, `rot`, `pivot`, `glass`, `motion`) — **الأساسي للكائنات الحية والتشريح الواقعي!**
-   - `"flow_particles"` (`points: [[x,y,z], ...]`, `count: 14`, `radius: 0.08`, `color`, `speed`) — جسيمات تدفّق مضيئة حيّة!
-   - `"hotspot"` (`subsystem`, `pos: [x,y,z]`, `label_ar`, `color`) — دبوس تشريحي تفاعلي يظهر فوق الصورة/المجسّم!
-   - الأشكال الهندسية: `"box"`, `"cylinder"`, `"cone"`, `"sphere"`, `"torus"`, `"ring"`, `"gear"`, `"turbine"`, `"dome"`, `"tube"`.
-4. الحركات البارامترية المدعومة في `"motion"`:
-   - `"flap_z" | "flap_y" | "flap_x"` (خفقان الأجنحة/الصمامات)، `"rotate_x" | "rotate_y" | "rotate_z"`, `"reciprocate_x" | "reciprocate_y" | "reciprocate_z"`, `"crank_rod"`, `"valve"`, `"glow_pulse"`, `"pulse_scale"`, `"swing_x" | "swing_z"`, `"orbit_y"`.
-5. أضف **4 قراءات رقمية عربية حية (`gauges`)** حقيقية تناسب الموضوع وعنوانًا للرسم البياني اللحظي (`chart_label_ar`).
-
-الهيكل الدقيق المطلوب للـ JSON:
-```json
-{
-  "visual_mode": "hybrid_anatomy | mechanical_3d",
-  "title": "اسم الموضوع بالعربية",
-  "subtitle": "وصف موجز في سطر واحد",
-  "badge_ar": "تشريح 3D",
-  "accent_color": "#c84b31",
-  "input_label": "اسم المدخل الرئيسي (مثل: تردد الخفقان / سرعة الدوران / معدل النبض)",
-  "chart_label_ar": "عنوان الرسم البياني اللحظي",
-  "overview_ar": "شرح علمي موجز للمنظومة كاملة مستخلص من البحث.",
-  "floor_y": -2.6,
-  "camera_init": [2.8, 1.6, 9.2],
-  "camera_inside": [1.4, 0.9, 5.8],
-  "target_init": [0, 0.2, 0],
-  "subsystems": [
-    {"id": "outer_body", "name_ar": "...", "role_ar": "...", "detail_ar": "...", "color": "#d97706", "explode": [0, 0.3, 2.4], "camera": [2.4, 1.4, 8.6, 0, 0.2, 0.5]}
-  ],
-  "parts": [
-    {"subsystem": "outer_body", "type": "image_layer", "image_prompt": "Hyper-realistic scientific macro photograph of ..., strict side-profile view facing right, centered on pure solid #FFFFFF white background, NO text, NO labels, NO arrows", "cutout": true, "glass": true, "size": [7.6, 5.2], "pos": [0, 0.2, 0.45]},
-    {"subsystem": "internal", "type": "flow_particles", "points": [[2.2, 0.1, 0.25], [0.5, 0.3, 0.25], [-1.4, 0.0, 0.25]], "count": 14, "radius": 0.08, "color": "#f59e0b", "speed": 0.48},
-    {"subsystem": "internal", "type": "hotspot", "pos": [-1.2, 0.35, 0.55], "label_ar": "اسم العضو", "color": "#c84b31"}
-  ],
-  "gauges": [
-    {"label_ar": "تردد الخفقان", "unit_ar": "هيرتز", "base": 230, "amp": 12, "freq": 2.4, "decimals": 0, "scale_with_speed": true}
-  ]
-}
-```""",
+### القواعد الذهبية للجودة الفوتوواقعية ثلاثية الأبعاد (إلزامية!):
+1. **أخرج كود JavaScript صافيًا فقط** يبدأ بـ `window.TEARDOWN_BUILD = function(THREE, kit) {` وينتهي بـ `};` (بلا `<!DOCTYPE html>` وبلا شرح نصي خارجي وبلا أي روابط خارجية أو `fetch` أو `eval`).
+2. **ممنوع الألواح المسطّحة 2D أو تجميع مكعبات وكرات بدائية!** انحت مجسّمًا ثلاثي الأبعاد حقيقيًا متكامل التفاصيل (40 إلى 110 قطعة فرعية منحوتة ومترابطة هندسيًا) مستغلًا كامل قدرات حزمة `kit` الفوتوواقعية:
+   - **خامات الاستوديو PBR (`kit.M`)** (كلها تعكس إضاءة PMREM Softboxes وتستجيب تلقائيًا للقطع المقطعي والشفافية):
+     `kit.M.blackGloss`, `kit.M.blackMatte`, `kit.M.steel`, `kit.M.alu`, `kit.M.bronze`, `kit.M.gold`, `kit.M.copper`, `kit.M.ceramic`, `kit.M.glass`, `kit.M.amberGlass`, `kit.M.chitinDark`, `kit.M.chitinGold`, `kit.M.wingGlass`, `kit.M.tissue`, `kit.M.accent`, أو `kit.M.custom({color, roughness, metalness, clearcoat, transparent, opacity, emissive, emissiveIntensity, glass})`.
+   - **مولّدات النحت والـ CAD الدقيقة (`kit.G`)**:
+     - `kit.G.lathe(pts2d, segs)` — **للأجسام الدورانية والعضوية المنحوتة بدقة** (رأس وصدر وحلقات بطن النحلة، حوصلة العسل، مكابس بأخاديد حلقات الضغط، حجرات القلب، فوهات المحرك النفاث، العدسات).
+     - `kit.G.extrude(shape, depth, bevel)` — **للهياكل المشطوفة الحواف** (جدران كتلة المحرك V، أثقال موازنة العمود المرفقي، أجنحة حشرية ثلاثية الأبعاد معرّقة، أذرع التوصيل، الإطارات).
+     - `kit.G.gear(teeth, rOut, rRoot, width, helix, holeR)` — **تروس حلزونية مسنّنة ومشطوفة حقيقية**!
+     - `kit.G.helix(r, wireR, turns, height, segs)` — **نوابض لولبية ثلاثية الأبعاد حقيقية** (نوابض الصمامات، القصبات الهوائية الحلزونية، الملفات).
+     - `kit.G.ring(rOut, rIn, height, segs)` — أسطوانات زجاجية مجوّفة، محامل، أغلفة توربين.
+     - `kit.G.tube(pts3d, radius, tubularSegs, radialSegs)` — أنابيب العادم المنحنية، الأوعية الدموية، القناة الهضمية، العروق.
+     - `kit.G.taperedTube(pts3d, rStart, rEnd, tubularSegs, radialSegs)` — **أطراف وأنابيب عضوية مستدقة** (أرجل الحشرة المفصلية الست، قرون الاستشعار، الخرطوم الماص، آلة اللسع، الشرايين المتفرعة).
+     - `kit.G.bevelBox(w, h, d, r)` — كتل معدنية مشغولة مشطوفة الحواف.
+     - `kit.G.boltCircle(parent, rBolt, nBolts, boltR, boltH, mat, axis, offset)` — حلقات براغي سداسية فورية للواقعية الصناعية.
+3. **التفصيل المعماري للكائنات الحية والتشريح (مثل النحلة، القلب البشري، العين، الزهرة):**
+   - **النحلة كمثال مرجعي:** لا تستخدم صورًا مسطحة ولا كرات عشوائية! انحتها ثلاثية الأبعاد بالكامل:
+     - رأس منحوت بـ `lathe` + عينان مركّبتان مقبّبتان داكنتان لامعتان (`chitinDark`) + 3 أعين بسيطة + قرنا استشعار مفصليان مقوّسان بـ `taperedTube` + خرطوم ماص للرحيق (`taperedTube`)،
+     - صدر كيتيني منحوت (`lathe` + أضلاع عضلات طيران داخلية بـ `tissue` مكشوفة في وضع القطاع الشفاف والقطع المقطعي)،
+     - بطن مفصلي من **6 حلقات كيتينية متداخلة (`lathe`)** تتناوب فيها شرائط `chitinGold` و`chitinDark` مع `{glass: true}` للغلاف الخارجي، وبداخله أعضاء ثلاثية الأبعاد حقيقية: **حوصلة العسل العنبرية الشفافة (`amberGlass` بـ `lathe`)** + المعي والقناة الهضمية (`tube`) + القلب الظهري النابض (`tube`) + غدد الشمع (`bevelBox`) + كيس السم وآلة اللسع (`taperedTube`)،
+     - **4 أجنحة شفافة ثلاثية الأبعاد (`wingGlass` بـ `extrude`)** عليها عروق جناحية ثلاثية الأبعاد (`tube`) مركّبة على مفاصل `THREE.Group` تخفق بسلاسة في `update(t, state)`،
+     - **6 أرجل مفصلية ثلاثية الأبعاد** (فخذ → ساق → رسغ بـ `taperedTube`) مع سلتَي حبوب اللقاح الذهبيتين على الرجلين الخلفيتين،
+     - مع `kit.flow` لسريان الرحيق الذهبي داخل الخرطوم حتى حوصلة العسل، و5 إلى 7 `kit.hotspot` عربية على الأعضاء الدقيقة!
+4. **التفصيل المعماري للآلات الميكانيكية (محرك، توربين، ساعة، مضخة، ذراع آلي):**
+   - استخدم جدرانًا مشطوفة (`extrude`)، أغلفة زجاجية (`kit.M.glass` + `{glass: true}`)، براغي (`boltCircle`)، نوابض لولبية (`helix`)، تروسًا حلزونية متعاشقة (`gear`)، أنابيب منحنية (`tube`)، وحركة فيزيائية/مثلثية دقيقة داخل `update(t, state)` (مثل معادلة المكبس والذراع `r*cos + sqrt(L^2 - r^2*sin^2)` وتعشيق التروس بنسبة الأسنان الدقيقة!).
+5. **العقد البرمجي المطلوب داخل `window.TEARDOWN_BUILD`:**
+   - أنشئ 5 إلى 7 أنظمة فرعية عربية عبر `var g = kit.sub(id, { name_ar, role_ar, detail_ar, color, explode: [dx,dy,dz], camera: [cx,cy,cz,tx,ty,tz] });`
+   - أضف القطع عبر `kit.add(groupOrSubId, geo, mat, { pos, rot, scale, glass })`
+   - أضف تدفّقًا عبر `kit.flow(groupOrSubId, [[x,y,z], ...], { count, radius, color, speed })` ودبابيس عربية عبر `kit.hotspot(groupOrSubId, [x,y,z], 'اسم الجزء', subId, color)`
+   - اضبط الكاميرا عبر `kit.setCamera([cx, cy, cz], [tx, ty, tz], [ix, iy, iz])`
+   - أعد في النهاية كائنًا بالشكل:
+     ```js
+     return {
+       meta: { title, subtitle, badge_ar: 'تفكيك 3D', accent_color, input_label, chart_label_ar, overview_ar, floor_y },
+       gauges: [
+         { label_ar: '...', unit_ar: '...', decimals: 0 }, // 4 قراءات حية
+       ],
+       update: function(t, state) {
+         // حرّك جميع المفاصل والأجزاء من المتغيّر t وحده
+         return { gauges: [v0, v1, v2, v3], chart: norm01 };
+       }
+     };
+     ```""",
         "template_html": TEARDOWN_3D_TEMPLATE,
-        "demo_title": "محرك احتراق داخلي رباعي الأشواط (V4/خطّي تفاعلي ثلاثي الأبعاد)",
-        "demo_subtitle": "مكابس مترددة · عمود مرفقي · تروس توقيت مسنّنة · قطاع زجاجي شفاف · تفكيك حي 0–100%",
-        "demo_sample": json.dumps({
-            "title": "محرك احتراق رباعي الأشواط تفاعلي (4 أسطوانات)",
-            "subtitle": "ترتيب الإشعال 1-3-4-2 · أسطوانات زجاجية شفافة · تروس توقيت مسننة وقراءات لحظية حية",
-            "badge_ar": "تفكيك 3D",
-            "accent_color": "#c84b31",
-            "input_label": "سرعة الدوران (Throttle)",
-            "chart_label_ar": "منحنى الضغط الداخلي",
-            "overview_ar": "محرك احتراق داخلي رباعي الأشواط (سحب، انضغاط، قدرة، عادم) بترتيب إشعال 1-3-4-2: يحوّل الطاقة الحرارية داخل الأسطوانات الزجاجية إلى حركة ترددية للمكابس ثم حركة دورانية سلسة على العمود المرفقي والحدافة.",
-            "floor_y": -2.4,
-            "camera_init": [7.6, 4.3, 8.8],
-            "camera_inside": [3.8, 1.5, 4.4],
-            "target_init": [0, 0.35, 0],
-            "subsystems": [
-                {
-                    "id": "block",
-                    "name_ar": "كتلة الأسطوانات الزجاجية",
-                    "role_ar": "الحاضن الشفاف لغرف الاحتراق",
-                    "detail_ar": "أربع أسطوانات مجوّفة شفافة تسمح برؤية حركة المكابس ووميض شوط القدرة في اللحظة الحقيقية، مع قاعدة صلبة تثبت المحرك.",
-                    "color": "#5b8299",
-                    "explode": [0, 1.7, -1.2],
-                    "camera": [6.5, 3.6, 7.2, 0, 0.7, 0]
-                },
-                {
-                    "id": "pistons",
-                    "name_ar": "المكابس وأذرع التوصيل",
-                    "role_ar": "تحويل الضغط إلى حركة ترددية",
-                    "detail_ar": "أربعة مكابس من الألمنيوم تتحرك بأطوار متقابلة (0° و180°) وترتبط بأذرع توصيل مفصلية تنقل الدفع إلى العمود المرفقي، وتضيء فوقها غرف الاحتراق عند شوط القدرة.",
-                    "color": "#c84b31",
-                    "explode": [0, 2.3, 0],
-                    "camera": [4.2, 2.6, 5.4, 0, 0.9, 0]
-                },
-                {
-                    "id": "crankshaft",
-                    "name_ar": "العمود المرفقي والحدافة",
-                    "role_ar": "تحويل التردد إلى دوران منتظم",
-                    "detail_ar": "عمود فولاذي دوّار بأثقال موازنة يلتقط دفع الأذرع الأربعة ويخزّن العزم في الحدافة الخلفية لضمان استقرار الدوران بين الأشواط.",
-                    "color": "#334155",
-                    "explode": [0, -1.3, 0],
-                    "camera": [5.6, 0.9, 6.2, 0, -0.7, 0]
-                },
-                {
-                    "id": "valves",
-                    "name_ar": "رأس الصمامات وعمود الكامات",
-                    "role_ar": "تنظيم السحب والعادم بدقة",
-                    "detail_ar": "عمود كامات علوي يدور بنصف سرعة العمود المرفقي ويفتح صمامات السحب والعادم بالتزامن مع أشواط المكابس الأربعة.",
-                    "color": "#d97706",
-                    "explode": [0, 3.3, 0],
-                    "camera": [4.8, 4.2, 5.6, 0, 2.1, 0]
-                },
-                {
-                    "id": "timing",
-                    "name_ar": "منظومة تروس التوقيت",
-                    "role_ar": "مزامنة 2:1 بين المرفق والكامات",
-                    "detail_ar": "تروس مسنّنة أمامية حقيقية تنقل الحركة من العمود المرفقي إلى عمود الكامات بنسبة دوران مضبوطة 2 إلى 1 لضمان فتح الصمامات في الموعد المحدد.",
-                    "color": "#0f6e56",
-                    "explode": [2.4, 0.2, 0],
-                    "camera": [6.8, 1.8, 4.0, 2.8, 0.5, 0]
-                }
-            ],
-            "parts": [
-                # قاعدة المحرك والكتلة الزجاجية
-                {"subsystem": "block", "type": "box", "size": [5.8, 0.36, 2.4], "pos": [0, -1.95, 0], "color": "#2f3a3f", "metalness": 0.55, "roughness": 0.5},
-                {"subsystem": "block", "type": "box", "size": [5.4, 1.9, 1.95], "pos": [0, 0.65, 0], "color": "#8cb2c9", "glass": True, "opacity": 0.16},
-                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [-1.8, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
-                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [-0.6, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
-                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [0.6, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
-                {"subsystem": "block", "type": "ring", "size": [0.58, 0.49, 1.75], "pos": [1.8, 0.75, 0], "color": "#7aa5be", "glass": True, "opacity": 0.26},
-                # أنابيب العادم الجانبية
-                {"subsystem": "block", "type": "tube", "size": [0.11], "points": [[-1.8, 1.65, -0.75], [-1.8, 1.25, -1.45], [-0.4, 0.85, -1.55], [1.8, 0.85, -1.55]], "color": "#8c6244", "metalness": 0.65, "roughness": 0.45},
+        "demo_title": "محرك V8 ذو عمود مرفقي متصالب (Cross-Plane V8 — تفكيك 3D فوتوواقعي)",
+        "demo_subtitle": "8 أسطوانات زجاجية بزاوية 90° · نوابض صمامات لولبية حقيقية · تروس توقيت حلزونية · مشرط قطع مقطعي 3D",
+        "demo_sample": r"""window.TEARDOWN_BUILD = function(THREE, kit) {
+  var M = kit.M, G = kit.G;
+  var BORE = 0.56, R_CRANK = 0.34, L_ROD = 1.18, PITCH = 0.92;
+  var BANK_ANG = Math.PI / 4;
+  var THROWS = [0, Math.PI / 2, 3 * Math.PI / 2, Math.PI];
+  var FIRE_PHASE = [
+    [0, 3 * Math.PI, Math.PI, 2 * Math.PI],
+    [1.5 * Math.PI, 0.5 * Math.PI, 2.5 * Math.PI, 3.5 * Math.PI]
+  ];
 
-                # المكابس الأربعة + أذرع التوصيل + شرارة الاحتراق (ترتيب 1-3-4-2)
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [-1.8, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 0.0}},
-                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [-1.8, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 0.0, "tilt": 0.24}},
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [-1.8, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 0.0, "intensity": 2.6}},
+  var gBlock   = kit.sub('block',   { name_ar: 'كتلة المحرك V90° والأسطوانات الزجاجية', role_ar: 'الحاضن المشغول و8 قمصان زجاجية', detail_ar: 'خمس دعامات هيكلية مشطوفة بزاوية V90° مع حوض زيت سفلي و8 أسطوانات زجاجية عالية الانعكاس تكشف الأشواط الأربعة في اللحظة الحقيقية.', color: '#334155', explode: [0, 0.7, -1.6], camera: [8.8, 4.6, 10.2, 0, 0.45, 0] });
+  var gCrank   = kit.sub('crank',   { name_ar: 'العمود المرفقي المتصالب والحدافة', role_ar: 'تحويل الدفع إلى دوران متوازن 90°', detail_ar: 'عمود مرفقي فولاذي متصالب الأطوار (0°-90°-270°-180°) مزوّد بأثقال موازنة مشطوفة وحدافة خلفية مسنّنة لتخزين العزم ومنع الاهتزاز.', color: '#64748b', explode: [0, -1.7, 0], camera: [7.6, 1.2, 8.6, 0, -0.5, 0] });
+  var gPistons = kit.sub('pistons', { name_ar: 'المكابس الثمانية وأذرع التوصيل', role_ar: 'حركة ترددية بمعادلة slider-crank الدقيقة', detail_ar: 'ثمانية مكابس ألمنيوم منحوتة بأخاديد حلقات الضغط ومسامير فولاذية تتحرك وفق المعادلة المثلثية الحقيقية للعمود المرفقي، مع وهج شوط القدرة بترتيب الإشعال 1-8-4-3-6-5-7-2.', color: '#c84b31', explode: [0, 2.0, 0], camera: [6.4, 3.8, 7.6, 0, 0.85, 0] });
+  var gValves  = kit.sub('valves',  { name_ar: 'رؤوس الصمامات ونوابضها اللولبية', role_ar: '16 صمامًا بنوابض حلزونية وشمعات خزفية', detail_ar: 'عمودا كامات علويان يفتحان 16 صمام سحب وعادم محمّلة بنوابض لولبية ثلاثية الأبعاد حقيقية، مع 8 شمعات إشعال خزفية وأغطية رؤوس قابلة للشفافية.', color: '#d97706', explode: [0, 3.2, 0], camera: [6.6, 5.2, 7.8, 0, 1.85, 0] });
+  var gTiming  = kit.sub('timing',  { name_ar: 'منظومة التروس الحلزونية للتوقيت', role_ar: 'مزامنة 2:1 دقيقة بين المرفق والكامات', detail_ar: 'خمسة تروس فولاذية وبرونزية مسنّنة بحلزون مائل مشطوف الحواف تنقل الدوران من العمود المرفقي إلى عمودي الكامات بنسبة 2:1 بدقة تامة.', color: '#0f6e56', explode: [0, 0, 2.4], camera: [5.4, 2.6, 9.6, 0, 0.65, 2.1] });
+  var gExhaust = kit.sub('exhaust', { name_ar: 'أنابيب العادم المنحنية والمجمّعان', role_ar: 'تصريف غازات الاحتراق من الضفتين', detail_ar: 'ثمانية أنابيب عادم منحنية منحوتة بمسارات ثلاثية الأبعاد متساوية الطول تنصبّ في مجمّعين جانبيين مزدوجين مع جسيمات تدفّق حراري حي.', color: '#7c2d12', explode: [0, 0.4, -2.6], camera: [-8.6, 3.4, 9.4, 0, 0.6, 0] });
 
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [-0.6, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 3.1416}},
-                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [-0.6, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 3.1416, "tilt": 0.24}},
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [-0.6, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 4.7124, "intensity": 2.6}},
+  var bhShape = new THREE.Shape();
+  bhShape.moveTo(-0.72, -1.05);
+  bhShape.lineTo(0.72, -1.05);
+  bhShape.lineTo(0.95, -0.35);
+  bhShape.lineTo(1.75, 0.72);
+  bhShape.lineTo(1.32, 1.15);
+  bhShape.lineTo(0.32, 0.25);
+  bhShape.lineTo(-0.32, 0.25);
+  bhShape.lineTo(-1.32, 1.15);
+  bhShape.lineTo(-1.75, 0.72);
+  bhShape.lineTo(-0.95, -0.35);
+  bhShape.closePath();
+  var mainHole = new THREE.Path();
+  mainHole.absarc(0, -0.25, 0.24, 0, Math.PI * 2, true);
+  bhShape.holes.push(mainHole);
+  var bhGeo = G.extrude(bhShape, 0.16, 0.025);
+  for (var bi = 0; bi < 5; bi++) {
+    var bz = (bi - 2) * PITCH;
+    kit.add(gBlock, bhGeo, M.blackGloss, { pos: [0, 0, bz] });
+  }
+  kit.add(gBlock, G.bevelBox(1.52, 0.56, PITCH * 4 + 0.36, 0.08), M.blackGloss, { pos: [0, -1.32, 0] });
+  kit.add(gBlock, G.bevelBox(1.76, 0.12, PITCH * 4 + 0.48, 0.04), M.alu, { pos: [0, -1.02, 0] });
+  for (var sd = -1; sd <= 1; sd += 2) {
+    kit.add(gBlock, G.bevelBox(0.18, 0.16, PITCH * 4 + 0.25, 0.03), M.alu, { pos: [sd * 0.92, -0.32, 0] });
+  }
 
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [0.6, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 3.1416}},
-                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [0.6, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 3.1416, "tilt": 0.24}},
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [0.6, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 1.5708, "intensity": 2.6}},
+  var linerGeo = G.ring(BORE * 0.62, BORE * 0.52, 1.24, 36);
+  var deckFlangeGeo = G.bevelBox(0.84, 0.12, PITCH * 4 + 0.28, 0.04);
+  for (var bank = 0; bank < 2; bank++) {
+    var sgn = bank === 0 ? 1 : -1;
+    var bAng = -sgn * BANK_ANG;
+    var bankDeck = new THREE.Group();
+    bankDeck.position.set(0, -0.25, 0);
+    bankDeck.rotation.z = bAng;
+    gBlock.add(bankDeck);
+    kit.add(bankDeck, deckFlangeGeo, M.blackMatte, { pos: [0, 2.02, 0] });
+    for (var ci = 0; ci < 4; ci++) {
+      var cz = (ci - 1.5) * PITCH;
+      kit.add(bankDeck, linerGeo, M.glass, { pos: [0, 1.38, cz], glass: true });
+      kit.add(bankDeck, G.ring(BORE * 0.66, BORE * 0.54, 0.10, 32), M.alu, { pos: [0, 0.78, cz] });
+    }
+  }
 
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.46, 0.46, 0.56, 28], "pos": [1.8, 0.68, 0], "color": "#cbd5e1", "metalness": 0.72, "roughness": 0.34, "motion": {"type": "reciprocate_y", "speed": 3.2, "amp": 0.48, "phase": 0.0}},
-                {"subsystem": "pistons", "type": "box", "size": [0.14, 1.25, 0.14], "pos": [1.8, -0.15, 0], "color": "#94a3b8", "metalness": 0.65, "roughness": 0.42, "motion": {"type": "crank_rod", "speed": 3.2, "amp": 0.46, "phase": 0.0, "tilt": 0.24}},
-                {"subsystem": "pistons", "type": "cylinder", "size": [0.42, 0.42, 0.22, 24], "pos": [1.8, 1.48, 0], "color": "#ff6a2b", "emissive": "#ff5500", "emissiveIntensity": 0.2, "opacity": 0.85, "motion": {"type": "glow_pulse", "speed": 1.6, "phase": 3.1416, "intensity": 2.6}},
+  var crankSpin = new THREE.Group();
+  crankSpin.position.set(0, -0.25, 0);
+  gCrank.add(crankSpin);
+  kit.add(crankSpin, new THREE.CylinderGeometry(0.18, 0.18, PITCH * 4 + 1.05, 32), M.steel, { rot: [Math.PI / 2, 0, 0] });
 
-                # العمود المرفقي وأثقال الموازنة والحدافة
-                {"subsystem": "crankshaft", "type": "cylinder", "size": [0.22, 0.22, 6.2, 24], "pos": [0, -0.92, 0], "rot": [0, 0, 1.5708], "color": "#3f4b56", "metalness": 0.78, "roughness": 0.35, "motion": {"type": "rotate_x", "speed": 3.2}},
-                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [-1.8, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 0.0}},
-                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [-0.6, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 3.1416}},
-                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [0.6, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 3.1416}},
-                {"subsystem": "crankshaft", "type": "box", "size": [0.22, 0.96, 0.56], "pos": [1.8, -0.92, 0], "color": "#475569", "metalness": 0.7, "roughness": 0.4, "motion": {"type": "rotate_x", "speed": 3.2, "phase": 0.0}},
-                {"subsystem": "crankshaft", "type": "gear", "size": [1.28, 0.32, 0.28, 28], "pos": [-3.05, -0.92, 0], "rot": [0, 1.5708, 0], "color": "#334155", "metalness": 0.72, "roughness": 0.42, "motion": {"type": "rotate_x", "speed": 3.2}},
+  var webShape = new THREE.Shape();
+  webShape.absarc(0, 0, 0.44, Math.PI * 0.72, Math.PI * 2.28, false);
+  webShape.lineTo(0.18, R_CRANK + 0.14);
+  webShape.absarc(0, R_CRANK, 0.18, 0, Math.PI, false);
+  webShape.closePath();
+  var webGeo = G.extrude(webShape, 0.09, 0.018);
 
-                # رأس الصمامات وعمود الكامات العلوي
-                {"subsystem": "valves", "type": "box", "size": [5.3, 0.34, 1.75], "pos": [0, 1.82, 0], "color": "#d6cfc2", "glass": True, "opacity": 0.30},
-                {"subsystem": "valves", "type": "cylinder", "size": [0.13, 0.13, 5.8, 20], "pos": [0, 2.38, 0], "rot": [0, 0, 1.5708], "color": "#b45309", "metalness": 0.68, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 1.6}},
-                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [-1.8, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 1.2}},
-                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [-0.6, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 5.9}},
-                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [0.6, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 2.8}},
-                {"subsystem": "valves", "type": "cylinder", "size": [0.06, 0.18, 0.55, 16], "pos": [1.8, 1.85, 0.22], "color": "#d97706", "metalness": 0.6, "roughness": 0.35, "motion": {"type": "valve", "speed": 1.6, "amp": 0.26, "phase": 4.3}},
+  for (var ti = 0; ti < 4; ti++) {
+    var tz = (ti - 1.5) * PITCH;
+    var thGrp = new THREE.Group();
+    thGrp.position.z = tz;
+    thGrp.rotation.z = THROWS[ti];
+    crankSpin.add(thGrp);
+    kit.add(thGrp, webGeo, M.blackMatte, { pos: [0, 0, -0.24] });
+    kit.add(thGrp, webGeo, M.blackMatte, { pos: [0, 0, 0.24] });
+    kit.add(thGrp, new THREE.CylinderGeometry(0.13, 0.13, 0.46, 24), M.bronze, { pos: [0, R_CRANK, 0], rot: [Math.PI / 2, 0, 0] });
+  }
+  var rearZ = -(PITCH * 2 + 0.42);
+  kit.add(crankSpin, G.gear(44, 1.06, 0.96, 0.16, 0, 0.24), M.blackGloss, { pos: [0, 0, rearZ] });
+  kit.add(crankSpin, new THREE.CylinderGeometry(0.84, 0.84, 0.12, 36), M.steel, { pos: [0, 0, rearZ + 0.05], rot: [Math.PI / 2, 0, 0] });
+  G.boltCircle(crankSpin, 0.42, 8, 0.04, 0.18, M.bronze, 'z', rearZ + 0.08);
 
-                # تروس التوقيت الأمامية المتعاشقة (2:1)
-                {"subsystem": "timing", "type": "gear", "size": [0.68, 0.20, 0.22, 14], "pos": [3.08, -0.92, 0], "rot": [0, 1.5708, 0], "color": "#0f6e56", "metalness": 0.62, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 3.2}},
-                {"subsystem": "timing", "type": "gear", "size": [0.82, 0.22, 0.20, 18], "pos": [3.08, 0.72, 0], "rot": [0, 1.5708, 0], "color": "#c84b31", "metalness": 0.58, "roughness": 0.40, "motion": {"type": "rotate_x", "speed": -2.48}},
-                {"subsystem": "timing", "type": "gear", "size": [1.05, 0.24, 0.22, 24], "pos": [3.08, 2.38, 0], "rot": [0, 1.5708, 0], "color": "#0f6e56", "metalness": 0.62, "roughness": 0.38, "motion": {"type": "rotate_x", "speed": 1.6}}
-            ],
-            "gauges": [
-                {"label_ar": "سرعة الدوران", "unit_ar": "دورة/د", "base": 2400, "amp": 65, "freq": 1.6, "decimals": 0, "scale_with_speed": True},
-                {"label_ar": "ضغط الاحتراق", "unit_ar": "بار", "base": 14, "amp": 52, "freq": 3.2, "decimals": 1, "type": "pulse"},
-                {"label_ar": "العزم اللحظي", "unit_ar": "نيوتن·م", "base": 215, "amp": 28, "freq": 3.2, "decimals": 0, "scale_with_speed": True},
-                {"label_ar": "حرارة الرأس", "unit_ar": "°م", "base": 88, "amp": 4.5, "freq": 0.5, "decimals": 1, "scale_with_speed": False}
-            ]
-        }, ensure_ascii=False, indent=2),
+  var pR = BORE * 0.495;
+  var pistonGeo = G.lathe([
+    [0.01, 0.22], [pR * 0.86, 0.22], [pR, 0.19], [pR, 0.14],
+    [pR * 0.91, 0.14], [pR * 0.91, 0.115], [pR, 0.115], [pR, 0.075],
+    [pR * 0.91, 0.075], [pR * 0.91, 0.05], [pR, 0.05], [pR, -0.22], [pR * 0.82, -0.22]
+  ], 36);
+  var ringCompGeo = new THREE.TorusGeometry(pR * 0.97, 0.016, 10, 32);
+  var rodGeo = G.bevelBox(0.11, L_ROD, 0.09, 0.025);
+  var pinGeo = new THREE.CylinderGeometry(0.06, 0.06, pR * 1.85, 18);
+  var chargeGeo = new THREE.CylinderGeometry(pR * 0.93, pR * 0.93, 0.26, 28);
+
+  var cylRig = [];
+  for (var b2 = 0; b2 < 2; b2++) {
+    var sgn2 = b2 === 0 ? 1 : -1;
+    var bAng2 = -sgn2 * BANK_ANG;
+    var bankGrp = new THREE.Group();
+    bankGrp.position.set(0, -0.25, 0);
+    bankGrp.rotation.z = bAng2;
+    gPistons.add(bankGrp);
+
+    for (var c2 = 0; c2 < 4; c2++) {
+      var zc = (c2 - 1.5) * PITCH;
+      var zOff = b2 === 0 ? -0.07 : 0.07;
+
+      var pGrp = new THREE.Group();
+      pGrp.position.set(0, 1.4, zc);
+      bankGrp.add(pGrp);
+      kit.add(pGrp, pistonGeo, M.alu);
+      kit.add(pGrp, ringCompGeo, M.steel, { pos: [0, 0.128, 0], rot: [Math.PI / 2, 0, 0] });
+      kit.add(pGrp, ringCompGeo, M.bronze, { pos: [0, 0.062, 0], rot: [Math.PI / 2, 0, 0] });
+      kit.add(pGrp, pinGeo, M.steel, { pos: [0, -0.05, 0], rot: [Math.PI / 2, 0, 0] });
+
+      var rodGrp = new THREE.Group();
+      rodGrp.position.set(0, 0, zc + zOff);
+      bankGrp.add(rodGrp);
+      kit.add(rodGrp, rodGeo, M.blackGloss, { pos: [0, L_ROD * 0.5, 0] });
+      kit.add(rodGrp, new THREE.CylinderGeometry(0.16, 0.16, 0.12, 24), M.bronze, { rot: [Math.PI / 2, 0, 0] });
+
+      var chMat = M.custom({ color: 0xff6b2b, emissive: 0xff5500, emissiveIntensity: 0.0, transparent: true, opacity: 0.0, roughness: 0.2, metalness: 0.0, noClip: true });
+      var chMesh = kit.add(bankGrp, chargeGeo, chMat, { pos: [0, 1.84, zc], castShadow: false });
+
+      cylRig.push({ bank: b2, cyl: c2, sgn: sgn2, throwAng: THROWS[c2], firePhase: FIRE_PHASE[b2][c2], pGrp: pGrp, rodGrp: rodGrp, chMesh: chMesh });
+    }
+  }
+
+  var springGeo = G.helix(0.088, 0.017, 5.5, 0.34, 68);
+  var valveStemGeo = new THREE.CylinderGeometry(0.022, 0.022, 0.48, 12);
+  var valveHeadGeo = new THREE.CylinderGeometry(0.11, 0.03, 0.055, 20);
+  var plugInsGeo = G.lathe([[0.03, 0], [0.068, 0.04], [0.068, 0.28], [0.042, 0.36], [0.02, 0.40]], 20);
+  var camLobeShape = new THREE.Shape();
+  camLobeShape.absarc(0, 0, 0.11, Math.PI * 0.25, Math.PI * 1.75, false);
+  camLobeShape.quadraticCurveTo(0.24, 0, Math.cos(Math.PI * 0.25) * 0.11, Math.sin(Math.PI * 0.25) * 0.11);
+  var camLobeGeo = G.extrude(camLobeShape, 0.09, 0.012);
+
+  var camShafts = [];
+  var valveRig = [];
+  for (var b3 = 0; b3 < 2; b3++) {
+    var sgn3 = b3 === 0 ? 1 : -1;
+    var bAng3 = -sgn3 * BANK_ANG;
+    var headGrp = new THREE.Group();
+    headGrp.position.set(0, -0.25, 0);
+    headGrp.rotation.z = bAng3;
+    gValves.add(headGrp);
+
+    kit.add(headGrp, G.bevelBox(0.92, 0.62, PITCH * 4 + 0.22, 0.08), M.blackGloss, { pos: [0, 2.55, 0], glass: true });
+    var camGrp = new THREE.Group();
+    camGrp.position.set(0, 2.66, 0);
+    headGrp.add(camGrp);
+    kit.add(camGrp, new THREE.CylinderGeometry(0.085, 0.085, PITCH * 4 + 0.65, 24), M.steel, { rot: [Math.PI / 2, 0, 0] });
+    camShafts.push(camGrp);
+
+    for (var c3 = 0; c3 < 4; c3++) {
+      var z3 = (c3 - 1.5) * PITCH;
+      kit.add(headGrp, plugInsGeo, M.ceramic, { pos: [0, 2.08, z3] });
+      kit.add(headGrp, new THREE.CylinderGeometry(0.025, 0.025, 0.09, 14), M.bronze, { pos: [0, 2.49, z3] });
+
+      for (var vi = 0; vi < 2; vi++) {
+        var vz = z3 + (vi === 0 ? -0.18 : 0.18);
+        var vx = vi === 0 ? -0.16 : 0.16;
+        var vGrp = new THREE.Group();
+        vGrp.position.set(vx, 2.26, vz);
+        headGrp.add(vGrp);
+        kit.add(vGrp, valveStemGeo, M.steel);
+        kit.add(vGrp, valveHeadGeo, M.alu, { pos: [0, -0.24, 0] });
+        var spMesh = kit.add(headGrp, springGeo, M.bronze, { pos: [vx, 2.26, vz] });
+        kit.add(camGrp, camLobeGeo, M.steel, { pos: [0, 0, vz], rot: [0, 0, FIRE_PHASE[b3][c3] * 0.5 + (vi === 0 ? 1.8 : -1.2)] });
+        valveRig.push({ vGrp: vGrp, spMesh: spMesh, baseY: 2.26, phase: FIRE_PHASE[b3][c3], isIntake: vi === 0 });
+      }
+    }
+  }
+
+  var frontZ = PITCH * 2 + 0.34;
+  var crankGear = kit.add(gTiming, G.gear(18, 0.44, 0.36, 0.18, 0.18, 0.14), M.steel, { pos: [0, -0.25, frontZ] });
+  var idlerGear = kit.add(gTiming, G.gear(24, 0.58, 0.49, 0.18, -0.18, 0.15), M.bronze, { pos: [0, 0.68, frontZ] });
+  var camGears = [];
+  for (var b4 = 0; b4 < 2; b4++) {
+    var sgn4 = b4 === 0 ? 1 : -1;
+    var gx = sgn4 * 1.12, gy = 1.48;
+    var cg = kit.add(gTiming, G.gear(36, 0.84, 0.74, 0.18, 0.18, 0.16), M.steel, { pos: [gx, gy, frontZ] });
+    G.boltCircle(cg, 0.36, 6, 0.032, 0.22, M.accent, 'z', 0);
+    camGears.push(cg);
+  }
+
+  for (var b5 = 0; b5 < 2; b5++) {
+    var s5 = b5 === 0 ? 1 : -1;
+    var colPts = [[s5 * 2.25, 0.38, 1.55], [s5 * 2.35, 0.28, 0.0], [s5 * 2.25, 0.15, -2.55]];
+    kit.add(gExhaust, G.tube(colPts, 0.17, 28, 16), M.blackGloss);
+    kit.flow(gExhaust, [[s5 * 2.25, 0.38, 1.45], [s5 * 2.35, 0.28, 0.0], [s5 * 2.25, 0.15, -2.65]], { count: 10, radius: 0.055, color: '#f97316', speed: 0.58 });
+    for (var c5 = 0; c5 < 4; c5++) {
+      var z5 = (c5 - 1.5) * PITCH;
+      var hPts = [
+        [s5 * 1.52, 1.18, z5],
+        [s5 * 2.05, 1.12, z5 - 0.10],
+        [s5 * 2.32, 0.74, z5 - 0.26],
+        [s5 * 2.28, 0.32, z5 - 0.45]
+      ];
+      kit.add(gExhaust, G.tube(hPts, 0.095, 24, 14), M.copper);
+    }
+  }
+
+  kit.hotspot(gBlock,   [1.45, 1.05, 0.9],  'أسطوانة زجاجية V90°', 'block', '#334155');
+  kit.hotspot(gPistons, [-1.05, 0.95, 0.45], 'مكبس بأخاديد ضغط', 'pistons', '#c84b31');
+  kit.hotspot(gValves,  [1.75, 2.15, -0.4], 'نوابض صمامات لولبية', 'valves', '#d97706');
+  kit.hotspot(gTiming,  [0, 0.68, frontZ + 0.22], 'تروس توقيت حلزونية 2:1', 'timing', '#0f6e56');
+  kit.hotspot(gExhaust, [-2.35, 0.35, -0.9], 'مجمّع العادم المنحني', 'exhaust', '#ea580c');
+
+  kit.setCamera([9.2, 4.9, 11.4], [0, 0.45, 0], [4.6, 2.2, 5.4]);
+
+  return {
+    meta: {
+      title: 'محرك V8 ذو عمود مرفقي متصالب (Cross-Plane V8)',
+      subtitle: 'ترتيب إشعال 1-8-4-3-6-5-7-2 · 8 أسطوانات زجاجية بزاوية 90° · نوابض لولبية وتروس حلزونية حقيقية',
+      badge_ar: 'تفكيك 3D',
+      accent_color: '#c84b31',
+      input_label: 'سرعة الدوران (Throttle)',
+      chart_label_ar: 'ضغط الاحتراق اللحظي (V8)',
+      overview_ar: 'محرك V8 رباعي الأشواط بزاوية ضفتين 90° وعمود مرفقي متصالب (0°-90°-270°-180°): تعمل المكابس الثمانية وفق معادلة slider-crank الدقيقة، وتُفتح 16 صمامًا بنوابضها اللولبية عبر تروس توقيت حلزونية بنسبة 2:1. جرّب مشرط القطع المقطعي وشريط التفكيك لفحص الداخل بدقة!',
+      floor_y: -1.75
+    },
+    gauges: [
+      { label_ar: 'سرعة الدوران', unit_ar: 'دورة/د', decimals: 0 },
+      { label_ar: 'ذروة الضغط', unit_ar: 'بار', decimals: 1 },
+      { label_ar: 'العزم اللحظي', unit_ar: 'نيوتن·م', decimals: 0 },
+      { label_ar: 'حرارة العادم', unit_ar: '°م', decimals: 0 }
+    ],
+    update: function(t, state) {
+      var theta = t * 3.4;
+      crankSpin.rotation.z = theta;
+      crankGear.rotation.z = theta;
+      idlerGear.rotation.z = -theta * (18 / 24);
+      camGears[0].rotation.z = theta * 0.5;
+      camGears[1].rotation.z = theta * 0.5;
+      camShafts[0].rotation.z = theta * 0.5;
+      camShafts[1].rotation.z = theta * 0.5;
+
+      var peakFire = 0;
+      for (var i = 0; i < cylRig.length; i++) {
+        var c = cylRig[i];
+        var bankOffset = c.sgn * BANK_ANG;
+        var a = theta + c.throwAng + bankOffset;
+        var sinA = Math.sin(a), cosA = Math.cos(a);
+        var rodCos = Math.sqrt(Math.max(0.01, L_ROD * L_ROD - R_CRANK * R_CRANK * sinA * sinA));
+        var yP = R_CRANK * cosA + rodCos;
+        c.pGrp.position.y = yP;
+
+        var pinX = -R_CRANK * sinA;
+        var pinY = R_CRANK * cosA;
+        c.rodGrp.position.x = pinX;
+        c.rodGrp.position.y = pinY;
+        c.rodGrp.rotation.z = Math.atan2(pinX, yP - pinY);
+
+        var cyc = ((theta - c.firePhase) % (4 * Math.PI) + 4 * Math.PI) % (4 * Math.PI);
+        var glow = (cyc < 1.15) ? Math.sin((cyc / 1.15) * Math.PI) : 0;
+        if (glow > peakFire) peakFire = glow;
+        c.chMesh.material.opacity = glow * 0.72;
+        c.chMesh.material.emissiveIntensity = glow * 2.4;
+        c.chMesh.scale.y = 0.5 + (1.6 - Math.min(1.5, yP)) * 1.4;
+      }
+
+      for (var j = 0; j < valveRig.length; j++) {
+        var vr = valveRig[j];
+        var vc = ((theta - vr.phase) % (4 * Math.PI) + 4 * Math.PI) % (4 * Math.PI);
+        var lift = 0;
+        if (vr.isIntake && vc > 2 * Math.PI && vc < 3 * Math.PI) {
+          lift = Math.sin(vc - 2 * Math.PI) * 0.14;
+        } else if (!vr.isIntake && vc > Math.PI && vc < 2 * Math.PI) {
+          lift = Math.sin(vc - Math.PI) * 0.14;
+        }
+        vr.vGrp.position.y = vr.baseY - lift;
+        vr.spMesh.scale.y = 1.0 - lift * 2.1;
+      }
+
+      var spd = state.playing ? state.speed : 0;
+      var rpm = 900 + spd * 2700 + Math.sin(t * 2.1) * 35 * spd;
+      var bar = 12 + peakFire * 68 * Math.max(0.25, spd);
+      var torque = 180 + spd * 340 + peakFire * 42;
+      var temp = 310 + spd * 340 + Math.sin(t * 0.7) * 8;
+      return {
+        gauges: [rpm, bar, torque, temp],
+        chart: Math.min(0.94, 0.16 + peakFire * 0.74 * Math.max(0.3, Math.min(1.2, spd)))
+      };
+    }
+  };
+};""",
     },
 ]
 
@@ -3955,9 +4549,9 @@ def build_sima_execution_system_prompt(
     if is_td3d:
         exec_contract = (
             "\n\n### ضوابط التنفيذ الحاسمة لسمة «محاكي التفكيك ثلاثي الأبعاد (Teardown 3D)» داخل «المغني»:\n"
-            "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، وتوليد الصور التشريحية الواقعية الشفافة (`image_layer`) بأفضل نموذج صور، والإضاءة، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
-            "- أخرج **كائن JSON صالحًا فقط** مطابقًا للبنية المشروحة أدناه (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده).\n"
-            "- **قاعدة الاختيار البصري الحاسمة:** إذا كان موضوع البحث **كائنًا حيًا أو تشريحًا حيويًا أو نباتيًا أو طبيًا** (مثل النحلة، القلب البشري، الخلية، العين، الزهرة...) **فلا تبنِه من مكعبات وكرات فقط!** بل استخدم وجوبًا `\"visual_mode\": \"hybrid_anatomy\"` مع 3 إلى 4 طبقات `\"type\": \"image_layer\"` (غلاف خارجي واقعي `glass: true` + طبقة تشريح داخلي متطابقة المنظور + أجزاء متحركة معزولة كالأجنحة بمفصل `pivot` وحركة `flap_z`)، وأضف فوقها جسيمات تدفّق `\"flow_particles\"` ودبابيس تشريحية تفاعلية `\"hotspot\"` مرتبطة بتفاصيل البحث.\n"
+            "- يتولّى قالب المغني تلقائيًا تشغيل مكتبة `three.min.js` المحلية، وإضاءة الاستوديو HDR عبر `PMREMGenerator` + 4 لوحات Softboxes، والعدسة التليفوتوغرافية 28°، ومشرط القطع المقطعي ثلاثي الأبعاد (`localClippingEnabled`)، والكاميرا المدارية، والتفكيك 0–100%، والقطاع الشفاف، والأشعة السينية، والواجهة العربية RTL.\n"
+            "- **أخرج كود JavaScript صافيًا فقط** يعرّف الدالة `window.TEARDOWN_BUILD = function(THREE, kit) { ... };` (بدون `<!DOCTYPE html>` وبلا شرح نصي قبله أو بعده وبلا `fetch`/`eval`/`document.cookie`).\n"
+            "- **قاعدة النحت ثلاثي الأبعاد الحقيقي 100%:** ممنوع الألواح المسطّحة 2D أو تجميع مكعبات وكرات بدائية! انحت 40 إلى 110 قطعة ثلاثية الأبعاد مترابطة بدقة عبر `kit.G.lathe`, `kit.G.extrude`, `kit.G.gear`, `kit.G.helix`, `kit.G.ring`, `kit.G.tube`, `kit.G.taperedTube`, `kit.G.bevelBox`, `kit.G.boltCircle` وخامات `kit.M.*` الفوتوواقعية (سواءً كان الموضوع آلة ميكانيكية أو كائنًا حيًا كالنحلة أو عضوًا تشريحيًا كالقلب!) مع `kit.flow` و`kit.hotspot` وحركة فيزيائية/مفصلية دقيقة في `update(t, state)`.\n"
         )
     elif is_tf:
         exec_contract = (
@@ -4258,6 +4852,41 @@ def _localize_three_js_in_html(doc: str) -> str:
     return out
 
 
+_TEARDOWN_FORBIDDEN_JS_RE = re.compile(
+    r"(?i)(?:\b(?:document\.cookie|window\.parent|top\.location|XMLHttpRequest|WebSocket|localStorage|sessionStorage|importScripts)\b|\b(?:eval|fetch)\s*\(|\bnew\s+Function\s*\(|</script)"
+)
+
+
+def _extract_teardown_build_js(content: str) -> str:
+    """استخلاص والتحقق الأمني من دالة النحت ثلاثي الأبعاد الإجرائية window.TEARDOWN_BUILD(THREE, kit)."""
+    raw = str(content or "").strip()
+    if not raw:
+        return ""
+    m_fence = re.search(r"```(?:js|javascript)\s*\n(.*?)\n```", raw, flags=re.DOTALL | re.IGNORECASE)
+    cand = m_fence.group(1).strip() if m_fence else raw
+    m_script = re.search(
+        r"<script[^>]*id=['\"]teardown-custom-build['\"][^>]*>(.*?)</script>",
+        cand,
+        flags=re.DOTALL | re.IGNORECASE,
+    )
+    if m_script:
+        cand = m_script.group(1).strip()
+    if "TEARDOWN_BUILD" not in cand:
+        return ""
+    idx = cand.find("window.TEARDOWN_BUILD")
+    if idx < 0:
+        idx = cand.find("TEARDOWN_BUILD")
+        if idx >= 0:
+            cand = "window." + cand[idx:]
+    else:
+        cand = cand[idx:]
+    cand = cand.strip()
+    # رفض أي استدعاءات شبكة أو وصول محظور للمتصفح
+    if _TEARDOWN_FORBIDDEN_JS_RE.search(cand):
+        return ""
+    return cand.replace("</", "<\\/")
+
+
 def _extract_teardown_spec_json(content: str, fallback_sima: Optional[Dict[str, Any]] = None) -> str:
     """استخلاص وتحقق JSON مواصفات محاكي التفكيك ثلاثي الأبعاد مع حماية آمنة داخل وسم script."""
     raw = str(content or "").strip()
@@ -4336,12 +4965,30 @@ def render_sima_html(
 
     if is_teardown_3d_sima(sima):
         tpl = str(sima.get("template_html") or "").strip() or TEARDOWN_3D_TEMPLATE
-        spec_json = _extract_teardown_spec_json(content, fallback_sima=sima)
+        build_js = _extract_teardown_build_js(content)
+        if build_js:
+            spec_json = "{}"
+        else:
+            # محاولة قراءة JSON أولًا (للتوافق الكامل مع المواصفات التصريحية)؛ وإلا العودة للنموذج الافتراضي المدمج
+            raw_json_try = _extract_teardown_spec_json(content, fallback_sima=None)
+            is_valid_user_json = '"parts":' in raw_json_try and '"محاكي تفكيك ثلاثي الأبعاد"' not in raw_json_try
+            if is_valid_user_json:
+                spec_json = raw_json_try
+                build_js = ""
+            else:
+                fb_js = _extract_teardown_build_js(str((sima or {}).get("demo_sample") or ""))
+                if fb_js:
+                    build_js = fb_js
+                    spec_json = "{}"
+                else:
+                    spec_json = _extract_teardown_spec_json(content, fallback_sima=sima)
+                    build_js = ""
         rendered = (
             tpl.replace("{{TITLE}}", safe_title)
             .replace("{{SUBTITLE}}", safe_sub)
             .replace("{{SIMA_NAME}}", safe_sima)
             .replace("{{DATE}}", today)
+            .replace("{{TEARDOWN_BUILD_JS}}", build_js)
             .replace("{{TEARDOWN_SPEC_JSON}}", spec_json)
         )
         return _localize_three_js_in_html(rendered)
