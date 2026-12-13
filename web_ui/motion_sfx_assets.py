@@ -306,15 +306,67 @@ def resolve_asset_mode(asset_mode: Optional[str], style_id: Optional[str] = None
 # =============================================================================
 # 2) محرك تقطيع وقص خلفية الصور تلقائيًا (AI Background Cutout -> Transparent PNG)
 # =============================================================================
+def _apply_editorial_halftone_rgba(im: "Image.Image") -> "Image.Image":
+    """
+    تحويل قصاصة RGBA إلى أسلوب طباعة صحفية نقطية (Vox Editorial B&W Halftone)
+    مع الحفاظ التام على قناة الشفافية وحواف القصّ النظيفة.
+    """
+    from PIL import Image, ImageDraw, ImageOps
+
+    rgba = im.convert("RGBA")
+    w, h = rgba.size
+    alpha = rgba.split()[3]
+
+    # تحويل لتدرج رمادي عالي التباين بطابع صحفي
+    gray = ImageOps.autocontrast(ImageOps.grayscale(rgba.convert("RGB")), cutoff=3)
+
+    # شبكة نقط طباعة مائلة (staggered 45° newsprint screen) سريعة عبر BOX downsampling
+    step = max(5, min(8, int(round(min(w, h) / 115.0))))
+    cols = max(1, (w + step - 1) // step)
+    rows = max(1, (h + step - 1) // step)
+    small = gray.resize((cols, rows), Image.Resampling.BOX)
+    s_px = small.load()
+
+    # سطح ورق جرائد دافئ مع نقاط حبر طباعي داكن
+    dots_canvas = Image.new("RGB", (w, h), (242, 236, 222))
+    draw = ImageDraw.Draw(dots_canvas)
+    max_r = step * 0.62
+    for ry in range(rows):
+        cy = int((ry + 0.5) * step)
+        row_shift = (step // 2) if (ry % 2 == 1) else 0
+        for rx in range(cols):
+            lum = s_px[rx, ry]
+            darkness = max(0.0, min(1.0, (245.0 - float(lum)) / 245.0))
+            if darkness < 0.06:
+                continue
+            r = max(1.0, (darkness ** 0.85) * max_r)
+            cx = int((rx + 0.5) * step) + row_shift
+            if cx - r >= w:
+                continue
+            draw.ellipse((cx - r, cy - r, cx + r, cy + r), fill=(20, 17, 15))
+
+    # مزج لطيف (78% نقط الطباعة + 22% تفاصيل التدرج الرمادي) لضمان وضوح الملامح والتفاصيل الدقيقة
+    gray_warm = ImageOps.colorize(gray, black=(18, 15, 13), white=(244, 238, 225))
+    blended = Image.blend(gray_warm, dots_canvas, 0.78).convert("RGBA")
+    blended.putalpha(alpha)
+    return blended
+
+
 def cutout_image_to_rgba_png(
     raw_image_bytes: bytes,
     sticker_border: bool = False,
     tolerance: int = 44,
     max_dim: int = 960,
+    halftone: bool = False,
+    accent_stroke_color: Optional[Tuple[int, int, int]] = None,
+    accent_offset: Tuple[int, int] = (-14, 12),
 ) -> bytes:
     """
     قصّ خلفية الصورة المولَّدة بالذكاء الاصطناعي تلقائيًا إلى PNG شفافة عبر تتبّع الحواف المتصلة (Edge Flood-Fill)
-    مع تنعيم الحواف (Anti-aliased Feathering) وإمكانية إضافة إطار قصاصة ورقية بيضاء لنمط الكولاج.
+    مع تنعيم الحواف (Anti-aliased Feathering)، ودعم:
+    - إطار قصاصة ورقية بيضاء (`sticker_border`)
+    - فلتر الطباعة الصحفية النقطية أبيض وأسود (`halftone`) لطبقة Vox الوسطى
+    - ظل/إطار لوني حاد مُزاح خلف القصاصة (`accent_stroke_color`, `accent_offset`) لصناعة بروز ثلاثي الأبعاد.
     """
     from PIL import Image, ImageFilter
 
@@ -411,26 +463,72 @@ def cutout_image_to_rgba_png(
             y1 = min(h, bbox[3] + pad)
             im = im.crop((x0, y0, x1, y1))
 
-    if sticker_border:
-        # إضافة حد ورقي أبيض ناصع حول القصاصة (أسلوب الكولاج والقصاصات الاحترافي)
+    if halftone:
+        im = _apply_editorial_halftone_rgba(im)
+
+    parsed_accent: Optional[Tuple[int, int, int]] = None
+    if isinstance(accent_stroke_color, (tuple, list)) and len(accent_stroke_color) >= 3:
+        try:
+            parsed_accent = (
+                max(0, min(255, int(accent_stroke_color[0]))),
+                max(0, min(255, int(accent_stroke_color[1]))),
+                max(0, min(255, int(accent_stroke_color[2]))),
+            )
+        except Exception:
+            parsed_accent = None
+
+    if sticker_border or parsed_accent is not None:
+        # إضافة حد ورقي أبيض ناصع + اختياريًا ظل/إطار لوني حاد مُزاح خلف القصاصة (أسلوب Vox)
         bw, bh = im.size
-        pad_b = 20
-        canvas = Image.new("RGBA", (bw + pad_b * 2, bh + pad_b * 2), (0, 0, 0, 0))
-        canvas.paste(im, (pad_b, pad_b), im)
-        alpha = canvas.split()[3]
-        dilated = alpha.filter(ImageFilter.MaxFilter(size=15)).filter(ImageFilter.GaussianBlur(radius=1.0))
-        # تعميق حافة الإطار الورقي
-        border_mask = dilated.point(lambda v: 255 if v > 80 else int(v * 3))
-        paper_layer = Image.new("RGBA", canvas.size, (252, 249, 240, 255))
-        paper_layer.putalpha(border_mask)
-        # ظل ناعم أسفل القصاصة
-        shadow = Image.new("RGBA", canvas.size, (15, 23, 42, 95))
-        shadow_alpha = border_mask.filter(ImageFilter.GaussianBlur(radius=6))
-        shadow.putalpha(shadow_alpha)
-        out = Image.new("RGBA", canvas.size, (0, 0, 0, 0))
-        out.alpha_composite(shadow, (4, 7))
-        out.alpha_composite(paper_layer)
-        out.alpha_composite(canvas)
+        ox, oy = (int(accent_offset[0]), int(accent_offset[1])) if parsed_accent is not None else (0, 0)
+        ox = max(-40, min(40, ox))
+        oy = max(-40, min(40, oy))
+        pad_b = 20 if sticker_border else 10
+        extra_l = max(0, -ox)
+        extra_r = max(0, ox)
+        extra_t = max(0, -oy)
+        extra_b = max(0, oy)
+
+        total_w = bw + pad_b * 2 + extra_l + extra_r + 12
+        total_h = bh + pad_b * 2 + extra_t + extra_b + 12
+        base_x = pad_b + extra_l
+        base_y = pad_b + extra_t
+
+        fg_canvas = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+        fg_canvas.paste(im, (base_x, base_y), im)
+        fg_alpha = fg_canvas.split()[3]
+
+        out = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+
+        # 1) الظل اللوني الحاد المُزاح خلف القصاصة (Vox Offset Marker Silhouette)
+        if parsed_accent is not None:
+            accent_dilated = fg_alpha.filter(ImageFilter.MaxFilter(size=13 if sticker_border else 9)).filter(
+                ImageFilter.GaussianBlur(radius=0.8)
+            )
+            accent_mask = accent_dilated.point(lambda v: 255 if v > 70 else int(v * 3))
+            accent_layer = Image.new("RGBA", (total_w, total_h), (*parsed_accent, 255))
+            accent_layer.putalpha(accent_mask)
+            # إزاحة صريحة للطبقة اللونية خلف القصاصة مع حماية حدود اللوحة
+            shifted_accent = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+            shifted_accent.paste(accent_layer, (ox, oy), accent_layer)
+            out.alpha_composite(shifted_accent)
+
+        # 2) الإطار الورقي الأبيض والظل الناعم
+        if sticker_border:
+            dilated = fg_alpha.filter(ImageFilter.MaxFilter(size=15)).filter(ImageFilter.GaussianBlur(radius=1.0))
+            border_mask = dilated.point(lambda v: 255 if v > 80 else int(v * 3))
+            paper_layer = Image.new("RGBA", (total_w, total_h), (252, 249, 240, 255))
+            paper_layer.putalpha(border_mask)
+            shadow = Image.new("RGBA", (total_w, total_h), (15, 23, 42, 92))
+            shadow_alpha = border_mask.filter(ImageFilter.GaussianBlur(radius=6))
+            shadow.putalpha(shadow_alpha)
+            shifted_shadow = Image.new("RGBA", (total_w, total_h), (0, 0, 0, 0))
+            shifted_shadow.paste(shadow, (4, 7), shadow)
+            out.alpha_composite(shifted_shadow)
+            out.alpha_composite(paper_layer)
+
+        # 3) القصاصة نفسها فوق كل شيء
+        out.alpha_composite(fg_canvas)
         im = out
 
     buf = io.BytesIO()

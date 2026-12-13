@@ -11200,19 +11200,24 @@ async def _run_ai_director_motion_pipeline(
                                         msa.cutout_image_to_rgba_png,
                                         raw_img,
                                         sticker_border=bool(job.get("sticker_border")),
+                                        halftone=bool(job.get("halftone")),
+                                        accent_stroke_color=job.get("accent_stroke_color"),
+                                        accent_offset=tuple(job.get("accent_offset") or (-14, 12)),
                                     )
                                 out_file = proj_dir / job["filename"]
                                 out_file.parent.mkdir(parents=True, exist_ok=True)
                                 out_file.write_bytes(final_bytes)
                                 print(
-                                    f"🎬 [Director Asset] {job['filename']} ({m_try} · cutout={bool(job.get('cutout'))} · {len(final_bytes)//1024} KB)",
+                                    f"🎬 [Director Asset] {job['filename']} ({m_try} · cutout={bool(job.get('cutout'))} · halftone={bool(job.get('halftone'))} · {len(final_bytes)//1024} KB)",
                                     flush=True,
                                 )
                                 return {
                                     "scene_id": job["scene_id"],
                                     "path": f"./{job['filename']}",
                                     "kind": job["kind"],
+                                    "layer_role": job.get("layer_role") or "",
                                     "cutout": bool(job.get("cutout")),
+                                    "halftone": bool(job.get("halftone")),
                                     "description": job["description"],
                                 }
                         except Exception as exc:
@@ -12226,10 +12231,13 @@ async def chat_motion_graphics(req: MotionGraphicsRequest, request: Request):
                                         msa.cutout_image_to_rgba_png,
                                         raw_img,
                                         sticker_border=bool(job.get("sticker_border")),
+                                        halftone=bool(job.get("halftone")),
+                                        accent_stroke_color=job.get("accent_stroke_color"),
+                                        accent_offset=tuple(job.get("accent_offset") or (-14, 12)),
                                     )
                                 (proj_dir / job["filename"]).write_bytes(final_bytes)
                                 print(
-                                    f"🎬 [Motion AI Image] {job['key']} بنموذج {m_try} ({sz_try} · cutout={bool(job.get('cutout'))} · {len(final_bytes)//1024} KB)",
+                                    f"🎬 [Motion AI Image] {job['key']} بنموذج {m_try} ({sz_try} · cutout={bool(job.get('cutout'))} · halftone={bool(job.get('halftone'))} · {len(final_bytes)//1024} KB)",
                                     flush=True,
                                 )
                                 return job["key"], job["filename"]

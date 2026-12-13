@@ -241,11 +241,14 @@ class MotionStudioOptionsTests(unittest.TestCase):
                 elif style_id == "kinetic_typography":
                     self.assertIn("kt-word", html)
 
-        # اختبار استخراج مهام الصور والقصاصات للنمط المستقل
+        # اختبار استخراج مهام الصور والقصاصات ثلاثية الطبقات (Vox) للنمط المستقل
         collage_script = mss.validate_styles_script(raw_script, motion_style="collage_cutout")
         jobs = mss.collect_style_image_jobs(collage_script, motion_style="collage_cutout", asset_mode="ai_cutout", aspect="16:9")
-        self.assertTrue(any(j["key"] == "scene_photo_0" and not j["cutout"] for j in jobs))
-        self.assertTrue(any(j["key"] == "scene_cutout_0" and j["cutout"] and j["sticker_border"] for j in jobs))
+        self.assertTrue(any(j["key"] == "scene_fg_0" and j["cutout"] and j["sticker_border"] and not j.get("halftone") for j in jobs))
+        self.assertTrue(any(
+            j["key"] == "scene_mid_0" and j["cutout"] and j["sticker_border"] and j.get("halftone") and j.get("accent_stroke_color") == (204, 34, 34)
+            for j in jobs
+        ))
 
     def test_five_stage_ai_director_pipeline_no_20pct_stop(self):
         import motion_director_pipeline as mdp
@@ -784,6 +787,156 @@ window.__timelines["root"] = tl;
             self.assertIn("./assets/fonts/", new_idx)
             self.assertIn("font-family: 'Aref Ruqaa'", new_idx)
             self.assertTrue(any((legacy_dir / "assets" / "fonts").glob("aref-ruqaa-*.woff2")))
+
+    def test_vox_three_layer_collage_halftone_and_five_archetypes(self):
+        """التحقق من التحسينات الخمسة بأسلوب Vox لنمط الكولاج والقصاصات: Halftone + ظل أحمر مُزاح + 3 طبقات + 5 قوالب + توجيه المخرج."""
+        from PIL import Image, ImageDraw
+        import motion_styles_studio as mss
+        import motion_director_pipeline as mdp
+
+        # 1) فحص فلتر Halftone أبيض وأسود + الظل الأحمر الحاد المُزاح خلف القصاصة
+        img = Image.new("RGB", (260, 260), (255, 255, 255))
+        draw = ImageDraw.Draw(img)
+        draw.ellipse((65, 65, 195, 195), fill=(30, 120, 200))
+        buf = io.BytesIO()
+        img.save(buf, format="PNG")
+        raw = buf.getvalue()
+
+        vox_mid_bytes = msa.cutout_image_to_rgba_png(
+            raw,
+            sticker_border=True,
+            halftone=True,
+            accent_stroke_color=(204, 34, 34),
+            accent_offset=(-14, 12),
+        )
+        vox_im = Image.open(io.BytesIO(vox_mid_bytes)).convert("RGBA")
+        # الزاوية الخارجية شفافة تمامًا
+        self.assertEqual(vox_im.getpixel((0, 0))[3], 0)
+        # التأكد من وجود بكسلات الظل الأحمر القاني المُزاح (R > 180, G < 70, B < 70)
+        px = vox_im.load()
+        red_offset_hits = 0
+        for y in range(0, vox_im.size[1], 2):
+            for x in range(0, vox_im.size[0], 2):
+                r, g, b, a = px[x, y]
+                if a > 200 and r > 180 and g < 65 and b < 65:
+                    red_offset_hits += 1
+        self.assertGreater(red_offset_hits, 40)
+
+        # 2) فحص تنوّع التراكيب الخمسة في مشروع كولاج من 5 مشاهد + ثبات خلفية الورق + حركية الكتابة
+        raw_script = {
+            "title": "تحوّلات الاقتصاد العالمي",
+            "discipline": "الاقتصاد والتاريخ",
+            "scenes": [
+                {
+                    "kicker": "جذور التحوّل",
+                    "headline": "مقدمة ثلاثية الطبقات",
+                    "highlight_phrase": "عمق بصري حي",
+                    "annotation": "طبقة فوق طبقة!",
+                    "caption": "مشهد افتتاحي",
+                    "stat_value": "٣ طبقات",
+                    "stat_label": "عمق بصري",
+                    "bullets": ["مقدمة ملونة", "طبقة وسطى نقطية"],
+                    "narration": "تبدأ الحكاية ببروز المعالم على الورق.",
+                    "duration": 6.5,
+                },
+                {
+                    "kicker": "أرقام صاعدة",
+                    "headline": "قفزة الأسعار العالمية",
+                    "highlight_phrase": "١١٦ دولارًا للبرميل",
+                    "stat_value": "١١٦$",
+                    "stat_label": "سعر البرميل",
+                    "bullets": ["ارتفاع سريع", "تضخم متصاعد"],
+                    "narration": "قفزت الأسعار سريعًا في الأسواق.",
+                    "duration": 6.5,
+                },
+                {
+                    "kicker": "أرشيف الصحافة",
+                    "headline": "وثائق المرحلة الحرجة",
+                    "highlight_phrase": "شهادة موثقة",
+                    "annotation": "ملاحظة حمراء",
+                    "caption": "لقطة أرشيفية نادرة",
+                    "stat_value": "١٩٧١",
+                    "stat_label": "عام التحول",
+                    "bullets": ["تغير النظام النقدي", "تبدل الموازين"],
+                    "narration": "وثقت الصحافة لحظة التحول الكبرى.",
+                    "duration": 6.5,
+                },
+                {
+                    "kicker": "خريطة المسار",
+                    "headline": "تقاطع طرق التجارة",
+                    "highlight_phrase": "مضيق استراتيجي",
+                    "bullets": ["المسار الشرقي", "المسار الغربي"],
+                    "narration": "تتقاطع خطوط الإمداد عند المضائق.",
+                    "duration": 6.5,
+                },
+                {
+                    "kicker": "الخلاصة الفاصلة",
+                    "headline": "نهاية الإمبراطوريات بالديون",
+                    "highlight_phrase": "الفاتورة المؤجلة",
+                    "bullets": ["الدين يتجاوز الناتج", "فوائد تفوق الدفاع"],
+                    "narration": "لا تنتهي الإمبراطوريات بالحروب بل بالديون.",
+                    "duration": 6.5,
+                },
+            ],
+        }
+        script = mss.validate_styles_script(raw_script, motion_style="collage_cutout")
+        with tempfile.TemporaryDirectory() as td:
+            proj = Path(td) / "vox_collage"
+            mss.build_styles_motion_project(
+                script, proj, motion_style="collage_cutout", aspect="16:9", asset_mode="vector_svg", with_sfx=True
+            )
+            html = (proj / "index.html").read_text(encoding="utf-8")
+            for marker in (
+                'data-vox-archetype="vox_three_layer"',
+                'data-vox-archetype="vox_data_chart"',
+                'data-vox-archetype="vox_editorial_spread"',
+                'data-vox-archetype="vox_map_compare"',
+                'data-vox-archetype="vox_verdict_climax"',
+                "cl-vox-fg",
+                "cl-vox-mid",
+                "cl-chart-svg",
+                "cl-map-svg",
+                "cl-verdict-banner",
+                "kfx-word",
+            ):
+                self.assertIn(marker, html)
+            self.assertNotIn("العدد ٠1", html)
+
+        # 3) فحص خط المخرج الخماسي لـ collage_cutout (Halftone + Dual-Layer + عقد Vox)
+        brief = mdp.validate_brief(
+            {"project_title": "التحول النقدي"},
+            motion_style="collage_cutout",
+            aspect="16:9",
+            asset_mode="ai_cutout",
+        )
+        sb = mdp.validate_storyboard(
+            {
+                "scenes": [
+                    {
+                        "headline": "مقدمة المشهد",
+                        "narration": "شرح افتتاحي موجز.",
+                        "image_asset": {
+                            "needed": True,
+                            "kind": "cutout",
+                            "layer": "foreground",
+                            "prompt_en": "Historic stone treasury building",
+                            "midground_prompt_en": "Vintage gold scale editorial silhouette",
+                        },
+                    }
+                ]
+            },
+            brief,
+        )
+        dir_jobs = mdp.collect_director_image_jobs(sb, brief, "ai_cutout", "16:9")
+        self.assertEqual(len(dir_jobs), 2)
+        self.assertEqual(dir_jobs[0]["layer_role"], "foreground")
+        self.assertFalse(dir_jobs[0]["halftone"])
+        self.assertEqual(dir_jobs[1]["layer_role"], "midground_halftone")
+        self.assertTrue(dir_jobs[1]["halftone"])
+        self.assertEqual(dir_jobs[1]["accent_stroke_color"], (204, 34, 34))
+
+        master_prompt = mdp.synthesize_master_production_prompt(brief, sb, {"textures": [], "scene_images": []}, 1920, 1080)
+        self.assertIn("Mandatory Vox-Style 3-Layer Collage Choreography Rules", master_prompt)
 
 
 if __name__ == "__main__":

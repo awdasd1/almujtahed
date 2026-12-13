@@ -170,19 +170,25 @@ SUPPORTED_REF_IMAGE_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 # =============================================================================
 STYLE_CRAFT_GUIDES: Dict[str, Dict[str, Any]] = {
     "collage_cutout": {
-        "craft_name": "Editorial Mixed-Media Paper Collage & Cutout Motion",
+        "craft_name": "Vox-Style 3-Layer Editorial Mixed-Media Paper Collage & Cutout Motion",
         "art_direction": (
-            "- Tactile paper-craft world: layered warm kraft, archival cream, newsprint, and dark charcoal paper surfaces.\n"
+            "- Tactile Vox-style editorial paper-craft world: ONE locked continuous folded kraft paper background (`paper_kraft.jpg`) "
+            "  stays continuously alive across the ENTIRE film so transitions feel like ONE continuous camera shot (props animate in/out rather than full-screen cuts).\n"
+            "- 3-LAYER 2.5D DEPTH ARCHITECTURE:\n"
+            "  • Layer 1 (Background, z-index 0): Shared continuous warm kraft paper + subtle ruled editorial grid.\n"
+            "  • Layer 2 (Midground, z-index 6): Black-and-white newspaper **Halftone** cutouts with sharp crimson offset marker silhouettes (`#cc2222`), "
+            "    popping up STAGGERED *from behind* the foreground layer (`y: 240→0`, `ease: 'back.out(1.7)'`).\n"
+            "  • Layer 3 (Foreground, z-index 12): Full-color focal landmark/object cutouts with crisp white paper rims rising FIRST (`y: 280→0`, `ease: 'back.out(1.5)'`).\n"
             "- Diverse visual compositions across EVERY scene — NEVER repeat the same layout twice!\n"
-            "  • Vary freely between: torn-paper kinetic headlines, overlapping cutout subjects with subtle paper rims, "
-            "    masking-tape pinned notes, magazine-cutout typography strips, ripped diagonal paper wipes, hand-drawn SVG "
-            "    marker underlines/circles/arrows (`stroke-dashoffset`), bold ink stamps, stacked index cards, and editorial split spreads.\n"
+            "  • Mix freely across scenes: (1) 3-layer depth cutout stage, (2) Vox data-driven scene with giant animated stat + live self-drawing SVG rising line/bar chart on taped graph paper, "
+            "    (3) editorial contour/route map SVG with live dashed red path (`stroke-dashoffset`) & split comparison cards, (4) archival documentary spread with torn newsprint & hand-drawn red marker circle, "
+            "    (5) high-contrast dark charcoal ripped-paper climax banner.\n"
             "- STRICT ANTI-CLICHÉ RULE: Do NOT force a Polaroid photo frame with caption or a postage stamp into every scene. "
-            "  Use framed photos, paper clippings, tape, or hand-drawn marks ONLY where they genuinely serve that scene's story.\n"
-            "- Motion signature: tactile stop-motion rhythm (mix crisp `back.out` paper snaps with subtle stepped micro-wobble "
-            "  `ease: 'steps(3)'` or `steps(4)` on accents, paper-slide transitions, live pen/marker stroke drawing).\n"
-            "- Typography: Expressive editorial Arabic pairing — bold `Amiri` / `Cairo` headlines contrasted with organic "
-            "  handwritten accents in `Aref Ruqaa`."
+            "  Use framed photos, stamps, or tape ONLY where they genuinely serve that scene's story.\n"
+            "- Motion signature: intentional spring choreography synced to narration beats (`back.out(1.6)` pops, staggered midground reveal behind foreground, "
+            "  subtle stepped micro-wobble `steps(4)` on paper accents, live SVG chart/route/marker stroke drawing).\n"
+            "- Typography: Expressive editorial Arabic pairing — bold `Cairo` / `Amiri` headlines contrasted with organic "
+            "  handwritten crimson annotations in `Aref Ruqaa`."
         ),
         "recommended_fonts": ["Amiri", "Cairo", "Aref Ruqaa"],
         "textures": ["paper_kraft.jpg", "paper_cream.jpg"],
@@ -594,9 +600,16 @@ def build_storyboard_system_prompt(brief: Dict[str, Any]) -> str:
             'واجعل "image_asset": {"needed": false}.'
         )
     elif want_img:
-        img_rule = (
-            'يمكنك طلب صورة AI (cutout أو scene_photo أو illustration) في المشاهد التي ترفع القيمة البصرية فعلاً (2 إلى 4 مشاهد كحد أقصى) عبر الحقل "image_asset".'
-        )
+        if brief.get("motion_style") == "collage_cutout":
+            img_rule = (
+                'هذا المشروع بنمط «الكولاج والقصاصات بأسلوب Vox ثلاثي الطبقات»: يمكنك طلب قصاصات AI في 2 إلى 4 مشاهد عبر "image_asset" '
+                'مع تحديد الطبقة "layer": ("foreground" لقصاصة مقدمة ملونة، أو "midground_halftone" لقصاصة طبقة وسطى تُحوّل تلقائيًا إلى نقط طباعة أبيض وأسود بظل أحمر مُزاح، أو "scene_photo" لصورة أرشيفية)، '
+                'ويمكنك في مشهد افتتاحي أو ذروة إضافة حقل اختياري "midground_prompt_en" لتوليد طبقة وسطى نقطية تنبت من خلف طبقة المقدمة الملونة!'
+            )
+        else:
+            img_rule = (
+                'يمكنك طلب صورة AI (cutout أو scene_photo أو illustration) في المشاهد التي ترفع القيمة البصرية فعلاً (2 إلى 4 مشاهد كحد أقصى) عبر الحقل "image_asset".'
+            )
     else:
         img_rule = (
             'وضع الخامات الحالي يعتمد على الفيكتور/الأيقونات والتايبوجرافي، فاجعل "image_asset": {"needed": false} وركّز على رسوم SVG مخصّصة وحركة قوية.'
@@ -715,6 +728,10 @@ def validate_storyboard(raw: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str,
         img_kind = str(img_raw.get("kind") or "cutout").strip().lower()
         if img_kind not in ("cutout", "scene_photo", "illustration"):
             img_kind = "cutout"
+        img_layer = str(img_raw.get("layer") or "").strip().lower()
+        if img_layer not in ("foreground", "midground_halftone", "scene_photo", ""):
+            img_layer = ""
+        mid_prompt_en = str(img_raw.get("midground_prompt_en") or "").strip()[:360]
 
         want_vbg = (brief.get("motion_style") == "cinematic_video_bg") or (brief.get("asset_mode") == "ai_video_bg")
         vbg_raw = sc.get("video_bg") if isinstance(sc.get("video_bg"), dict) else {}
@@ -749,7 +766,9 @@ def validate_storyboard(raw: Dict[str, Any], brief: Dict[str, Any]) -> Dict[str,
             "image_asset": {
                 "needed": img_needed and not want_vbg,
                 "kind": img_kind,
+                "layer": img_layer,
                 "prompt_en": str(img_raw.get("prompt_en") or "").strip()[:360],
+                "midground_prompt_en": mid_prompt_en,
             },
         })
         cursor += dur
@@ -852,15 +871,37 @@ def collect_director_image_jobs(
     style_hint = st_meta.get("image_style_prompt") or ""
     photo_size = "1024x1536" if aspect == "9:16" else "1536x1024"
 
+    max_jobs = 6 if style_id == "collage_cutout" else 4
     for idx, sc in enumerate(scenes):
-        if len(jobs) >= 4:
+        if len(jobs) >= max_jobs:
             break
         ia = sc.get("image_asset") if isinstance(sc.get("image_asset"), dict) else {}
         if not ia.get("needed") or not ia.get("prompt_en"):
             continue
         kind = str(ia.get("kind") or "cutout").lower()
-        is_cutout = (kind == "cutout") or (resolved_mode == "ai_cutout" and kind != "scene_photo")
+        layer_req = str(ia.get("layer") or "").lower()
+        mid_prompt_raw = str(ia.get("midground_prompt_en") or "").strip()
+        is_cutout = (kind == "cutout") or (resolved_mode == "ai_cutout" and kind != "scene_photo" and layer_req != "scene_photo")
         if is_cutout:
+            is_collage = style_id == "collage_cutout"
+            # في الكولاج بأسلوب Vox: توزيع تلقائي بين طبقة المقدمة الملونة والطبقة الوسطى النقطية أبيض وأسود بظل أحمر مُزاح
+            if is_collage:
+                if layer_req == "midground_halftone" or (not layer_req and idx % 2 == 1 and not mid_prompt_raw):
+                    layer_role = "midground_halftone"
+                    use_halftone = True
+                    accent_col = (204, 34, 34)
+                    accent_off = (-14, 12)
+                else:
+                    layer_role = "foreground"
+                    use_halftone = False
+                    accent_col = (217, 119, 6)
+                    accent_off = (12, 10)
+            else:
+                layer_role = "foreground"
+                use_halftone = False
+                accent_col = None
+                accent_off = (-14, 12)
+
             prompt = (
                 f"{ia['prompt_en']}. Isolated single focal subject centered on a pure solid white #FFFFFF studio background, "
                 f"clean sharp outer silhouette for easy transparent cutout, {style_hint}. "
@@ -871,12 +912,38 @@ def collect_director_image_jobs(
                 "scene_id": sc["scene_id"],
                 "filename": f"assets/{sc['scene_id']}_cutout.png",
                 "kind": "cutout",
+                "layer_role": layer_role,
                 "cutout": True,
                 "sticker_border": style_id in ("collage_cutout", "character_based"),
+                "halftone": use_halftone,
+                "accent_stroke_color": accent_col,
+                "accent_offset": accent_off,
                 "size": "1024x1024",
                 "prompt": prompt,
                 "description": ia["prompt_en"],
             })
+            # إذا طلب المخرج طبقة وسطى نقطية مرافقة للمقدمة الملونة في مشهد Vox ثلاثي الطبقات:
+            if is_collage and mid_prompt_raw and len(jobs) < max_jobs:
+                mid_prompt = (
+                    f"{mid_prompt_raw}. Isolated single documentary subject centered on a pure solid white #FFFFFF studio background, "
+                    "high-contrast crisp silhouette ready for B&W newspaper halftone cutout. "
+                    "STRICT: NO text, NO letters, NO numbers, NO watermarks."
+                )
+                jobs.append({
+                    "key": f"{sc['scene_id']}_mid_asset",
+                    "scene_id": sc["scene_id"],
+                    "filename": f"assets/{sc['scene_id']}_mid_halftone.png",
+                    "kind": "cutout",
+                    "layer_role": "midground_halftone",
+                    "cutout": True,
+                    "sticker_border": True,
+                    "halftone": True,
+                    "accent_stroke_color": (204, 34, 34),
+                    "accent_offset": (-14, 12),
+                    "size": "1024x1024",
+                    "prompt": mid_prompt,
+                    "description": mid_prompt_raw,
+                })
         else:
             prompt = (
                 f"{ia['prompt_en']}. {style_hint}. High-end editorial visual composition. "
@@ -887,8 +954,11 @@ def collect_director_image_jobs(
                 "scene_id": sc["scene_id"],
                 "filename": f"assets/{sc['scene_id']}_visual.png",
                 "kind": kind,
+                "layer_role": "scene_photo",
                 "cutout": False,
                 "sticker_border": False,
+                "halftone": False,
+                "accent_stroke_color": None,
                 "size": photo_size,
                 "prompt": prompt,
                 "description": ia["prompt_en"],
@@ -1094,8 +1164,10 @@ def synthesize_master_production_prompt(
     for t in (assets_manifest.get("textures") or []):
         assets_lines.append(f"- `{t['path']}` ({t.get('width')}×{t.get('height')}, {t.get('type')}): {t.get('description')}")
     for im in (assets_manifest.get("scene_images") or []):
+        role_note = f", layer=`{im.get('layer_role')}`" if im.get("layer_role") else ""
+        ht_note = ", B&W_halftone_red_offset=True" if im.get("halftone") else ""
         assets_lines.append(
-            f"- `{im['path']}` (for `{im.get('scene_id')}`, kind=`{im.get('kind')}`, cutout={im.get('cutout')}): {im.get('description')}"
+            f"- `{im['path']}` (for `{im.get('scene_id')}`, kind=`{im.get('kind')}`, cutout={im.get('cutout')}{role_note}{ht_note}): {im.get('description')}"
         )
     scene_videos = assets_manifest.get("scene_videos") or []
     for vid in scene_videos:
@@ -1114,6 +1186,15 @@ def synthesize_master_production_prompt(
             '  `<video class="bg-video" src="./assets/scene_X_bg.mp4" data-start="{start_sec}" data-duration="{duration}" muted playsinline loop preload="auto"></video>`\n'
             "- Style `.bg-video` with `position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; pointer-events: none; z-index: 0;`.\n"
             "- ALWAYS place ONLY a soft natural cinema vignette gradient (`z-index: 1`, `rgba(4,7,14,0.12)` → `rgba(4,7,14,0.74)`) directly over `.bg-video`, and float ALL Arabic text (`z-index: 2`) **COMPLETELY FREE WITHOUT ANY BOXES, CONTAINERS, CARDS, BORDERS, OR PANEL BACKGROUNDS** — rely on crisp multi-layered `text-shadow` so the silent AI video remains 100% open and alive behind the typography!\n"
+        )
+
+    collage_vox_contract = ""
+    if brief.get("motion_style") == "collage_cutout":
+        collage_vox_contract = (
+            "\n## 3C. Mandatory Vox-Style 3-Layer Collage Choreography Rules\n"
+            "- **ONE CONTINUOUS SHOT (LOCKED PAPER WORLD):** Keep the shared kraft paper texture (`./assets/paper_kraft.jpg`) permanently anchored on `#stage` / `#root` across ALL scenes from 0.00s to the end. NEVER use black fades or full-screen opacity washes that break the shared paper world; instead, spring props/cutouts/clippings cleanly in and out of the frame.\n"
+            "- **TRUE 3-LAYER 2.5D DEPTH:** For scenes with cutouts, layer `foreground` cutouts at `z-index: 12` and `midground_halftone` cutouts (already processed with B&W halftone + crimson offset silhouette) at `z-index: 6`. Animate the foreground UP first (`y: 260→0`, `ease: 'back.out(1.55)'`), then stagger the midground halftone popping up **from behind** the foreground (`y: 220→0`, `rotation: -12→-4`, `ease: 'back.out(1.75)'`).\n"
+            "- **DATA-DRIVEN EDITORIAL VARIETY:** Include at least ONE scene with a live self-drawing SVG rising line/bar chart or big animated metric on taped graph paper, and at least ONE scene with an editorial SVG route/contour map or high-contrast dark charcoal ripped-paper verdict banner — NEVER repeat the same Polaroid layout across scenes!\n"
         )
 
     ref_note = ""
@@ -1161,7 +1242,7 @@ Your mission is to build the **COMPLETE, FINAL, BROADCAST-GRADE** motion graphic
 ## 3. Exact Project Assets Manifest (Local Relative Paths Only)
 {assets_block}
 - **STRICT ASSET RULE:** Only use `<img src="...">`, `<video src="...">`, or `url(...)` paths listed verbatim above. NEVER invent nonexistent filenames or external `http(s)://` media URLs! Create additional visual props, icons, torn paper edges, tape strips, marker circles, arrows, charts, and decorative geometry using **rich inline SVG** and CSS.
-{video_bg_contract}
+{video_bg_contract}{collage_vox_contract}
 
 ## 4. Scene-by-Scene Storyboard & Exact Timestamps (Synced to Audio)
 {scenes_block}

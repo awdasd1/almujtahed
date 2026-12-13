@@ -296,26 +296,66 @@ def collect_style_image_jobs(
     for idx, sc in enumerate(scenes[:6]):
         base_prompt = str(sc.get("image_prompt") or f"Editorial symbolic visual representing {sc.get('headline') or script.get('title')}").strip()
         if sid == "collage_cutout":
-            # الكولاج الاحترافي يحتاج صورًا فوتوغرافية أرشيفية لإطار البولارويد + قصاصات مقصوصة PNG!
+            # أسلوب Vox ثلاثي الطبقات: مقدمة ملونة مقصوصة + طبقة وسطى أبيض وأسود نقطية (Halftone) بظل أحمر مُزاح + صور أرشيفية
             if resolved_mode == "ai_cutout":
-                # المشاهد الزوجية: صورة بولارويد أرشيفية + المشاهد الفردية (أو كل مشهدين): قصاصة مقصوصة بإطار ورقي أبيض!
-                jobs.append({
-                    "key": f"scene_photo_{idx}",
-                    "filename": f"scene_photo_{idx}.png",
-                    "size": "1024x1024",
-                    "cutout": False,
-                    "sticker_border": False,
-                    "prompt": f"{base_prompt}. Authentic vintage archival editorial sepia/warm film photograph with natural soft lighting, classic documentary feel. {no_text}",
-                })
-                if idx < 3:
+                if idx in (0, 3):
+                    # طبقة المقدمة (Foreground) ملونة مع حد ورقي وظل دافئ
+                    jobs.append({
+                        "key": f"scene_fg_{idx}",
+                        "filename": f"scene_fg_{idx}.png",
+                        "size": "1024x1024",
+                        "cutout": True,
+                        "sticker_border": True,
+                        "halftone": False,
+                        "accent_stroke_color": (217, 119, 6),
+                        "accent_offset": (12, 10),
+                        "prompt": f"Iconic foreground landmark, structure, or focal symbolic object for: {base_prompt}. Rich warm editorial collage photography. {cutout_suffix}",
+                    })
+                    # الطبقة الوسطى (Midground) بنمط الطباعة النقطية أبيض وأسود + ظل أحمر حاد مُزاح خلف القصاصة
+                    jobs.append({
+                        "key": f"scene_mid_{idx}",
+                        "filename": f"scene_mid_{idx}.png",
+                        "size": "1024x1024",
+                        "cutout": True,
+                        "sticker_border": True,
+                        "halftone": True,
+                        "accent_stroke_color": (204, 34, 34),
+                        "accent_offset": (-14, 12),
+                        "prompt": f"Secondary historical symbol, artifact, or editorial silhouette representing: {base_prompt}. High-contrast documentary photography for newspaper halftone cutout. {cutout_suffix}",
+                    })
+                elif idx in (1, 4):
                     jobs.append({
                         "key": f"scene_cutout_{idx}",
                         "filename": f"scene_cutout_{idx}.png",
                         "size": "1024x1024",
                         "cutout": True,
                         "sticker_border": True,
-                        "prompt": f"Iconic isolated symbolic prop or historical object for: {base_prompt}. Vintage editorial collage art. {cutout_suffix}",
+                        "halftone": True,
+                        "accent_stroke_color": (204, 34, 34),
+                        "accent_offset": (-14, 12),
+                        "prompt": f"Iconic isolated editorial prop or symbolic artifact for: {base_prompt}. High-contrast vintage magazine cutout style. {cutout_suffix}",
                     })
+                else:
+                    jobs.append({
+                        "key": f"scene_photo_{idx}",
+                        "filename": f"scene_photo_{idx}.png",
+                        "size": "1024x1024",
+                        "cutout": False,
+                        "sticker_border": False,
+                        "prompt": f"{base_prompt}. Authentic vintage archival editorial sepia/warm film photograph with natural soft lighting, classic documentary feel. {no_text}",
+                    })
+                    if idx == 2:
+                        jobs.append({
+                            "key": f"scene_cutout_{idx}",
+                            "filename": f"scene_cutout_{idx}.png",
+                            "size": "1024x1024",
+                            "cutout": True,
+                            "sticker_border": True,
+                            "halftone": True,
+                            "accent_stroke_color": (204, 34, 34),
+                            "accent_offset": (-14, 12),
+                            "prompt": f"Iconic isolated symbolic prop or historical object for: {base_prompt}. Vintage editorial collage art. {cutout_suffix}",
+                        })
             else:
                 jobs.append({
                     "key": f"scene_photo_{idx}",
@@ -524,6 +564,144 @@ def _character_illustrator_svg(seed: int = 0) -> str:
     </svg>"""
 
 
+def _vox_halftone_svg(seed: int = 0) -> str:
+    """قصاصة طبقة وسطى بنمط الطباعة الصحفية النقطية أبيض وأسود مع ظل أحمر مُزاح (بديل SVG عند غياب صورة AI)."""
+    pat_id = f"voxHtPat{seed}"
+    variants = [
+        # قوس وقبة ومئذنة تراثية بنمط نقطي
+        f"""<g filter="drop-shadow(-12px 10px 0px #cc2222)">
+          <path d="M58 340 L58 178 Q170 46 282 178 L282 340 Z" fill="#fcf9f0" stroke="#fcf9f0" stroke-width="18" stroke-linejoin="round"/>
+          <path d="M68 334 L68 182 Q170 60 272 182 L272 334 Z" fill="#ebe4d2" stroke="#1e1915" stroke-width="3.5"/>
+          <path d="M68 334 L68 182 Q170 60 272 182 L272 334 Z" fill="url(#{pat_id})" opacity="0.88"/>
+          <path d="M122 334 L122 224 Q170 174 218 224 L218 334 Z" fill="#1f1a16" opacity="0.85"/>
+          <circle cx="170" cy="130" r="24" fill="#1f1a16" opacity="0.82"/>
+        </g>""",
+        # مخطوطة وريشة وميزان علمي بنمط نقطي
+        f"""<g filter="drop-shadow(-12px 10px 0px #cc2222)">
+          <rect x="64" y="68" width="212" height="264" rx="10" fill="#fcf9f0" stroke="#fcf9f0" stroke-width="18"/>
+          <rect x="72" y="76" width="196" height="248" rx="6" fill="#ebe4d2" stroke="#1e1915" stroke-width="3.5"/>
+          <rect x="72" y="76" width="196" height="248" rx="6" fill="url(#{pat_id})" opacity="0.82"/>
+          <line x1="102" y1="126" x2="238" y2="126" stroke="#1e1915" stroke-width="8" stroke-linecap="round"/>
+          <line x1="102" y1="162" x2="220" y2="162" stroke="#1e1915" stroke-width="6" stroke-linecap="round"/>
+          <line x1="102" y1="194" x2="232" y2="194" stroke="#1e1915" stroke-width="6" stroke-linecap="round"/>
+          <circle cx="170" cy="264" r="34" fill="#1e1915" opacity="0.88"/>
+          <circle cx="170" cy="264" r="18" fill="#ebe4d2"/>
+        </g>""",
+        # كرة أرضية وبوصلة فكرية بنمط نقطي
+        f"""<g filter="drop-shadow(-12px 10px 0px #cc2222)">
+          <circle cx="170" cy="196" r="118" fill="#fcf9f0" stroke="#fcf9f0" stroke-width="18"/>
+          <circle cx="170" cy="196" r="112" fill="#ebe4d2" stroke="#1e1915" stroke-width="3.5"/>
+          <circle cx="170" cy="196" r="112" fill="url(#{pat_id})" opacity="0.86"/>
+          <ellipse cx="170" cy="196" rx="54" ry="112" fill="none" stroke="#1e1915" stroke-width="3.5"/>
+          <line x1="58" y1="196" x2="282" y2="196" stroke="#1e1915" stroke-width="3.5"/>
+          <line x1="82" y1="138" x2="258" y2="138" stroke="#1e1915" stroke-width="2.5"/>
+          <line x1="82" y1="254" x2="258" y2="254" stroke="#1e1915" stroke-width="2.5"/>
+        </g>""",
+    ]
+    body = variants[seed % len(variants)]
+    return f"""<svg viewBox="0 0 340 380" xmlns="http://www.w3.org/2000/svg" style="overflow:visible;">
+      <defs>
+        <pattern id="{pat_id}" width="9" height="9" patternUnits="userSpaceOnUse" patternTransform="rotate(35)">
+          <circle cx="3" cy="3" r="2.2" fill="#1e1915" opacity="0.72"/>
+          <circle cx="7.5" cy="7.5" r="1.4" fill="#1e1915" opacity="0.48"/>
+        </pattern>
+      </defs>
+      {body}
+    </svg>"""
+
+
+def _vox_foreground_svg(seed: int = 0) -> str:
+    """قصاصة طبقة مقدمة ملونة دافئة بإطار ورقي أبيض (تبرز أمام الطبقة الوسطى النقطية لصناعة عمق 2.5D)."""
+    palettes = [
+        ("#1f5e53", "#d97706", "#f5ecd9"),
+        ("#8b2635", "#d97706", "#f8f1e3"),
+        ("#1e3a5f", "#c88a2e", "#f5ecd9"),
+    ]
+    c1, c2, c3 = palettes[seed % len(palettes)]
+    return f"""<svg viewBox="0 0 460 360" xmlns="http://www.w3.org/2000/svg" style="overflow:visible;">
+      <g filter="drop-shadow(10px 10px 0px rgba(217,119,6,0.92)) drop-shadow(0 18px 26px rgba(28,18,8,0.34))">
+        <path d="M36 332 L36 176 L112 176 L112 118 Q230 32 348 118 L348 176 L424 176 L424 332 Z"
+              fill="#fcf9f0" stroke="#fcf9f0" stroke-width="20" stroke-linejoin="round"/>
+        <path d="M46 324 L46 184 L120 184 L120 124 Q230 46 340 124 L340 184 L414 184 L414 324 Z" fill="{c1}"/>
+        <rect x="46" y="294" width="368" height="30" fill="{c2}"/>
+        <path d="M188 324 L188 214 Q230 174 272 214 L272 324 Z" fill="{c3}"/>
+        <path d="M90 324 L90 236 Q116 208 142 236 L142 324 Z" fill="{c3}" opacity="0.88"/>
+        <path d="M318 324 L318 236 Q344 208 370 236 L370 324 Z" fill="{c3}" opacity="0.88"/>
+        <circle cx="230" cy="118" r="22" fill="{c2}"/>
+        <line x1="230" y1="54" x2="230" y2="86" stroke="{c2}" stroke-width="6" stroke-linecap="round"/>
+      </g>
+    </svg>"""
+
+
+def _vox_editorial_chart_svg(cid: str, seed: int = 0) -> str:
+    """رسم بياني تحريري بأسلوب Vox يُرسم حيًا فوق ورق المربعات (أعمدة متصاعدة + منحنى أحمر + نقطة ذروة)."""
+    bars_sets = [
+        (78, 128, 186, 258),
+        (96, 152, 134, 264),
+        (68, 144, 212, 272),
+    ]
+    b0, b1, b2, b3 = bars_sets[seed % len(bars_sets)]
+    y0, y1, y2, y3 = 310 - b0, 310 - b1, 310 - b2, 310 - b3
+    return f"""<svg class="cl-chart-svg" viewBox="0 0 680 350" xmlns="http://www.w3.org/2000/svg">
+      <g stroke="#cfc2a8" stroke-width="1.4" opacity="0.72">
+        <line x1="36" y1="70" x2="644" y2="70"/>
+        <line x1="36" y1="130" x2="644" y2="130"/>
+        <line x1="36" y1="190" x2="644" y2="190"/>
+        <line x1="36" y1="250" x2="644" y2="250"/>
+        <line x1="36" y1="310" x2="644" y2="310" stroke="#3c3024" stroke-width="3"/>
+      </g>
+      <rect class="cl-cbar" id="{cid}_b0" x="88" y="{y0}" width="84" height="{b0}" rx="4" fill="#2c241b" opacity="0.82"/>
+      <rect class="cl-cbar" id="{cid}_b1" x="228" y="{y1}" width="84" height="{b1}" rx="4" fill="#4a3c2d" opacity="0.86"/>
+      <rect class="cl-cbar" id="{cid}_b2" x="368" y="{y2}" width="84" height="{b2}" rx="4" fill="#d97706" opacity="0.92"/>
+      <rect class="cl-cbar" id="{cid}_b3" x="508" y="{y3}" width="84" height="{b3}" rx="4" fill="#cc2222"/>
+      <path id="{cid}_cline" d="M 130 {y0 - 16} C 195 {y0 - 18}, 220 {y1 - 20}, 270 {y1 - 16} S 360 {y2 - 22}, 410 {y2 - 14} S 495 {y3 - 18}, 550 {y3 - 14}"
+            fill="none" stroke="#cc2222" stroke-width="7.5" stroke-linecap="round" stroke-linejoin="round"
+            stroke-dasharray="920" stroke-dashoffset="920"/>
+      <circle id="{cid}_cpeak" cx="550" cy="{y3 - 14}" r="14" fill="#fcf9f0" stroke="#cc2222" stroke-width="6"/>
+    </svg>"""
+
+
+def _vox_editorial_map_svg(cid: str, seed: int = 0) -> str:
+    """خريطة تحريرية كولاجية بمسار أحمر متقطّع يُرسم حيًا فوق ورق أرشيفي."""
+    return f"""<svg class="cl-map-svg" viewBox="0 0 640 480" xmlns="http://www.w3.org/2000/svg">
+      <rect width="640" height="480" fill="#efe6d1"/>
+      <g stroke="#cbbfa5" stroke-width="1.3" fill="none" opacity="0.72">
+        <line x1="0" y1="96" x2="640" y2="96"/>
+        <line x1="0" y1="192" x2="640" y2="192"/>
+        <line x1="0" y1="288" x2="640" y2="288"/>
+        <line x1="0" y1="384" x2="640" y2="384"/>
+        <line x1="128" y1="0" x2="128" y2="480"/>
+        <line x1="256" y1="0" x2="256" y2="480"/>
+        <line x1="384" y1="0" x2="384" y2="480"/>
+        <line x1="512" y1="0" x2="512" y2="480"/>
+      </g>
+      <path d="M56 120 Q168 62 276 118 T488 94 L596 164 L548 318 Q420 356 306 310 T84 360 Z"
+            fill="#dccaa6" stroke="#7c6848" stroke-width="2.5" opacity="0.78"/>
+      <path d="M112 204 Q220 156 332 208 T526 220"
+            fill="none" stroke="#8f7a58" stroke-width="2" stroke-dasharray="6 8" opacity="0.65"/>
+      <path id="{cid}_route" d="M 118 326 C 185 245, 250 160, 344 198 S 465 268, 532 134"
+            fill="none" stroke="#cc2222" stroke-width="7" stroke-linecap="round"
+            stroke-dasharray="760" stroke-dashoffset="760"/>
+      <g id="{cid}_pin1">
+        <circle cx="118" cy="326" r="14" fill="#1f1914" stroke="#fcf9f0" stroke-width="4"/>
+        <circle cx="118" cy="326" r="24" fill="none" stroke="#1f1914" stroke-width="2.5" opacity="0.45"/>
+      </g>
+      <g id="{cid}_pin2">
+        <circle cx="344" cy="198" r="13" fill="#d97706" stroke="#fcf9f0" stroke-width="4"/>
+      </g>
+      <g id="{cid}_pin3">
+        <circle cx="532" cy="134" r="16" fill="#cc2222" stroke="#fcf9f0" stroke-width="4.5"/>
+        <circle cx="532" cy="134" r="30" fill="none" stroke="#cc2222" stroke-width="3" opacity="0.5"/>
+      </g>
+      <g transform="translate(566, 412)" stroke="#3c3024" stroke-width="2.4" fill="none" opacity="0.68">
+        <circle cx="0" cy="0" r="32"/>
+        <line x1="0" y1="-38" x2="0" y2="38"/>
+        <line x1="-38" y1="0" x2="38" y2="0"/>
+        <polygon points="0,-28 -7,-6 7,-6" fill="#cc2222" stroke="none"/>
+      </g>
+    </svg>"""
+
+
 # =============================================================================
 # 5) المحركات العشرة المستقلة بالكامل (HTML + CSS + GSAP + SFX Cues)
 # =============================================================================
@@ -533,7 +711,13 @@ def _render_collage_cutout(
     assets: Dict[str, str],
     has_kraft: bool,
 ) -> Tuple[str, str, str, List[Tuple[float, str]]]:
-    """النمط 1: الكولاج والقصاصات الاحترافي — مطابق لبنية وجودة الفيديو المرجعي تمامًا."""
+    """
+    النمط 1: الكولاج والقصاصات التحريري بأسلوب Vox:
+    1) خلفية ورق كرافت موحّدة ثابتة طوال الفيلم (إحساس اللقطة الواحدة المتصلة).
+    2) بنية 3 طبقات ذات عمق 2.5D (خلفية ثابتة + طبقة وسطى نقطية أبيض وأسود بظل أحمر مُزاح + مقدمة ملونة).
+    3) تنويع حقيقي بين 5 تراكيب تحريرية (طبقات ثلاث / رسم بياني حي / أرشيف وصحافة / خريطة ومقارنة / خلاصة داكنة عالية التباين).
+    4) تحريك متدرّج بفيزياء الزنبرك + منظومة المؤثرات الحركية والصوتية للكتابة.
+    """
     bg_rule = 'background: url("./kraft_bg.jpg") center/cover no-repeat;' if has_kraft else (
         'background: radial-gradient(120% 100% at 50% 30%, #dfd0b1 0%, #c7b086 100%);'
     )
@@ -543,46 +727,40 @@ def _render_collage_cutout(
     font-family: "Cairo", "Amiri", sans-serif;
     color: #211912;
   }}
+  #root::before {{
+    content: "";
+    position: absolute; inset: 0; pointer-events: none; z-index: 1;
+    background-image:
+      linear-gradient(rgba(60, 44, 24, 0.045) 1px, transparent 1px),
+      linear-gradient(90deg, rgba(60, 44, 24, 0.045) 1px, transparent 1px);
+    background-size: 64px 64px;
+  }}
   .cl-scene {{
-    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden;
+    position: absolute; inset: 0; opacity: 0; pointer-events: none; overflow: hidden; z-index: 2;
   }}
-  .cl-photo-frame {{
-    position: absolute;
-    background: #fcfaf4;
-    padding: {"16px 16px 26px" if is_v else "20px 20px 28px"};
-    box-shadow: 0 26px 56px rgba(34, 21, 9, 0.34), 0 4px 12px rgba(34, 21, 9, 0.18);
-    transform-origin: center center;
+  /* --- طبقات Vox الثلاث (عمق 2.5D) --- */
+  .cl-vox-stage {{
+    position: absolute; pointer-events: none;
   }}
-  .cl-photo-inner {{
-    width: 100%; height: 100%; overflow: hidden; background: #dfd3ba; position: relative;
+  .cl-vox-mid {{
+    position: absolute; z-index: 6; transform-origin: center bottom;
   }}
-  .cl-photo-inner img, .cl-photo-inner svg {{
-    width: 100%; height: 100%; object-fit: cover; display: block;
-    filter: sepia(0.28) contrast(1.04);
+  .cl-vox-mid img, .cl-vox-mid svg {{
+    width: 100%; height: 100%; object-fit: contain; display: block;
+    filter: drop-shadow(0 18px 26px rgba(28, 17, 7, 0.30));
   }}
-  .cl-tape {{
-    position: absolute; width: 130px; height: 34px;
-    background: rgba(244, 236, 210, 0.72);
-    box-shadow: 0 2px 6px rgba(40, 26, 10, 0.16);
-    backdrop-filter: blur(1px);
-    z-index: 6;
+  .cl-vox-fg {{
+    position: absolute; z-index: 12; transform-origin: center bottom;
   }}
-  .cl-tape-tl {{ top: -12px; left: -24px; transform: rotate(-36deg); }}
-  .cl-tape-br {{ bottom: -12px; right: -24px; transform: rotate(-34deg); }}
-  .cl-hand-caption {{
-    position: absolute;
-    font-family: "Aref Ruqaa", "Amiri", serif;
-    font-size: {"42px" if is_v else "46px"};
-    color: #231910;
-    line-height: 1.3;
-    white-space: nowrap;
-    text-shadow: 0 1px 0 rgba(255,255,255,0.35);
-    z-index: 8;
+  .cl-vox-fg img, .cl-vox-fg svg {{
+    width: 100%; height: 100%; object-fit: contain; display: block;
+    filter: drop-shadow(0 24px 36px rgba(25, 15, 6, 0.36));
   }}
+  /* --- قصاصة ورقية ممزّقة الحواف --- */
   .cl-paper-clipping {{
     position: absolute;
     background: #f5f0e2;
-    padding: {"36px 34px 44px" if is_v else "42px 46px 52px"};
+    padding: {"34px 32px 42px" if is_v else "40px 44px 48px"};
     filter: drop-shadow(0 24px 36px rgba(34, 21, 9, 0.30));
     clip-path: polygon(
       1% 2%, 9% 0%, 18% 2%, 28% 0.5%, 39% 2%, 51% 0.5%, 64% 2%, 75% 0%, 87% 1.8%, 99% 0.5%,
@@ -590,31 +768,65 @@ def _render_collage_cutout(
       91% 99.5%, 80% 97.6%, 69% 99.4%, 56% 97.5%, 44% 99.6%, 32% 97.8%, 19% 99.5%, 8% 97.4%, 1% 99%,
       0.5% 84%, 1.8% 68%, 0.4% 52%, 1.6% 35%, 0.5% 18%
     );
-    z-index: 12;
+    z-index: 14;
+  }}
+  .cl-verdict-banner {{
+    position: absolute;
+    background: #1c1713;
+    color: #faf4e6;
+    padding: {"44px 36px 52px" if is_v else "52px 62px 58px"};
+    filter: drop-shadow(12px 14px 0px #cc2222) drop-shadow(0 28px 46px rgba(20, 12, 5, 0.42));
+    clip-path: polygon(
+      0.8% 2.2%, 12% 0.3%, 24% 2.1%, 38% 0.5%, 52% 2.2%, 67% 0.4%, 81% 1.9%, 99.2% 0.8%,
+      99.6% 20%, 98.4% 46%, 99.5% 76%, 98.8% 98%,
+      88% 99.5%, 72% 97.8%, 55% 99.4%, 38% 97.6%, 20% 99.5%, 1.2% 98.4%,
+      0.4% 72%, 1.6% 44%, 0.5% 18%
+    );
+    z-index: 15;
   }}
   .cl-masthead {{
     font-family: "Amiri", "Cairo", serif;
     font-size: {"24px" if is_v else "26px"};
     font-weight: 700;
-    color: #594b3b;
+    color: #6b533b;
     padding-bottom: 10px;
     border-bottom: 2.5px solid #3c3024;
-    margin-bottom: 18px;
+    margin-bottom: 16px;
     display: flex; justify-content: space-between; align-items: center;
+  }}
+  .cl-vox-ribbon {{
+    display: inline-block;
+    background: #cc2222;
+    color: #fcf9f0;
+    font-family: "Cairo", sans-serif;
+    font-size: {"22px" if is_v else "24px"};
+    font-weight: 900;
+    padding: 6px 20px;
+    transform: rotate(-1.5deg);
+    box-shadow: 5px 5px 0 #1f1914;
+    margin-bottom: 16px;
   }}
   .cl-headline {{
     font-family: "Cairo", "Amiri", sans-serif;
-    font-size: {"46px" if is_v else "56px"};
+    font-size: {"46px" if is_v else "54px"};
     font-weight: 900;
     line-height: 1.24;
     color: #1c150e;
     margin-bottom: 16px;
   }}
+  .cl-verdict-headline {{
+    font-family: "Cairo", "Amiri", sans-serif;
+    font-size: {"54px" if is_v else "66px"};
+    font-weight: 900;
+    line-height: 1.22;
+    color: #faf4e6;
+    margin-bottom: 22px;
+  }}
   .cl-highlight-wrap {{
     position: relative;
     display: inline-block;
-    padding: 12px 28px;
-    margin: 6px 0 22px;
+    padding: 10px 26px;
+    margin: 6px 0 20px;
   }}
   .cl-highlight-text {{
     position: relative; z-index: 2;
@@ -627,44 +839,127 @@ def _render_collage_cutout(
     position: absolute; inset: -14px -22px; width: calc(100% + 44px); height: calc(100% + 28px);
     overflow: visible; pointer-events: none; z-index: 4;
   }}
-  .cl-news-cols {{
-    display: grid; grid-template-columns: repeat(3, 1fr); gap: 18px; margin-top: 12px;
+  /* --- إطار الصورة الأرشيفية (للمشهد التحريري الأرشيفي فقط) --- */
+  .cl-photo-frame {{
+    position: absolute;
+    background: #fcfaf4;
+    padding: {"16px 16px 26px" if is_v else "20px 20px 28px"};
+    box-shadow: 0 26px 56px rgba(34, 21, 9, 0.34), 0 4px 12px rgba(34, 21, 9, 0.18);
+    transform-origin: center center;
+    z-index: 10;
   }}
-  .cl-news-line {{
-    height: 9px; border-radius: 2px; background: #8f8472; margin-bottom: 10px; opacity: 0.72;
+  .cl-photo-inner {{
+    width: 100%; height: 100%; overflow: hidden; background: #dfd3ba; position: relative;
+  }}
+  .cl-photo-inner img, .cl-photo-inner svg {{
+    width: 100%; height: 100%; object-fit: cover; display: block;
+    filter: sepia(0.24) contrast(1.06);
+  }}
+  .cl-tape {{
+    position: absolute; width: 130px; height: 34px;
+    background: rgba(244, 236, 210, 0.78);
+    box-shadow: 0 2px 6px rgba(40, 26, 10, 0.18);
+    backdrop-filter: blur(1px);
+    z-index: 18;
+  }}
+  .cl-tape-tl {{ top: -12px; left: -24px; transform: rotate(-36deg); }}
+  .cl-tape-tr {{ top: -12px; right: -24px; transform: rotate(34deg); }}
+  .cl-tape-br {{ bottom: -12px; right: -24px; transform: rotate(-34deg); }}
+  .cl-hand-caption {{
+    position: absolute;
+    font-family: "Aref Ruqaa", "Amiri", serif;
+    font-size: {"38px" if is_v else "44px"};
+    color: #231910;
+    line-height: 1.3;
+    white-space: nowrap;
+    text-shadow: 0 1px 0 rgba(255,255,255,0.35);
+    z-index: 16;
+  }}
+  /* --- بطاقة الرسم البياني الحي بأسلوب Vox --- */
+  .cl-vox-chart-card {{
+    position: absolute;
+    background: #f7f1e3;
+    padding: {"28px 26px 32px" if is_v else "34px 40px 38px"};
+    border: 3px solid #2b2218;
+    box-shadow: 12px 12px 0 #1f1914, 0 26px 46px rgba(34, 21, 9, 0.28);
+    z-index: 12;
+  }}
+  .cl-big-stat-row {{
+    display: flex; align-items: baseline; justify-content: space-between; gap: 18px;
+    border-bottom: 3px solid #cc2222; padding-bottom: 12px; margin-bottom: 18px;
+  }}
+  .cl-big-stat-val {{
+    font-family: "Cairo", sans-serif;
+    font-size: {"64px" if is_v else "78px"};
+    font-weight: 900; color: #cc2222; line-height: 1.05;
+  }}
+  .cl-big-stat-lbl {{
+    font-family: "Amiri", "Cairo", serif;
+    font-size: {"28px" if is_v else "34px"};
+    font-weight: 700; color: #2b2218;
+  }}
+  .cl-chart-svg, .cl-map-svg {{ width: 100%; height: auto; display: block; }}
+  /* --- بطاقة الخريطة والمقارنة --- */
+  .cl-vox-map-frame {{
+    position: absolute;
+    background: #f7f0df;
+    padding: 16px;
+    border: 3px solid #3c3024;
+    box-shadow: -10px 10px 0 #cc2222, 0 22px 42px rgba(28, 18, 8, 0.30);
+    z-index: 10;
+  }}
+  .cl-compare-card {{
+    background: #f7f1e3;
+    border-right: 10px solid #cc2222;
+    padding: {"20px 24px" if is_v else "22px 28px"};
+    box-shadow: 8px 8px 0 rgba(31, 25, 20, 0.88);
+    font-size: {"26px" if is_v else "28px"};
+    font-weight: 800; color: #1f1914; line-height: 1.45;
+  }}
+  .cl-compare-card.alt {{
+    background: #1f1914; color: #faf4e6;
+    border-right-color: #d97706;
+    box-shadow: 8px 8px 0 #cc2222;
   }}
   .cl-bullets {{
-    margin-top: 14px; display: flex; flex-direction: column; gap: 10px;
+    margin-top: 14px; display: flex; flex-direction: column; gap: 11px;
   }}
   .cl-bullet {{
-    font-size: {"24px" if is_v else "25px"}; font-weight: 700; color: #362a1d;
-    padding-right: 18px; position: relative; line-height: 1.45;
+    font-size: {"24px" if is_v else "26px"}; font-weight: 800; color: #2d2217;
+    padding-right: 22px; position: relative; line-height: 1.45;
   }}
   .cl-bullet::before {{
-    content: "▪"; position: absolute; right: 0; color: #991b1b;
+    content: "▪"; position: absolute; right: 0; color: #cc2222; font-size: 1.15em;
+  }}
+  .cl-verdict-bullet {{
+    font-size: {"26px" if is_v else "28px"}; font-weight: 700; color: #f1e6cf;
+    padding-right: 22px; position: relative; line-height: 1.5;
+  }}
+  .cl-verdict-bullet::before {{
+    content: "◆"; position: absolute; right: 0; color: #f59e0b;
   }}
   .cl-red-note {{
     position: absolute;
     font-family: "Aref Ruqaa", "Amiri", serif;
-    font-size: {"40px" if is_v else "48px"};
+    font-size: {"38px" if is_v else "46px"};
     font-weight: 700;
-    color: #b91c1c;
+    color: #cc2222;
     line-height: 1.25;
     z-index: 20;
-    text-shadow: 0 2px 0 rgba(255,255,255,0.28);
+    text-shadow: 0 2px 0 rgba(255,255,255,0.34);
   }}
   .cl-stamp-wrap {{
     position: absolute;
-    width: {"190px" if is_v else "230px"};
-    height: {"228px" if is_v else "274px"};
+    width: {"184px" if is_v else "220px"};
+    height: {"220px" if is_v else "262px"};
     filter: drop-shadow(0 16px 24px rgba(34, 21, 9, 0.30));
     z-index: 16;
   }}
   .stamp-svg {{ width: 100%; height: 100%; display: block; }}
   .cl-sticker-wrap {{
     position: absolute;
-    width: {"260px" if is_v else "310px"};
-    height: {"260px" if is_v else "310px"};
+    width: {"240px" if is_v else "290px"};
+    height: {"240px" if is_v else "290px"};
     z-index: 18;
     pointer-events: none;
   }}
@@ -682,104 +977,329 @@ def _render_collage_cutout(
         st = float(sc["start_sec"])
         dur = float(sc["duration"])
         is_last = idx == len(scenes) - 1
-        exit_t = round(st + max(0.9, dur - 0.45), 2)
-        flip = (idx % 2 == 1)
+        exit_t = round(st + max(0.95, dur - 0.48), 2)
+        archetype = idx % 5
 
+        fg_fn = assets.get(f"scene_fg_{idx}") or assets.get(f"scene_cutout_{idx}")
+        mid_fn = assets.get(f"scene_mid_{idx}") or assets.get(f"scene_cutout_{idx}")
         photo_fn = assets.get(f"scene_photo_{idx}")
-        cutout_fn = assets.get(f"scene_cutout_{idx}")
+
+        fg_inner = f'<img src="./{_esc(fg_fn)}" alt=""/>' if fg_fn else _vox_foreground_svg(idx)
+        mid_inner = f'<img src="./{_esc(mid_fn)}" alt=""/>' if mid_fn else _vox_halftone_svg(idx)
         photo_inner = f'<img src="./{_esc(photo_fn)}" alt=""/>' if photo_fn else _vintage_archival_svg(idx)
 
-        if is_v:
-            # تخطيط طولي 1080×1920 متوازن تمامًا للريلز والشورتس دون فراغ سفلي
-            photo_pos = "left:62px;top:92px;width:860px;height:620px;transform:rotate(-2.2deg);" if not flip else "right:62px;top:92px;width:860px;height:620px;transform:rotate(2.1deg);"
-            cap_pos = "left:88px;top:738px;transform:rotate(-1.4deg);" if not flip else "right:88px;top:738px;transform:rotate(1.4deg);"
-            clip_pos = "right:52px;top:835px;width:960px;transform:rotate(1.8deg);" if not flip else "left:52px;top:835px;width:960px;transform:rotate(-1.8deg);"
-            stamp_pos = "left:76px;bottom:185px;transform:rotate(-7deg);" if not flip else "right:76px;bottom:185px;transform:rotate(6deg);"
-            note_pos = "right:82px;bottom:250px;transform:rotate(-4deg);" if not flip else "left:82px;bottom:250px;transform:rotate(4deg);"
-            sticker_pos = "right:38px;top:540px;transform:rotate(7deg);" if not flip else "left:38px;top:540px;transform:rotate(-7deg);"
-        else:
-            # تخطيط عرضي 1920×1080 مطابق لتكوين الفيديو المرجعي تمامًا (صورة يسار + قصاصة جريدة يمين + طابع أسفل يمين + ملاحظة حمراء)!
-            if not flip:
-                photo_pos = "left:95px;top:185px;width:1090px;height:710px;transform:rotate(-2.2deg);"
-                cap_pos = "left:155px;top:925px;transform:rotate(-1.4deg);"
-                clip_pos = "right:235px;top:85px;width:725px;transform:rotate(4.2deg);"
-                stamp_pos = "right:78px;bottom:76px;transform:rotate(-6deg);"
-                note_pos = "right:34px;top:375px;transform:rotate(-5deg);"
-                sticker_pos = "left:60px;top:55px;transform:rotate(-8deg);"
+        kicker_clean = msa.strip_meta_scene_labels(str(sc.get("kicker") or ""), fallback="")
+        headline_clean = msa.strip_meta_scene_labels(str(sc.get("headline") or ""), fallback=str(sc.get("headline") or ""))
+        hl_clean = msa.strip_meta_scene_labels(str(sc.get("highlight_phrase") or ""), fallback="")
+        bullets_clean = [msa.strip_meta_scene_labels(str(b), fallback="") for b in (sc.get("bullets") or [])[:3]]
+        bullets_clean = [b for b in bullets_clean if b]
+        stat_val = str(sc.get("stat_value") or "").strip()
+        stat_lbl = str(sc.get("stat_label") or "").strip()
+        ann_clean = msa.strip_meta_scene_labels(str(sc.get("annotation") or ""), fallback="")
+        cap_clean = msa.strip_meta_scene_labels(str(sc.get("caption") or ""), fallback="")
+
+        k_hd_html = _kinetic_words_html(headline_clean, f"{cid}_hd", accent_color="#cc2222")
+        emph_modes = ("circle", "highlighter", "underline")
+        emph_mode = emph_modes[idx % 3]
+        emph_html = _kinetic_emphasis_wrap(
+            hl_clean,
+            f"{cid}_em",
+            mode=emph_mode,
+            stroke_color="#f59e0b" if archetype == 4 else "#cc2222",
+            sweep_bg="rgba(245, 196, 81, 0.42)" if archetype == 4 else "rgba(250, 204, 21, 0.56)",
+        ) if hl_clean else ""
+
+        exit_targets: List[str] = []
+
+        if archetype == 0:
+            # --- التركيب 1: مسرح Vox ثلاثي الطبقات (مقدمة ملونة + طبقة وسطى نقطية بظل أحمر + قصاصة ممزقة) ---
+            if is_v:
+                stage_pos = "left:44px;right:44px;top:92px;height:690px;"
+                mid_pos = "right:34px;bottom:145px;width:450px;height:450px;transform:rotate(5deg);"
+                fg_pos = "left:48px;bottom:18px;width:540px;height:440px;transform:rotate(-2deg);"
+                clip_pos = "left:54px;right:54px;top:815px;transform:rotate(1.1deg);"
+                note_pos = "left:76px;bottom:120px;transform:rotate(-4deg);"
             else:
-                photo_pos = "right:95px;top:185px;width:1090px;height:710px;transform:rotate(2.2deg);"
-                cap_pos = "right:155px;top:925px;transform:rotate(1.4deg);"
-                clip_pos = "left:235px;top:85px;width:725px;transform:rotate(-3.8deg);"
-                stamp_pos = "left:78px;bottom:76px;transform:rotate(6deg);"
-                note_pos = "left:36px;top:375px;transform:rotate(4deg);"
-                sticker_pos = "right:60px;top:55px;transform:rotate(8deg);"
+                stage_pos = "left:56px;bottom:18px;width:820px;height:940px;"
+                mid_pos = "left:36px;bottom:290px;width:460px;height:460px;transform:rotate(-6deg);"
+                fg_pos = "left:190px;bottom:28px;width:590px;height:490px;transform:rotate(1.8deg);"
+                clip_pos = "right:74px;top:116px;width:920px;transform:rotate(-1.3deg);"
+                note_pos = "right:108px;bottom:84px;transform:rotate(-3.5deg);"
 
-        # أعمدة الجريدة الواقعية + النقاط الموجزة
-        if idx == 0:
-            body_html = """<div class="cl-news-cols">
-              <div><div class="cl-news-line" style="width:94%"></div><div class="cl-news-line" style="width:82%"></div><div class="cl-news-line" style="width:90%"></div><div class="cl-news-line" style="width:70%"></div></div>
-              <div><div class="cl-news-line" style="width:88%"></div><div class="cl-news-line" style="width:96%"></div><div class="cl-news-line" style="width:78%"></div><div class="cl-news-line" style="width:85%"></div></div>
-              <div><div class="cl-news-line" style="width:92%"></div><div class="cl-news-line" style="width:80%"></div><div class="cl-news-line" style="width:95%"></div><div class="cl-news-line" style="width:74%"></div></div>
-            </div>"""
-        else:
-            b_items = "".join(f'<div class="cl-bullet">{_esc(b)}</div>' for b in (sc.get("bullets") or [])[:3])
-            body_html = f'<div class="cl-bullets">{b_items}</div>'
+            b_html = "".join(f'<div class="cl-bullet" id="{cid}_b{bi}">{_esc(b)}</div>' for bi, b in enumerate(bullets_clean))
+            html_parts.append(f"""
+  <section class="cl-scene" id="{cid}" data-vox-archetype="vox_three_layer">
+    <div class="cl-vox-stage" style="{stage_pos}">
+      <div class="cl-vox-mid" id="{cid}_mid" style="{mid_pos}">{mid_inner}</div>
+      <div class="cl-vox-fg" id="{cid}_fg" style="{fg_pos}">{fg_inner}</div>
+    </div>
+    <div class="cl-paper-clipping" id="{cid}_clip" style="{clip_pos}">
+      {f'<div class="cl-vox-ribbon" id="{cid}_rib">{_esc(kicker_clean)}</div>' if kicker_clean else ''}
+      <div class="cl-headline" id="{cid}_hd">{k_hd_html}</div>
+      {f'<div class="cl-highlight-wrap"><span class="cl-highlight-text">{_esc(hl_clean)}</span>{_red_marker_circle_svg(cid)}</div>' if hl_clean else ''}
+      <div class="cl-bullets">{b_html}</div>
+    </div>
+    {f'<div class="cl-red-note" id="{cid}_note" style="{note_pos}">{_esc(ann_clean)}</div>' if ann_clean else ''}
+  </section>""")
 
-        sticker_html = f'<div class="cl-sticker-wrap" id="{cid}_stk" style="{sticker_pos}"><img src="./{_esc(cutout_fn)}" alt=""/></div>' if cutout_fn else ""
+            # فيزياء الزنبرك المتدرّج (المقدمة أولًا ثم الطبقة الوسطى النقطية خلفها ثم القصاصة والدائرة الحمراء)
+            t_fg = st + 0.14
+            t_mid = st + min(0.58, dur * 0.10)
+            t_clip = st + min(0.95, dur * 0.16)
+            t_hd = t_clip + 0.28
+            t_circ = st + min(2.35, dur * 0.40)
+            t_bul = st + min(3.15, dur * 0.54)
 
-        html_parts.append(f"""
-  <section class="cl-scene" id="{cid}">
+            js_parts.extend([
+                f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+                f'tl.from("#{cid}_fg", {{ y: 290, scale: 0.84, rotation: -8, opacity: 0, duration: 0.72, ease: "back.out(1.55)" }}, {t_fg:.2f});',
+                f'tl.from("#{cid}_mid", {{ y: 240, x: -75, scale: 0.72, rotation: -16, opacity: 0, duration: 0.76, ease: "back.out(1.75)" }}, {t_mid:.2f});',
+                f'tl.from("#{cid}_clip", {{ x: 160, y: -50, rotation: 7, opacity: 0, duration: 0.68, ease: "back.out(1.35)" }}, {t_clip:.2f});',
+            ])
+            cues.extend([(t_fg, "pop"), (t_mid, "paper"), (t_clip, "paper")])
+            _append_kinetic_headline_js(js_parts, cues, f"{cid}_hd", t_hd, idx)
+            if hl_clean:
+                js_parts.append(f'tl.to("#{cid}_rc", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.86, ease: "power2.inOut" }}, {t_circ:.2f});')
+                cues.append((t_circ, "pen"))
+            if bullets_clean:
+                js_parts.append(f'tl.from("#{cid} .cl-bullet", {{ x: 46, opacity: 0, stagger: 0.22, duration: 0.45, ease: "power3.out" }}, {t_bul:.2f});')
+                cues.append((t_bul, "tick"))
+            if ann_clean:
+                js_parts.append(f'tl.from("#{cid}_note", {{ scale: 0.55, rotation: -14, opacity: 0, duration: 0.48, ease: "back.out(2.0)" }}, {t_bul + 0.35:.2f});')
+                cues.append((t_bul + 0.35, "marker"))
+            exit_targets = [f"#{cid}_fg", f"#{cid}_mid", f"#{cid}_clip"] + ([f"#{cid}_note"] if ann_clean else [])
+
+        elif archetype == 1:
+            # --- التركيب 2: رسم بياني حي ورقم ضخم بأسلوب Vox فوق ورق الكرافت ---
+            if is_v:
+                hd_pos = "left:54px;right:54px;top:92px;"
+                chart_pos = "left:54px;right:54px;top:430px;"
+                side_pos = "left:54px;right:54px;top:1210px;"
+                mid_pos = "left:54px;bottom:84px;width:360px;height:360px;transform:rotate(-5deg);"
+            else:
+                hd_pos = "right:80px;left:80px;top:64px;"
+                chart_pos = "right:80px;top:276px;width:1050px;"
+                side_pos = "left:80px;top:292px;width:650px;"
+                mid_pos = "left:150px;bottom:44px;width:430px;height:430px;transform:rotate(-6deg);"
+
+            b_html = "".join(f'<div class="cl-bullet" id="{cid}_b{bi}">{_esc(b)}</div>' for bi, b in enumerate(bullets_clean))
+            html_parts.append(f"""
+  <section class="cl-scene" id="{cid}" data-vox-archetype="vox_data_chart">
+    <div id="{cid}_hdr" style="position:absolute;{hd_pos}z-index:15;">
+      {f'<div class="cl-vox-ribbon">{_esc(kicker_clean)}</div>' if kicker_clean else ''}
+      <div class="cl-headline" id="{cid}_hd" style="margin-bottom:8px;">{k_hd_html}</div>
+      {f'<div style="margin-top:4px;font-size:{"30px" if is_v else "34px"};font-weight:800;">{emph_html}</div>' if emph_html else ''}
+    </div>
+    <div class="cl-vox-chart-card" id="{cid}_chart" style="{chart_pos}">
+      <div class="cl-tape cl-tape-tl"></div>
+      <div class="cl-tape cl-tape-tr"></div>
+      <div class="cl-big-stat-row">
+        <span class="cl-big-stat-val" id="{cid}_sval">{_esc(stat_val or "١٠٠٪")}</span>
+        <span class="cl-big-stat-lbl">{_esc(stat_lbl or hl_clean or headline_clean[:28])}</span>
+      </div>
+      {_vox_editorial_chart_svg(cid, idx)}
+    </div>
+    <div class="cl-paper-clipping" id="{cid}_side" style="{side_pos}padding:28px 30px 34px;transform:rotate(1.6deg);">
+      <div class="cl-bullets" style="margin-top:0;">{b_html}</div>
+    </div>
+    <div class="cl-vox-mid" id="{cid}_mid" style="{mid_pos}">{mid_inner}</div>
+  </section>""")
+
+            t_hd = st + 0.16
+            t_chart = st + min(0.65, dur * 0.12)
+            t_bars = t_chart + 0.42
+            t_line = t_bars + 0.38
+            t_mid = st + min(1.85, dur * 0.34)
+            t_side = st + min(2.35, dur * 0.44)
+
+            js_parts.extend([
+                f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+                f'tl.from("#{cid}_chart", {{ y: 140, rotation: 3, opacity: 0, duration: 0.68, ease: "back.out(1.4)" }}, {t_chart:.2f});',
+                f'tl.from("#{cid}_sval", {{ scale: 0.45, opacity: 0, duration: 0.55, ease: "back.out(2.1)" }}, {t_chart + 0.22:.2f});',
+                f'tl.from("#{cid} .cl-cbar", {{ scaleY: 0, transformOrigin: "center bottom", stagger: 0.14, duration: 0.52, ease: "back.out(1.5)" }}, {t_bars:.2f});',
+                f'tl.to("#{cid}_cline", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.95, ease: "power2.inOut" }}, {t_line:.2f});',
+                f'tl.from("#{cid}_cpeak", {{ scale: 0, transformOrigin: "center center", duration: 0.38, ease: "back.out(2.4)" }}, {t_line + 0.82:.2f});',
+                f'tl.from("#{cid}_mid", {{ y: 220, rotation: -16, opacity: 0, duration: 0.72, ease: "back.out(1.65)" }}, {t_mid:.2f});',
+                f'tl.from("#{cid}_side", {{ x: -120, opacity: 0, duration: 0.58, ease: "back.out(1.3)" }}, {t_side:.2f});',
+            ])
+            cues.extend([(t_chart, "paper"), (t_bars, "tick"), (t_line, "pen"), (t_line + 0.82, "chime"), (t_mid, "pop")])
+            _append_kinetic_headline_js(js_parts, cues, f"{cid}_hd", t_hd, idx)
+            if emph_html:
+                _append_kinetic_emphasis_js(js_parts, cues, f"{cid}_em", emph_mode, t_hd + 0.65)
+            exit_targets = [f"#{cid}_hdr", f"#{cid}_chart", f"#{cid}_side", f"#{cid}_mid"]
+
+        elif archetype == 2:
+            # --- التركيب 3: انتشار أرشيفي صحفي (بولارويد بشريط لاصق + قصاصة جريدة + طابع + قصاصة نقطية) ---
+            if is_v:
+                photo_pos = "left:62px;top:92px;width:860px;height:600px;transform:rotate(-2.0deg);"
+                cap_pos = "left:88px;top:716px;transform:rotate(-1.2deg);"
+                clip_pos = "right:52px;top:815px;width:960px;transform:rotate(1.6deg);"
+                stamp_pos = "left:72px;bottom:150px;transform:rotate(-7deg);"
+                note_pos = "right:82px;bottom:210px;transform:rotate(-4deg);"
+                sticker_pos = "right:34px;top:510px;transform:rotate(7deg);"
+            else:
+                photo_pos = "left:86px;top:168px;width:950px;height:640px;transform:rotate(-2.1deg);"
+                cap_pos = "left:130px;top:836px;transform:rotate(-1.3deg);"
+                clip_pos = "right:92px;top:88px;width:780px;transform:rotate(2.6deg);"
+                stamp_pos = "left:96px;bottom:48px;transform:rotate(-7deg);"
+                note_pos = "right:92px;bottom:84px;transform:rotate(-4deg);"
+                sticker_pos = "right:36px;bottom:42px;transform:rotate(6deg);"
+
+            b_html = "".join(f'<div class="cl-bullet">{_esc(b)}</div>' for b in bullets_clean)
+            sticker_html = f'<div class="cl-sticker-wrap" id="{cid}_stk" style="{sticker_pos}">{mid_inner}</div>'
+            html_parts.append(f"""
+  <section class="cl-scene" id="{cid}" data-vox-archetype="vox_editorial_spread">
     <div class="cl-photo-frame" id="{cid}_ph" style="{photo_pos}">
       <div class="cl-tape cl-tape-tl"></div>
       <div class="cl-tape cl-tape-br"></div>
       <div class="cl-photo-inner">{photo_inner}</div>
     </div>
-    <div class="cl-hand-caption" id="{cid}_cap" style="{cap_pos}">{_esc(sc["caption"])}</div>
+    {f'<div class="cl-hand-caption" id="{cid}_cap" style="{cap_pos}">{_esc(cap_clean)}</div>' if cap_clean else ''}
     <div class="cl-paper-clipping" id="{cid}_clip" style="{clip_pos}">
-      <div class="cl-masthead"><span>{_esc(sc["kicker"])}</span><span>العدد ٠{idx + 1}</span></div>
-      <div class="cl-headline">{_esc(sc["headline"])}</div>
-      <div class="cl-highlight-wrap">
-        <span class="cl-highlight-text">{_esc(sc["highlight_phrase"])}</span>
-        {_red_marker_circle_svg(cid)}
-      </div>
-      {body_html}
+      {f'<div class="cl-masthead"><span>{_esc(kicker_clean)}</span></div>' if kicker_clean else ''}
+      <div class="cl-headline" id="{cid}_hd">{k_hd_html}</div>
+      {f'<div class="cl-highlight-wrap"><span class="cl-highlight-text">{_esc(hl_clean)}</span>{_red_marker_circle_svg(cid)}</div>' if hl_clean else ''}
+      <div class="cl-bullets">{b_html}</div>
     </div>
     <div class="cl-stamp-wrap" id="{cid}_stmp" style="{stamp_pos}">
-      {_postage_stamp_svg(sc["stat_label"], sc["stat_value"], idx)}
+      {_postage_stamp_svg(stat_lbl or kicker_clean[:12], stat_val or hl_clean[:12], idx)}
     </div>
-    <div class="cl-red-note" id="{cid}_note" style="{note_pos}">{_esc(sc["annotation"])}</div>
+    {f'<div class="cl-red-note" id="{cid}_note" style="{note_pos}">{_esc(ann_clean)}</div>' if ann_clean else ''}
     {sticker_html}
   </section>""")
 
-        # خط زمني متسلسل طبقة-بطبقة (تمامًا مثل الفيديو المرجعي!)
-        t_ph = st + 0.25
-        t_cap = st + min(1.35, dur * 0.18)
-        t_clip = st + min(2.35, dur * 0.32)
-        t_stmp = st + min(3.45, dur * 0.48)
-        t_circ = st + min(4.30, dur * 0.60)
-        t_note = st + min(4.95, dur * 0.70)
+            t_ph = st + 0.18
+            t_cap = st + min(0.85, dur * 0.14)
+            t_clip = st + min(1.15, dur * 0.20)
+            t_stmp = st + min(2.45, dur * 0.42)
+            t_circ = st + min(2.95, dur * 0.52)
+            t_note = st + min(3.65, dur * 0.64)
 
-        js_parts.extend([
-            f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
-            f'tl.from("#{cid}_ph", {{ y: -90, scale: 1.09, rotation: {(-9 if not flip else 9)}, opacity: 0, duration: 0.78, ease: "power3.out" }}, {t_ph:.2f});',
-            f'tl.from("#{cid}_cap", {{ clipPath: "inset(0 0 0 100%)", opacity: 0, duration: 0.72, ease: "power2.out" }}, {t_cap:.2f});',
-            f'tl.from("#{cid}_clip", {{ x: {(140 if not flip else -140)}, y: -60, rotation: {(12 if not flip else -12)}, opacity: 0, duration: 0.75, ease: "back.out(1.35)" }}, {t_clip:.2f});',
-            f'tl.from("#{cid}_stmp", {{ scale: 1.85, rotation: {(-24 if not flip else 24)}, opacity: 0, duration: 0.42, ease: "back.out(1.9)" }}, {t_stmp:.2f});',
-            f'tl.to("#{cid}_rc", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.92, ease: "power2.inOut" }}, {t_circ:.2f});',
-            f'tl.from("#{cid}_note", {{ scale: 0.65, y: 18, opacity: 0, duration: 0.45, ease: "back.out(1.8)" }}, {t_note:.2f});',
-        ])
-        if cutout_fn:
-            js_parts.append(f'tl.from("#{cid}_stk", {{ scale: 0.35, rotation: -18, opacity: 0, duration: 0.62, ease: "back.out(2.0)" }}, {t_clip + 0.35:.2f});')
+            js_parts.extend([
+                f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+                f'tl.from("#{cid}_ph", {{ y: -110, scale: 1.08, rotation: -9, opacity: 0, duration: 0.72, ease: "back.out(1.3)" }}, {t_ph:.2f});',
+                f'tl.from("#{cid}_clip", {{ x: 160, y: -55, rotation: 10, opacity: 0, duration: 0.70, ease: "back.out(1.35)" }}, {t_clip:.2f});',
+                f'tl.from("#{cid}_stmp", {{ scale: 1.9, rotation: -24, opacity: 0, duration: 0.42, ease: "back.out(1.9)" }}, {t_stmp:.2f});',
+                f'tl.from("#{cid}_stk", {{ scale: 0.35, y: 120, rotation: 18, opacity: 0, duration: 0.62, ease: "back.out(2.0)" }}, {t_clip + 0.45:.2f});',
+            ])
+            cues.extend([(t_ph, "paper"), (t_clip, "paper"), (t_stmp, "stamp")])
+            if cap_clean:
+                js_parts.append(f'tl.from("#{cid}_cap", {{ clipPath: "inset(0 0 0 100%)", opacity: 0, duration: 0.68, ease: "power2.out" }}, {t_cap:.2f});')
+                cues.append((t_cap, "pen"))
+            _append_kinetic_headline_js(js_parts, cues, f"{cid}_hd", t_clip + 0.28, idx)
+            if hl_clean:
+                js_parts.append(f'tl.to("#{cid}_rc", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 0.88, ease: "power2.inOut" }}, {t_circ:.2f});')
+                cues.append((t_circ, "pen"))
+            if ann_clean:
+                js_parts.append(f'tl.from("#{cid}_note", {{ scale: 0.6, y: 20, opacity: 0, duration: 0.45, ease: "back.out(1.8)" }}, {t_note:.2f});')
+            exit_targets = [f"#{cid}_ph", f"#{cid}_clip", f"#{cid}_stmp", f"#{cid}_stk"] + ([f"#{cid}_cap"] if cap_clean else []) + ([f"#{cid}_note"] if ann_clean else [])
+
+        elif archetype == 3:
+            # --- التركيب 4: خريطة مسارات تحريرية + بطاقات مقارنة مقصوصة بأسلوب Vox ---
+            if is_v:
+                hd_pos = "left:54px;right:54px;top:90px;"
+                map_pos = "left:54px;right:54px;top:410px;"
+                cmp_pos = "left:54px;right:54px;top:1140px;"
+                fg_pos = "left:54px;bottom:56px;width:360px;height:310px;"
+            else:
+                hd_pos = "right:76px;top:92px;width:860px;"
+                map_pos = "left:76px;top:138px;width:830px;"
+                cmp_pos = "right:76px;top:445px;width:860px;"
+                fg_pos = "left:620px;bottom:48px;width:350px;height:300px;"
+
+            c_cards = []
+            for bi, b in enumerate((bullets_clean or [hl_clean or headline_clean])[:3]):
+                alt_cls = " alt" if bi % 2 == 1 else ""
+                c_cards.append(f'<div class="cl-compare-card{alt_cls}" id="{cid}_cc{bi}">{_esc(b)}</div>')
+            html_parts.append(f"""
+  <section class="cl-scene" id="{cid}" data-vox-archetype="vox_map_compare">
+    <div id="{cid}_hdr" style="position:absolute;{hd_pos}z-index:15;">
+      {f'<div class="cl-vox-ribbon">{_esc(kicker_clean)}</div>' if kicker_clean else ''}
+      <div class="cl-headline" id="{cid}_hd">{k_hd_html}</div>
+      {f'<div style="font-size:{"30px" if is_v else "34px"};font-weight:800;margin-top:8px;">{emph_html}</div>' if emph_html else ''}
+    </div>
+    <div class="cl-vox-map-frame" id="{cid}_map" style="{map_pos}">
+      <div class="cl-tape cl-tape-tl"></div>
+      <div class="cl-tape cl-tape-br"></div>
+      {_vox_editorial_map_svg(cid, idx)}
+    </div>
+    <div id="{cid}_cmp" style="position:absolute;{cmp_pos}z-index:16;display:flex;flex-direction:column;gap:18px;">
+      {"".join(c_cards)}
+    </div>
+    <div class="cl-vox-fg" id="{cid}_fg" style="{fg_pos}">{fg_inner}</div>
+  </section>""")
+
+            t_map = st + 0.16
+            t_hd = st + 0.28
+            t_route = t_map + 0.55
+            t_cmp = st + min(1.55, dur * 0.28)
+            t_fg = st + min(2.45, dur * 0.44)
+
+            js_parts.extend([
+                f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+                f'tl.from("#{cid}_map", {{ y: 120, rotation: -3, opacity: 0, duration: 0.68, ease: "back.out(1.4)" }}, {t_map:.2f});',
+                f'tl.to("#{cid}_route", {{ attr: {{ "stroke-dashoffset": 0 }}, duration: 1.05, ease: "power2.inOut" }}, {t_route:.2f});',
+                f'tl.from("#{cid}_pin1, #{cid}_pin2, #{cid}_pin3", {{ scale: 0, transformOrigin: "center center", stagger: 0.22, duration: 0.42, ease: "back.out(2.2)" }}, {t_route + 0.15:.2f});',
+                f'tl.from("#{cid} .cl-compare-card", {{ x: 110, opacity: 0, stagger: 0.24, duration: 0.54, ease: "back.out(1.45)" }}, {t_cmp:.2f});',
+                f'tl.from("#{cid}_fg", {{ y: 180, scale: 0.72, rotation: -8, opacity: 0, duration: 0.66, ease: "back.out(1.7)" }}, {t_fg:.2f});',
+            ])
+            cues.extend([(t_map, "paper"), (t_route, "pen"), (t_cmp, "pop"), (t_fg, "stamp")])
+            _append_kinetic_headline_js(js_parts, cues, f"{cid}_hd", t_hd, idx)
+            if emph_html:
+                _append_kinetic_emphasis_js(js_parts, cues, f"{cid}_em", emph_mode, t_hd + 0.65)
+            exit_targets = [f"#{cid}_hdr", f"#{cid}_map", f"#{cid}_cmp", f"#{cid}_fg"]
+
+        else:
+            # --- التركيب 5: ذروة وحُكم تحريري على شريط فحمي ممزّق عالي التباين ---
+            if is_v:
+                ban_pos = "left:54px;right:54px;top:250px;"
+                mid_pos = "left:64px;bottom:86px;width:420px;height:420px;transform:rotate(-5deg);"
+                fg_pos = "right:64px;bottom:76px;width:440px;height:380px;transform:rotate(3deg);"
+            else:
+                ban_pos = "left:150px;right:150px;top:156px;"
+                mid_pos = "left:76px;bottom:34px;width:400px;height:400px;transform:rotate(-6deg);"
+                fg_pos = "right:88px;bottom:34px;width:420px;height:360px;transform:rotate(4deg);"
+
+            vb_html = "".join(f'<div class="cl-verdict-bullet">{_esc(b)}</div>' for b in bullets_clean)
+            k_vhd_html = _kinetic_words_html(headline_clean, f"{cid}_hd", accent_color="#f59e0b")
+            html_parts.append(f"""
+  <section class="cl-scene" id="{cid}" data-vox-archetype="vox_verdict_climax">
+    <div class="cl-vox-mid" id="{cid}_mid" style="{mid_pos}">{mid_inner}</div>
+    <div class="cl-vox-fg" id="{cid}_fg" style="{fg_pos}">{fg_inner}</div>
+    <div class="cl-verdict-banner" id="{cid}_ban" style="{ban_pos}">
+      {f'<div class="cl-vox-ribbon" style="background:#d97706;color:#1c1713;">{_esc(kicker_clean)}</div>' if kicker_clean else ''}
+      <div class="cl-verdict-headline" id="{cid}_hd">{k_vhd_html}</div>
+      {f'<div style="font-size:{"34px" if is_v else "40px"};font-weight:900;margin:8px 0 22px;">{emph_html}</div>' if emph_html else ''}
+      <div class="cl-bullets">{vb_html}</div>
+    </div>
+  </section>""")
+
+            t_ban = st + 0.14
+            t_hd = t_ban + 0.25
+            t_mid = st + min(1.45, dur * 0.26)
+            t_fg = st + min(1.85, dur * 0.34)
+            t_bul = st + min(2.35, dur * 0.44)
+
+            js_parts.extend([
+                f'tl.set("#{cid}", {{ opacity: 1 }}, {st:.2f});',
+                f'tl.from("#{cid}_ban", {{ y: -120, scale: 0.92, rotation: -2.5, opacity: 0, duration: 0.68, ease: "back.out(1.45)" }}, {t_ban:.2f});',
+                f'tl.from("#{cid}_mid", {{ y: 220, rotation: -14, opacity: 0, duration: 0.70, ease: "back.out(1.65)" }}, {t_mid:.2f});',
+                f'tl.from("#{cid}_fg", {{ y: 220, rotation: 14, opacity: 0, duration: 0.68, ease: "back.out(1.55)" }}, {t_fg:.2f});',
+            ])
+            cues.extend([(t_ban, "boom"), (t_mid, "paper"), (t_fg, "pop")])
+            _append_kinetic_headline_js(js_parts, cues, f"{cid}_hd", t_hd, idx)
+            if emph_html:
+                _append_kinetic_emphasis_js(js_parts, cues, f"{cid}_em", emph_mode, t_hd + 0.68)
+            if bullets_clean:
+                js_parts.append(f'tl.from("#{cid} .cl-verdict-bullet", {{ x: 48, opacity: 0, stagger: 0.20, duration: 0.44, ease: "power3.out" }}, {t_bul:.2f});')
+                cues.append((t_bul, "tick"))
+            exit_targets = [f"#{cid}_ban", f"#{cid}_mid", f"#{cid}_fg"]
+
+        # خروج العناصر بسلاسة مع بقاء الخلفية الورقية ثابتة طوال الفيلم (إحساس اللقطة الواحدة المتصلة!)
         if not is_last:
-            js_parts.append(f'tl.to("#{cid}", {{ x: {(-180 if not flip else 180)}, opacity: 0, duration: 0.42, ease: "power2.in" }}, {exit_t:.2f});')
-
-        cues.extend([
-            (t_ph, "paper"),
-            (t_cap, "pen"),
-            (t_clip, "paper"),
-            (t_stmp, "stamp"),
-            (t_circ, "pen"),
-        ])
+            sel = ", ".join(exit_targets)
+            js_parts.append(f'tl.to("{sel}", {{ y: 110, opacity: 0, stagger: 0.04, duration: 0.42, ease: "power2.in" }}, {exit_t:.2f});')
+            js_parts.append(f'tl.set("#{cid}", {{ opacity: 0 }}, {exit_t + 0.44:.2f});')
 
     return css, "\n".join(html_parts), "\n".join(js_parts), cues
 
