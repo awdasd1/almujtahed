@@ -1263,22 +1263,24 @@ def takhrij_all_routes(
         if w not in uniq_raw:
             uniq_raw.append(w)
     probe_phrase = " ".join(uniq_raw[:5])
-    # بناء أزواج وثلاثيات دالة لتجاوز فروق الرواية اللفظية (بالنيات/بالنية، لكل امرئ/لامرئ)
+    # بناء خطة بحث مضغوطة من 4 استعلامات متكاملة (عبارة + كلمات + طرفا الجملة + جذور)
+    # لتغطية فروق الرواية اللفظية (بالنيات/بالنية، الخالق/الله) دون إغراق حوض جسور Lucene
     query_plan: List[Tuple[str, str]] = []
+    _seen_q = set()
+    def _add_qp(q_s: str, q_m: str) -> None:
+        q_k = (" ".join(q_s.split()), q_m)
+        if q_k[0] and q_k not in _seen_q:
+            _seen_q.add(q_k)
+            query_plan.append(q_k)
+
     if len(uniq_raw) >= 3:
-        query_plan.append((probe_phrase, "phrase"))
-        query_plan.append((" ".join(uniq_raw[:3]), "words"))
+        _add_qp(probe_phrase, "phrase")
+        _add_qp(" ".join(uniq_raw[:3]), "words")
     if len(uniq_raw) >= 2:
-        query_plan.append((f"{uniq_raw[0]} {uniq_raw[-1]}", "words"))
-        query_plan.append((f"{uniq_raw[0]} {uniq_raw[1]}", "words"))
-    if len(uniq_raw) >= 4:
-        query_plan.append((f"{uniq_raw[0]} {uniq_raw[2]}", "words"))
-        query_plan.append((f"{uniq_raw[1]} {uniq_raw[3]}", "words"))
-    # خط رجعة بالجذر لأقوى كلمتين أو ثلاث (مثل "الأعمال نوى")
+        _add_qp(f"{uniq_raw[0]} {uniq_raw[-1]}", "words")
     stable_root = [w for w in uniq_raw if "ئ" not in w and "ؤ" not in w][:3] or uniq_raw[:2]
     if len(stable_root) >= 2:
-        query_plan.append((" ".join(stable_root[:3]), "root"))
-        query_plan.append((" ".join(stable_root[:2]), "root"))
+        _add_qp(" ".join(stable_root[:2]), "root")
 
     distinct = sorted(set(words), key=len, reverse=True)[:5]
 
@@ -1347,6 +1349,8 @@ def takhrij_all_routes(
 
         found_by_work: Dict[str, Dict[str, Any]] = {}
         for q_try, q_mode in query_plan:
+            if time.monotonic() > deadline:
+                break
             missing_bids = [b for b in primary_bids if bid_to_work[b][0] not in found_by_work]
             if not missing_bids:
                 break
@@ -1405,7 +1409,9 @@ def takhrij_all_routes(
         order = {w: i for i, (w, _) in enumerate(works)}
         return sorted(found_by_work.values(), key=lambda x: order.get(x["work"], 99))
 
-    with concurrent.futures.ThreadPoolExecutor(max_workers=min(5, len(ht.TIERS))) as ex:
+    deadline = time.monotonic() + 22.0
+    # استخدام عاملين فقط حتى لا يتكدّس حوض جسور Lucene (3 عمال) ويسقط قاطع الأمان (120ث)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=2) as ex:
         tier_results = list(ex.map(_search_tier_all_works, ht.TIERS))
 
     all_hits: List[Dict[str, Any]] = []

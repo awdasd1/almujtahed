@@ -38310,8 +38310,16 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                     if not (_has_td_js or _has_td_json):
                         _html_sima = None
                 elif _html_sima and _simat_eng.is_seecode_sima(_html_sima):
-                    _has_sc_json = bool(re.search(r'"nodes"\s*:\s*\[', res["reply"]))
-                    if not _has_sc_json:
+                    try:
+                        try:
+                            import seecode_scholarly as _sc_chk
+                        except ImportError:
+                            from web_ui import seecode_scholarly as _sc_chk
+                        _valid_sc_json = _sc_chk.extract_seecode_spec_json(res["reply"], _html_sima, allow_demo_fallback=False)
+                    except Exception:
+                        _valid_sc_json = ""
+                    if not _valid_sc_json:
+                        print("⚠️ [SeeCode] تعذّر استخلاص JSON صالح لمشجّر الأسانيد — أُوقف السقوط الصامت إلى النموذج التجريبي", flush=True)
                         _html_sima = None
                 if _html_sima:
                     _last_user_q = next(
@@ -38329,7 +38337,7 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                             except ImportError:
                                 from web_ui import seecode_scholarly as _sc_mod
                                 from web_ui import rawi_isnad_engine as _rie_mod
-                            _sc_json_str = _sc_mod.extract_seecode_spec_json(_raw_sima_payload, _html_sima)
+                            _sc_json_str = _sc_mod.extract_seecode_spec_json(_raw_sima_payload, _html_sima, allow_demo_fallback=False)
                             if _sc_json_str:
                                 _sc_obj = json.loads(_sc_json_str)
                                 if isinstance(_sc_obj, dict):
@@ -38345,8 +38353,11 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                     _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")
                     if _simat_eng.is_seecode_sima(_html_sima):
                         try:
-                            import seecode_scholarly as _sc_mod
-                            _sc_t = json.loads(_sc_mod._extract_seecode_json(_raw_sima_payload) or "{}")
+                            try:
+                                import seecode_scholarly as _sc_mod
+                            except ImportError:
+                                from web_ui import seecode_scholarly as _sc_mod
+                            _sc_t = json.loads(_sc_mod.extract_seecode_spec_json(_raw_sima_payload, _html_sima, allow_demo_fallback=False) or "{}")
                             if isinstance(_sc_t, dict) and _sc_t.get("title"):
                                 _title = str(_sc_t["title"]).strip()[:140]
                         except Exception:
@@ -38523,7 +38534,7 @@ def _build_clean_sima_reply_summary(sima: Dict[str, Any], raw_reply: str, fallba
                 import seecode_scholarly as _sc_mod
             except ImportError:
                 from web_ui import seecode_scholarly as _sc_mod
-            j_str = _sc_mod.extract_seecode_spec_json(raw, sima)
+            j_str = _sc_mod.extract_seecode_spec_json(raw, sima, allow_demo_fallback=False)
             obj = json.loads(j_str) if j_str else {}
             if isinstance(obj, dict) and obj.get("nodes"):
                 is_fiqh = (obj.get("mode") == "fiqh") or _simat_eng.is_seecode_fiqh_sima(sima)
@@ -42813,7 +42824,17 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
     witness_rows = public_chat_witnesses(witness_pool, limit=witness_limit)
 
     if live_reply:
-        if req.custom_generation:
+        _is_visual_sima_payload = bool(
+            getattr(req, "active_simat", None)
+            and (
+                re.search(r'"nodes"\s*:\s*\[', live_reply)
+                or "window.TEARDOWN_BUILD" in live_reply
+                or re.match(r"^\s*(?:```(?:html|json|javascript|js)?\s*)?(?:<!DOCTYPE\s+html|<html|\{\s*\"mode\"\s*:)", live_reply, flags=re.I)
+            )
+        )
+        if req.custom_generation or _is_visual_sima_payload:
+            # مخرجات السمات البصرية (SeeCode JSON / Teardown JS / HTML التفاعلي) يجب ألّا تمرّ
+            # بختم الحواشي (<span class="cit-src"...>) حتى لا تتلف بنية JSON وتنحرف إلى النموذج التجريبي!
             reply_text = live_reply
         else:
             # ⚔️ بوابة «المحكّم القاسي قبل التسليم» (Oxford Harsh Referee Gate — v1.15.60):

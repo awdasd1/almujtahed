@@ -1984,11 +1984,122 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
 """
 
 
-def extract_seecode_spec_json(content: str, fallback_sima: Optional[Dict[str, Any]] = None) -> str:
-    """استخلاص والتحقق الآمن من JSON مواصفات SeeCode للأسانيد والخلاف الفقهي."""
-    raw = str(content or "").strip()
-    m_fence = re.search(r"```(?:json|js|javascript)?\s*\n(.*?)\n```", raw, flags=re.DOTALL | re.IGNORECASE)
-    if m_fence:
+def _strip_injected_citation_spans(text: str) -> str:
+    """إزالة أي وسوم <span class="cit-src"...> متسرّبة داخل JSON إلى نصّها الصافي (حماية مزدوجة)."""
+    if "cit-src" not in text:
+        return text
+    return re.sub(
+        r'<span\b[^>]*class=["\'][^"\']*cit-src[^"\']*["\'][^>]*>([\s\S]*?)</span>',
+        r"\1",
+        text,
+        flags=re.IGNORECASE,
+    )
+
+
+def _escape_raw_newlines_in_json_strings(s: str) -> str:
+    """تحويل فواصل الأسطر الحرفية داخل السلاسل النصية لـ JSON إلى \\n حتى لا يفشل json.loads."""
+    out: List[str] = []
+    in_str = False
+    esc = False
+    for ch in s:
+        if esc:
+            out.append(ch)
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            out.append(ch)
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            out.append(ch)
+            continue
+        if in_str and ch == "\n":
+            out.append("\\n")
+            continue
+        if in_str and ch == "\r":
+            continue
+        if in_str and ch == "\t":
+            out.append("\\t")
+            continue
+        out.append(ch)
+    return "".join(out)
+
+
+def _close_truncated_json(s: str) -> str:
+    """إغلاق JSON مبتور عند بلوغ سقف الرموز (بقصّ آخر خاصية ناقصة ثم إغلاق الأقواس المفتوحة)."""
+    s = s.strip()
+    if not s.startswith("{"):
+        return s
+    # تتبّع الأقواس المفتوحة خارج السلاسل النصية
+    stack: List[str] = []
+    in_str = False
+    esc = False
+    last_good_pos = -1
+    for idx, ch in enumerate(s):
+        if esc:
+            esc = False
+            continue
+        if ch == "\\" and in_str:
+            esc = True
+            continue
+        if ch == '"':
+            in_str = not in_str
+            continue
+        if in_str:
+            continue
+        if ch in "{[":
+            stack.append("}" if ch == "{" else "]")
+        elif ch in "}]":
+            if stack and stack[-1] == ch:
+                stack.pop()
+                last_good_pos = idx
+                if not stack:
+                    return s[: idx + 1]
+    if not stack:
+        return s
+    # إذا انقطع داخل سلسلة أو خاصية ناقصة، نرجع إلى آخر قوس مغلق سليم أو آخر فاصلة خارج السلسلة
+    cut = s
+    if in_str and last_good_pos > 0:
+        cut = s[: last_good_pos + 1]
+    elif last_good_pos > 0 and s[last_good_pos + 1 :].strip().startswith(","):
+        cut = s[: last_good_pos + 1]
+    # إعادة حساب المكدس بعد القصّ
+    stack2: List[str] = []
+    in_s2 = False
+    esc2 = False
+    for ch in cut:
+        if esc2:
+            esc2 = False
+            continue
+        if ch == "\\" and in_s2:
+            esc2 = True
+            continue
+        if ch == '"':
+            in_s2 = not in_s2
+            continue
+        if in_s2:
+            continue
+        if ch in "{[":
+            stack2.append("}" if ch == "{" else "]")
+        elif ch in "}]" and stack2 and stack2[-1] == ch:
+            stack2.pop()
+    cut = re.sub(r",\s*$", "", cut.rstrip())
+    return cut + "".join(reversed(stack2))
+
+
+def extract_seecode_spec_json(
+    content: str,
+    fallback_sima: Optional[Dict[str, Any]] = None,
+    *,
+    allow_demo_fallback: bool = True,
+) -> str:
+    """استخلاص والتحقق الآمن والمرن من JSON مواصفات SeeCode للأسانيد والخلاف الفقهي.
+    عند `allow_demo_fallback=False` (في الطلبات الحية للمستخدم) لا يُستبدل البحث أبدًا بنموذج «إنما الأعمال بالنيات»
+    إذا تعذّر تحليل JSON، بل يُرجع سلسلة فارغة ليتصرف الخادم بأمانة."""
+    raw = _strip_injected_citation_spans(str(content or "").strip())
+    m_fence = re.search(r"```(?:json|js|javascript)?\s*\n(.*?)(?:\n```|$)", raw, flags=re.DOTALL | re.IGNORECASE)
+    if m_fence and '"nodes"' in m_fence.group(1):
         raw = m_fence.group(1).strip()
     m_script = re.search(
         r"<script[^>]*id=['\"]seecode-spec['\"][^>]*>(.*?)</script>",
@@ -1998,32 +2109,41 @@ def extract_seecode_spec_json(content: str, fallback_sima: Optional[Dict[str, An
     if m_script:
         raw = m_script.group(1).strip()
 
-    candidates = [raw]
+    candidates: List[str] = [raw]
     i0 = raw.find("{")
     i1 = raw.rfind("}")
     if i0 != -1 and i1 > i0:
         candidates.append(raw[i0 : i1 + 1])
+    if i0 != -1:
+        # في حال البتر التام قبل آخر } خارجي
+        candidates.append(raw[i0:])
+
+    def _try_parse_spec(txt: str) -> Optional[Dict[str, Any]]:
+        for variant in (
+            txt,
+            re.sub(r",\s*([}\]])", r"\1", txt),
+            re.sub(r",\s*([}\]])", r"\1", _escape_raw_newlines_in_json_strings(txt)),
+            re.sub(r",\s*([}\]])", r"\1", _close_truncated_json(_escape_raw_newlines_in_json_strings(txt))),
+        ):
+            try:
+                obj = json.loads(variant)
+                if isinstance(obj, dict) and isinstance(obj.get("nodes"), list) and len(obj["nodes"]) >= 2:
+                    return obj
+            except Exception:
+                continue
+        return None
 
     parsed: Optional[Dict[str, Any]] = None
     for cand in candidates:
-        try:
-            obj = json.loads(cand)
-            if isinstance(obj, dict) and isinstance(obj.get("nodes"), list) and len(obj["nodes"]) >= 2:
-                parsed = obj
-                break
-        except Exception:
-            try:
-                fixed = re.sub(r",\s*([}\]])", r"\1", cand)
-                obj = json.loads(fixed)
-                if isinstance(obj, dict) and isinstance(obj.get("nodes"), list) and len(obj["nodes"]) >= 2:
-                    parsed = obj
-                    break
-            except Exception:
-                continue
+        parsed = _try_parse_spec(cand)
+        if parsed is not None:
+            break
 
     if parsed is None:
+        if not allow_demo_fallback:
+            return ""
         if fallback_sima and fallback_sima.get("demo_sample"):
-            return extract_seecode_spec_json(str(fallback_sima["demo_sample"]), fallback_sima=None)
+            return extract_seecode_spec_json(str(fallback_sima["demo_sample"]), fallback_sima=None, allow_demo_fallback=True)
         return FIQH_DEMO_SAMPLE if is_seecode_fiqh_sima(fallback_sima) else ISNAD_DEMO_SAMPLE
 
     # ضبط النمط الافتراضي حسب السمة إن لم يحدّده النموذج

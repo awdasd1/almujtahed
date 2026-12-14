@@ -1743,6 +1743,22 @@ tags: [عروض, شعر, HTML]
         self.assertIn("لم يثبت هذا اللفظ بعينه في «صحيح البخاري» ولا «صحيح مسلم»", dos_txt)
         self.assertIn("related_wordings", dos_txt)
 
+        # 6) منع السقوط الصامت إلى نموذج «إنما الأعمال بالنيات» وإصلاح JSON المتضرر بوسوم cit-src أو البتر
+        mangled_sc = (
+            '```json\n{"mode":"isnad","title":"طرق حديث لا طاعة لمخلوق","nodes":['
+            '{"id":"n0","label":"رسول الله ﷺ","role":"prophet","layer":0},'
+            '{"id":"n1","label":"علي","role":"sahabi","layer":1,"bio_sources":['
+            '"<span class="cit-src" data-book-id="1681" data-part="2" data-page="333">مسند أحمد (2/333)</span>"]}'
+            '],"edges":[{"from":"n0","to":"n1"}]}\n```'
+        )
+        recovered = json.loads(seecode_scholarly.extract_seecode_spec_json(mangled_sc, isnad_sima, allow_demo_fallback=False))
+        self.assertEqual(recovered["title"], "طرق حديث لا طاعة لمخلوق")
+        self.assertEqual(recovered["nodes"][1]["bio_sources"][0], "مسند أحمد (2/333)")
+        trunc_sc = '{"mode":"isnad","title":"حديث مبتور","nodes":[{"id":"n0","label":"النبي","layer":0},{"id":"n1","label":"ابن عباس","layer":1}],"edges":[{"from":"n0","to":"n1"}'
+        recovered_trunc = json.loads(seecode_scholarly.extract_seecode_spec_json(trunc_sc, isnad_sima, allow_demo_fallback=False))
+        self.assertEqual(recovered_trunc["title"], "حديث مبتور")
+        self.assertEqual(seecode_scholarly.extract_seecode_spec_json("نص عربي بلا JSON", isnad_sima, allow_demo_fallback=False), "")
+
 
 if __name__ == "__main__":
     unittest.main()

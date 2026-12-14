@@ -1,5 +1,12 @@
 # سجل الإصدارات
 
+## 1.16.44 (نسخة تجريبية)
+
+- **إصلاح جذري لسقوط مشجّر الأسانيد (`SeeCode`) إلى نموذج «إنما الأعمال بالنيات» في وضع البحث، وتسريع التخريج وحماية حوض جسور الشاملة (`web_ui/server.py`, `web_ui/seecode_scholarly.py`, `web_ui/rawi_isnad_engine.py`, `tests/test_simat_system.py`):**
+  - **استثناء مخرجات السمات البصرية (SeeCode JSON / Teardown JS / HTML التفاعلي) من ختم الحواشي (`stamp_citation_sources` و`enrich_unstamped_citations`) في وضع البحث:** كان ختم الإحالات يحقن وسوم `<span class="cit-src" ...>` بعلامات تنصيص غير مهربّة داخل سلاسل JSON فيكسر البنية ويدفع القالب للسقوط الصامت إلى نموذج «إنما الأعمال بالنيات».
+  - **إلغاء السقوط الصامت إلى النموذج التجريبي في المحادثات الحية (`allow_demo_fallback=False`) مع مُصلِح JSON مرن (`extract_seecode_spec_json`):** تنظيف أي وسوم `cit-src`، وتهريب فواصل الأسطر، وإغلاق JSON المبتور تلقائيًا، وإيقاف استبدال حديث الباحث بأي نموذج تجريبي إذا تعذّر تحليل البنية، مع تصحيح نداء `extract_seecode_spec_json` في `web_ui/server.py`.
+  - **تسريع `takhrij_all_routes` وحماية حوض جسور الشاملة (`max_workers=2` + 4 استعلامات متكاملة + سقف زمني 22ث):** تقليل زمن التخريج إلى ~3–5 ثوانٍ دون إغراق حوض JVM (3 عمال) أو تفعيل قاطع الأمان (120ث).
+
 ## 1.16.43 (نسخة تجريبية)
 
 - **ضبط دقة «مشجّر الأسانيد ومدار الحديث (SeeCode)» ومنع تسريب الكود الخام وفصل الألفاظ المتقاربة عن الصحيحين (`web_ui/rawi_isnad_engine.py`, `web_ui/seecode_scholarly.py`, `web_ui/simat_engine.py`, `web_ui/server.py`, `web_ui/static/js/simat.js`):**
