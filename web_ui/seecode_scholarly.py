@@ -682,11 +682,28 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     display: flex; align-items: center; justify-content: space-between; gap: 10px;
     pointer-events: none; flex-wrap: wrap;
   }
-  .sc-step-bar, .sc-legend {
+  .sc-step-bar, .sc-legend, .sc-related-bar {
     pointer-events: auto; background: var(--surface); border: 1px solid var(--border);
     border-radius: 10px; padding: 5px 10px; box-shadow: var(--shadow);
-    display: flex; align-items: center; gap: 7px; font-size: 11px;
+    display: flex; align-items: center; gap: 7px; font-size: 11px; flex-wrap: wrap;
   }
+  .sc-related-bar {
+    border-right: 3px solid var(--gold); background: rgba(254, 247, 224, 0.94);
+  }
+  body[data-theme="dark"] .sc-related-bar { background: rgba(34, 42, 56, 0.95); }
+  .sc-related-lbl { font-size: 10.5px; font-weight: 800; color: var(--gold); }
+  .sc-related-btn {
+    border: 1px solid var(--gold); background: var(--surface); color: var(--ink);
+    border-radius: 999px; padding: 4px 10px; font-size: 11px; font-weight: 700;
+    cursor: pointer; font-family: inherit; display: inline-flex; align-items: center; gap: 5px;
+    transition: all 0.14s ease;
+  }
+  .sc-related-btn:hover { background: var(--gold); color: #fff; }
+  .sc-related-badge {
+    font-size: 9.5px; padding: 1px 6px; border-radius: 999px;
+    background: rgba(181,124,22,0.14); color: var(--gold); font-weight: 800;
+  }
+  .sc-related-btn:hover .sc-related-badge { background: rgba(255,255,255,0.25); color: #fff; }
   .sc-step-caption { max-width: 340px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; color: var(--ink); font-weight: 700; }
   .sc-leg-item { display: inline-flex; align-items: center; gap: 4px; font-size: 10.5px; color: var(--muted); font-weight: 700; }
   .sc-leg-dot { width: 9px; height: 9px; border-radius: 50%; flex-shrink: 0; }
@@ -762,6 +779,7 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     </div>
 
     <div class="sc-footer">
+      <div class="sc-related-bar" id="scRelatedWordings" style="display:none;"></div>
       <div class="sc-step-bar">
         <button type="button" class="sc-btn active" id="btnPlayStep">▶ تشغيل المسار</button>
         <button type="button" class="sc-btn" id="btnPrevStep">السابق</button>
@@ -1285,17 +1303,71 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     return '';
   }
 
-  function renderTakhrijModal() {
+  function cleanPrimaryHadithQuery(txt) {
+    var s = String(txt || '').replace(/\s+/g, ' ').trim();
+    if (!s) return '';
+    // قصّ أي لفظ ثانٍ مضاف بعد "وفي لفظ:" أو "وبلفظ:" أو "وفي رواية:"
+    s = s.split(/\s+(?:و)?(?:في\s+لفظ|بلفظ|في\s+رواية|أو\s+بلفظ)\s*[:«"]?/)[0].trim();
+    var m = s.match(/«([^»]{6,220})»/);
+    if (m && m[1]) s = m[1].trim();
+    return s.replace(/^[«»"'\(\)\[\]،؛:\.\s]+|[«»"'\(\)\[\]،؛:\.\s]+$/g, '').trim();
+  }
+
+  var primaryHadithQuery = cleanPrimaryHadithQuery(spec.exact_hadith_query || spec.hadith_text || spec.title || '');
+  var activeModalQuery = primaryHadithQuery;
+  var activeModalTitle = '';
+  var activeModalNote = '';
+  var activeModalIsRelated = false;
+
+  function renderTakhrijModal(locsOverride, headingOverride, noteOverride, isRelated) {
     var box = document.getElementById('scTakhrijBody');
     var sub = document.getElementById('scTakhrijSub');
     if (!box) return;
+    var locs = Array.isArray(locsOverride) ? locsOverride : takhrijLocations;
+    activeModalIsRelated = !!isRelated;
+    activeModalTitle = headingOverride || primaryHadithQuery || spec.hadith_text || spec.title || 'مواضع الحديث';
+    activeModalNote = noteOverride || '';
     box.innerHTML = '';
-    if (sub) sub.textContent = (spec.hadith_text || spec.title || 'مواضع الحديث') + ' — ' + takhrijLocations.length + ' مخرّجًا';
-    if (!takhrijLocations.length) {
-      box.innerHTML = '<div class="sc-src-item">لا توجد مواضع محفوظة بعد — اضغط «🔄 تحديث حي من الشاملة» لجلب مواضع الحديث وأرقام الأحاديث والأجزاء والصفحات.</div>';
+    if (sub) {
+      sub.textContent = '«' + activeModalTitle + '» — ' + locs.length + ' مخرّجًا بهذا اللفظ';
+    }
+    if (activeModalNote) {
+      var noteEl = document.createElement('div');
+      noteEl.className = 'sc-rawi-box';
+      noteEl.textContent = activeModalNote;
+      box.appendChild(noteEl);
+    }
+    if (activeModalIsRelated && activeModalQuery) {
+      var actRow = document.createElement('div');
+      actRow.style.cssText = 'display:flex;gap:8px;align-items:center;flex-wrap:wrap;';
+      var btnTree = document.createElement('button');
+      btnTree.type = 'button';
+      btnTree.className = 'sc-btn active';
+      btnTree.textContent = '🌿 رسم مشجّر إسناد مستقل للفظ «' + activeModalQuery + '»';
+      btnTree.addEventListener('click', function(){
+        var promptTxt = 'ارسم طرق حديث («' + activeModalQuery + '») بهذا اللفظ بعينه';
+        try {
+          const hostFrame = (typeof parent !== 'undefined' && parent && parent !== window) ? parent : null;
+          if (hostFrame && typeof hostFrame.postMessage === 'function') {
+            hostFrame.postMessage({ type: 'almoghni-seecode-prompt', prompt: promptTxt }, '*');
+          }
+        } catch (e) {}
+        if (navigator.clipboard && navigator.clipboard.writeText) {
+          navigator.clipboard.writeText(promptTxt).catch(function(){});
+        }
+        btnTree.textContent = '✓ تم إرسال/نسخ أمر تشجير هذا اللفظ';
+      });
+      actRow.appendChild(btnTree);
+      box.appendChild(actRow);
+    }
+    if (!locs.length) {
+      var emptyDiv = document.createElement('div');
+      emptyDiv.className = 'sc-src-item';
+      emptyDiv.textContent = 'لا توجد مواضع محفوظة بعد لهذا اللفظ — اضغط «🔄 تحديث حي من الشاملة» لجلب مواضع الرواية بأرقام الأحاديث والأجزاء والصفحات.';
+      box.appendChild(emptyDiv);
       return;
     }
-    takhrijLocations.forEach(function(loc){
+    locs.forEach(function(loc){
       var row = document.createElement('div');
       row.className = 'sc-loc-row';
       var top = document.createElement('div');
@@ -1315,7 +1387,7 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
         badges.appendChild(sp);
       }
       if (loc.hadith_number != null && String(loc.hadith_number).trim()) addB('ح: ' + loc.hadith_number, '#edf7f2', '#0f6e56');
-      if (loc.part) addB('ج ' + loc.part, '#eef5fc', '#1e5799');
+      if (loc.part && String(loc.part).toLowerCase() !== 'null') addB('ج ' + loc.part, '#eef5fc', '#1e5799');
       if (loc.page != null && String(loc.page).trim()) addB('ص ' + loc.page, '#fef7e0', '#b57c16');
       if (loc.tier) addB(loc.tier);
       top.appendChild(badges);
@@ -1330,13 +1402,42 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
     });
   }
 
+  function fetchTakhrijLive(qHadith, onDone) {
+    var apiBase = resolveApiBase();
+    var btnRefTk = document.getElementById('btnRefreshTakhrij');
+    var sub = document.getElementById('scTakhrijSub');
+    if (!apiBase || !qHadith) {
+      if (sub) sub.textContent = 'التحديث الحي متاح عند فتح المشجّر داخل تطبيق «المغني».';
+      if (onDone) onDone([]);
+      return;
+    }
+    if (btnRefTk) {
+      btnRefTk.disabled = true;
+      btnRefTk.textContent = '⏳ جارٍ الجلب من الشاملة...';
+    }
+    fetch(apiBase + '/api/hadith-isnad-dossier?hadith=' + encodeURIComponent(qHadith) + '&max_books=14&max_narrators=4')
+      .then(function(r){ return r.json(); })
+      .then(function(data){
+        var locs = (data && Array.isArray(data.takhrij_locations)) ? data.takhrij_locations : [];
+        if (onDone) onDone(locs);
+      })
+      .catch(function(){ if (onDone) onDone([]); })
+      .finally(function(){
+        if (btnRefTk) {
+          btnRefTk.disabled = false;
+          btnRefTk.textContent = '🔄 تحديث حي من الشاملة';
+        }
+      });
+  }
+
   if (mode === 'isnad') {
     var btnTk = document.getElementById('btnTakhrij');
     var tkModal = document.getElementById('scTakhrijModal');
     if (btnTk && tkModal) {
       btnTk.style.display = '';
       btnTk.addEventListener('click', function(){
-        renderTakhrijModal();
+        activeModalQuery = primaryHadithQuery;
+        renderTakhrijModal(takhrijLocations, primaryHadithQuery, '', false);
         tkModal.classList.add('open');
       });
       document.getElementById('takhrijClose').addEventListener('click', function(){ tkModal.classList.remove('open'); });
@@ -1344,29 +1445,65 @@ SEECODE_SCHOLARLY_TEMPLATE = r"""<!DOCTYPE html>
       var btnRefTk = document.getElementById('btnRefreshTakhrij');
       if (btnRefTk) {
         btnRefTk.addEventListener('click', function(){
-          var apiBase = resolveApiBase();
-          var qHadith = (spec.hadith_text || spec.title || '').replace(/[«»""]/g, '').trim();
-          if (!apiBase || !qHadith) {
-            document.getElementById('scTakhrijSub').textContent = 'التحديث الحي متاح عند فتح المشجّر داخل تطبيق «المغني».';
-            return;
-          }
-          btnRefTk.disabled = true;
-          btnRefTk.textContent = '⏳ جارٍ الجلب من الشاملة...';
-          fetch(apiBase + '/api/hadith-isnad-dossier?hadith=' + encodeURIComponent(qHadith) + '&max_books=14&max_narrators=4')
-            .then(function(r){ return r.json(); })
-            .then(function(data){
-              if (data && Array.isArray(data.takhrij_locations) && data.takhrij_locations.length) {
-                takhrijLocations = data.takhrij_locations;
-                renderTakhrijModal();
-              }
-            })
-            .catch(function(){})
-            .finally(function(){
-              btnRefTk.disabled = false;
-              btnRefTk.textContent = '🔄 تحديث حي من الشاملة';
-            });
+          var qNow = cleanPrimaryHadithQuery(activeModalQuery || primaryHadithQuery);
+          fetchTakhrijLive(qNow, function(locs){
+            if (!activeModalIsRelated && locs.length) {
+              takhrijLocations = locs;
+            }
+            renderTakhrijModal(locs, activeModalTitle || qNow, activeModalNote, activeModalIsRelated);
+          });
         });
       }
+    }
+
+    // أزرار الألفاظ البديلة / أصول المعنى في الصحيحين (أسفل المشجّر)
+    var relList = Array.isArray(spec.related_wordings) ? spec.related_wordings.slice() : [];
+    // استخلاص تلقائي احتياطي إن ورد في verdict_ar أو hadith_text لفظ ثانٍ داخل «...» ولم يُفصل في related_wordings
+    if (!relList.length) {
+      var comb = String(spec.hadith_text || '') + ' ' + String(spec.verdict_ar || '');
+      var reAlt = /(?:بلفظ|في\s+لفظ)\s*[:]*\s*«([^»]{8,120})»/g;
+      var mAlt;
+      while ((mAlt = reAlt.exec(comb)) !== null) {
+        var altQ = cleanPrimaryHadithQuery(mAlt[1]);
+        if (altQ && altQ !== primaryHadithQuery && !relList.some(function(x){ return x.hadith_query === altQ; })) {
+          relList.push({
+            title: altQ,
+            badge: (comb.indexOf('الصحيحين') >= 0 ? 'أصل معناه في الصحيحين' : 'لفظ مغاير'),
+            hadith_query: altQ,
+            note: 'لفظٌ مستقلّ عن اللفظ المشجَّر أعلاه؛ اضغط لاستعراض مواضع روايته وإسناده المستقل في الشاملة.'
+          });
+        }
+      }
+    }
+    var relBar = document.getElementById('scRelatedWordings');
+    if (relBar && relList.length) {
+      relBar.style.display = 'flex';
+      var lbl = document.createElement('span');
+      lbl.className = 'sc-related-lbl';
+      lbl.textContent = '🔀 ألفاظ أخرى بمعناه:';
+      relBar.appendChild(lbl);
+      relList.slice(0, 4).forEach(function(rw){
+        var qAlt = cleanPrimaryHadithQuery(rw.hadith_query || rw.title || '');
+        if (!qAlt) return;
+        var b = document.createElement('button');
+        b.type = 'button';
+        b.className = 'sc-related-btn';
+        b.innerHTML = '<span>حديث «' + qAlt.replace(/</g, '&lt;') + '»</span>' +
+          (rw.badge ? '<span class="sc-related-badge">' + String(rw.badge).replace(/</g, '&lt;') + '</span>' : '');
+        b.addEventListener('click', function(){
+          activeModalQuery = qAlt;
+          var cachedLocs = Array.isArray(rw.locations) ? rw.locations : [];
+          renderTakhrijModal(cachedLocs, qAlt, rw.note || '', true);
+          if (tkModal) tkModal.classList.add('open');
+          if (!cachedLocs.length) {
+            fetchTakhrijLive(qAlt, function(locs){
+              rw.locations = locs;
+              renderTakhrijModal(locs, qAlt, rw.note || '', true);
+            });
+          }
+        });
+        relBar.appendChild(b);
+      });
     }
   }
 

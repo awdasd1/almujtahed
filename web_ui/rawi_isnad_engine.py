@@ -1218,16 +1218,32 @@ def _extract_hadith_window(page_body: str, quote: str, max_len: int = 750) -> st
     return body_clean[start:end].strip()
 
 
+def _clean_primary_hadith_query(hadith_text: str) -> str:
+    """تنظيف متن الحديث المطلوب وعزله عن أي ألفاظ بديلة مُلحقة بـ (وفي لفظ / وفي رواية / وبلفظ)
+    حتى لا ينحرف التخريج عن اللفظ المطلوب إلى لفظ آخر."""
+    s = " ".join(str(hadith_text or "").split()).strip()
+    if not s:
+        return ""
+    # قصّ أي لفظ ثانٍ مضاف بعد "وفي لفظ:" أو "وبلفظ:" أو "وفي رواية:"
+    s = re.split(r"\s+(?:و)?(?:في\s+لفظ|بلفظ|في\s+رواية|أو\s+بلفظ)\s*[:«\"]?", s, maxsplit=1)[0].strip()
+    # إذا كان محصورًا داخل أول علامتي تنصيص «...» نأخذ ما داخلهما فقط
+    m_g = re.search(r"«([^»]{8,220})»", s)
+    if m_g:
+        s = m_g.group(1).strip()
+    s = s.strip("«»\"'()[]،؛:. ")
+    return " ".join(s.split()).strip()
+
+
 def takhrij_all_routes(
     hadith_text: str,
     max_books: int = 14,
     db_path: str = "",
 ) -> List[Dict[str, Any]]:
     """تخريج استقصائي متوازٍ للحديث عبر جميع طبقات كتب السنة (لا يقف عند الصحيحين وحدهما،
-    ويراعي فروق الروايات اللفظية مثل «بالنية / بالنيات» و«لامرئ / لكل امرئ») لإرجاع كل مخرّج
-    مع اسم الكتاب والطبعة ورقم الحديث الدقيق والجزء والصفحة ونص السند والمتن."""
+    ويراعي فروق الروايات اللفظية مثل «بالنية / بالنيات» و«لامرئ / لكل امرئ»،
+    مع التزام صارم باللفظ المطلوب واستبعاد التراجم والأبواب التي لا يرد فيها المتن نفسه)."""
     import hadith_takhrij as ht
-    quote = " ".join(str(hadith_text or "").split())
+    quote = _clean_primary_hadith_query(hadith_text)
     words = ht._distinctive_words(quote)
     if len(_fold(quote)) < 8 or len(words) < 2:
         return []
@@ -1237,7 +1253,7 @@ def takhrij_all_routes(
     # نستخدم الكلمات الأصلية غير المطوية لـ Lucene مع استبعاد حروف المعاني الشائعة، لأن Lucene يفهرس بالرسم العربي الأصلي
     raw_words = [
         w for w in re.findall(r"[\u0621-\u064A]{3,}", _strip_diac(quote))
-        if _fold(w) not in ht._STOP_HADITH and _fold(w) not in ("انما", "وانما", "لكل", "فمن", "كانت")
+        if _fold(w) not in ht._STOP_HADITH and _fold(w) not in ("انما", "وانما", "لكل", "فمن", "كانت", "لفظ", "روايه")
     ]
     if len(raw_words) < 2:
         raw_words = [w for w in re.findall(r"[\u0621-\u064A]{2,}", _strip_diac(quote))]
@@ -1266,24 +1282,54 @@ def takhrij_all_routes(
 
     distinct = sorted(set(words), key=len, reverse=True)[:5]
 
+    def _strip_chapter_headings(body: str) -> str:
+        """إزالة سطور تراجم الأبواب (مثل: «٢٩ - باب ما جاء لا طاعة لمخلوق...») عند التحقق من ورود المتن الفعلي."""
+        lines_out = []
+        for ln in body.replace("\r\n", "\n").replace("\r", "\n").split("\n"):
+            ln_clean = _strip_diac(ln).strip()
+            # إذا كان السطر كله ترجمة باب (يبدأ بـ "باب" أو "رقم - باب" وليس فيه إسناد "حدثنا/أخبرنا/عن")
+            if re.match(r"^(?:[\d٠-٩]+\s*[-–—\.\)]?\s*)?باب\b", ln_clean) and not re.search(r"\b(حدثنا|حدثني|أخبرنا|أخبرني|ثنا|نا)\b", ln_clean):
+                continue
+            # أيضًا نحذف ترجمة الباب المدمجة في سطر واحد قبل رقم الحديث التالي (مثل: "٢٩ - باب ما جاء ... ١٨٠٣ - حدثنا")
+            ln_no_bab = re.sub(
+                r"(?:[\d٠-٩]+\s*[-–—\.\)]?\s*)?باب\s+[^\n]{4,140}?(?=\s*[\d٠-٩]{1,5}\s*[-–—\.\)]\s*(?:حدثنا|حدثني|أخبرنا|أخبرني|ثنا|نا|عن))",
+                " ",
+                ln_clean,
+            )
+            lines_out.append(ln_no_bab)
+        return "\n".join(lines_out)
+
+    def _word_in_folded(w: str, pf: str) -> bool:
+        w_no_p = w[1:] if len(w) >= 5 and w[0] in ("ب", "ل", "و", "ف", "ك") else w
+        stem = (
+            w_no_p[:-2] if len(w_no_p) >= 6 and w_no_p.endswith(("ات", "ون", "ين", "يه"))
+            else (w_no_p[:-1] if len(w_no_p) >= 5 and w_no_p.endswith(("ه", "ا", "ي")) else w_no_p)
+        )
+        return (w in pf) or (w_no_p in pf) or (len(stem) >= 3 and stem in pf)
+
     def _page_matches_relaxed(body: str) -> bool:
-        if ht._contains(body, quote):
+        # استبعاد تراجم الأبواب أولًا حتى لا يُحسب عنوان باب في الترمذي كأنه متن حديث!
+        matn_only = _strip_chapter_headings(body)
+        if not matn_only.strip():
+            return False
+        if ht._contains(matn_only, quote):
             return True
-        pf = _fold(body)
+        pf = _fold(matn_only)
         if not pf:
             return False
-        core = [w for w in distinct if len(w) >= 3 and w not in ("انما", "وانما", "لكل")]
+        core = [w for w in distinct if len(w) >= 3 and w not in ("انما", "وانما", "لكل", "فمن", "كانت")]
         if not core:
             core = distinct
         if not core:
             return False
-        hits_w = 0
-        for w in core:
-            w_no_p = w[1:] if len(w) >= 5 and w[0] in ("ب", "ل", "و", "ف", "ك") else w
-            stem = w_no_p[:-2] if len(w_no_p) >= 6 and w_no_p.endswith(("ات", "ون", "ين", "يه")) else (w_no_p[:-1] if len(w_no_p) >= 5 and w_no_p.endswith(("ه", "ا", "ي")) else w_no_p)
-            if w in pf or w_no_p in pf or (len(stem) >= 3 and stem in pf):
-                hits_w += 1
-        return hits_w >= min(2, len(core)) and (hits_w / len(core)) >= 0.55
+        hits_w = sum(1 for w in core if _word_in_folded(w, pf))
+        # إلزام وجود أقوى كلمة فارقة في اللفظ المطلوب (مثل «مخلوق» في «لا طاعة لمخلوق في معصية الخالق»)
+        # لمنع تسرّب حديث ذي لفظ مغاير مثل «إنما الطاعة في المعروف»!
+        anchor_w = core[0]
+        if len(core) >= 3 and len(anchor_w) >= 5 and not _word_in_folded(anchor_w, pf):
+            return False
+        min_ratio = 0.72 if len(core) >= 3 else 0.65
+        return hits_w >= min(2, len(core)) and (hits_w / len(core)) >= min_ratio
 
     def _search_tier_all_works(tier_tuple) -> List[Dict[str, Any]]:
         tier_name, works = tier_tuple
@@ -1415,7 +1461,7 @@ def hadith_isnad_dossier(
     2) مدار الإسناد المرشّح
     3) بطاقة rawi_profile موثّقة لكل راوٍ (الطبقة، الوفاة، الخلاصة، التدليس، من أخرج له، أقوال النقاد، مصادر الترجمة)."""
     t0 = time.monotonic()
-    h_text = " ".join(str(hadith_text or "").split()).strip()
+    h_text = _clean_primary_hadith_query(hadith_text)
     n_list = [str(x).strip() for x in (narrators or []) if str(x).strip()]
     if not h_text and not n_list:
         return {"status": "error", "message": "يلزم تمرير hadith_text أو narrators (أو كليهما)."}
@@ -1466,8 +1512,19 @@ def format_isnad_dossier_for_llm(dossier: Dict[str, Any]) -> str:
         "\n--- [ملف التوثيق الحي من مكتبة الشاملة — أداة ملف الراوي ومواضع الرواية (التزم بهذه البيانات الموثّقة حرفيًا ولا تخترع أرقامًا)] ---"
     ]
     locs = dossier.get("takhrij_locations") or []
+    h_req = dossier.get("hadith_text") or ""
+    in_sahihayn = any((loc.get("famous") or "") in ("البخاري", "مسلم") or (loc.get("tier") or "") == "الصحيحان" for loc in locs)
+    if h_req:
+        lines.append(f"### 0) اللفظ المطلوب تشجيره بدقة: «{h_req}»")
+        if not in_sahihayn:
+            lines.append(
+                "⚠️ **تنبيه منهجي إلزامي (فصل اللفظ عن الشاهد المعنوي):** لم يثبت هذا اللفظ بعينه في «صحيح البخاري» ولا «صحيح مسلم»! "
+                "لذلك **يُمنع منعًا باتًا** رسم «صحيح البخاري» أو «صحيح مسلم» كطريقٍ أو مخرّجٍ داخل شجرة هذا اللفظ أو داخل `takhrij_locations` حتى لا يُوهم الباحث أنه في الصحيحين بهذا اللفظ! "
+                "بل اقتصِر في الشجرة و`hadith_text` و`exact_hadith_query` على هذا اللفظ وحده ومصادره الفعلية أدناه، "
+                "وإن كان له أصل بالمعنى في الصحيحين بلفظ آخر (مثل «إنما الطاعة في المعروف»)، فأشِر إلى ذلك إشارةً وجيزة في `verdict_ar` وضعه داخل حقل `related_wordings` المنفصل ليظهر كزر مستقل أسفل المشجّر!"
+            )
     if locs:
-        lines.append(f"### 1) مواضع رواية الحديث الموثّقة في كتب السنة ({len(locs)} مخرّجًا):")
+        lines.append(f"### 1) مواضع رواية هذا اللفظ بعينه الموثّقة في كتب السنة ({len(locs)} مخرّجًا):")
         for idx, loc in enumerate(locs[:12], 1):
             hnum = loc.get("hadith_number")
             num_s = f"رقم الحديث: {hnum}" if hnum is not None else "رقم الحديث: غير ظاهر"

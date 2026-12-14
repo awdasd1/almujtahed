@@ -1774,6 +1774,30 @@ window.addEventListener('resize', () => {
   if (menu && !menu.hidden) placeChatSimatMenu();
 });
 
+window.addEventListener('message', (ev) => {
+  try {
+    const d = ev && ev.data;
+    if (!d || d.type !== 'almoghni-seecode-prompt' || !d.prompt) return;
+    // تفعيل سمة مشجّر الأسانيد تلقائيًا وإرسال طلب تشجير اللفظ البديل مباشرةً
+    if (typeof window.selectedChatSimatIds !== 'undefined' && Array.isArray(window.selectedChatSimatIds)) {
+      if (!window.selectedChatSimatIds.includes('seecode-isnad-tree')) {
+        window.selectedChatSimatIds = ['seecode-isnad-tree'];
+        if (typeof renderChatSimatPills === 'function') renderChatSimatPills();
+      }
+    }
+    const modal = document.getElementById('simaViewerModal');
+    if (modal && modal.classList.contains('active')) modal.classList.remove('active');
+    const inp = document.getElementById('chatInput') || document.querySelector('textarea[name="message"], #messageInput');
+    if (inp) {
+      inp.value = String(d.prompt);
+      inp.dispatchEvent(new Event('input', { bubbles: true }));
+      inp.focus();
+      const sendBtn = document.getElementById('sendBtn') || document.querySelector('.send-btn, button[type="submit"]');
+      if (sendBtn && !sendBtn.disabled) sendBtn.click();
+    }
+  } catch (_) {}
+});
+
 document.addEventListener('DOMContentLoaded', () => {
   loadSimatList().catch(() => {});
 });

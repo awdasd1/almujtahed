@@ -38314,13 +38314,48 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                     if not _has_sc_json:
                         _html_sima = None
                 if _html_sima:
+                    _last_user_q = next(
+                        (str(m.content or "").strip() for m in reversed(req.messages or []) if m.role == "user"),
+                        "",
+                    )
+                    _raw_sima_payload = res["reply"]
+                    # إذا كانت سمة مشجّر الأسانيد (SeeCode)، نثبّت exact_hadith_query من سؤال الباحث الأصلي
+                    # حتى لا ينحرف زر «مواضع الحديث» إلى لفظ آخر إن أضاف النموذج «وفي لفظ: ...»
+                    if _simat_eng.is_seecode_isnad_sima(_html_sima):
+                        try:
+                            try:
+                                import seecode_scholarly as _sc_mod
+                                import rawi_isnad_engine as _rie_mod
+                            except ImportError:
+                                from web_ui import seecode_scholarly as _sc_mod
+                                from web_ui import rawi_isnad_engine as _rie_mod
+                            _sc_json_str = _sc_mod.extract_seecode_spec_json(_raw_sima_payload, _html_sima)
+                            if _sc_json_str:
+                                _sc_obj = json.loads(_sc_json_str)
+                                if isinstance(_sc_obj, dict):
+                                    _q_exact = _extract_hadith_query_from_prompt(_last_user_q)
+                                    if _q_exact:
+                                        _sc_obj["exact_hadith_query"] = _q_exact
+                                    elif _sc_obj.get("hadith_text"):
+                                        _sc_obj["exact_hadith_query"] = _rie_mod._clean_primary_hadith_query(str(_sc_obj["hadith_text"]))
+                                    _raw_sima_payload = json.dumps(_sc_obj, ensure_ascii=False)
+                        except Exception:
+                            pass
                     _title_m = re.search(r"^(?:#{1,3}\s+|<h[12][^>]*>)(.+?)(?:</h[12]>|$)", res["reply"].strip(), flags=re.MULTILINE | re.I)
                     _title = re.sub(r"<[^>]+>", "", _title_m.group(1)).strip()[:140] if _title_m else _html_sima.get("name", "مخرج تفاعلي")
+                    if _simat_eng.is_seecode_sima(_html_sima):
+                        try:
+                            import seecode_scholarly as _sc_mod
+                            _sc_t = json.loads(_sc_mod._extract_seecode_json(_raw_sima_payload) or "{}")
+                            if isinstance(_sc_t, dict) and _sc_t.get("title"):
+                                _title = str(_sc_t["title"]).strip()[:140]
+                        except Exception:
+                            pass
                     _bg_norm = _simat_eng.normalize_sima_background(_html_sima)
                     _bg_uri, _bg_bytes = _resolve_sima_uploaded_bg_data_uri(_owner_id, _bg_norm["background_image_url"])
                     _eff_img_model = _bg_norm["background_image_model"] or getattr(req, "image_model", None)
                     _rendered = _simat_eng.render_sima_html(
-                        _html_sima, res["reply"], title=_title,
+                        _html_sima, _raw_sima_payload, title=_title,
                         subtitle=f"أُنتج بسمة «{_html_sima.get('name', '')}» داخل تطبيق المغني",
                         bg_image_src=_bg_uri,
                     )
@@ -38350,6 +38385,10 @@ def _chat_endpoint_sync(req: ChatRequest, request: Request):
                         "model": res.get("model", ""),
                         "generated_images": [{"file_url": x.get("file_url", ""), "model": x.get("model", ""), "aspect": x.get("aspect", "")} for x in _gen_imgs],
                     }
+                    # عدم إظهار كود JSON أو JavaScript أو HTML الخام داخل فقاعة المحادثة — نستبدله بملخص عربي نظيف
+                    _clean_summary = _build_clean_sima_reply_summary(_html_sima, _raw_sima_payload, _title)
+                    if _clean_summary:
+                        res["reply"] = _clean_summary
             except Exception as _wrap_exc:
                 print(f"⚠️ [Simat Wrap] تعذر تغليف المخرج التفاعلي: {_wrap_exc}", flush=True)
         if tr_id:
@@ -38443,6 +38482,85 @@ def _gather_teardown_reference_dossier_sync(
         return ""
 
 
+def _extract_hadith_query_from_prompt(text: str) -> str:
+    """استخراج اللفظ الدقيق للحديث المطلوب من سؤال الباحث أو عنوان البحث (مع دعم الأقواس الهلالية وعلامات التنصيص)."""
+    blob = str(text or "").strip()
+    if not blob:
+        return ""
+    try:
+        import rawi_isnad_engine as _rie
+        cleaner = _rie._clean_primary_hadith_query
+    except Exception:
+        cleaner = lambda s: " ".join(str(s or "").split()).strip()
+    for pat in (
+        r"حديث\s*\(([^)]{8,180})\)",
+        r"«([^»]{8,180})»",
+        r"\"([^\"]{8,180})\"",
+        r"\(([^)]{10,180})\)",
+        r"حديث\s+([^\n،\.]{10,110})",
+    ):
+        m = re.search(pat, blob)
+        if m:
+            cand = cleaner(m.group(1))
+            if len(cand) >= 8:
+                return cand
+    return ""
+
+
+def _build_clean_sima_reply_summary(sima: Dict[str, Any], raw_reply: str, fallback_title: str) -> str:
+    """تحويل المخرج البرمجي الخام (JSON أو JS أو HTML) لسمات SeeCode / Teardown إلى ملخص عربي نظيف
+    يظهر في فقاعة المحادثة فوق البطاقة التفاعلية بدل تسريب الكود للمستخدم."""
+    raw = str(raw_reply or "").strip()
+    if not raw:
+        return ""
+    try:
+        import simat_engine as _simat_eng
+    except ImportError:
+        from web_ui import simat_engine as _simat_eng
+    if _simat_eng.is_seecode_sima(sima):
+        try:
+            try:
+                import seecode_scholarly as _sc_mod
+            except ImportError:
+                from web_ui import seecode_scholarly as _sc_mod
+            j_str = _sc_mod.extract_seecode_spec_json(raw, sima)
+            obj = json.loads(j_str) if j_str else {}
+            if isinstance(obj, dict) and obj.get("nodes"):
+                is_fiqh = (obj.get("mode") == "fiqh") or _simat_eng.is_seecode_fiqh_sima(sima)
+                ttl = str(obj.get("title") or fallback_title or sima.get("name") or "").strip()
+                htxt = str(obj.get("exact_hadith_query") or obj.get("hadith_text") or "").strip()
+                verd = str(obj.get("verdict_ar") or "").strip()
+                n_cnt = len(obj.get("nodes") or [])
+                r_cnt = len(obj.get("routes") or [])
+                t_cnt = len(obj.get("takhrij_locations") or [])
+                rel_cnt = len(obj.get("related_wordings") or [])
+                icon = "⚖️" if is_fiqh else "🌿"
+                lines = [f"{icon} **{ttl}**"]
+                if htxt and not is_fiqh:
+                    lines.append(f"- **اللفظ المشجَّر:** «{htxt.strip('«» ')}»")
+                if verd:
+                    lines.append(f"- **الخلاصة:** {verd}")
+                stats = [f"{n_cnt} عقدة", f"{r_cnt} مسار"]
+                if not is_fiqh and t_cnt:
+                    stats.append(f"{t_cnt} موضع تخريج بهذا اللفظ")
+                if not is_fiqh and rel_cnt:
+                    stats.append(f"{rel_cnt} لفظ بديل بمعناه أسفل الشجرة")
+                lines.append(f"- **البنية:** {' · '.join(stats)}")
+                if not is_fiqh:
+                    lines.append("\nانقر على أي راوٍ داخل المشجّر لفتح **ملفه الكامل من أمهات كتب الرجال**، أو اضغط **«📚 مواضع الحديث»** لعرض أرقام الأحاديث والأجزاء والصفحات.")
+                return "\n".join(lines)
+        except Exception:
+            pass
+        return f"🌿 **تم إعداد «{fallback_title or sima.get('name', 'المشجّر التفاعلي')}»** — تصفّح المشجّر التفاعلي أدناه أو افتحه بملء الشاشة."
+    if _simat_eng.is_teardown_3d_sima(sima) or re.match(r"^(?:```(?:javascript|js|json|html)?\s*)?(?:window\.TEARDOWN_BUILD|<!DOCTYPE\s+html|<html|\{\s*\")", raw, flags=re.I):
+        icon = sima.get("icon") or "✨"
+        return (
+            f"{icon} **تم بناء المخرج التفاعلي «{fallback_title or sima.get('name', '')}» بنجاح.**\n\n"
+            "تصفّح النموذج التفاعلي أدناه أو افتحه بملء الشاشة."
+        )
+    return ""
+
+
 def _gather_seecode_isnad_dossier_sync(title: str, source_text: str) -> str:
     """تغذية إلزامية سريعة قبل بناء مشجّر الأسانيد (SeeCode):
     تستخرج نص الحديث أو أسماء الرواة من البحث وتستدعي rawi_isnad_engine.hadith_isnad_dossier
@@ -38450,18 +38568,11 @@ def _gather_seecode_isnad_dossier_sync(title: str, source_text: str) -> str:
     try:
         import rawi_isnad_engine as _rie
         blob = f"{title or ''}\n{source_text or ''}"
-        # 1) استخراج متن الحديث من بين علامتي تنصيص «...» أو "..."
-        hadith_q = ""
-        for pat in (r"«([^»]{12,180})»", r"\"([^\"]{12,180})\"", r"حديث\s+([^\n،\.]{10,110})"):
-            m = re.search(pat, blob)
-            if m:
-                cand = " ".join(m.group(1).split()).strip()
-                if len(cand) >= 12:
-                    hadith_q = cand
-                    break
+        # 1) استخراج متن الحديث الدقيق من بين الأقواس أو علامتي التنصيص
+        hadith_q = _extract_hadith_query_from_prompt(blob)
         if not hadith_q:
             # خط رجعة: عنوان البحث إن كان نص حديث أو مسألة حديثية
-            t_clean = " ".join(str(title or "").split()).strip()
+            t_clean = _rie._clean_primary_hadith_query(str(title or ""))
             if len(t_clean) >= 10:
                 hadith_q = t_clean[:140]
         # 2) استخراج أسماء الرواة المذكورين في النص (إن وجدت سلاسل إسناد)
@@ -38815,6 +38926,12 @@ def _chat_endpoint_sync_impl(req: ChatRequest, request: Request):
                         "reply": f"⚠️ تعذّر إخراج السمة المطلوبة ({_picked_simat[0].get('name', '')}): {_apply_exc}",
                     }
             _sima_block = _simat_eng.build_simat_prompt_injection(_owner_simat, req.active_simat)
+            # إذا كانت سمة «مشجّر الأسانيد ومدار الحديث (SeeCode)» مفعّلة في طلب محادثة مباشر جديد،
+            # نحقن ملف التوثيق الحي من الشاملة (أرقام الأحاديث + بطاقات الرواة + تنبيه فصل اللفظ عن الشاهد المعنوي) فورًا!
+            if any(_simat_eng.is_seecode_isnad_sima(s) for s in _picked_simat) and _last_u:
+                _live_isnad_dos = _gather_seecode_isnad_dossier_sync(_last_u, _last_u)
+                if _live_isnad_dos:
+                    _sima_block = f"{_sima_block}\n\n{_live_isnad_dos}".strip()
             if _sima_block:
                 req.system_prompt = (f"{req.system_prompt}\n\n{_sima_block}".strip() if req.system_prompt else _sima_block)
         except Exception as _sima_exc:

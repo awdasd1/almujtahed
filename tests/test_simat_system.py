@@ -1702,13 +1702,46 @@ tags: [عروض, شعر, HTML]
         self.assertEqual(rie._format_part_str("0"), "")
         self.assertEqual(rie._format_part_str("4"), "ج4 ")
 
-        # 4) التحقق من وجود زر الجلب الحي لملف الراوي وزر مواضع الحديث داخل HTML مشجّر الأسانيد
+        # 4) التحقق من وجود زر الجلب الحي لملف الراوي وزر مواضع الحديث وأزرار الألفاظ البديلة داخل HTML مشجّر الأسانيد
         isnad_demo_html = simat_engine.render_sima_html(isnad_sima, seecode_scholarly.ISNAD_DEMO_SAMPLE)
         self.assertIn("btnTakhrij", isnad_demo_html)
         self.assertIn("btnFetchRawi", isnad_demo_html)
         self.assertIn("/api/rawi-profile", isnad_demo_html)
         self.assertIn("/api/hadith-isnad-dossier", isnad_demo_html)
         self.assertIn("takhrij_locations", isnad_demo_html)
+        self.assertIn("scRelatedWordings", isnad_demo_html)
+        self.assertIn("cleanPrimaryHadithQuery", isnad_demo_html)
+        self.assertIn("almoghni-seecode-prompt", isnad_demo_html)
+
+        # 5) التحقق من الأمانة اللفظية (عزل «وفي لفظ: ...» واستخراج الحديث من الأقواس ومنع إخراج JSON الخام في فقاعة المحادثة)
+        self.assertEqual(
+            rie._clean_primary_hadith_query("«لا طاعة لمخلوق في معصية الله عز وجل» وفي لفظ: «إنما الطاعة في المعروف»"),
+            "لا طاعة لمخلوق في معصية الله عز وجل",
+        )
+        from web_ui import server as srv_mod
+        self.assertEqual(
+            srv_mod._extract_hadith_query_from_prompt("ارسم طرق حديث (لا طاعة لمخلوق في معصية الخالق)"),
+            "لا طاعة لمخلوق في معصية الخالق",
+        )
+        clean_rep = srv_mod._build_clean_sima_reply_summary(isnad_sima, seecode_scholarly.ISNAD_DEMO_SAMPLE, "حديث الأعمال")
+        self.assertIn("إنما الأعمال بالنيات", clean_rep)
+        self.assertNotIn('"nodes"', clean_rep)
+        self.assertNotIn('"edges"', clean_rep)
+        self.assertFalse(clean_rep.lstrip().startswith("{"))
+
+        # التحقق من التحذير الإلزامي عند عدم ثبوت اللفظ في الصحيحين داخل ملف التوثيق المحقون للنموذج
+        fake_dos = {
+            "status": "ok",
+            "hadith_text": "لا طاعة لمخلوق في معصية الخالق",
+            "takhrij_locations": [
+                {"famous": "أحمد", "title": "مسند أحمد - ط الرسالة", "hadith_number": 1095, "part": "2", "page": 333, "tier": "السنن والمسانيد"}
+            ],
+            "madar_candidates": [],
+            "narrator_profiles": [],
+        }
+        dos_txt = rie.format_isnad_dossier_for_llm(fake_dos)
+        self.assertIn("لم يثبت هذا اللفظ بعينه في «صحيح البخاري» ولا «صحيح مسلم»", dos_txt)
+        self.assertIn("related_wordings", dos_txt)
 
 
 if __name__ == "__main__":
