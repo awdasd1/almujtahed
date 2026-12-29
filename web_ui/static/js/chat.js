@@ -1061,7 +1061,7 @@ function resolveChatDisplayTitle(session) {
   // 1) استخراج عنوان البحث الحقيقي (<h1> أو # عنوان رئيسي غير هيكلي) من أول إجابة رئيسة
   const msgs = Array.isArray(session.messages) ? session.messages : [];
   const firstMainAsst = msgs.find((m) => m && m.role === 'assistant'
-    && !m.selection_research && m.stage !== 'discussion' && m.stage !== 'final'
+    && !m.selection_research && m.stage !== 'discussion' && (m.stage !== 'final' || m.approved_as_final)
     && String(m.content || '').trim() && !String(m.content).startsWith('⚠️ تعذر'));
   if (firstMainAsst) {
     const draftTitle = extractDraftTitle(firstMainAsst.content);
@@ -1568,11 +1568,14 @@ function chatAnswerStages(session) {
     // إجابة نصية رئيسة: مرحلتها في سير البحث والحوار
     const heading = shortLine((text.match(/^#{1,3}\s+([^\n]+)/) || [])[1] || text.split('\n')[0], 70);
     if (msg.merged_from_compare) {
+      mainSeen = true;
       out.push({ idx, kind: 'merge', label: 'دمج', detail: heading });
     } else if (msg.research_closed) {
+      mainSeen = true;
       out.push({ idx, kind: 'final', label: 'إغلاق البحث', detail: heading });
     } else if (msg.stage === 'final' || prevFinalize) {
-      out.push({ idx, kind: 'final', label: 'إجابة معتمدة', detail: heading });
+      mainSeen = true;
+      out.push({ idx, kind: 'final', label: msg.approved_as_final ? 'النسخة النهائية' : 'إجابة معتمدة', detail: heading });
     } else if (msg.selection_research) {
       const kind = (typeof SELECTION_RESEARCH_KINDS !== 'undefined')
         ? SELECTION_RESEARCH_KINDS.find((k) => k.id === msg.selection_research) : null;
@@ -1606,6 +1609,69 @@ function chatAnswerStages(session) {
 function isFinalApprovedAnswer(session, idx) {
   return chatAnswerStages(session).some((s) => s.idx === idx && (s.kind === 'final' || s.kind === 'merge'));
 }
+
+/* هل تصلح هذه الرسالة لاعتمادها مباشرةً كنسخة نهائية من تبويب المحادثات؟ */
+function canApproveDraftAsFinal(msg, stageKind) {
+  if (!msg || msg.role !== 'assistant') return false;
+  if (stageKind === 'final' || stageKind === 'merge') return false;
+  if (msg.research_closed || msg.merged_from_compare || msg.approved_as_final) return false;
+  if (msg.is_amendment_reply || msg.selection_research) return false;
+  const txt = String(msg.content || '').trim();
+  if (!txt || txt.startsWith('⚠️ تعذر')) return false;
+  if (stageKind === 'draft' || stageKind === 'regenerated') return true;
+  if (stageKind === 'discussion' && txt.length >= 250) return true;
+  return false;
+}
+
+/* اعتماد مسودة البحث في تبويب المحادثات وجعلها النسخة النهائية مباشرةً */
+function approveDraftAsFinal(idx) {
+  const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  if (!session || !Array.isArray(session.messages) || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  if (msg.role !== 'assistant') return;
+  if (msg.prev_stage === undefined) {
+    msg.prev_stage = (typeof msg.stage === 'string') ? msg.stage : '';
+  }
+  msg.stage = 'final';
+  msg.approved_as_final = true;
+  msg.approved_at = new Date().toISOString();
+  if (typeof discussionState === 'function' && typeof setDiscussionState === 'function' && discussionState(session.id) === 'open') {
+    setDiscussionState(session.id, 'closed');
+  }
+  if (typeof saveChatSessions === 'function') saveChatSessions();
+  if (typeof persistChatSessionsNow === 'function') persistChatSessionsNow();
+  renderSessionMessages(activeSessionId);
+  if (typeof renderChatHistorySidebar === 'function') renderChatHistorySidebar();
+  if (typeof showToast === 'function') {
+    showToast('✅ تم اعتماد المسودة كنسخة نهائية — أصبحت الطباعة بلا وسم مسودة، وتوفّر الملخص الصوتي والبودكاست', 4500);
+  }
+}
+
+/* إلغاء الاعتماد وإرجاع النسخة المعتمدة يدويًا إلى حالة المسودة */
+function unapproveFinalDraft(idx) {
+  const session = (typeof chatSessions !== 'undefined') ? chatSessions.find(s => s.id === activeSessionId) : null;
+  if (!session || !Array.isArray(session.messages) || !session.messages[idx]) return;
+  const msg = session.messages[idx];
+  if (msg.role !== 'assistant') return;
+  if (msg.prev_stage) {
+    msg.stage = msg.prev_stage;
+  } else {
+    delete msg.stage;
+  }
+  delete msg.approved_as_final;
+  delete msg.approved_at;
+  delete msg.prev_stage;
+  if (typeof saveChatSessions === 'function') saveChatSessions();
+  if (typeof persistChatSessionsNow === 'function') persistChatSessionsNow();
+  renderSessionMessages(activeSessionId);
+  if (typeof renderChatHistorySidebar === 'function') renderChatHistorySidebar();
+  if (typeof showToast === 'function') {
+    showToast('↩️ تم إلغاء الاعتماد وإرجاع الإجابة إلى حالة المسودة', 3000);
+  }
+}
+window.canApproveDraftAsFinal = canApproveDraftAsFinal;
+window.approveDraftAsFinal = approveDraftAsFinal;
+window.unapproveFinalDraft = unapproveFinalDraft;
 
 function scrollToChatAnswer(idx, anchor) {
   const scroller = document.getElementById('chatMessagesContainer');
@@ -2705,6 +2771,9 @@ function renderSessionMessages(sessionId, options) {
         </button>` : `<button type="button" class="btn-msg-export" onclick="exportChatMessagePdf(${idx})" title="طباعة مسودة هذه الجولة (تُوسم داخل الورقة بأنها مسودة غير معتمدة) بحواشٍ لكل صفحة أو حفظها PDF">
           🖨️ طباعة مسودة
         </button>`}
+        ${canApproveDraftAsFinal(msg, stageByIdx.get(idx)) ? `<button type="button" class="btn-msg-export btn-msg-close-research" onclick="approveDraftAsFinal(${idx})" title="اعتماد هذه المسودة وجعلها النسخة النهائية المعتمدة (طباعة نظيفة بلا وسم مسودة، مع تفعيل الملخص الصوتي والبودكاست)">
+          ✅ اعتماد كنسخة نهائية
+        </button>` : ''}
         ${(stageByIdx.get(idx) === 'final' || stageByIdx.get(idx) === 'merge') ? `<button type="button" class="btn-msg-export" onclick="generateAudioSummary(${idx}, this)" title="اختصار هذه الإجابة المعتمدة بنموذج Gemini 3.8 Flash اختصارًا دقيقًا غير مخلّ، ثم تحويلها إلى ملف صوتي بصوت Algieba يُرفق بجانب زمن الإجابة لتسمعه وتنزّله وتشاركه">
           🔊 ملخص صوتي
         </button>` : ''}
@@ -2803,6 +2872,14 @@ function renderSessionMessages(sessionId, options) {
               ? _renderClosedToolbarHtml(session.messages, msg, idx)
               : `<div class="chat-closed-badge"><span>✅ النسخة النهائية المغلقة بعد دمج الاستدراكات</span></div>`
           ) : ''}
+          ${(!isUser && msg.approved_as_final && !msg.research_closed && !msg.merged_from_compare) ? `
+            <div class="chat-closed-toolbar">
+              <div class="chat-closed-badge" title="نسخة نهائية معتمدة من الباحث — جاهزة للطباعة والملخص الصوتي والبودكاست دون وسم المسودة">
+                <span>✅ النسخة النهائية المعتمدة</span>
+              </div>
+              <button type="button" class="btn-closed-tool" onclick="unapproveFinalDraft(${idx})" title="إلغاء الاعتماد وإرجاع هذه الإجابة إلى حالة المسودة">↩️ إلغاء الاعتماد</button>
+            </div>
+          ` : ''}
           ${(!isUser && msg.is_amendment_reply) ? `
             <div class="chat-regenerated-badge" style="background:rgba(124,58,237,0.12);color:#6d28d9;border-color:rgba(124,58,237,0.35);" title="جواب استدراك من قسم تحليل ونقد — يمكنك إغلاق البحث ودمجه بالنموذج الأساسي">
               <span>↩️ جواب استدراك — جاهز لإغلاق البحث ودمجه</span>
@@ -4503,7 +4580,7 @@ function applyDraftTitle(session, message) {
   if (!session || !message || message.selection_research) return;
   if (message.stage === 'discussion' || message.stage === 'final') return;
   const hasMainBefore = (session.messages || []).some((m) => m && m !== message && m.role === 'assistant'
-    && !m.selection_research && m.stage !== 'discussion' && m.stage !== 'final'
+    && !m.selection_research && m.stage !== 'discussion' && (m.stage !== 'final' || m.approved_as_final)
     && String(m.content || '').trim() && !String(m.content).startsWith('⚠️ تعذر'));
   if (hasMainBefore) return;
   const firstUser = (session.messages || []).find((m) => m && m.role === 'user');
